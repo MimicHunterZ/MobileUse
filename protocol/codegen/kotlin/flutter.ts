@@ -9,7 +9,6 @@ import type {
 import { kotlinTemplates } from "../templates.ts";
 import {
   emitKotlinFieldDecode,
-  emitKotlinObjectChecks,
   emitKotlinTypeDecoder,
   FLUTTER_EVAL_DECODE_TARGET,
   FLUTTER_SNAPSHOT_DECODE_TARGET,
@@ -66,7 +65,7 @@ function emitFlutterBridgeSource(
     `        private val nodeKeys = setOf(${nested.map((f) => JSON.stringify(f.name)).join(", ")})`,
     "",
     "        internal fun decode(json: String, checkActive: () -> Unit): FlutterSnapshotPayload {",
-    '            val obj = FlutterJsonCodec.asObject(FlutterJsonCodec.parse(json), "FlutterSnapshot")',
+    '            val obj = FlutterJsonCodec.parse(json).asObject("FlutterSnapshot")',
     ...fields.flatMap((f) => [
       "            checkActive()",
       `            val ${f.name} = ${emitKotlinFieldDecode("FlutterSnapshot", f, FLUTTER_SNAPSHOT_DECODE_TARGET, "decodeNode")}`,
@@ -75,7 +74,7 @@ function emitFlutterBridgeSource(
     "        }",
     "",
     "        private fun decodeNode(value: FlutterJsonValue): RawNode {",
-    '            val obj = FlutterJsonCodec.asObject(value, "FlutterSnapshotNode")',
+    '            val obj = value.asObject("FlutterSnapshotNode")',
     '            if (!nodeKeys.containsAll(obj.entries.keys)) throw FlutterDecodeException("Invalid Flutter node field")',
     "            return RawNode(",
     ...nested.map(
@@ -97,8 +96,6 @@ function emitFlutterBridgeSource(
   }
 
   lines.push(
-    "",
-    ...emitKotlinObjectChecks(FLUTTER_SNAPSHOT_DECODE_TARGET),
     "",
     ...kotlinTemplates.flutterJsonParser,
     "",

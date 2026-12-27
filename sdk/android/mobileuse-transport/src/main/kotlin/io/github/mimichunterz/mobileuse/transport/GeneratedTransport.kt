@@ -182,8 +182,34 @@ internal class JsonParser(private val src: String) {
     }
 }
 
+private inline fun <reified T : JsonValue> JsonValue.expect(label: String, kind: String): T =
+    this as? T ?: throw ProtocolDecodeException("Expected $kind for $label, got ${this::class.simpleName}")
+
+private fun JsonValue.asObject(label: String): JsonObject = expect(label, "object")
+
+private fun JsonValue.asArray(label: String): JsonArray = expect(label, "array")
+
+private fun JsonValue.asString(label: String): String = expect<JsonString>(label, "string").value
+
+private fun JsonValue.asBoolean(label: String): Boolean = expect<JsonBool>(label, "boolean").value
+
+private fun JsonValue.asDouble(label: String): Double = expect<JsonNumber>(label, "number").toDouble()
+
+private inline fun <T> JsonNumber.exact(label: String, bits: Int, convert: JsonNumber.() -> T): T =
+    try {
+        convert()
+    } catch (e: ArithmeticException) {
+        throw ProtocolDecodeException("Expected $bits-bit integer for $label, got $raw", e)
+    }
+
+private fun JsonValue.asInt(label: String): Int =
+    expect<JsonNumber>(label, "integer").exact(label, 32) { toInt() }
+
+private fun JsonValue.asLong(label: String): Long =
+    expect<JsonNumber>(label, "int64").exact(label, 64) { toLong() }
+
 private fun strictObject(value: JsonValue, label: String, keys: Set<String>): JsonObject {
-    val obj = JsonCodec.asObject(value, label)
+    val obj = value.asObject(label)
     if (!keys.containsAll(obj.entries.keys)) {
         throw ProtocolDecodeException("Unexpected field in $label")
     }
@@ -191,7 +217,7 @@ private fun strictObject(value: JsonValue, label: String, keys: Set<String>): Js
 }
 
 private fun requireLiteral(obj: JsonObject, owner: String, key: String, expected: String) {
-    val actual = JsonCodec.asString(obj.require(key, owner), "$owner.$key")
+    val actual = obj.require(key, owner).asString("$owner.$key")
     if (actual != expected) {
         throw ProtocolDecodeException("Expected $owner.$key == '$expected', got '$actual'")
     }
@@ -264,7 +290,7 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeHostExtensions(value: JsonValue): HostExtensions {
-        val obj = JsonCodec.asObject(value, "HostExtensions")
+        val obj = value.asObject("HostExtensions")
         return HostExtensions.build {
             for ((k, v) in obj.entries) {
                 put(k, decodeExtValue(v))
@@ -361,7 +387,7 @@ internal object GeneratedWireCodec {
 
     private val allErrorCode = ErrorCode.values()
     internal fun decodeErrorCode(value: JsonValue): ErrorCode {
-        val raw = JsonCodec.asString(value, "ErrorCode")
+        val raw = value.asString("ErrorCode")
         return allErrorCode.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown ErrorCode: $raw")
     }
@@ -370,7 +396,7 @@ internal object GeneratedWireCodec {
 
     private val allPlatform = Platform.values()
     internal fun decodePlatform(value: JsonValue): Platform {
-        val raw = JsonCodec.asString(value, "Platform")
+        val raw = value.asString("Platform")
         return allPlatform.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown Platform: $raw")
     }
@@ -379,7 +405,7 @@ internal object GeneratedWireCodec {
 
     private val allScreenUnit = ScreenUnit.values()
     internal fun decodeScreenUnit(value: JsonValue): ScreenUnit {
-        val raw = JsonCodec.asString(value, "ScreenUnit")
+        val raw = value.asString("ScreenUnit")
         return allScreenUnit.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown ScreenUnit: $raw")
     }
@@ -403,8 +429,8 @@ internal object GeneratedWireCodec {
     internal fun decodePoint(value: JsonValue): Point {
         val obj = strictObject(value, "Point", keysPoint)
         return Point(
-            x = JsonCodec.asDouble(obj.require("x", "Point"), "Point.x"),
-            y = JsonCodec.asDouble(obj.require("y", "Point"), "Point.y")
+            x = obj.require("x", "Point").asDouble("Point.x"),
+            y = obj.require("y", "Point").asDouble("Point.y")
         )
     }
 
@@ -433,10 +459,10 @@ internal object GeneratedWireCodec {
     internal fun decodeRect(value: JsonValue): Rect {
         val obj = strictObject(value, "Rect", keysRect)
         return Rect(
-            x = JsonCodec.asDouble(obj.require("x", "Rect"), "Rect.x"),
-            y = JsonCodec.asDouble(obj.require("y", "Rect"), "Rect.y"),
-            width = JsonCodec.asDouble(obj.require("width", "Rect"), "Rect.width"),
-            height = JsonCodec.asDouble(obj.require("height", "Rect"), "Rect.height")
+            x = obj.require("x", "Rect").asDouble("Rect.x"),
+            y = obj.require("y", "Rect").asDouble("Rect.y"),
+            width = obj.require("width", "Rect").asDouble("Rect.width"),
+            height = obj.require("height", "Rect").asDouble("Rect.height")
         )
     }
 
@@ -475,13 +501,13 @@ internal object GeneratedWireCodec {
     internal fun decodeScreenInfo(value: JsonValue): ScreenInfo {
         val obj = strictObject(value, "ScreenInfo", keysScreenInfo)
         return ScreenInfo(
-            width = JsonCodec.asInt(obj.require("width", "ScreenInfo"), "ScreenInfo.width"),
-            height = JsonCodec.asInt(obj.require("height", "ScreenInfo"), "ScreenInfo.height"),
+            width = obj.require("width", "ScreenInfo").asInt("ScreenInfo.width"),
+            height = obj.require("height", "ScreenInfo").asInt("ScreenInfo.height"),
             unit = decodeScreenUnit(obj.require("unit", "ScreenInfo")),
-            scale = JsonCodec.asDouble(obj.require("scale", "ScreenInfo"), "ScreenInfo.scale"),
-            rotation = JsonCodec.asInt(obj.require("rotation", "ScreenInfo"), "ScreenInfo.rotation"),
+            scale = obj.require("scale", "ScreenInfo").asDouble("ScreenInfo.scale"),
+            rotation = obj.require("rotation", "ScreenInfo").asInt("ScreenInfo.rotation"),
             windowOrigin = obj.entries["windowOrigin"]?.let { decodePoint(it) },
-            hasWindowFocus = obj.entries["hasWindowFocus"]?.let { JsonCodec.asBoolean(it, "ScreenInfo.hasWindowFocus") }
+            hasWindowFocus = obj.entries["hasWindowFocus"]?.let { it.asBoolean("ScreenInfo.hasWindowFocus") }
         )
     }
 
@@ -498,8 +524,8 @@ internal object GeneratedWireCodec {
         val obj = strictObject(value, "RpcError", keysRpcError)
         return RpcError(
             code = decodeErrorCode(obj.require("code", "RpcError")),
-            message = JsonCodec.asString(obj.require("message", "RpcError"), "RpcError.message"),
-            data = obj.entries["data"]?.let { JsonCodec.asObject(it, "RpcError.data").entries }
+            message = obj.require("message", "RpcError").asString("RpcError.message"),
+            data = obj.entries["data"]?.let { it.asObject("RpcError.data").entries }
         )
     }
 
@@ -516,10 +542,10 @@ internal object GeneratedWireCodec {
     internal fun decodeRpcRequest(value: JsonValue): RpcRequest {
         val obj = strictObject(value, "RpcRequest", keysRpcRequest)
         return RpcRequest(
-            id = JsonCodec.asString(obj.require("id", "RpcRequest"), "RpcRequest.id"),
-            method = JsonCodec.asString(obj.require("method", "RpcRequest"), "RpcRequest.method"),
-            params = obj.entries["params"]?.let { JsonCodec.asObject(it, "RpcRequest.params").entries },
-            timeoutMs = obj.entries["timeoutMs"]?.let { JsonCodec.asInt(it, "RpcRequest.timeoutMs") }
+            id = obj.require("id", "RpcRequest").asString("RpcRequest.id"),
+            method = obj.require("method", "RpcRequest").asString("RpcRequest.method"),
+            params = obj.entries["params"]?.let { it.asObject("RpcRequest.params").entries },
+            timeoutMs = obj.entries["timeoutMs"]?.let { it.asInt("RpcRequest.timeoutMs") }
         )
     }
 
@@ -534,7 +560,7 @@ internal object GeneratedWireCodec {
     internal fun decodeRpcSuccessResponse(value: JsonValue): RpcSuccessResponse {
         val obj = strictObject(value, "RpcSuccessResponse", keysRpcSuccessResponse)
         return RpcSuccessResponse(
-            id = JsonCodec.asString(obj.require("id", "RpcSuccessResponse"), "RpcSuccessResponse.id"),
+            id = obj.require("id", "RpcSuccessResponse").asString("RpcSuccessResponse.id"),
             result = obj.require("result", "RpcSuccessResponse")
         )
     }
@@ -550,7 +576,7 @@ internal object GeneratedWireCodec {
     internal fun decodeRpcErrorResponse(value: JsonValue): RpcErrorResponse {
         val obj = strictObject(value, "RpcErrorResponse", keysRpcErrorResponse)
         return RpcErrorResponse(
-            id = JsonCodec.asString(obj.require("id", "RpcErrorResponse"), "RpcErrorResponse.id"),
+            id = obj.require("id", "RpcErrorResponse").asString("RpcErrorResponse.id"),
             error = decodeRpcError(obj.require("error", "RpcErrorResponse"))
         )
     }
@@ -561,7 +587,7 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeRpcResponse(value: JsonValue): RpcResponse {
-        val obj = JsonCodec.asObject(value, "RpcResponse")
+        val obj = value.asObject("RpcResponse")
         val keys = obj.entries.keys
         return when {
             "id" in keys && "result" in keys && "error" !in keys -> decodeRpcSuccessResponse(obj)
@@ -580,7 +606,7 @@ internal object GeneratedWireCodec {
     internal fun decodeRpcCancel(value: JsonValue): RpcCancel {
         val obj = strictObject(value, "RpcCancel", keysRpcCancel)
         return RpcCancel(
-            id = JsonCodec.asString(obj.require("id", "RpcCancel"), "RpcCancel.id")
+            id = obj.require("id", "RpcCancel").asString("RpcCancel.id")
         )
     }
 
@@ -595,8 +621,8 @@ internal object GeneratedWireCodec {
     internal fun decodeRpcEvent(value: JsonValue): RpcEvent {
         val obj = strictObject(value, "RpcEvent", keysRpcEvent)
         return RpcEvent(
-            method = JsonCodec.asString(obj.require("method", "RpcEvent"), "RpcEvent.method"),
-            params = obj.entries["params"]?.let { JsonCodec.asObject(it, "RpcEvent.params").entries }
+            method = obj.require("method", "RpcEvent").asString("RpcEvent.method"),
+            params = obj.entries["params"]?.let { it.asObject("RpcEvent.params").entries }
         )
     }
 
@@ -609,7 +635,7 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeRpcMessage(value: JsonValue): RpcMessage {
-        val obj = JsonCodec.asObject(value, "RpcMessage")
+        val obj = value.asObject("RpcMessage")
         val keys = obj.entries.keys
         return when {
             "id" in keys && "method" in keys && "result" !in keys && "error" !in keys -> decodeRpcRequest(obj)
@@ -632,7 +658,7 @@ internal object GeneratedWireCodec {
     internal fun decodeSdkInfo(value: JsonValue): SdkInfo {
         val obj = strictObject(value, "SdkInfo", keysSdkInfo)
         return SdkInfo(
-            version = JsonCodec.asString(obj.require("version", "SdkInfo"), "SdkInfo.version"),
+            version = obj.require("version", "SdkInfo").asString("SdkInfo.version"),
             platform = decodePlatform(obj.require("platform", "SdkInfo"))
         )
     }
@@ -650,10 +676,10 @@ internal object GeneratedWireCodec {
     internal fun decodeAppInfo(value: JsonValue): AppInfo {
         val obj = strictObject(value, "AppInfo", keysAppInfo)
         return AppInfo(
-            id = JsonCodec.asString(obj.require("id", "AppInfo"), "AppInfo.id"),
-            name = JsonCodec.asString(obj.require("name", "AppInfo"), "AppInfo.name"),
-            version = JsonCodec.asString(obj.require("version", "AppInfo"), "AppInfo.version"),
-            pid = JsonCodec.asInt(obj.require("pid", "AppInfo"), "AppInfo.pid")
+            id = obj.require("id", "AppInfo").asString("AppInfo.id"),
+            name = obj.require("name", "AppInfo").asString("AppInfo.name"),
+            version = obj.require("version", "AppInfo").asString("AppInfo.version"),
+            pid = obj.require("pid", "AppInfo").asInt("AppInfo.pid")
         )
     }
 
@@ -669,9 +695,9 @@ internal object GeneratedWireCodec {
     internal fun decodeDeviceInfo(value: JsonValue): DeviceInfo {
         val obj = strictObject(value, "DeviceInfo", keysDeviceInfo)
         return DeviceInfo(
-            osVersion = JsonCodec.asString(obj.require("osVersion", "DeviceInfo"), "DeviceInfo.osVersion"),
-            model = JsonCodec.asString(obj.require("model", "DeviceInfo"), "DeviceInfo.model"),
-            simulatorUdid = obj.entries["simulatorUdid"]?.takeUnless { it is JsonNull }?.let { JsonCodec.asString(it, "DeviceInfo.simulatorUdid") }
+            osVersion = obj.require("osVersion", "DeviceInfo").asString("DeviceInfo.osVersion"),
+            model = obj.require("model", "DeviceInfo").asString("DeviceInfo.model"),
+            simulatorUdid = obj.entries["simulatorUdid"]?.takeUnless { it is JsonNull }?.let { it.asString("DeviceInfo.simulatorUdid") }
         )
     }
 
@@ -687,9 +713,9 @@ internal object GeneratedWireCodec {
     internal fun decodeModuleDescriptor(value: JsonValue): ModuleDescriptor {
         val obj = strictObject(value, "ModuleDescriptor", keysModuleDescriptor)
         return ModuleDescriptor(
-            name = JsonCodec.asString(obj.require("name", "ModuleDescriptor"), "ModuleDescriptor.name"),
-            version = JsonCodec.asInt(obj.require("version", "ModuleDescriptor"), "ModuleDescriptor.version"),
-            methods = JsonCodec.asArray(obj.require("methods", "ModuleDescriptor"), "ModuleDescriptor.methods").items.map { item -> JsonCodec.asString(item, "ModuleDescriptor.methods[]") }
+            name = obj.require("name", "ModuleDescriptor").asString("ModuleDescriptor.name"),
+            version = obj.require("version", "ModuleDescriptor").asInt("ModuleDescriptor.version"),
+            methods = obj.require("methods", "ModuleDescriptor").asArray("ModuleDescriptor.methods").items.map { item -> item.asString("ModuleDescriptor.methods[]") }
         )
     }
 
@@ -703,7 +729,7 @@ internal object GeneratedWireCodec {
     internal fun decodeSessionForegroundParams(value: JsonValue): SessionForegroundParams {
         val obj = strictObject(value, "SessionForegroundParams", keysSessionForegroundParams)
         return SessionForegroundParams(
-            foreground = JsonCodec.asBoolean(obj.require("foreground", "SessionForegroundParams"), "SessionForegroundParams.foreground")
+            foreground = obj.require("foreground", "SessionForegroundParams").asBoolean("SessionForegroundParams.foreground")
         )
     }
 
@@ -723,13 +749,13 @@ internal object GeneratedWireCodec {
     internal fun decodeSessionHelloParams(value: JsonValue): SessionHelloParams {
         val obj = strictObject(value, "SessionHelloParams", keysSessionHelloParams)
         return SessionHelloParams(
-            protocol = JsonCodec.asInt(obj.require("protocol", "SessionHelloParams"), "SessionHelloParams.protocol"),
+            protocol = obj.require("protocol", "SessionHelloParams").asInt("SessionHelloParams.protocol"),
             sdk = decodeSdkInfo(obj.require("sdk", "SessionHelloParams")),
             app = decodeAppInfo(obj.require("app", "SessionHelloParams")),
             device = decodeDeviceInfo(obj.require("device", "SessionHelloParams")),
             screen = decodeScreenInfo(obj.require("screen", "SessionHelloParams")),
-            modules = JsonCodec.asArray(obj.require("modules", "SessionHelloParams"), "SessionHelloParams.modules").items.map { item -> decodeModuleDescriptor(item) },
-            foreground = JsonCodec.asBoolean(obj.require("foreground", "SessionHelloParams"), "SessionHelloParams.foreground")
+            modules = obj.require("modules", "SessionHelloParams").asArray("SessionHelloParams.modules").items.map { item -> decodeModuleDescriptor(item) },
+            foreground = obj.require("foreground", "SessionHelloParams").asBoolean("SessionHelloParams.foreground")
         )
     }
 
@@ -761,9 +787,9 @@ internal object GeneratedWireCodec {
     internal fun decodeSessionWelcomeParams(value: JsonValue): SessionWelcomeParams {
         val obj = strictObject(value, "SessionWelcomeParams", keysSessionWelcomeParams)
         return SessionWelcomeParams(
-            protocol = JsonCodec.asInt(obj.require("protocol", "SessionWelcomeParams"), "SessionWelcomeParams.protocol"),
-            daemonVersion = JsonCodec.asString(obj.require("daemonVersion", "SessionWelcomeParams"), "SessionWelcomeParams.daemonVersion"),
-            sessionId = JsonCodec.asString(obj.require("sessionId", "SessionWelcomeParams"), "SessionWelcomeParams.sessionId")
+            protocol = obj.require("protocol", "SessionWelcomeParams").asInt("SessionWelcomeParams.protocol"),
+            daemonVersion = obj.require("daemonVersion", "SessionWelcomeParams").asString("SessionWelcomeParams.daemonVersion"),
+            sessionId = obj.require("sessionId", "SessionWelcomeParams").asString("SessionWelcomeParams.sessionId")
         )
     }
 
@@ -780,8 +806,8 @@ internal object GeneratedWireCodec {
         val obj = strictObject(value, "SessionRejectParams", keysSessionRejectParams)
         return SessionRejectParams(
             code = decodeErrorCode(obj.require("code", "SessionRejectParams")),
-            message = JsonCodec.asString(obj.require("message", "SessionRejectParams"), "SessionRejectParams.message"),
-            expectedProtocol = obj.entries["expectedProtocol"]?.let { JsonCodec.asInt(it, "SessionRejectParams.expectedProtocol") }
+            message = obj.require("message", "SessionRejectParams").asString("SessionRejectParams.message"),
+            expectedProtocol = obj.entries["expectedProtocol"]?.let { it.asInt("SessionRejectParams.expectedProtocol") }
         )
     }
 
@@ -795,7 +821,7 @@ internal object GeneratedWireCodec {
     internal fun decodePingParams(value: JsonValue): PingParams {
         val obj = strictObject(value, "PingParams", keysPingParams)
         return PingParams(
-            ts = JsonCodec.asLong(obj.require("ts", "PingParams"), "PingParams.ts")
+            ts = obj.require("ts", "PingParams").asLong("PingParams.ts")
         )
     }
 
@@ -809,7 +835,7 @@ internal object GeneratedWireCodec {
     internal fun decodePongParams(value: JsonValue): PongParams {
         val obj = strictObject(value, "PongParams", keysPongParams)
         return PongParams(
-            ts = JsonCodec.asLong(obj.require("ts", "PongParams"), "PongParams.ts")
+            ts = obj.require("ts", "PongParams").asLong("PongParams.ts")
         )
     }
 
@@ -817,7 +843,7 @@ internal object GeneratedWireCodec {
 
     private val allEvalThread = EvalThread.values()
     internal fun decodeEvalThread(value: JsonValue): EvalThread {
-        val raw = JsonCodec.asString(value, "EvalThread")
+        val raw = value.asString("EvalThread")
         return allEvalThread.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown EvalThread: $raw")
     }
@@ -845,7 +871,7 @@ internal object GeneratedWireCodec {
         val obj = strictObject(value, "EvalNode", keysEvalNode)
         requireLiteral(obj, "EvalNode", "kind", "node")
         return EvalNode(
-            localId = JsonCodec.asInt(obj.require("localId", "EvalNode"), "EvalNode.localId")
+            localId = obj.require("localId", "EvalNode").asInt("EvalNode.localId")
         )
     }
 
@@ -861,7 +887,7 @@ internal object GeneratedWireCodec {
         val obj = strictObject(value, "EvalObject", keysEvalObject)
         requireLiteral(obj, "EvalObject", "kind", "object")
         return EvalObject(
-            handle = JsonCodec.asString(obj.require("handle", "EvalObject"), "EvalObject.handle")
+            handle = obj.require("handle", "EvalObject").asString("EvalObject.handle")
         )
     }
 
@@ -872,8 +898,8 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeEvalTarget(value: JsonValue): EvalTarget {
-        val obj = JsonCodec.asObject(value, "EvalTarget")
-        return when (val tag = JsonCodec.asString(obj.require("kind", "EvalTarget"), "EvalTarget.kind")) {
+        val obj = value.asObject("EvalTarget")
+        return when (val tag = obj.require("kind", "EvalTarget").asString("EvalTarget.kind")) {
             "unbound" -> decodeEvalUnbound(obj)
             "node" -> decodeEvalNode(obj)
             "object" -> decodeEvalObject(obj)
@@ -893,7 +919,7 @@ internal object GeneratedWireCodec {
     internal fun decodeAndroidEvalParams(value: JsonValue): AndroidEvalParams {
         val obj = strictObject(value, "AndroidEvalParams", keysAndroidEvalParams)
         return AndroidEvalParams(
-            dex = JsonCodec.asArray(obj.require("dex", "AndroidEvalParams"), "AndroidEvalParams.dex").items.map { item -> JsonCodec.asString(item, "AndroidEvalParams.dex[]") },
+            dex = obj.require("dex", "AndroidEvalParams").asArray("AndroidEvalParams.dex").items.map { item -> item.asString("AndroidEvalParams.dex[]") },
             target = decodeEvalTarget(obj.require("target", "AndroidEvalParams")),
             thread = decodeEvalThread(obj.require("thread", "AndroidEvalParams"))
         )
@@ -911,7 +937,7 @@ internal object GeneratedWireCodec {
         val obj = strictObject(value, "FlutterEvalResolveRpcParams", keysFlutterEvalResolveRpcParams)
         return FlutterEvalResolveRpcParams(
             target = decodeEvalTarget(obj.require("target", "FlutterEvalResolveRpcParams")),
-            pinTtlMs = obj.entries["pinTtlMs"]?.let { JsonCodec.asInt(it, "FlutterEvalResolveRpcParams.pinTtlMs") }
+            pinTtlMs = obj.entries["pinTtlMs"]?.let { it.asInt("FlutterEvalResolveRpcParams.pinTtlMs") }
         )
     }
 
@@ -925,7 +951,7 @@ internal object GeneratedWireCodec {
     internal fun decodeEvalReleaseParams(value: JsonValue): EvalReleaseParams {
         val obj = strictObject(value, "EvalReleaseParams", keysEvalReleaseParams)
         return EvalReleaseParams(
-            pinId = JsonCodec.asString(obj.require("pinId", "EvalReleaseParams"), "EvalReleaseParams.pinId")
+            pinId = obj.require("pinId", "EvalReleaseParams").asString("EvalReleaseParams.pinId")
         )
     }
 
@@ -939,7 +965,7 @@ internal object GeneratedWireCodec {
     internal fun decodeEvalReleaseResult(value: JsonValue): EvalReleaseResult {
         val obj = strictObject(value, "EvalReleaseResult", keysEvalReleaseResult)
         return EvalReleaseResult(
-            released = JsonCodec.asBoolean(obj.require("released", "EvalReleaseResult"), "EvalReleaseResult.released")
+            released = obj.require("released", "EvalReleaseResult").asBoolean("EvalReleaseResult.released")
         )
     }
 
@@ -955,9 +981,9 @@ internal object GeneratedWireCodec {
     internal fun decodeFlutterEvalResolveResult(value: JsonValue): FlutterEvalResolveResult {
         val obj = strictObject(value, "FlutterEvalResolveResult", keysFlutterEvalResolveResult)
         return FlutterEvalResolveResult(
-            vmServiceUri = JsonCodec.asString(obj.require("vmServiceUri", "FlutterEvalResolveResult"), "FlutterEvalResolveResult.vmServiceUri"),
-            isolateId = JsonCodec.asString(obj.require("isolateId", "FlutterEvalResolveResult"), "FlutterEvalResolveResult.isolateId"),
-            pinId = JsonCodec.asString(obj.require("pinId", "FlutterEvalResolveResult"), "FlutterEvalResolveResult.pinId")
+            vmServiceUri = obj.require("vmServiceUri", "FlutterEvalResolveResult").asString("FlutterEvalResolveResult.vmServiceUri"),
+            isolateId = obj.require("isolateId", "FlutterEvalResolveResult").asString("FlutterEvalResolveResult.isolateId"),
+            pinId = obj.require("pinId", "FlutterEvalResolveResult").asString("FlutterEvalResolveResult.pinId")
         )
     }
 
@@ -980,8 +1006,8 @@ internal object GeneratedWireCodec {
     internal fun decodeEvalHandle(value: JsonValue): EvalHandle {
         val obj = strictObject(value, "EvalHandle", keysEvalHandle)
         return EvalHandle(
-            handle = JsonCodec.asString(obj.require("handle", "EvalHandle"), "EvalHandle.handle"),
-            type = JsonCodec.asString(obj.require("type", "EvalHandle"), "EvalHandle.type")
+            handle = obj.require("handle", "EvalHandle").asString("EvalHandle.handle"),
+            type = obj.require("type", "EvalHandle").asString("EvalHandle.type")
         )
     }
 
@@ -1004,8 +1030,8 @@ internal object GeneratedWireCodec {
     internal fun decodeEvalValueSummary(value: JsonValue): EvalValueSummary {
         val obj = strictObject(value, "EvalValueSummary", keysEvalValueSummary)
         return EvalValueSummary(
-            type = JsonCodec.asString(obj.require("type", "EvalValueSummary"), "EvalValueSummary.type"),
-            description = JsonCodec.asString(obj.require("description", "EvalValueSummary"), "EvalValueSummary.description")
+            type = obj.require("type", "EvalValueSummary").asString("EvalValueSummary.type"),
+            description = obj.require("description", "EvalValueSummary").asString("EvalValueSummary.description")
         )
     }
 
@@ -1029,7 +1055,7 @@ internal object GeneratedWireCodec {
         val obj = strictObject(value, "EvalValue", keysEvalValue)
         return EvalValue(
             value = decodeEvalData(obj.require("value", "EvalValue")),
-            handles = JsonCodec.asArray(obj.require("handles", "EvalValue"), "EvalValue.handles").items.map { item -> JsonCodec.asString(item, "EvalValue.handles[]") }
+            handles = obj.require("handles", "EvalValue").asArray("EvalValue.handles").items.map { item -> item.asString("EvalValue.handles[]") }
         )
     }
 
@@ -1037,7 +1063,7 @@ internal object GeneratedWireCodec {
 
     private val allEvalExecution = EvalExecution.values()
     internal fun decodeEvalExecution(value: JsonValue): EvalExecution {
-        val raw = JsonCodec.asString(value, "EvalExecution")
+        val raw = value.asString("EvalExecution")
         return allEvalExecution.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown EvalExecution: $raw")
     }
@@ -1071,12 +1097,12 @@ internal object GeneratedWireCodec {
     internal fun decodeComposeCallSite(value: JsonValue): ComposeCallSite {
         val obj = strictObject(value, "ComposeCallSite", keysComposeCallSite)
         return ComposeCallSite(
-            file = JsonCodec.asString(obj.require("file", "ComposeCallSite"), "ComposeCallSite.file"),
-            packageHash = JsonCodec.asInt(obj.require("packageHash", "ComposeCallSite"), "ComposeCallSite.packageHash"),
-            line = JsonCodec.asInt(obj.require("line", "ComposeCallSite"), "ComposeCallSite.line"),
-            offset = JsonCodec.asInt(obj.require("offset", "ComposeCallSite"), "ComposeCallSite.offset"),
-            length = JsonCodec.asInt(obj.require("length", "ComposeCallSite"), "ComposeCallSite.length"),
-            call = JsonCodec.asString(obj.require("call", "ComposeCallSite"), "ComposeCallSite.call")
+            file = obj.require("file", "ComposeCallSite").asString("ComposeCallSite.file"),
+            packageHash = obj.require("packageHash", "ComposeCallSite").asInt("ComposeCallSite.packageHash"),
+            line = obj.require("line", "ComposeCallSite").asInt("ComposeCallSite.line"),
+            offset = obj.require("offset", "ComposeCallSite").asInt("ComposeCallSite.offset"),
+            length = obj.require("length", "ComposeCallSite").asInt("ComposeCallSite.length"),
+            call = obj.require("call", "ComposeCallSite").asString("ComposeCallSite.call")
         )
     }
 
@@ -1095,12 +1121,12 @@ internal object GeneratedWireCodec {
     internal fun decodeFlutterCallSite(value: JsonValue): FlutterCallSite {
         val obj = strictObject(value, "FlutterCallSite", keysFlutterCallSite)
         return FlutterCallSite(
-            file = JsonCodec.asString(obj.require("file", "FlutterCallSite"), "FlutterCallSite.file"),
-            line = JsonCodec.asInt(obj.require("line", "FlutterCallSite"), "FlutterCallSite.line"),
-            column = JsonCodec.asInt(obj.require("column", "FlutterCallSite"), "FlutterCallSite.column"),
-            call = JsonCodec.asString(obj.require("call", "FlutterCallSite"), "FlutterCallSite.call"),
-            local = JsonCodec.asBoolean(obj.require("local", "FlutterCallSite"), "FlutterCallSite.local"),
-            depth = JsonCodec.asInt(obj.require("depth", "FlutterCallSite"), "FlutterCallSite.depth")
+            file = obj.require("file", "FlutterCallSite").asString("FlutterCallSite.file"),
+            line = obj.require("line", "FlutterCallSite").asInt("FlutterCallSite.line"),
+            column = obj.require("column", "FlutterCallSite").asInt("FlutterCallSite.column"),
+            call = obj.require("call", "FlutterCallSite").asString("FlutterCallSite.call"),
+            local = obj.require("local", "FlutterCallSite").asBoolean("FlutterCallSite.local"),
+            depth = obj.require("depth", "FlutterCallSite").asInt("FlutterCallSite.depth")
         )
     }
 
@@ -1117,10 +1143,10 @@ internal object GeneratedWireCodec {
     internal fun decodeSwiftUICallSite(value: JsonValue): SwiftUICallSite {
         val obj = strictObject(value, "SwiftUICallSite", keysSwiftUICallSite)
         return SwiftUICallSite(
-            file = JsonCodec.asString(obj.require("file", "SwiftUICallSite"), "SwiftUICallSite.file"),
-            line = JsonCodec.asInt(obj.require("line", "SwiftUICallSite"), "SwiftUICallSite.line"),
-            column = JsonCodec.asInt(obj.require("column", "SwiftUICallSite"), "SwiftUICallSite.column"),
-            call = JsonCodec.asString(obj.require("call", "SwiftUICallSite"), "SwiftUICallSite.call")
+            file = obj.require("file", "SwiftUICallSite").asString("SwiftUICallSite.file"),
+            line = obj.require("line", "SwiftUICallSite").asInt("SwiftUICallSite.line"),
+            column = obj.require("column", "SwiftUICallSite").asInt("SwiftUICallSite.column"),
+            call = obj.require("call", "SwiftUICallSite").asString("SwiftUICallSite.call")
         )
     }
 
@@ -1134,7 +1160,7 @@ internal object GeneratedWireCodec {
     internal fun decodeUiLocateParams(value: JsonValue): UiLocateParams {
         val obj = strictObject(value, "UiLocateParams", keysUiLocateParams)
         return UiLocateParams(
-            localId = JsonCodec.asInt(obj.require("localId", "UiLocateParams"), "UiLocateParams.localId")
+            localId = obj.require("localId", "UiLocateParams").asInt("UiLocateParams.localId")
         )
     }
 
@@ -1142,7 +1168,7 @@ internal object GeneratedWireCodec {
 
     private val allXmlSourceOrigin = XmlSourceOrigin.values()
     internal fun decodeXmlSourceOrigin(value: JsonValue): XmlSourceOrigin {
-        val raw = JsonCodec.asString(value, "XmlSourceOrigin")
+        val raw = value.asString("XmlSourceOrigin")
         return allXmlSourceOrigin.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown XmlSourceOrigin: $raw")
     }
@@ -1161,7 +1187,7 @@ internal object GeneratedWireCodec {
         requireLiteral(obj, "ComposeLocation", "kind", "compose")
         requireLiteral(obj, "ComposeLocation", "resolution", "live")
         return ComposeLocation(
-            calls = JsonCodec.asArray(obj.require("calls", "ComposeLocation"), "ComposeLocation.calls").items.map { item -> decodeComposeCallSite(item) }
+            calls = obj.require("calls", "ComposeLocation").asArray("ComposeLocation.calls").items.map { item -> decodeComposeCallSite(item) }
         )
     }
 
@@ -1181,9 +1207,9 @@ internal object GeneratedWireCodec {
         requireLiteral(obj, "XmlLocation", "kind", "xml")
         requireLiteral(obj, "XmlLocation", "resolution", "live")
         return XmlLocation(
-            resource = JsonCodec.asString(obj.require("resource", "XmlLocation"), "XmlLocation.resource"),
-            apkPath = obj.entries["apkPath"]?.let { JsonCodec.asString(it, "XmlLocation.apkPath") },
-            candidateLine = obj.entries["candidateLine"]?.let { JsonCodec.asInt(it, "XmlLocation.candidateLine") }
+            resource = obj.require("resource", "XmlLocation").asString("XmlLocation.resource"),
+            apkPath = obj.entries["apkPath"]?.let { it.asString("XmlLocation.apkPath") },
+            candidateLine = obj.entries["candidateLine"]?.let { it.asInt("XmlLocation.candidateLine") }
         )
     }
 
@@ -1205,11 +1231,11 @@ internal object GeneratedWireCodec {
         requireLiteral(obj, "XmlSourceLocation", "kind", "xmlSource")
         requireLiteral(obj, "XmlSourceLocation", "resolution", "live")
         return XmlSourceLocation(
-            resource = JsonCodec.asString(obj.require("resource", "XmlSourceLocation"), "XmlSourceLocation.resource"),
+            resource = obj.require("resource", "XmlSourceLocation").asString("XmlSourceLocation.resource"),
             origin = decodeXmlSourceOrigin(obj.require("origin", "XmlSourceLocation")),
-            owner = JsonCodec.asString(obj.require("owner", "XmlSourceLocation"), "XmlSourceLocation.owner"),
-            sourcePath = JsonCodec.asString(obj.require("sourcePath", "XmlSourceLocation"), "XmlSourceLocation.sourcePath"),
-            line = JsonCodec.asInt(obj.require("line", "XmlSourceLocation"), "XmlSourceLocation.line")
+            owner = obj.require("owner", "XmlSourceLocation").asString("XmlSourceLocation.owner"),
+            sourcePath = obj.require("sourcePath", "XmlSourceLocation").asString("XmlSourceLocation.sourcePath"),
+            line = obj.require("line", "XmlSourceLocation").asInt("XmlSourceLocation.line")
         )
     }
 
@@ -1227,7 +1253,7 @@ internal object GeneratedWireCodec {
         requireLiteral(obj, "SwiftUILocation", "kind", "swiftUI")
         requireLiteral(obj, "SwiftUILocation", "resolution", "snapshot")
         return SwiftUILocation(
-            calls = JsonCodec.asArray(obj.require("calls", "SwiftUILocation"), "SwiftUILocation.calls").items.map { item -> decodeSwiftUICallSite(item) }
+            calls = obj.require("calls", "SwiftUILocation").asArray("SwiftUILocation.calls").items.map { item -> decodeSwiftUICallSite(item) }
         )
     }
 
@@ -1245,7 +1271,7 @@ internal object GeneratedWireCodec {
         requireLiteral(obj, "FlutterLocation", "kind", "flutter")
         requireLiteral(obj, "FlutterLocation", "resolution", "snapshot")
         return FlutterLocation(
-            calls = JsonCodec.asArray(obj.require("calls", "FlutterLocation"), "FlutterLocation.calls").items.map { item -> decodeFlutterCallSite(item) }
+            calls = obj.require("calls", "FlutterLocation").asArray("FlutterLocation.calls").items.map { item -> decodeFlutterCallSite(item) }
         )
     }
 
@@ -1265,9 +1291,9 @@ internal object GeneratedWireCodec {
         requireLiteral(obj, "InterfaceBuilderLocation", "kind", "interfaceBuilder")
         requireLiteral(obj, "InterfaceBuilderLocation", "resolution", "live")
         return InterfaceBuilderLocation(
-            sourcePath = JsonCodec.asString(obj.require("sourcePath", "InterfaceBuilderLocation"), "InterfaceBuilderLocation.sourcePath"),
-            line = JsonCodec.asInt(obj.require("line", "InterfaceBuilderLocation"), "InterfaceBuilderLocation.line"),
-            objectId = JsonCodec.asString(obj.require("objectId", "InterfaceBuilderLocation"), "InterfaceBuilderLocation.objectId")
+            sourcePath = obj.require("sourcePath", "InterfaceBuilderLocation").asString("InterfaceBuilderLocation.sourcePath"),
+            line = obj.require("line", "InterfaceBuilderLocation").asInt("InterfaceBuilderLocation.line"),
+            objectId = obj.require("objectId", "InterfaceBuilderLocation").asString("InterfaceBuilderLocation.objectId")
         )
     }
 
@@ -1283,7 +1309,7 @@ internal object GeneratedWireCodec {
         val obj = strictObject(value, "LocationUnavailable", keysLocationUnavailable)
         requireLiteral(obj, "LocationUnavailable", "kind", "unavailable")
         return LocationUnavailable(
-            reason = JsonCodec.asString(obj.require("reason", "LocationUnavailable"), "LocationUnavailable.reason")
+            reason = obj.require("reason", "LocationUnavailable").asString("LocationUnavailable.reason")
         )
     }
 
@@ -1301,7 +1327,7 @@ internal object GeneratedWireCodec {
         requireLiteral(obj, "UIKitCreationStack", "kind", "uiKitStack")
         requireLiteral(obj, "UIKitCreationStack", "resolution", "live")
         return UIKitCreationStack(
-            addresses = JsonCodec.asArray(obj.require("addresses", "UIKitCreationStack"), "UIKitCreationStack.addresses").items.map { item -> JsonCodec.asString(item, "UIKitCreationStack.addresses[]") }
+            addresses = obj.require("addresses", "UIKitCreationStack").asArray("UIKitCreationStack.addresses").items.map { item -> item.asString("UIKitCreationStack.addresses[]") }
         )
     }
 
@@ -1317,8 +1343,8 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeUiLocateResult(value: JsonValue): UiLocateResult {
-        val obj = JsonCodec.asObject(value, "UiLocateResult")
-        return when (val tag = JsonCodec.asString(obj.require("kind", "UiLocateResult"), "UiLocateResult.kind")) {
+        val obj = value.asObject("UiLocateResult")
+        return when (val tag = obj.require("kind", "UiLocateResult").asString("UiLocateResult.kind")) {
             "compose" -> decodeComposeLocation(obj)
             "xml" -> decodeXmlLocation(obj)
             "xmlSource" -> decodeXmlSourceLocation(obj)
@@ -1335,7 +1361,7 @@ internal object GeneratedWireCodec {
 
     private val allNodeActionKind = NodeActionKind.values()
     internal fun decodeNodeActionKind(value: JsonValue): NodeActionKind {
-        val raw = JsonCodec.asString(value, "NodeActionKind")
+        val raw = value.asString("NodeActionKind")
         return allNodeActionKind.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown NodeActionKind: $raw")
     }
@@ -1344,7 +1370,7 @@ internal object GeneratedWireCodec {
 
     private val allOffscreenDirection = OffscreenDirection.values()
     internal fun decodeOffscreenDirection(value: JsonValue): OffscreenDirection {
-        val raw = JsonCodec.asString(value, "OffscreenDirection")
+        val raw = value.asString("OffscreenDirection")
         return allOffscreenDirection.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown OffscreenDirection: $raw")
     }
@@ -1353,7 +1379,7 @@ internal object GeneratedWireCodec {
 
     private val allSwipeDirection = SwipeDirection.values()
     internal fun decodeSwipeDirection(value: JsonValue): SwipeDirection {
-        val raw = JsonCodec.asString(value, "SwipeDirection")
+        val raw = value.asString("SwipeDirection")
         return allSwipeDirection.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown SwipeDirection: $raw")
     }
@@ -1362,7 +1388,7 @@ internal object GeneratedWireCodec {
 
     private val allDragAxis = DragAxis.values()
     internal fun decodeDragAxis(value: JsonValue): DragAxis {
-        val raw = JsonCodec.asString(value, "DragAxis")
+        val raw = value.asString("DragAxis")
         return allDragAxis.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown DragAxis: $raw")
     }
@@ -1386,7 +1412,7 @@ internal object GeneratedWireCodec {
     internal fun decodeLongClickActionParams(value: JsonValue): LongClickActionParams {
         val obj = strictObject(value, "LongClickActionParams", keysLongClickActionParams)
         return LongClickActionParams(
-            minimumDurationMs = obj.entries["minimumDurationMs"]?.let { JsonCodec.asDouble(it, "LongClickActionParams.minimumDurationMs") }
+            minimumDurationMs = obj.entries["minimumDurationMs"]?.let { it.asDouble("LongClickActionParams.minimumDurationMs") }
         )
     }
 
@@ -1418,7 +1444,7 @@ internal object GeneratedWireCodec {
         val obj = strictObject(value, "DragActionParams", keysDragActionParams)
         return DragActionParams(
             axis = obj.entries["axis"]?.let { decodeDragAxis(it) },
-            minimumDistance = obj.entries["minimumDistance"]?.let { JsonCodec.asDouble(it, "DragActionParams.minimumDistance") }
+            minimumDistance = obj.entries["minimumDistance"]?.let { it.asDouble("DragActionParams.minimumDistance") }
         )
     }
 
@@ -1449,8 +1475,8 @@ internal object GeneratedWireCodec {
     internal fun decodeLongPressDragActionParams(value: JsonValue): LongPressDragActionParams {
         val obj = strictObject(value, "LongPressDragActionParams", keysLongPressDragActionParams)
         return LongPressDragActionParams(
-            minimumDurationMs = obj.entries["minimumDurationMs"]?.let { JsonCodec.asDouble(it, "LongPressDragActionParams.minimumDurationMs") },
-            minimumDistance = obj.entries["minimumDistance"]?.let { JsonCodec.asDouble(it, "LongPressDragActionParams.minimumDistance") }
+            minimumDurationMs = obj.entries["minimumDurationMs"]?.let { it.asDouble("LongPressDragActionParams.minimumDurationMs") },
+            minimumDistance = obj.entries["minimumDistance"]?.let { it.asDouble("LongPressDragActionParams.minimumDistance") }
         )
     }
 
@@ -1549,11 +1575,11 @@ internal object GeneratedWireCodec {
     internal fun decodeNodeState(value: JsonValue): NodeState {
         val obj = strictObject(value, "NodeState", keysNodeState)
         return NodeState(
-            enabled = JsonCodec.asBoolean(obj.require("enabled", "NodeState"), "NodeState.enabled"),
-            checked = obj.entries["checked"]?.let { JsonCodec.asBoolean(it, "NodeState.checked") },
-            selected = obj.entries["selected"]?.let { JsonCodec.asBoolean(it, "NodeState.selected") },
-            focused = obj.entries["focused"]?.let { JsonCodec.asBoolean(it, "NodeState.focused") },
-            scrollable = obj.entries["scrollable"]?.let { JsonCodec.asBoolean(it, "NodeState.scrollable") }
+            enabled = obj.require("enabled", "NodeState").asBoolean("NodeState.enabled"),
+            checked = obj.entries["checked"]?.let { it.asBoolean("NodeState.checked") },
+            selected = obj.entries["selected"]?.let { it.asBoolean("NodeState.selected") },
+            focused = obj.entries["focused"]?.let { it.asBoolean("NodeState.focused") },
+            scrollable = obj.entries["scrollable"]?.let { it.asBoolean("NodeState.scrollable") }
         )
     }
 
@@ -1622,9 +1648,9 @@ internal object GeneratedWireCodec {
         val obj = strictObject(value, "NodeVisibilityBlocked", keysNodeVisibilityBlocked)
         requireLiteral(obj, "NodeVisibilityBlocked", "kind", "blocked")
         return NodeVisibilityBlocked(
-            byId = JsonCodec.asInt(obj.require("byId", "NodeVisibilityBlocked"), "NodeVisibilityBlocked.byId"),
-            byName = JsonCodec.asString(obj.require("byName", "NodeVisibilityBlocked"), "NodeVisibilityBlocked.byName"),
-            inferred = obj.entries["inferred"]?.let { JsonCodec.asBoolean(it, "NodeVisibilityBlocked.inferred") }
+            byId = obj.require("byId", "NodeVisibilityBlocked").asInt("NodeVisibilityBlocked.byId"),
+            byName = obj.require("byName", "NodeVisibilityBlocked").asString("NodeVisibilityBlocked.byName"),
+            inferred = obj.entries["inferred"]?.let { it.asBoolean("NodeVisibilityBlocked.inferred") }
         )
     }
 
@@ -1635,8 +1661,8 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeNodeVisibility(value: JsonValue): NodeVisibility {
-        val obj = JsonCodec.asObject(value, "NodeVisibility")
-        return when (val tag = JsonCodec.asString(obj.require("kind", "NodeVisibility"), "NodeVisibility.kind")) {
+        val obj = value.asObject("NodeVisibility")
+        return when (val tag = obj.require("kind", "NodeVisibility").asString("NodeVisibility.kind")) {
             "hidden" -> decodeNodeVisibilityHidden(obj)
             "offscreen" -> decodeNodeVisibilityOffscreen(obj)
             "blocked" -> decodeNodeVisibilityBlocked(obj)
@@ -1667,10 +1693,10 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeHitPathM(value: JsonValue): HitPathM {
-        val obj = JsonCodec.asObject(value, "HitPathM")
+        val obj = value.asObject("HitPathM")
         requireLiteral(obj, "HitPathM", "verb", "M")
         return HitPathM(
-            coords = JsonCodec.asArray(obj.require("coords", "HitPathM"), "HitPathM.coords").items.map { item -> JsonCodec.asDouble(item, "HitPathM.coords[]") }
+            coords = obj.require("coords", "HitPathM").asArray("HitPathM.coords").items.map { item -> item.asDouble("HitPathM.coords[]") }
         )
     }
 
@@ -1689,10 +1715,10 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeHitPathL(value: JsonValue): HitPathL {
-        val obj = JsonCodec.asObject(value, "HitPathL")
+        val obj = value.asObject("HitPathL")
         requireLiteral(obj, "HitPathL", "verb", "L")
         return HitPathL(
-            coords = JsonCodec.asArray(obj.require("coords", "HitPathL"), "HitPathL.coords").items.map { item -> JsonCodec.asDouble(item, "HitPathL.coords[]") }
+            coords = obj.require("coords", "HitPathL").asArray("HitPathL.coords").items.map { item -> item.asDouble("HitPathL.coords[]") }
         )
     }
 
@@ -1711,10 +1737,10 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeHitPathQ(value: JsonValue): HitPathQ {
-        val obj = JsonCodec.asObject(value, "HitPathQ")
+        val obj = value.asObject("HitPathQ")
         requireLiteral(obj, "HitPathQ", "verb", "Q")
         return HitPathQ(
-            coords = JsonCodec.asArray(obj.require("coords", "HitPathQ"), "HitPathQ.coords").items.map { item -> JsonCodec.asDouble(item, "HitPathQ.coords[]") }
+            coords = obj.require("coords", "HitPathQ").asArray("HitPathQ.coords").items.map { item -> item.asDouble("HitPathQ.coords[]") }
         )
     }
 
@@ -1733,10 +1759,10 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeHitPathC(value: JsonValue): HitPathC {
-        val obj = JsonCodec.asObject(value, "HitPathC")
+        val obj = value.asObject("HitPathC")
         requireLiteral(obj, "HitPathC", "verb", "C")
         return HitPathC(
-            coords = JsonCodec.asArray(obj.require("coords", "HitPathC"), "HitPathC.coords").items.map { item -> JsonCodec.asDouble(item, "HitPathC.coords[]") }
+            coords = obj.require("coords", "HitPathC").asArray("HitPathC.coords").items.map { item -> item.asDouble("HitPathC.coords[]") }
         )
     }
 
@@ -1755,10 +1781,10 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeHitPathZ(value: JsonValue): HitPathZ {
-        val obj = JsonCodec.asObject(value, "HitPathZ")
+        val obj = value.asObject("HitPathZ")
         requireLiteral(obj, "HitPathZ", "verb", "Z")
         return HitPathZ(
-            coords = JsonCodec.asArray(obj.require("coords", "HitPathZ"), "HitPathZ.coords").items.map { item -> JsonCodec.asDouble(item, "HitPathZ.coords[]") }
+            coords = obj.require("coords", "HitPathZ").asArray("HitPathZ.coords").items.map { item -> item.asDouble("HitPathZ.coords[]") }
         )
     }
 
@@ -1771,8 +1797,8 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeHitPathElement(value: JsonValue): HitPathElement {
-        val obj = JsonCodec.asObject(value, "HitPathElement")
-        return when (val tag = JsonCodec.asString(obj.require("verb", "HitPathElement"), "HitPathElement.verb")) {
+        val obj = value.asObject("HitPathElement")
+        return when (val tag = obj.require("verb", "HitPathElement").asString("HitPathElement.verb")) {
             "M" -> decodeHitPathM(obj)
             "L" -> decodeHitPathL(obj)
             "Q" -> decodeHitPathQ(obj)
@@ -1811,11 +1837,11 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeHitPath(value: JsonValue): HitPath {
-        val obj = JsonCodec.asObject(value, "HitPath")
+        val obj = value.asObject("HitPath")
         return HitPath(
             clip = decodeRect(obj.require("clip", "HitPath")),
-            evenOdd = JsonCodec.asBoolean(obj.require("evenOdd", "HitPath"), "HitPath.evenOdd"),
-            elements = JsonCodec.asArray(obj.require("elements", "HitPath"), "HitPath.elements").items.map { item -> decodeHitPathElement(item) }
+            evenOdd = obj.require("evenOdd", "HitPath").asBoolean("HitPath.evenOdd"),
+            elements = obj.require("elements", "HitPath").asArray("HitPath.elements").items.map { item -> decodeHitPathElement(item) }
         )
     }
 
@@ -1854,8 +1880,8 @@ internal object GeneratedWireCodec {
         val obj = strictObject(value, "TouchGeometry", keysTouchGeometry)
         return TouchGeometry(
             clip = obj.entries["clip"]?.let { decodeRect(it) },
-            blockerIds = obj.entries["blockerIds"]?.let { JsonCodec.asArray(it, "TouchGeometry.blockerIds").items.map { item -> JsonCodec.asInt(item, "TouchGeometry.blockerIds[]") } },
-            clipsChildren = obj.entries["clipsChildren"]?.let { JsonCodec.asBoolean(it, "TouchGeometry.clipsChildren") }
+            blockerIds = obj.entries["blockerIds"]?.let { it.asArray("TouchGeometry.blockerIds").items.map { item -> item.asInt("TouchGeometry.blockerIds[]") } },
+            clipsChildren = obj.entries["clipsChildren"]?.let { it.asBoolean("TouchGeometry.clipsChildren") }
         )
     }
 
@@ -1878,8 +1904,8 @@ internal object GeneratedWireCodec {
     internal fun decodeTouchWindow(value: JsonValue): TouchWindow {
         val obj = strictObject(value, "TouchWindow", keysTouchWindow)
         return TouchWindow(
-            displayId = JsonCodec.asInt(obj.require("displayId", "TouchWindow"), "TouchWindow.displayId"),
-            touchable = JsonCodec.asBoolean(obj.require("touchable", "TouchWindow"), "TouchWindow.touchable")
+            displayId = obj.require("displayId", "TouchWindow").asInt("TouchWindow.displayId"),
+            touchable = obj.require("touchable", "TouchWindow").asBoolean("TouchWindow.touchable")
         )
     }
 
@@ -1924,9 +1950,9 @@ internal object GeneratedWireCodec {
     internal fun decodeFlutterNodeInfo(value: JsonValue): FlutterNodeInfo {
         val obj = strictObject(value, "FlutterNodeInfo", keysFlutterNodeInfo)
         return FlutterNodeInfo(
-            local = obj.entries["local"]?.let { JsonCodec.asBoolean(it, "FlutterNodeInfo.local") },
-            platformViewId = obj.entries["platformViewId"]?.let { JsonCodec.asLong(it, "FlutterNodeInfo.platformViewId") },
-            noBox = obj.entries["noBox"]?.let { JsonCodec.asBoolean(it, "FlutterNodeInfo.noBox") },
+            local = obj.entries["local"]?.let { it.asBoolean("FlutterNodeInfo.local") },
+            platformViewId = obj.entries["platformViewId"]?.let { it.asLong("FlutterNodeInfo.platformViewId") },
+            noBox = obj.entries["noBox"]?.let { it.asBoolean("FlutterNodeInfo.noBox") },
             clipRect = obj.entries["clipRect"]?.let { decodeRect(it) }
         )
     }
@@ -2035,19 +2061,19 @@ internal object GeneratedWireCodec {
     internal fun decodeIosNodeInfo(value: JsonValue): IosNodeInfo {
         val obj = strictObject(value, "IosNodeInfo", keysIosNodeInfo)
         return IosNodeInfo(
-            windowLevel = obj.entries["windowLevel"]?.let { JsonCodec.asDouble(it, "IosNodeInfo.windowLevel") },
-            sceneId = obj.entries["sceneId"]?.let { JsonCodec.asString(it, "IosNodeInfo.sceneId") },
-            geometry = obj.entries["geometry"]?.let { JsonCodec.asString(it, "IosNodeInfo.geometry") },
-            enabledSource = obj.entries["enabledSource"]?.let { JsonCodec.asString(it, "IosNodeInfo.enabledSource") },
-            actionSource = obj.entries["actionSource"]?.let { JsonCodec.asString(it, "IosNodeInfo.actionSource") },
-            textSource = obj.entries["textSource"]?.let { JsonCodec.asString(it, "IosNodeInfo.textSource") },
-            mountCandidates = obj.entries["mountCandidates"]?.let { JsonCodec.asInt(it, "IosNodeInfo.mountCandidates") },
-            mountSource = obj.entries["mountSource"]?.let { JsonCodec.asString(it, "IosNodeInfo.mountSource") },
-            stackIndex = obj.entries["stackIndex"]?.let { JsonCodec.asInt(it, "IosNodeInfo.stackIndex") },
-            zIndex = obj.entries["zIndex"]?.let { JsonCodec.asDouble(it, "IosNodeInfo.zIndex") },
-            paintOrder = obj.entries["paintOrder"]?.let { JsonCodec.asString(it, "IosNodeInfo.paintOrder") },
-            allowsHitTesting = obj.entries["allowsHitTesting"]?.let { JsonCodec.asBoolean(it, "IosNodeInfo.allowsHitTesting") },
-            placeholder = obj.entries["placeholder"]?.let { JsonCodec.asBoolean(it, "IosNodeInfo.placeholder") }
+            windowLevel = obj.entries["windowLevel"]?.let { it.asDouble("IosNodeInfo.windowLevel") },
+            sceneId = obj.entries["sceneId"]?.let { it.asString("IosNodeInfo.sceneId") },
+            geometry = obj.entries["geometry"]?.let { it.asString("IosNodeInfo.geometry") },
+            enabledSource = obj.entries["enabledSource"]?.let { it.asString("IosNodeInfo.enabledSource") },
+            actionSource = obj.entries["actionSource"]?.let { it.asString("IosNodeInfo.actionSource") },
+            textSource = obj.entries["textSource"]?.let { it.asString("IosNodeInfo.textSource") },
+            mountCandidates = obj.entries["mountCandidates"]?.let { it.asInt("IosNodeInfo.mountCandidates") },
+            mountSource = obj.entries["mountSource"]?.let { it.asString("IosNodeInfo.mountSource") },
+            stackIndex = obj.entries["stackIndex"]?.let { it.asInt("IosNodeInfo.stackIndex") },
+            zIndex = obj.entries["zIndex"]?.let { it.asDouble("IosNodeInfo.zIndex") },
+            paintOrder = obj.entries["paintOrder"]?.let { it.asString("IosNodeInfo.paintOrder") },
+            allowsHitTesting = obj.entries["allowsHitTesting"]?.let { it.asBoolean("IosNodeInfo.allowsHitTesting") },
+            placeholder = obj.entries["placeholder"]?.let { it.asBoolean("IosNodeInfo.placeholder") }
         )
     }
 
@@ -2066,10 +2092,10 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeGestureTap(value: JsonValue): GestureTap {
-        val obj = JsonCodec.asObject(value, "GestureTap")
+        val obj = value.asObject("GestureTap")
         requireLiteral(obj, "GestureTap", "kind", "tap")
         return GestureTap(
-            count = JsonCodec.asInt(obj.require("count", "GestureTap"), "GestureTap.count")
+            count = obj.require("count", "GestureTap").asInt("GestureTap.count")
         )
     }
 
@@ -2091,11 +2117,11 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeGestureLongPress(value: JsonValue): GestureLongPress {
-        val obj = JsonCodec.asObject(value, "GestureLongPress")
+        val obj = value.asObject("GestureLongPress")
         requireLiteral(obj, "GestureLongPress", "kind", "longPress")
         return GestureLongPress(
-            seconds = JsonCodec.asDouble(obj.require("seconds", "GestureLongPress"), "GestureLongPress.seconds"),
-            maximumDistance = JsonCodec.asDouble(obj.require("maximumDistance", "GestureLongPress"), "GestureLongPress.maximumDistance")
+            seconds = obj.require("seconds", "GestureLongPress").asDouble("GestureLongPress.seconds"),
+            maximumDistance = obj.require("maximumDistance", "GestureLongPress").asDouble("GestureLongPress.maximumDistance")
         )
     }
 
@@ -2114,10 +2140,10 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeGestureDrag(value: JsonValue): GestureDrag {
-        val obj = JsonCodec.asObject(value, "GestureDrag")
+        val obj = value.asObject("GestureDrag")
         requireLiteral(obj, "GestureDrag", "kind", "drag")
         return GestureDrag(
-            minimumDistance = JsonCodec.asDouble(obj.require("minimumDistance", "GestureDrag"), "GestureDrag.minimumDistance")
+            minimumDistance = obj.require("minimumDistance", "GestureDrag").asDouble("GestureDrag.minimumDistance")
         )
     }
 
@@ -2136,10 +2162,10 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeGestureExclusive(value: JsonValue): GestureExclusive {
-        val obj = JsonCodec.asObject(value, "GestureExclusive")
+        val obj = value.asObject("GestureExclusive")
         requireLiteral(obj, "GestureExclusive", "kind", "exclusive")
         return GestureExclusive(
-            children = JsonCodec.asArray(obj.require("children", "GestureExclusive"), "GestureExclusive.children").items.map { item -> decodeGestureTree(item) }
+            children = obj.require("children", "GestureExclusive").asArray("GestureExclusive.children").items.map { item -> decodeGestureTree(item) }
         )
     }
 
@@ -2158,10 +2184,10 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeGestureSequence(value: JsonValue): GestureSequence {
-        val obj = JsonCodec.asObject(value, "GestureSequence")
+        val obj = value.asObject("GestureSequence")
         requireLiteral(obj, "GestureSequence", "kind", "sequence")
         return GestureSequence(
-            children = JsonCodec.asArray(obj.require("children", "GestureSequence"), "GestureSequence.children").items.map { item -> decodeGestureTree(item) }
+            children = obj.require("children", "GestureSequence").asArray("GestureSequence.children").items.map { item -> decodeGestureTree(item) }
         )
     }
 
@@ -2180,10 +2206,10 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeGestureSimultaneous(value: JsonValue): GestureSimultaneous {
-        val obj = JsonCodec.asObject(value, "GestureSimultaneous")
+        val obj = value.asObject("GestureSimultaneous")
         requireLiteral(obj, "GestureSimultaneous", "kind", "simultaneous")
         return GestureSimultaneous(
-            children = JsonCodec.asArray(obj.require("children", "GestureSimultaneous"), "GestureSimultaneous.children").items.map { item -> decodeGestureTree(item) }
+            children = obj.require("children", "GestureSimultaneous").asArray("GestureSimultaneous.children").items.map { item -> decodeGestureTree(item) }
         )
     }
 
@@ -2202,10 +2228,10 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeGesturePinch(value: JsonValue): GesturePinch {
-        val obj = JsonCodec.asObject(value, "GesturePinch")
+        val obj = value.asObject("GesturePinch")
         requireLiteral(obj, "GesturePinch", "kind", "pinch")
         return GesturePinch(
-            minimumScaleDelta = JsonCodec.asDouble(obj.require("minimumScaleDelta", "GesturePinch"), "GesturePinch.minimumScaleDelta")
+            minimumScaleDelta = obj.require("minimumScaleDelta", "GesturePinch").asDouble("GesturePinch.minimumScaleDelta")
         )
     }
 
@@ -2224,10 +2250,10 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeGestureRotate(value: JsonValue): GestureRotate {
-        val obj = JsonCodec.asObject(value, "GestureRotate")
+        val obj = value.asObject("GestureRotate")
         requireLiteral(obj, "GestureRotate", "kind", "rotate")
         return GestureRotate(
-            minimumAngleDelta = JsonCodec.asDouble(obj.require("minimumAngleDelta", "GestureRotate"), "GestureRotate.minimumAngleDelta")
+            minimumAngleDelta = obj.require("minimumAngleDelta", "GestureRotate").asDouble("GestureRotate.minimumAngleDelta")
         )
     }
 
@@ -2241,7 +2267,7 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeGesturePhysicalButtonPress(value: JsonValue): GesturePhysicalButtonPress {
-        val obj = JsonCodec.asObject(value, "GesturePhysicalButtonPress")
+        val obj = value.asObject("GesturePhysicalButtonPress")
         requireLiteral(obj, "GesturePhysicalButtonPress", "kind", "physicalButtonPress")
         return GesturePhysicalButtonPress
     }
@@ -2256,7 +2282,7 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeGestureUnknown(value: JsonValue): GestureUnknown {
-        val obj = JsonCodec.asObject(value, "GestureUnknown")
+        val obj = value.asObject("GestureUnknown")
         requireLiteral(obj, "GestureUnknown", "kind", "unknown")
         return GestureUnknown
     }
@@ -2275,8 +2301,8 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeGestureTree(value: JsonValue): GestureTree {
-        val obj = JsonCodec.asObject(value, "GestureTree")
-        return when (val tag = JsonCodec.asString(obj.require("kind", "GestureTree"), "GestureTree.kind")) {
+        val obj = value.asObject("GestureTree")
+        return when (val tag = obj.require("kind", "GestureTree").asString("GestureTree.kind")) {
             "tap" -> decodeGestureTap(obj)
             "longPress" -> decodeGestureLongPress(obj)
             "drag" -> decodeGestureDrag(obj)
@@ -2310,7 +2336,7 @@ internal object GeneratedWireCodec {
 
     private val allGesturePriority = GesturePriority.values()
     internal fun decodeGesturePriority(value: JsonValue): GesturePriority {
-        val raw = JsonCodec.asString(value, "GesturePriority")
+        val raw = value.asString("GesturePriority")
         return allGesturePriority.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown GesturePriority: $raw")
     }
@@ -2336,10 +2362,10 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeGestureBinding(value: JsonValue): GestureBinding {
-        val obj = JsonCodec.asObject(value, "GestureBinding")
+        val obj = value.asObject("GestureBinding")
         return GestureBinding(
             priority = decodeGesturePriority(obj.require("priority", "GestureBinding")),
-            mask = obj.entries["mask"]?.let { JsonCodec.asLong(it, "GestureBinding.mask") },
+            mask = obj.entries["mask"]?.let { it.asLong("GestureBinding.mask") },
             tree = decodeGestureTree(obj.require("tree", "GestureBinding"))
         )
     }
@@ -2348,7 +2374,7 @@ internal object GeneratedWireCodec {
 
     private val allOcclusionCoverage = OcclusionCoverage.values()
     internal fun decodeOcclusionCoverage(value: JsonValue): OcclusionCoverage {
-        val raw = JsonCodec.asString(value, "OcclusionCoverage")
+        val raw = value.asString("OcclusionCoverage")
         return allOcclusionCoverage.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown OcclusionCoverage: $raw")
     }
@@ -2357,7 +2383,7 @@ internal object GeneratedWireCodec {
 
     private val allOcclusionSource = OcclusionSource.values()
     internal fun decodeOcclusionSource(value: JsonValue): OcclusionSource {
-        val raw = JsonCodec.asString(value, "OcclusionSource")
+        val raw = value.asString("OcclusionSource")
         return allOcclusionSource.firstOrNull { it.wireValue == raw }
             ?: throw ProtocolDecodeException("Unknown OcclusionSource: $raw")
     }
@@ -2389,13 +2415,13 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeOcclusionBlocker(value: JsonValue): OcclusionBlocker {
-        val obj = JsonCodec.asObject(value, "OcclusionBlocker")
+        val obj = value.asObject("OcclusionBlocker")
         return OcclusionBlocker(
-            byId = JsonCodec.asInt(obj.require("byId", "OcclusionBlocker"), "OcclusionBlocker.byId"),
-            byName = JsonCodec.asString(obj.require("byName", "OcclusionBlocker"), "OcclusionBlocker.byName"),
-            cells = obj.entries["cells"]?.let { JsonCodec.asArray(it, "OcclusionBlocker.cells").items.map { item -> decodeRect(item) } },
+            byId = obj.require("byId", "OcclusionBlocker").asInt("OcclusionBlocker.byId"),
+            byName = obj.require("byName", "OcclusionBlocker").asString("OcclusionBlocker.byName"),
+            cells = obj.entries["cells"]?.let { it.asArray("OcclusionBlocker.cells").items.map { item -> decodeRect(item) } },
             source = decodeOcclusionSource(obj.require("source", "OcclusionBlocker")),
-            inferred = JsonCodec.asBoolean(obj.require("inferred", "OcclusionBlocker"), "OcclusionBlocker.inferred")
+            inferred = obj.require("inferred", "OcclusionBlocker").asBoolean("OcclusionBlocker.inferred")
         )
     }
 
@@ -2421,12 +2447,12 @@ internal object GeneratedWireCodec {
     }
 
     internal fun decodeOcclusionEvidence(value: JsonValue): OcclusionEvidence {
-        val obj = JsonCodec.asObject(value, "OcclusionEvidence")
+        val obj = value.asObject("OcclusionEvidence")
         return OcclusionEvidence(
             coverage = decodeOcclusionCoverage(obj.require("coverage", "OcclusionEvidence")),
             tested = decodeRect(obj.require("tested", "OcclusionEvidence")),
-            remaining = JsonCodec.asArray(obj.require("remaining", "OcclusionEvidence"), "OcclusionEvidence.remaining").items.map { item -> decodeRect(item) },
-            blockers = JsonCodec.asArray(obj.require("blockers", "OcclusionEvidence"), "OcclusionEvidence.blockers").items.map { item -> decodeOcclusionBlocker(item) }
+            remaining = obj.require("remaining", "OcclusionEvidence").asArray("OcclusionEvidence.remaining").items.map { item -> decodeRect(item) },
+            blockers = obj.require("blockers", "OcclusionEvidence").asArray("OcclusionEvidence.blockers").items.map { item -> decodeOcclusionBlocker(item) }
         )
     }
 
@@ -2528,21 +2554,21 @@ internal object GeneratedWireCodec {
     internal fun decodeRawNode(value: JsonValue): RawNode {
         val obj = strictObject(value, "RawNode", keysRawNode)
         return RawNode(
-            id = JsonCodec.asInt(obj.require("id", "RawNode"), "RawNode.id"),
-            className = JsonCodec.asString(obj.require("className", "RawNode"), "RawNode.className"),
-            simpleName = JsonCodec.asString(obj.require("simpleName", "RawNode"), "RawNode.simpleName"),
-            role = obj.entries["role"]?.let { JsonCodec.asString(it, "RawNode.role") },
-            text = obj.entries["text"]?.let { JsonCodec.asString(it, "RawNode.text") },
-            label = obj.entries["label"]?.let { JsonCodec.asString(it, "RawNode.label") },
-            hint = obj.entries["hint"]?.let { JsonCodec.asString(it, "RawNode.hint") },
-            value = obj.entries["value"]?.let { JsonCodec.asString(it, "RawNode.value") },
-            testId = obj.entries["testId"]?.let { JsonCodec.asString(it, "RawNode.testId") },
+            id = obj.require("id", "RawNode").asInt("RawNode.id"),
+            className = obj.require("className", "RawNode").asString("RawNode.className"),
+            simpleName = obj.require("simpleName", "RawNode").asString("RawNode.simpleName"),
+            role = obj.entries["role"]?.let { it.asString("RawNode.role") },
+            text = obj.entries["text"]?.let { it.asString("RawNode.text") },
+            label = obj.entries["label"]?.let { it.asString("RawNode.label") },
+            hint = obj.entries["hint"]?.let { it.asString("RawNode.hint") },
+            value = obj.entries["value"]?.let { it.asString("RawNode.value") },
+            testId = obj.entries["testId"]?.let { it.asString("RawNode.testId") },
             bounds = decodeRect(obj.require("bounds", "RawNode")),
             state = decodeNodeState(obj.require("state", "RawNode")),
             visibility = obj.entries["visibility"]?.let { decodeNodeVisibility(it) },
-            actions = JsonCodec.asArray(obj.require("actions", "RawNode"), "RawNode.actions").items.map { item -> decodeNodeActionKind(item) },
-            origin = JsonCodec.asString(obj.require("origin", "RawNode"), "RawNode.origin"),
-            source = obj.entries["source"]?.let { JsonCodec.asString(it, "RawNode.source") },
+            actions = obj.require("actions", "RawNode").asArray("RawNode.actions").items.map { item -> decodeNodeActionKind(item) },
+            origin = obj.require("origin", "RawNode").asString("RawNode.origin"),
+            source = obj.entries["source"]?.let { it.asString("RawNode.source") },
             ios = obj.entries["ios"]?.let { decodeIosNodeInfo(it) },
             flutter = obj.entries["flutter"]?.let { decodeFlutterNodeInfo(it) },
             touch = obj.entries["touch"]?.let { decodeTouchGeometry(it) },
@@ -2552,7 +2578,7 @@ internal object GeneratedWireCodec {
             gesture = obj.entries["gesture"]?.let { decodeGestureBinding(it) },
             actionParams = obj.entries["actionParams"]?.let { decodeActionParams(it) },
             ext = obj.entries["ext"]?.let { decodeHostExtensions(it) },
-            children = obj.entries["children"]?.let { JsonCodec.asArray(it, "RawNode.children").items.map { item -> decodeRawNode(item) } }
+            children = obj.entries["children"]?.let { it.asArray("RawNode.children").items.map { item -> decodeRawNode(item) } }
         )
     }
 
@@ -2587,13 +2613,13 @@ internal object GeneratedWireCodec {
     internal fun decodePageNode(value: JsonValue): PageNode {
         val obj = strictObject(value, "PageNode", keysPageNode)
         return PageNode(
-            id = JsonCodec.asInt(obj.require("id", "PageNode"), "PageNode.id"),
-            className = JsonCodec.asString(obj.require("className", "PageNode"), "PageNode.className"),
-            simpleName = JsonCodec.asString(obj.require("simpleName", "PageNode"), "PageNode.simpleName"),
-            rootId = obj.entries["rootId"]?.let { JsonCodec.asInt(it, "PageNode.rootId") },
-            isContainer = obj.entries["isContainer"]?.let { JsonCodec.asBoolean(it, "PageNode.isContainer") },
-            isPresented = obj.entries["isPresented"]?.let { JsonCodec.asBoolean(it, "PageNode.isPresented") },
-            children = obj.entries["children"]?.let { JsonCodec.asArray(it, "PageNode.children").items.map { item -> decodePageNode(item) } }
+            id = obj.require("id", "PageNode").asInt("PageNode.id"),
+            className = obj.require("className", "PageNode").asString("PageNode.className"),
+            simpleName = obj.require("simpleName", "PageNode").asString("PageNode.simpleName"),
+            rootId = obj.entries["rootId"]?.let { it.asInt("PageNode.rootId") },
+            isContainer = obj.entries["isContainer"]?.let { it.asBoolean("PageNode.isContainer") },
+            isPresented = obj.entries["isPresented"]?.let { it.asBoolean("PageNode.isPresented") },
+            children = obj.entries["children"]?.let { it.asArray("PageNode.children").items.map { item -> decodePageNode(item) } }
         )
     }
 
@@ -2609,9 +2635,9 @@ internal object GeneratedWireCodec {
     internal fun decodeUiGetTreeParams(value: JsonValue): UiGetTreeParams {
         val obj = strictObject(value, "UiGetTreeParams", keysUiGetTreeParams)
         return UiGetTreeParams(
-            includeHidden = obj.entries["includeHidden"]?.let { JsonCodec.asBoolean(it, "UiGetTreeParams.includeHidden") },
-            afterInput = obj.entries["afterInput"]?.let { JsonCodec.asBoolean(it, "UiGetTreeParams.afterInput") },
-            targetIds = obj.entries["targetIds"]?.let { JsonCodec.asArray(it, "UiGetTreeParams.targetIds").items.map { item -> JsonCodec.asInt(item, "UiGetTreeParams.targetIds[]") } }
+            includeHidden = obj.entries["includeHidden"]?.let { it.asBoolean("UiGetTreeParams.includeHidden") },
+            afterInput = obj.entries["afterInput"]?.let { it.asBoolean("UiGetTreeParams.afterInput") },
+            targetIds = obj.entries["targetIds"]?.let { it.asArray("UiGetTreeParams.targetIds").items.map { item -> item.asInt("UiGetTreeParams.targetIds[]") } }
         )
     }
 
@@ -2647,10 +2673,10 @@ internal object GeneratedWireCodec {
         val obj = strictObject(value, "UiGetTreeResult", keysUiGetTreeResult)
         return UiGetTreeResult(
             screen = decodeScreenInfo(obj.require("screen", "UiGetTreeResult")),
-            maxLocalId = obj.entries["maxLocalId"]?.let { JsonCodec.asInt(it, "UiGetTreeResult.maxLocalId") },
-            roots = JsonCodec.asArray(obj.require("roots", "UiGetTreeResult"), "UiGetTreeResult.roots").items.map { item -> decodeRawNode(item) },
-            pages = obj.entries["pages"]?.let { JsonCodec.asArray(it, "UiGetTreeResult.pages").items.map { item -> decodePageNode(item) } },
-            truncated = obj.entries["truncated"]?.let { JsonCodec.asBoolean(it, "UiGetTreeResult.truncated") }
+            maxLocalId = obj.entries["maxLocalId"]?.let { it.asInt("UiGetTreeResult.maxLocalId") },
+            roots = obj.require("roots", "UiGetTreeResult").asArray("UiGetTreeResult.roots").items.map { item -> decodeRawNode(item) },
+            pages = obj.entries["pages"]?.let { it.asArray("UiGetTreeResult.pages").items.map { item -> decodePageNode(item) } },
+            truncated = obj.entries["truncated"]?.let { it.asBoolean("UiGetTreeResult.truncated") }
         )
     }
 
