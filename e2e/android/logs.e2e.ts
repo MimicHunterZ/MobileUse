@@ -2,7 +2,14 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { createMobileUse, type MobileUse, ROOT } from "../shared/cli.ts";
-import { checkCleanup, checkHistory, history, listen } from "../shared/logs.ts";
+import {
+  checkCleanup,
+  checkClosedLaunchPipe,
+  checkHistory,
+  checkLogCallbacks,
+  history,
+  listen,
+} from "../shared/logs.ts";
 import { adb, device } from "./device.ts";
 
 const app = "io.github.mimichunterz.mobileuse.demo.logs";
@@ -119,6 +126,9 @@ it("streams only new application callbacks while the same lock sends input", asy
   expect(cli("run", code)).toBe(`${token} tap`);
 });
 
+it("stops log callbacks on timeout and preserves failures in scripts", () =>
+  checkLogCallbacks(cli));
+
 it("reaps device logcat for busy or idle timeouts, cancellation, pipe closure and unlock", async () => {
   await checkCleanup(
     cli,
@@ -144,7 +154,9 @@ it("launches only after readiness and leaves both new and existing processes run
   );
   expect(stopped).toBe(true);
   expect(pidOf()).toBe("");
-  const trial = listen(cli, ...start, "--tag", "Login");
+  checkClosedLaunchPipe(cli, app);
+  expect(pidOf()).toBe("");
+  const trial = listen(cli, ...start, "--tag", "Login", "--process", app);
   await trial.ready();
   await expect.poll(() => trial.records, { timeout: 5000 }).toHaveLength(2);
   const pid = Number(pidOf());
@@ -164,6 +176,52 @@ it("launches only after readiness and leaves both new and existing processes run
   trial.child.kill();
   await trial.closed;
   expect(Number(pidOf())).toBe(pid);
+});
+
+it("preserves another activity started during readiness", async () => {
+  const component = `${app}/io.github.mimichunterz.mobileuse.demo.MainActivity`;
+  const code = `
+    const { execFileSync } = await import("node:child_process")
+    try {
+      await mobileuse.logs({
+        app:"${app}", follow:true, launch:true, tag:"Login", onRecord(){return false},
+        onReady(){
+          execFileSync("adb", ["-s", "${device}", "shell", "-T", "am start -n ${component}"])
+        }
+      })
+    } catch (error) { return error.code }
+  `;
+  expect(cli("run", code)).toBe("DEVICE_BUSY");
+  await expect
+    .poll(() =>
+      shell("dumpsys", "activity", "activities")
+        .split("\n")
+        .find((line) => /topResumedActivity=|mResumedActivity:/.test(line)),
+    )
+    .toContain(component);
+});
+
+it("submits just one launch when two listeners become ready together", () => {
+  const code = `
+    const gate = Promise.withResolvers()
+    let ready = 0
+    async function start() {
+      let pid
+      try {
+        await mobileuse.logs({
+          app:"${app}", follow:true, launch:true, tag:"Login", timeout:"5s",
+          onReady(){ if (++ready === 2) gate.resolve(); return gate.promise },
+          onRecord(row){ pid = row.pid; return false }
+        })
+        return pid
+      } catch (error) { return error.code }
+    }
+    return Promise.all([start(), start()])
+  `;
+  const results = cli("run", code);
+  const pid = Number(pidOf());
+  expect(results).toEqual(expect.arrayContaining([pid, "DEVICE_BUSY"]));
+  expect(native("Login:I")).toContain(`Console-${pid} info`);
 });
 
 it("streams the crash of a launch that exits before SDK discovery", async () => {
