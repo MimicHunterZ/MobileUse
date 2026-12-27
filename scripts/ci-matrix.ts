@@ -126,6 +126,13 @@ export function devicePlan(
       if (runtime !== "26-0" && !both.has(suite)) continue;
       add(groups[suite] ?? "native", suite);
     }
+    // Reuse the locate runner for the session smoke instead of queuing a
+    // sixth simulator behind the five already occupied Mac slots.
+    const nativeSuites = buckets.get("native");
+    if (buckets.has("locate") && nativeSuites?.length === 1 && nativeSuites[0] === "session") {
+      add("locate", "session");
+      buckets.delete("native");
+    }
     for (const [group, names] of buckets) {
       const regular = names.filter((n) => n !== "reconnect");
       const batches = regular.length ? [batch("ios", "ios", regular)] : [];

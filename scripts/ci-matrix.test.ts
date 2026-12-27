@@ -47,10 +47,9 @@ test("the default gate includes the old simulator matrix, Android instrumentatio
     const input = jobs.find((job) => job.id.endsWith("-input"));
     expect(input?.batches[0]?.suites).toEqual(["input", "package"]);
     expect(input?.batches.at(-1)?.suites).toEqual(["reconnect"]);
-    expect(jobs.find((job) => job.id.endsWith("-locate"))?.batches[0]?.suites).toEqual([
-      "identity",
-      "locate",
-    ]);
+    expect(jobs.find((job) => job.id.endsWith("-locate"))?.batches[0]?.suites).toEqual(
+      version === "26-0" ? ["identity", "locate", "session"] : ["identity", "locate"],
+    );
     expect(input?.batches.some((b) => b.only?.length)).toBe(version === "26-0");
   }
   expect(plan.jobs.find((job) => job.id === "flutter-ios-26-0")?.batches[0]?.suites).toEqual([
