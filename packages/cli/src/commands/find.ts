@@ -1,29 +1,18 @@
-import { DaemonMethod, type FindParams } from "@mimichunterz/mobileuse-protocol";
+import type { FindParams } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { type CommandArgs, snapshotTarget } from "../argv.ts";
-import type { CallDaemon } from "../call-daemon.ts";
+import type { CommandArgs } from "../argv.ts";
 import { commands } from "../definitions/runtime.ts";
 
 export function parseFind(args: CommandArgs<"find">): FindParams {
-  const {
-    operands: [text],
-    values,
-    booleans,
-  } = args;
-  const className = values.class;
-  const testId = values.id;
+  const [text] = args.operands;
+  const { class: className, id: testId, ...params } = args.values;
   if (text === undefined && className === undefined && testId === undefined) {
     throw new RpcProtocolError("INVALID_ARGS", commands.find.constraints[0]);
   }
   return {
-    ...snapshotTarget(args),
+    ...params,
     ...(text !== undefined ? { text } : {}),
     ...(className !== undefined ? { className } : {}),
     ...(testId !== undefined ? { testId } : {}),
-    ...(booleans.has("exact") ? { exact: true } : {}),
   };
-}
-
-export function find(callDaemon: CallDaemon, params: FindParams, timeoutMs: number) {
-  return callDaemon(DaemonMethod.FIND, params, timeoutMs);
 }

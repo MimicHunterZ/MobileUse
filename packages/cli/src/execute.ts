@@ -1,24 +1,18 @@
 import {
   DaemonMethod,
+  type DaemonMethodName,
+  type DaemonParams,
   type EvalErrorData,
   type InputErrorData,
+  matchesEvalError,
+  matchesInputError,
 } from "@mimichunterz/mobileuse-protocol";
-import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { MAX_RPC_TIMEOUT_MS, RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
 import type { CommandArgs } from "./argv.ts";
-import { listApps, listDevices, parseApps } from "./commands/devices.ts";
-import { EvalRequest, evalNotStartedFailure, parseEval } from "./commands/eval.ts";
-import { find, parseFind } from "./commands/find.ts";
-import { InputRequest, inputNotSentFailure, isInputAction, parseInput } from "./commands/input.ts";
-import { locate, parseLocate } from "./commands/locate.ts";
-import {
-  acquireLock,
-  listLocks,
-  parseAcquireLock,
-  parseReleaseLock,
-  releaseLock,
-} from "./commands/locks.ts";
+import { parseEval } from "./commands/eval.ts";
+import { parseFind } from "./commands/find.ts";
+import { isInputAction, parseInput } from "./commands/input.ts";
 import { type LogConsumer, parseLogs } from "./commands/logs.ts";
-import { parseTree, tree } from "./commands/tree.ts";
 import { connectOrStartDaemon, type DaemonClient } from "./daemon-client.ts";
 
 export type RemotePath = Exclude<
@@ -35,8 +29,18 @@ export function toProtocolError(err: unknown): RpcProtocolError {
 
 export function beforeSendFailure(path: string, err: unknown) {
   const error = toProtocolError(err);
-  if (path === "eval") return evalNotStartedFailure(error);
-  return isInputAction(path) ? inputNotSentFailure(error) : error;
+  if (path === "eval")
+    return new RpcProtocolError(error.code, error.message, { execution: "not_started" });
+  if (isInputAction(path))
+    return new RpcProtocolError(error.code, error.message, { delivery: "not_sent" });
+  return error;
+}
+
+function receiptTimeout(deadlineMs: number, command: "Input" | "Eval") {
+  const remaining = deadlineMs - Date.now();
+  if (remaining <= 0) throw new RpcProtocolError("TIMEOUT", `${command} deadline exceeded`);
+  // Allow the daemon's timeout receipt to arrive before the RPC timer fires.
+  return Math.min(remaining + 200, MAX_RPC_TIMEOUT_MS);
 }
 
 export class CommandSession {
@@ -88,6 +92,13 @@ export class CommandSession {
     consume?: LogConsumer,
   ) {
     const { path, timeoutMs } = args;
+    const request = async <M extends DaemonMethodName>(
+      method: M,
+      query: DaemonParams<NoInfer<M>>,
+    ) => {
+      const call = await this.connect();
+      return call(method, query, timeoutMs);
+    };
     switch (path) {
       case "logs": {
         if (!consume) throw new RpcProtocolError("INTERNAL", "Missing log consumer");
@@ -102,47 +113,77 @@ export class CommandSession {
         };
       }
       case "devices":
-        return { path, data: await listDevices(await this.connect(), timeoutMs) };
+        return { path, data: await request(DaemonMethod.DEVICES_LIST, {}) };
       case "locks":
-        return { path, data: await listLocks(await this.connect(), timeoutMs) };
+        return { path, data: await request(DaemonMethod.LOCK_LIST, {}) };
       case "apps":
-        return { path, data: await listApps(await this.connect(), parseApps(args), timeoutMs) };
+        return { path, data: await request(DaemonMethod.APPS_LIST, args.values) };
       case "lock":
         return {
           path,
-          data: await acquireLock(await this.connect(), parseAcquireLock(args), timeoutMs),
+          data: await request(DaemonMethod.LOCK_ACQUIRE, args.values),
         };
       case "unlock":
         return {
           path,
-          data: await releaseLock(await this.connect(), parseReleaseLock(args), timeoutMs),
+          data: await request(DaemonMethod.LOCK_RELEASE, args.values),
         };
-      case "tree":
-        return { path, data: await tree(await this.connect(), parseTree(args), timeoutMs) };
-      case "locate":
-        return { path, data: await locate(await this.connect(), parseLocate(args), timeoutMs) };
-      case "find": {
-        const params = parseFind(args);
-        return { path, data: await find(await this.connect(), params, timeoutMs) };
+      case "tree": {
+        const [rootId] = args.operands;
+        const query = { ...args.values, ...(rootId !== undefined && { rootId }) };
+        return { path, data: await request(DaemonMethod.TREE_GET, query) };
       }
-      case "eval": {
-        const request = new EvalRequest();
-        try {
-          const params = await parseEval(args, startedAt);
-          return { path, data: await request.send(await this.connect(), params, onSent) };
-        } catch (err) {
-          throw request.failure(toProtocolError(err));
-        }
+      case "locate": {
+        const query = { ...args.values, ref: args.operands[0] };
+        return { path, data: await request(DaemonMethod.LOCATE, query) };
       }
-      default: {
-        const request = new InputRequest();
-        try {
-          const params = parseInput(args, startedAt);
-          return { path, params, data: await request.send(await this.connect(), params, onSent) };
-        } catch (err) {
-          throw request.failure(toProtocolError(err), path);
-        }
+      case "find":
+        return { path, data: await request(DaemonMethod.FIND, parseFind(args)) };
+    }
+
+    let sent: InputErrorData | EvalErrorData | undefined;
+    const submitted = () => {
+      sent =
+        path === "eval" ? { execution: "unknown" } : { delivery: "unknown", release: "unknown" };
+      onSent?.(sent);
+    };
+    try {
+      if (path === "eval") {
+        const query = await parseEval(args, startedAt);
+        const call = await this.connect();
+        const data = await call(
+          DaemonMethod.EVAL,
+          query,
+          receiptTimeout(query.deadlineMs, "Eval"),
+          submitted,
+        );
+        return { path, data };
       }
+      const input = parseInput(args, startedAt);
+      const call = await this.connect();
+      const data = await call(
+        DaemonMethod.INPUT,
+        input,
+        receiptTimeout(input.deadlineMs, "Input"),
+        submitted,
+      );
+      return { path, params: input, data };
+    } catch (cause) {
+      if (!sent) throw beforeSendFailure(path, cause);
+      const error = toProtocolError(cause);
+      if (!(error instanceof RpcRemoteError))
+        throw new RpcProtocolError(error.code, error.message, sent);
+      if (
+        path === "eval"
+          ? matchesEvalError(error.code, error.data)
+          : matchesInputError(path, error.data)
+      )
+        throw error;
+      throw new RpcProtocolError(
+        "PROTOCOL_MISMATCH",
+        `Invalid mobileuse-daemon ${path === "eval" ? "eval" : "input"} error receipt`,
+        sent,
+      );
     }
   }
 }

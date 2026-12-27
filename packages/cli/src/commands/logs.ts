@@ -20,17 +20,16 @@ export type LogConsumer = (
 export type LogSubscription = { consume: LogConsumer; deadlineMs: number };
 
 export function parseLogs(
-  { values, booleans, timeoutMs }: CommandArgs<"logs">,
+  { values, timeoutMs }: CommandArgs<"logs">,
   startedAt: number,
 ): LogsParams {
-  const { since, timeout: _timeout, ...filters } = values;
-  const launch = booleans.has("launch");
-  if (launch && (!booleans.has("follow") || filters.app?.length !== 1))
+  const { since, ...filters } = values;
+  if (filters.launch && (!filters.follow || filters.app?.length !== 1))
     throw new RpcProtocolError("INVALID_ARGS", commands.logs.constraints[0]);
   const target = filters.app?.length === 1 ? filters.app[0] : undefined;
   if (target) {
     const [, device, app, pid] = /^(?:(.+)\/)?([^/:]+)(?::([1-9]\d*))?$/.exec(target) ?? [];
-    if (!app || (device && filters.device && device !== filters.device) || (pid && launch))
+    if (!app || (device && filters.device && device !== filters.device) || (pid && filters.launch))
       throw new RpcProtocolError(
         "INVALID_ARGS",
         "Expected an app ID on the selected device. Use --pid for process filtering.",
@@ -44,8 +43,6 @@ export function parseLogs(
     throw new RpcProtocolError("INVALID_ARGS", "Invalid --since duration");
   const params = {
     ...filters,
-    ...(launch && { launch }),
-    ...(booleans.has("follow") && { follow: true }),
     ...(sinceMs !== undefined && { sinceMs }),
     deadlineMs: startedAt + timeoutMs,
   };

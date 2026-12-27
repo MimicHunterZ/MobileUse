@@ -31,15 +31,19 @@ type Operands<A extends Usage["args"]> = {
     ? ParsedValue<A[I]> | undefined
     : ParsedValue<A[I]>;
 };
+type Options<S extends Spec> = Exclude<
+  S["options"][number] | S["usages"][number]["options"][number],
+  { name: "pretty" } | (S extends typeof commands.run ? never : { name: "timeout" })
+>;
+type ParsedOption<O> = O extends { value: infer V }
+  ? O extends { multiple: true }
+    ? ParsedValue<V>[]
+    : ParsedValue<V>
+  : true;
 type Values<S extends Spec> = {
-  [O in Extract<
-    S["options"][number] | S["usages"][number]["options"][number],
-    { kind: "value" }
-  > as O["name"]]: O extends { multiple: true }
-    ? ParsedValue<O["value"]>[] | undefined
-    : O extends { default: string }
-      ? ParsedValue<O["value"]>
-      : ParsedValue<O["value"]> | undefined;
+  [O in Extract<Options<S>, { default: string }> as O["name"]]: ParsedOption<O>;
+} & {
+  [O in Exclude<Options<S>, { default: string }> as O["name"]]?: ParsedOption<O>;
 };
 
 export type CommandArgs<P extends Path = Path> = {
@@ -47,7 +51,6 @@ export type CommandArgs<P extends Path = Path> = {
     readonly path: K;
     readonly operands: Operands<(typeof commands)[K]["usages"][number]["args"]>;
     readonly values: Values<(typeof commands)[K]>;
-    readonly booleans: ParsedFlags["booleans"];
     readonly timeoutMs: number;
   };
 }[P];
@@ -260,9 +263,12 @@ export function commandArgs(
     if (!options.some((option) => option.name === name))
       throw new RpcProtocolError("INVALID_ARGS", `Invalid ${path} option --${name}`);
   }
-  const values: Partial<Record<ValueFlagName, unknown>> = {};
+  const values: Partial<Record<Token["name"], unknown>> = {};
   for (const option of options) {
-    if (option.kind !== "value") continue;
+    if (option.kind === "flag") {
+      if (option.name !== "pretty" && flags.booleans.has(option.name)) values[option.name] = true;
+      continue;
+    }
     const inherited = "env" in option ? env[option.env] : undefined;
     const raw =
       flags.values[option.name] ??
@@ -286,19 +292,8 @@ export function commandArgs(
     else throw new RpcProtocolError("INVALID_ARGS", `Repeated option: --${option.name}`);
   }
   const timeoutMs = commandTimeoutMs(values.timeout);
-  return { path, operands, values, booleans: flags.booleans, timeoutMs } as CommandArgs;
-}
-
-export function snapshotTarget({
-  values: { lock, device, app },
-}: {
-  values: Record<"lock" | "device" | "app", string | undefined>;
-}) {
-  return {
-    ...(lock !== undefined ? { lock } : {}),
-    ...(device !== undefined ? { device } : {}),
-    ...(app !== undefined ? { app } : {}),
-  };
+  if (path !== "run") delete values.timeout;
+  return { path, operands, values, timeoutMs } as CommandArgs;
 }
 
 export type ScriptOptions = readonly (Record<string, unknown> | undefined)[];
@@ -318,11 +313,15 @@ export function scriptOptions(path: Path, parameters: ScriptOptions) {
   );
 }
 
+type ScriptScope = { timeout: string } & Partial<
+  Record<keyof CommandArgs<"run">["values"], string | undefined>
+>;
+
 export function scriptArgs(
   path: Path,
   operands: readonly string[],
   options: Record<string, unknown>,
-  scope: CommandArgs<"run">["values"] | "local",
+  scope: ScriptScope | "local",
 ) {
   const defaults = scope === "local" ? undefined : scope;
   const values: ParsedFlags["values"] = defaults ? { timeout: defaults.timeout } : {};
