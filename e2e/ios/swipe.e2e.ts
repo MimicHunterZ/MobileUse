@@ -47,7 +47,8 @@ test("SwiftUI horizontal drag and vertical scroll", () =>
     rmSync(file);
   }));
 test("UIKit swipe interruption, lock expiry and recovery", () =>
-  run("Lifecycle", [], async ({ tree, mobileuse, bundle, pid, query, target, expand }) => {
+  run("Lifecycle", [], async (active) => {
+    const { tree, mobileuse, bundle, pid, query, expand } = active;
     const pan = dataFile(device, bundle, `pan-${pid}`);
     rmSync(pan, { force: true });
     let view = tree();
@@ -69,15 +70,24 @@ test("UIKit swipe interruption, lock expiry and recovery", () =>
     assert(node(view, "marker").bounds.y < marker.bounds.y);
     for (const action of ["cancel", "timeout", "unlock", "expiry", "disconnect"] as const) {
       const lock = (...args: string[]) => {
-        target[target.length - 1] = mobileuse("lock", "-d", device, ...args).lockId;
+        active.lock = mobileuse("lock", "-d", device, ...args).lockId;
       };
       if (action === "expiry") {
-        mobileuse("unlock", "--lock", String(target.at(-1)));
+        mobileuse("unlock", "--lock", active.lock);
         lock("--ttl", "1500ms");
       }
       const helper = action === "disconnect" ? helperPid(mobileuse, device) : 0;
       rmSync(pan, { force: true });
-      const args = ["swipe", scroll(), "up", "--distance", "0.8", "--duration", "3000", ...target];
+      const args = [
+        "swipe",
+        scroll(),
+        "up",
+        "--distance",
+        "0.8",
+        "--duration",
+        "3000",
+        ...active.target,
+      ];
       if (action === "timeout") args.push("--timeout", "1500ms");
       let baseline = view;
       const proc = mobileuse.start(...args);
@@ -93,7 +103,7 @@ test("UIKit swipe interruption, lock expiry and recovery", () =>
           lock();
         }
         if (action === "expiry") {
-          while (mobileuse("locks").locks.some((item: Json) => item.lockId === target.at(-1))) {
+          while (mobileuse("locks").locks.some((item: Json) => item.lockId === active.lock)) {
             assert.equal(proc.exitCode, null);
             await sleep(50);
           }
