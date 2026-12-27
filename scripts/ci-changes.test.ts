@@ -125,7 +125,18 @@ test("only PRs select checks from the complete diff, including both sides of mov
     const selected = lines
       .filter((line) => line.endsWith("=true"))
       .map((line) => line.split("=")[0]);
-    expect(lines).toEqual(["docs_only", ...full].map((key) => `${key}=${selected.includes(key)}`));
+    const hostLines = lines.slice(0, 1 + full.length);
+    expect(hostLines).toEqual(
+      ["docs_only", ...full].map((key) => `${key}=${selected.includes(key)}`),
+    );
+    const data: { gate?: { required: { changes: boolean } } } = Object.fromEntries(
+      lines.slice(hostLines.length).map((line) => {
+        const i = line.indexOf("=");
+        return [line.slice(0, i), JSON.parse(line.slice(i + 1))];
+      }),
+    );
+    expect(Object.keys(data)).toEqual(["gate", "mac", "installed", "apk"]);
+    expect(data.gate?.required.changes).toBe(true);
     const scope = selected.includes("docs_only")
       ? "Documentation only"
       : selected.length === full.length
@@ -133,7 +144,7 @@ test("only PRs select checks from the complete diff, including both sides of mov
         : "Incremental CI";
     const report = readFileSync(summary, "utf8");
     expect(report).toContain(scope);
-    expect(report).toContain("Proposed (report only)");
+    expect(report).toContain("Required E2E jobs");
     return selected;
   }
 
