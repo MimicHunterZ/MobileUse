@@ -1,13 +1,12 @@
 import type { RpcModulePlan, RpcServicePlan } from "../plan.ts";
-import { pascalCase, screamingToCamel } from "./types.ts";
+import { screamingToCamel } from "./types.ts";
 
 export function emitSwiftDispatcher(
   modules: readonly RpcModulePlan<"ios">[],
   services: readonly RpcServicePlan<"ios">[],
 ): string[] {
   const optionalServices = services.filter((s) => s.optional);
-  const flagName = (serviceName: string) => `has${pascalCase(serviceName)}`;
-  const flagParams = optionalServices.map((svc) => `${flagName(svc.serviceName)}: Bool`).join(", ");
+  const flagParams = optionalServices.map((svc) => `${svc.flagName}: Bool`).join(", ");
 
   const lines: string[] = [
     "#if DEBUG",
@@ -38,7 +37,7 @@ export function emitSwiftDispatcher(
     lines.push(`        var ${methodsVar}: [String] = []`);
     for (const group of mod.serviceGroups) {
       const indent = group.optional ? "            " : "        ";
-      if (group.optional) lines.push(`        if ${flagName(group.serviceName)} {`);
+      if (group.optional) lines.push(`        if ${group.flagName} {`);
       for (const m of group.methods) {
         lines.push(
           `${indent}${methodsVar}.append(ProtocolMethods.${screamingToCamel(m.shortConst)})`,

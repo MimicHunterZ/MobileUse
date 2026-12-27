@@ -1,5 +1,5 @@
 import type { RpcErrorDataPlan, RpcMethodPlan, RpcModulePlan, RpcServicePlan } from "../plan.ts";
-import { kotlinIdent, pascalCase, toEnumIdentifier } from "./types.ts";
+import { kotlinIdent, toEnumIdentifier } from "./types.ts";
 
 function formatKotlinErrorData(data: RpcErrorDataPlan): string {
   const args = data.fields
@@ -36,11 +36,8 @@ export function emitKotlinDispatcher(
   services: readonly RpcServicePlan<"android">[],
 ): string[] {
   const optionalServices = services.filter((s) => s.optional);
-  const flagName = (serviceName: string) => `has${pascalCase(serviceName)}`;
-  const flagParams = optionalServices
-    .map((svc) => `${flagName(svc.serviceName)}: Boolean`)
-    .join(", ");
-  const flagArgs = optionalServices.map((svc) => flagName(svc.serviceName)).join(", ");
+  const flagParams = optionalServices.map((svc) => `${svc.flagName}: Boolean`).join(", ");
+  const flagArgs = optionalServices.map((svc) => svc.flagName).join(", ");
   const serviceParams = services.map(
     (svc) => `        ${svc.serviceName}: ${svc.serviceType}${svc.optional ? "?" : ""},`,
   );
@@ -55,7 +52,7 @@ export function emitKotlinDispatcher(
     lines.push(`        val ${methodsVar} = buildList {`);
     for (const group of mod.serviceGroups) {
       const indent = group.optional ? "                " : "            ";
-      if (group.optional) lines.push(`            if (${flagName(group.serviceName)}) {`);
+      if (group.optional) lines.push(`            if (${group.flagName}) {`);
       for (const m of group.methods) {
         lines.push(`${indent}add(ProtocolMethods.${m.shortConst})`);
       }
@@ -96,9 +93,8 @@ export function emitKotlinDispatcher(
   for (const mod of modules) {
     for (const m of mod.methods) {
       if (!m.streaming) continue;
-      const helperName = `execute${pascalCase(mod.name)}${pascalCase(m.name)}`;
       lines.push(
-        `    private suspend fun ${helperName}(`,
+        `    private suspend fun execute${m.qualifiedName}(`,
         "        prepared: PreparedCall,",
         "        callerActive: () -> Boolean,",
         "        perfCtx: PerformanceContext?,",
@@ -130,9 +126,8 @@ export function emitKotlinDispatcher(
     for (const m of mod.methods) {
       lines.push(`        ProtocolMethods.${m.methodConst} -> {`);
       if (m.streaming) {
-        const helperName = `execute${pascalCase(mod.name)}${pascalCase(m.name)}`;
         lines.push(
-          `            val (_, result) = ${helperName}(prepared, callerActive, perfCtx, ${m.service.serviceName})`,
+          `            val (_, result) = execute${m.qualifiedName}(prepared, callerActive, perfCtx, ${m.service.serviceName})`,
           `            RpcSuccessResponse(request.id, GeneratedWireCodec.encode${m.resultType}(result))`,
         );
       } else {
@@ -174,10 +169,9 @@ export function emitKotlinDispatcher(
   for (const mod of modules) {
     for (const m of mod.methods) {
       if (!m.streaming) continue;
-      const helperName = `execute${pascalCase(mod.name)}${pascalCase(m.name)}`;
       lines.push(
         `        if (request.method == ProtocolMethods.${m.methodConst}) {`,
-        `            val (capture, tree) = ${helperName}(prepared, callerActive, perfCtx, ${m.service.serviceName})`,
+        `            val (capture, tree) = execute${m.qualifiedName}(prepared, callerActive, perfCtx, ${m.service.serviceName})`,
         "            val estimated = capture.registry.currentSize.toLong() * 280L",
         "            val capacity = minOf(maxOf(65536L, estimated), ProtocolConstants.MAX_FRAME_BYTES.toLong()).toInt()",
         "            val encodeStart = if (perfCtx != null) System.nanoTime() else 0L",

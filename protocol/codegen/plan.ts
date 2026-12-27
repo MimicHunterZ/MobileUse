@@ -137,10 +137,13 @@ export interface RpcErrorDataPlan {
   fields: { name: string; enumType: string; wireValue: string }[];
 }
 
-export type RpcServicePlan<P extends SdkPlatform> = NonNullable<SdkServices[P]>;
+export type RpcServicePlan<P extends SdkPlatform> = NonNullable<SdkServices[P]> & {
+  flagName: string;
+};
 
 export interface RpcMethodPlan<P extends SdkPlatform> {
   name: string;
+  qualifiedName: string;
   methodConst: string;
   shortConst: string;
   paramsType: string;
@@ -156,6 +159,7 @@ export interface RpcMethodPlan<P extends SdkPlatform> {
 export interface RpcModuleServiceGroup<P extends SdkPlatform> {
   serviceName: string;
   optional: boolean;
+  flagName: string;
   methods: RpcMethodPlan<P>[];
 }
 
@@ -439,19 +443,19 @@ function planPlatformRpcModules<P extends SdkPlatform>(
       if (platform === "android")
         validateAndroidService(method.service?.android, `${mod.name}.${method.name}`);
       const service = method.service?.[platform] ?? platformSpec;
+      const qualifiedName = `${pascalCase(mod.name)}${pascalCase(method.name)}`;
       const serviceHandler =
-        platform === "android"
-          ? (method.androidHandler ?? method.name)
-          : `handle${pascalCase(mod.name)}${pascalCase(method.name)}`;
+        platform === "android" ? (method.androidHandler ?? method.name) : `handle${qualifiedName}`;
       methods.push({
         name: method.name,
+        qualifiedName,
         methodConst: `${mod.key}_${method.key}`,
         shortConst: `${mod.key}_${method.key}_METHOD`,
         paramsType,
         resultType,
         streaming: method.streaming,
         serviceHandler,
-        service: { ...service },
+        service: { ...service, flagName: `has${pascalCase(service.serviceName)}` },
         dispatchKind:
           (platform === "android" && method.androidDispatch) || service.contextKind || "request",
         invalidArgsMessage: method.invalidArgsMessage,
@@ -463,12 +467,12 @@ function planPlatformRpcModules<P extends SdkPlatform>(
     if (methods.length === 0) continue;
     const serviceGroupMap = new Map<string, RpcModuleServiceGroup<P>>();
     for (const m of methods) {
-      const { serviceName, optional } = m.service;
+      const { serviceName, optional, flagName } = m.service;
       const existing = serviceGroupMap.get(serviceName);
       if (existing) {
         existing.methods.push(m);
       } else {
-        serviceGroupMap.set(serviceName, { serviceName, optional, methods: [m] });
+        serviceGroupMap.set(serviceName, { serviceName, optional, flagName, methods: [m] });
       }
     }
     const serviceGroups = [...serviceGroupMap.values()];
