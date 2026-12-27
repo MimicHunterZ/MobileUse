@@ -101,7 +101,7 @@ export function emitKotlinTransport(
       "        decodeRpcMessage(JsonCodec.parse(bytes.decodeToString()))",
       "",
       "    internal fun encodeMessage(message: RpcMessage): ByteArray =",
-      "        JsonCodec.stringify(encodeRpcMessage(message)).encodeToByteArray()",
+      "        JsonCodec.encode(encodeRpcMessage(message))",
       "",
     );
   }

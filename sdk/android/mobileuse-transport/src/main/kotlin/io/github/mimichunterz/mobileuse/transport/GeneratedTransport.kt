@@ -2785,7 +2785,7 @@ internal object GeneratedWireCodec {
         decodeRpcMessage(JsonCodec.parse(bytes.decodeToString()))
 
     internal fun encodeMessage(message: RpcMessage): ByteArray =
-        JsonCodec.stringify(encodeRpcMessage(message)).encodeToByteArray()
+        JsonCodec.encode(encodeRpcMessage(message))
 
     internal fun error(code: ErrorCode, message: String, data: EvalErrorData?): RpcError =
         RpcError(code = code, message = message, data = data?.let(::encodeEvalErrorData)?.entries)
