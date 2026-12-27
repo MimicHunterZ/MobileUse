@@ -40,3 +40,18 @@ package:${app} uid:10237`,
   identify(row);
   expect(row).toMatchObject({ process: app, app });
 });
+
+it("allows another package to use the launch target's process name", () => {
+  const app = "dev.mobileuse.cr115.sameprocess";
+  const other = `${app}.debug`;
+  const ps = ` 3630 10239 ${app}`;
+  const managed = `  *APP* UID 10239 ProcessRecord{6f4e9ba 3630:${app}/u0a239}
+    packageList={${other}}`;
+  const packages = `package:${app} uid:10238
+package:${other} uid:10239`;
+  for (const evidence of [managed, packages]) {
+    const { runningPid } = parseIdentities(`${ps}\n${evidence}`, new Map());
+    expect(runningPid(app)).toBeUndefined();
+    expect(runningPid(other)).toBe(3630);
+  }
+});

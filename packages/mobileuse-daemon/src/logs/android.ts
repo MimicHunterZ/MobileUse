@@ -1,7 +1,7 @@
 import { LogLevels, type LogRecord } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { AndroidDevice } from "../discovery/device.ts";
-import { addOwner, output, readChunks } from "./platform.ts";
+import { output, readChunks } from "./platform.ts";
 import type { LogQuery } from "./query.ts";
 
 const buffers = new Map([
@@ -66,7 +66,9 @@ export function parseIdentities(text: string, apps: Map<number, string | null>) 
     const uid = installed?.[2] ?? /^ {4}userId=(\d+)/.exec(line)?.[1];
     if (!app || !uid) continue;
     pkg = undefined;
-    addOwner(apps, appIdFromUid(Number(uid)), app);
+    const id = appIdFromUid(Number(uid));
+    const previous = apps.get(id);
+    apps.set(id, previous === undefined || previous === app ? app : null);
   }
   function identify(row: AndroidLog) {
     const proc = processes.get(row.pid);
@@ -77,20 +79,18 @@ export function parseIdentities(text: string, apps: Map<number, string | null>) 
     }
     if (app) row.app = app;
   }
-  return { apps, processes, identify };
-}
-
-function assertStopped(app: string, { apps, processes }: ReturnType<typeof parseIdentities>) {
-  for (const [pid, { name, uid, packages }] of processes) {
-    if (
-      name === app ||
-      name.startsWith(`${app}:`) ||
-      packages?.includes(app) ||
-      apps.get(appIdFromUid(uid)) === app
-    ) {
-      throw new RpcProtocolError("DEVICE_BUSY", "Application is already running", { app, pid });
+  function runningPid(app: string) {
+    for (const [pid, { name, uid, packages }] of processes) {
+      if (packages?.length) {
+        if (packages.includes(app)) return pid;
+        continue;
+      }
+      const owner = apps.get(appIdFromUid(uid));
+      if (owner ? owner === app : name === app || name.startsWith(`${app}:`)) return pid;
     }
+    return undefined;
   }
+  return { apps, processes, identify, runningPid };
 }
 
 async function launch(device: AndroidDevice, app: string, shell: string[], query: LogQuery) {
@@ -159,7 +159,7 @@ function decode(header: Buffer, data: Buffer): AndroidLog {
 }
 
 export async function androidLogs(device: AndroidDevice, query: LogQuery) {
-  const { signal, params } = query;
+  const { signal, params, launch: app } = query;
   const shell = ["-t", device.transportId, "shell", "-T"];
   const info = await output(
     "adb",
@@ -167,7 +167,11 @@ export async function androidLogs(device: AndroidDevice, query: LogQuery) {
     signal,
   );
   let snapshot = parseIdentities(info, new Map());
-  if (query.launch) assertStopped(query.launch, snapshot);
+  if (app) {
+    const pid = snapshot.runningPid(app);
+    if (pid)
+      throw new RpcProtocolError("DEVICE_BUSY", "Application is already running", { app, pid });
+  }
   const now = Number(info.split("\n", 1)[0]);
   if (params.sinceMs !== undefined && (!Number.isSafeInteger(now) || now <= 0))
     throw new Error("Missing Android clock");
@@ -198,7 +202,7 @@ export async function androidLogs(device: AndroidDevice, query: LogQuery) {
       if (first) {
         first = false;
         await query.ready();
-        if (query.launch) await launch(device, query.launch, shell, query);
+        if (app) await launch(device, app, shell, query);
       } else records.push(row);
       offset = end;
     }
