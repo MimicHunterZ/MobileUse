@@ -36,6 +36,8 @@ node scripts/ci-changes.ts --dry-run e2e/ios/logs.e2e.ts e2e/input.ts
 
 iOS 矩阵按 CoreSimulator 的主版本和次版本选择唯一设备。实际镜像可能包含补丁版本，例如 `iOS-26-0` 对应 `26.0.1`。每批验收记录设备报告的完整版本，同一任务中必须保持一致。
 
+需要编译 Swift 与 Flutter 桥接代码时，优先复用 Flutter iOS 作业已安装的工具链，在开机前编译。未选中 Flutter iOS 时由 Swift SDK 作业编译。SwiftPM 测试和协议边界检查仍在 Swift SDK 作业上运行。汇总会校验桥接编译的执行位置和成功状态。
+
 | 改动示例 | 工作区检查之外的验证 |
 |---|---|
 | CLI 帮助、树文本格式或普通 TypeScript 单测 | 无需模拟器。Darwin 专有用例在 Mac 上运行 |

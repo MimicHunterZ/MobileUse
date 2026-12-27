@@ -131,6 +131,9 @@ export function workflowPlan(paths: string[]) {
   const gate = {
     required,
     jobs: plan.jobs,
+    // Reuse the Flutter SDK already installed for iOS E2E whenever possible.
+    // A Swift-only change must still compile the bridge without booting iOS.
+    iosBridge: checks.ios_bridge ? (mac.find((row) => row.flutter)?.id ?? "ios") : null,
     versions: required.flutter ? flutterVersions : [],
     unmapped: unmappedSuites(paths).length,
   };
@@ -145,6 +148,9 @@ function report(paths: string[], workflow: ReturnType<typeof workflowPlan>) {
   const lines = [
     `**${scope}**`,
     "",
+    ...(workflow.gate.iosBridge
+      ? [`Swift bridge compilation: \`${workflow.gate.iosBridge}\``, ""]
+      : []),
     `Selected jobs: ${Object.entries(workflow.gate.required)
       .filter(([, run]) => run)
       .map(([name]) => name)

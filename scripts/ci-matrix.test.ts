@@ -246,11 +246,14 @@ test("iOS logging, Android input, symbolication and tree formatting keep distinc
   );
 });
 
-function coverage(gate: Gate) {
+function coverage(gate: Gate, sdkBridge = gate.iosBridge === "ios") {
   const needs = Object.fromEntries(
     Object.entries(gate.required).map(([name, active]) => [
       name,
-      { result: active ? "success" : "skipped" },
+      {
+        result: active ? "success" : "skipped",
+        outputs: { bridge: name === "ios" && sdkBridge ? "success" : "skipped" },
+      },
     ]),
   );
   const evidence: Evidence[] = [
@@ -259,6 +262,7 @@ function coverage(gate: Gate) {
       revision: "sha",
       runtime: job.runtime,
       instrumentation: job.instrumentation,
+      ...(gate.iosBridge === job.id && { iosBridge: true }),
       ...(job.runtime !== "offline" && { device: "target" }),
       runs: job.batches.map((b) => {
         const rows = b.suites.flatMap((name) =>
@@ -287,6 +291,32 @@ function coverage(gate: Gate) {
   ];
   return { needs, evidence };
 }
+
+test("the Swift bridge runs once on the selected Flutter Mac or on the SDK host", () => {
+  const symbols = "sdk/ios/Sources/MobileUseUIKit/SourceLocation.swift";
+  const flutter = "e2e/flutter/input.e2e.ts";
+  const sdk = workflowPlan([symbols]).gate;
+  expect(sdk.iosBridge).toBe("ios");
+  expect(sdk.jobs.some((job) => job.id.startsWith("flutter-ios"))).toBe(false);
+  const solo = coverage(sdk);
+  verifyCI(sdk, solo.needs, solo.evidence, "sha");
+  expect(() => verifyCI(sdk, coverage(sdk, false).needs, solo.evidence, "sha")).toThrow(/bridge/);
+  expect(workflowPlan([flutter]).gate.iosBridge).toBeNull();
+
+  for (const paths of [[], [symbols, flutter], ["Package.swift"]]) {
+    const { gate, mac } = workflowPlan(paths);
+    expect(gate.required.ios).toBe(true);
+    expect(gate.iosBridge).toBe("flutter-ios-26-0");
+    expect(mac.filter((row) => row.id === gate.iosBridge && row.flutter)).toHaveLength(1);
+    const { needs, evidence } = coverage(gate);
+    verifyCI(gate, needs, evidence, "sha");
+    const missing = evidence.map((item) => ({ ...item, iosBridge: false }));
+    expect(() => verifyCI(gate, needs, missing, "sha")).toThrow(/bridge/);
+    const wrong = coverage(gate, true).needs;
+    expect(() => verifyCI(gate, wrong, missing, "sha")).toThrow(/bridge/);
+    expect(() => verifyCI(gate, wrong, evidence, "sha")).toThrow(/bridge/);
+  }
+});
 
 test("CI result requires each expected job, system, artifact, device, file and test exactly once", () => {
   const gate = workflowPlan([]).gate;

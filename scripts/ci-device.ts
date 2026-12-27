@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { Gate } from "./ci-changes.ts";
 import { type Evidence, saveEvidence, verifyJob } from "./ci-evidence.ts";
 
-const { CI_GATE, CI_JOB, GITHUB_SHA, MOBILEUSE_E2E_DEVICE: device } = process.env;
+const { CI_GATE, CI_JOB, CI_IOS_BRIDGE, GITHUB_SHA, MOBILEUSE_E2E_DEVICE: device } = process.env;
 assert(CI_GATE && CI_JOB && GITHUB_SHA, "Missing CI plan, job or revision");
 const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 assert.equal(revision, GITHUB_SHA, "CI is testing a different checkout");
@@ -79,6 +79,7 @@ if (!job) {
     id,
     revision,
     runtime,
+    ...(CI_IOS_BRIDGE === "success" && { iosBridge: true }),
     ...(device && { device }),
     runs,
     instrumentation,
