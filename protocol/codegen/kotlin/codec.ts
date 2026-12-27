@@ -228,49 +228,30 @@ export function emitWireObjectCodec(def: ObjectPlan): string[] {
   return lines;
 }
 
-function emitWireWriteValue(expr: string, type: StreamValue, indent: string, depth = 0): string[] {
+function streamValue(type: StreamValue, expr: string): string {
   switch (type.kind) {
-    case "string":
-      return [`${indent}writer.string(${expr})`];
     case "boolean":
-      return [`${indent}writer.bool(${expr})`];
-    case "int":
-      return [`${indent}writer.int(${expr})`];
+      return `writer.bool(${expr})`;
     case "int64":
-      return [`${indent}writer.long(${expr})`];
-    case "double":
-      return [`${indent}writer.double(${expr})`];
-    case "jsonValue":
-      return [`${indent}writer.jsonValue(${expr})`];
-    case "jsonObject":
-      return [`${indent}writer.jsonObject(${expr})`];
+      return `writer.long(${expr})`;
     case "hostExtensions":
-      return [`${indent}writeHostExtensions(${expr}, writer)`];
+      return `writeHostExtensions(${expr}, writer)`;
     case "evalData":
-      return [`${indent}writeEvalData(${expr}, writer)`];
+      return `writeEvalData(${expr}, writer)`;
     case "stringEnum":
-      return [`${indent}writer.string(${expr}.wireValue)`];
-    case "object": {
-      return [`${indent}write${type.name}(${expr}, writer)`];
-    }
-    case "forest": {
-      return [
-        `${indent}writer.writeForest(${expr}, { it.${kotlinIdent(type.children)} }, ${kotlinStringLiteral(type.prefix)}) { w, item ->`,
-        `${indent}    write${type.name}Header(item, w)`,
-        `${indent}}`,
-      ];
-    }
-    case "array": {
-      const idxVar = depth === 0 ? "i" : `i${depth}`;
-      return [
-        `${indent}writer.byte(0x5B)`,
-        `${indent}for (${idxVar} in ${expr}.indices) {`,
-        `${indent}    if (${idxVar} > 0) writer.byte(0x2C)`,
-        ...emitWireWriteValue(`${expr}[${idxVar}]`, type.item, `${indent}    `, depth + 1),
-        `${indent}}`,
-        `${indent}writer.byte(0x5D)`,
-      ];
-    }
+      return `writer.string(${expr}.wireValue)`;
+    case "object":
+      return `write${type.name}(${expr}, writer)`;
+    case "array":
+      return `writer.array(${expr}) { ${streamValue(type.item, "it")} }`;
+    case "forest":
+      return `writer.writeForest(${expr}, { it.${kotlinIdent(type.children)} }, ${kotlinStringLiteral(type.prefix)}, ::write${type.name}Header)`;
+    case "string":
+    case "int":
+    case "double":
+    case "jsonValue":
+    case "jsonObject":
+      return `writer.${type.kind}(${expr})`;
   }
 }
 
@@ -286,8 +267,13 @@ function emitStreamFn(typeName: string, plan: StreamPlan): string[] {
   if (plan.opening !== "inline") lines.push("        writer.byte(0x7B)");
   if (plan.opening === "trackFirst") lines.push("        var first = true");
   for (const field of plan.fields) {
-    const { key, value, optional } = field;
+    const { key, value, presence } = field;
     const member = `value.${kotlinIdent(field.name)}`;
+    if (presence === "optionalScalar") {
+      lines.push(`        writer.optional(${kotlinStringLiteral(key)}, ${member})`);
+      continue;
+    }
+    const optional = presence === "guarded";
     const indent = optional ? "            " : "        ";
     if (optional) lines.push(`        ${member}?.let { fieldValue ->`);
     if (field.checkFirst) lines.push(`${indent}if (!first) writer.byte(0x2C)`);
@@ -302,7 +288,7 @@ function emitStreamFn(typeName: string, plan: StreamPlan): string[] {
       continue;
     }
     lines.push(`${indent}writer.raw(${kotlinStringLiteral(key)})`);
-    lines.push(...emitWireWriteValue(optional ? "fieldValue" : member, value, indent));
+    lines.push(indent + streamValue(value, optional ? "fieldValue" : member));
     if (optional) lines.push("        }");
   }
   if (!plan.headerOnly) lines.push("        writer.byte(0x7D)");

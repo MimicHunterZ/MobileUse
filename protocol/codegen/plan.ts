@@ -80,7 +80,7 @@ export interface StreamPlan {
   opening: "inline" | "separate" | "trackFirst";
   fields: {
     name: string;
-    optional: boolean;
+    presence: "required" | "guarded" | "optionalScalar";
     key: string;
     checkFirst: boolean;
     markWritten: boolean;
@@ -223,9 +223,10 @@ function planStream(name: string, fields: FieldPlan[], context: StreamContext): 
     fields: writable.map(({ name, type, optional, literalString }, index) => {
       const prefix = index > lastConditional ? "," : firstRequired === 0 ? "{" : "";
       const key = `${prefix}"${name}":`;
+      const scalar = index > lastConditional && (type.kind === "string" || type.kind === "boolean");
       return {
         name,
-        optional,
+        presence: !optional ? "required" : scalar ? "optionalScalar" : "guarded",
         key,
         checkFirst: index > 0 && index <= lastConditional,
         markWritten: index < lastConditional,

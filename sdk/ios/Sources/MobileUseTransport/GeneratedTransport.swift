@@ -678,10 +678,7 @@ internal enum GeneratedWireCodec {
             writer.raw(#","windowOrigin":"#)
             try writePoint(fieldValue, to: &writer)
         }
-        if let fieldValue = value.hasWindowFocus {
-            writer.raw(#","hasWindowFocus":"#)
-            writer.bool(fieldValue)
-        }
+        writer.optional(#","hasWindowFocus":"#, value.hasWindowFocus)
         writer.byte(0x7D)
     }
 
@@ -1285,12 +1282,7 @@ internal enum GeneratedWireCodec {
         writer.raw(#"{"value":"#)
         try writeEvalData(value.value, to: &writer)
         writer.raw(#","handles":"#)
-        writer.byte(0x5B)
-        for (i, item) in value.handles.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            writer.string(item)
-        }
-        writer.byte(0x5D)
+        try writer.array(value.handles) { item, writer in writer.string(item) }
         writer.byte(0x7D)
     }
 
@@ -1834,22 +1826,10 @@ internal enum GeneratedWireCodec {
     internal static func writeNodeState(_ value: NodeState, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"enabled":"#)
         writer.bool(value.enabled)
-        if let fieldValue = value.checked {
-            writer.raw(#","checked":"#)
-            writer.bool(fieldValue)
-        }
-        if let fieldValue = value.selected {
-            writer.raw(#","selected":"#)
-            writer.bool(fieldValue)
-        }
-        if let fieldValue = value.focused {
-            writer.raw(#","focused":"#)
-            writer.bool(fieldValue)
-        }
-        if let fieldValue = value.scrollable {
-            writer.raw(#","scrollable":"#)
-            writer.bool(fieldValue)
-        }
+        writer.optional(#","checked":"#, value.checked)
+        writer.optional(#","selected":"#, value.selected)
+        writer.optional(#","focused":"#, value.focused)
+        writer.optional(#","scrollable":"#, value.scrollable)
         writer.byte(0x7D)
     }
 
@@ -1923,10 +1903,7 @@ internal enum GeneratedWireCodec {
         writer.int(value.byId)
         writer.raw(#","byName":"#)
         writer.string(value.byName)
-        if let fieldValue = value.inferred {
-            writer.raw(#","inferred":"#)
-            writer.bool(fieldValue)
-        }
+        writer.optional(#","inferred":"#, value.inferred)
         writer.byte(0x7D)
     }
 
@@ -1988,12 +1965,7 @@ internal enum GeneratedWireCodec {
     internal static func writeHitPathM(_ value: HitPathM, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"verb":"M""#)
         writer.raw(#","coords":"#)
-        writer.byte(0x5B)
-        for (i, item) in value.coords.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            try writer.double(item)
-        }
-        writer.byte(0x5D)
+        try writer.array(value.coords) { item, writer in try writer.double(item) }
         writer.byte(0x7D)
     }
 
@@ -2015,12 +1987,7 @@ internal enum GeneratedWireCodec {
     internal static func writeHitPathL(_ value: HitPathL, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"verb":"L""#)
         writer.raw(#","coords":"#)
-        writer.byte(0x5B)
-        for (i, item) in value.coords.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            try writer.double(item)
-        }
-        writer.byte(0x5D)
+        try writer.array(value.coords) { item, writer in try writer.double(item) }
         writer.byte(0x7D)
     }
 
@@ -2042,12 +2009,7 @@ internal enum GeneratedWireCodec {
     internal static func writeHitPathQ(_ value: HitPathQ, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"verb":"Q""#)
         writer.raw(#","coords":"#)
-        writer.byte(0x5B)
-        for (i, item) in value.coords.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            try writer.double(item)
-        }
-        writer.byte(0x5D)
+        try writer.array(value.coords) { item, writer in try writer.double(item) }
         writer.byte(0x7D)
     }
 
@@ -2069,12 +2031,7 @@ internal enum GeneratedWireCodec {
     internal static func writeHitPathC(_ value: HitPathC, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"verb":"C""#)
         writer.raw(#","coords":"#)
-        writer.byte(0x5B)
-        for (i, item) in value.coords.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            try writer.double(item)
-        }
-        writer.byte(0x5D)
+        try writer.array(value.coords) { item, writer in try writer.double(item) }
         writer.byte(0x7D)
     }
 
@@ -2096,12 +2053,7 @@ internal enum GeneratedWireCodec {
     internal static func writeHitPathZ(_ value: HitPathZ, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"verb":"Z""#)
         writer.raw(#","coords":"#)
-        writer.byte(0x5B)
-        for (i, item) in value.coords.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            try writer.double(item)
-        }
-        writer.byte(0x5D)
+        try writer.array(value.coords) { item, writer in try writer.double(item) }
         writer.byte(0x7D)
     }
 
@@ -2176,12 +2128,7 @@ internal enum GeneratedWireCodec {
         writer.raw(#","evenOdd":"#)
         writer.bool(value.evenOdd)
         writer.raw(#","elements":"#)
-        writer.byte(0x5B)
-        for (i, item) in value.elements.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            try writeHitPathElement(item, to: &writer)
-        }
-        writer.byte(0x5D)
+        try writer.array(value.elements, writeHitPathElement)
         writer.byte(0x7D)
     }
 
@@ -2214,12 +2161,7 @@ internal enum GeneratedWireCodec {
             if !first { writer.byte(0x2C) }
             first = false
             writer.raw(#""blockerIds":"#)
-            writer.byte(0x5B)
-            for (i, item) in fieldValue.enumerated() {
-                if i > 0 { writer.byte(0x2C) }
-                writer.int(item)
-            }
-            writer.byte(0x5D)
+            try writer.array(fieldValue) { item, writer in writer.int(item) }
         }
         if let fieldValue = value.clipsChildren {
             if !first { writer.byte(0x2C) }
@@ -2511,12 +2453,7 @@ internal enum GeneratedWireCodec {
     internal static func writeGestureExclusive(_ value: GestureExclusive, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"exclusive""#)
         writer.raw(#","children":"#)
-        writer.byte(0x5B)
-        for (i, item) in value.children.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            try writeGestureTree(item, to: &writer)
-        }
-        writer.byte(0x5D)
+        try writer.array(value.children, writeGestureTree)
         writer.byte(0x7D)
     }
 
@@ -2538,12 +2475,7 @@ internal enum GeneratedWireCodec {
     internal static func writeGestureSequence(_ value: GestureSequence, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"sequence""#)
         writer.raw(#","children":"#)
-        writer.byte(0x5B)
-        for (i, item) in value.children.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            try writeGestureTree(item, to: &writer)
-        }
-        writer.byte(0x5D)
+        try writer.array(value.children, writeGestureTree)
         writer.byte(0x7D)
     }
 
@@ -2565,12 +2497,7 @@ internal enum GeneratedWireCodec {
     internal static func writeGestureSimultaneous(_ value: GestureSimultaneous, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"simultaneous""#)
         writer.raw(#","children":"#)
-        writer.byte(0x5B)
-        for (i, item) in value.children.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            try writeGestureTree(item, to: &writer)
-        }
-        writer.byte(0x5D)
+        try writer.array(value.children, writeGestureTree)
         writer.byte(0x7D)
     }
 
@@ -2815,12 +2742,7 @@ internal enum GeneratedWireCodec {
         writer.string(value.byName)
         if let fieldValue = value.cells {
             writer.raw(#","cells":"#)
-            writer.byte(0x5B)
-            for (i, item) in fieldValue.enumerated() {
-                if i > 0 { writer.byte(0x2C) }
-                try writeRect(item, to: &writer)
-            }
-            writer.byte(0x5D)
+            try writer.array(fieldValue, writeRect)
         }
         writer.raw(#","source":"#)
         writer.string(value.source.rawValue)
@@ -2855,19 +2777,9 @@ internal enum GeneratedWireCodec {
         writer.raw(#","tested":"#)
         try writeRect(value.tested, to: &writer)
         writer.raw(#","remaining":"#)
-        writer.byte(0x5B)
-        for (i, item) in value.remaining.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            try writeRect(item, to: &writer)
-        }
-        writer.byte(0x5D)
+        try writer.array(value.remaining, writeRect)
         writer.raw(#","blockers":"#)
-        writer.byte(0x5B)
-        for (i, item) in value.blockers.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            try writeOcclusionBlocker(item, to: &writer)
-        }
-        writer.byte(0x5D)
+        try writer.array(value.blockers, writeOcclusionBlocker)
         writer.byte(0x7D)
     }
 
@@ -2918,30 +2830,12 @@ internal enum GeneratedWireCodec {
         writer.string(value.className)
         writer.raw(#","simpleName":"#)
         writer.string(value.simpleName)
-        if let fieldValue = value.role {
-            writer.raw(#","role":"#)
-            writer.string(fieldValue)
-        }
-        if let fieldValue = value.text {
-            writer.raw(#","text":"#)
-            writer.string(fieldValue)
-        }
-        if let fieldValue = value.label {
-            writer.raw(#","label":"#)
-            writer.string(fieldValue)
-        }
-        if let fieldValue = value.hint {
-            writer.raw(#","hint":"#)
-            writer.string(fieldValue)
-        }
-        if let fieldValue = value.value {
-            writer.raw(#","value":"#)
-            writer.string(fieldValue)
-        }
-        if let fieldValue = value.testId {
-            writer.raw(#","testId":"#)
-            writer.string(fieldValue)
-        }
+        writer.optional(#","role":"#, value.role)
+        writer.optional(#","text":"#, value.text)
+        writer.optional(#","label":"#, value.label)
+        writer.optional(#","hint":"#, value.hint)
+        writer.optional(#","value":"#, value.value)
+        writer.optional(#","testId":"#, value.testId)
         writer.raw(#","bounds":"#)
         try writeRect(value.bounds, to: &writer)
         writer.raw(#","state":"#)
@@ -2951,18 +2845,10 @@ internal enum GeneratedWireCodec {
             try writeNodeVisibility(fieldValue, to: &writer)
         }
         writer.raw(#","actions":"#)
-        writer.byte(0x5B)
-        for (i, item) in value.actions.enumerated() {
-            if i > 0 { writer.byte(0x2C) }
-            writer.string(item.rawValue)
-        }
-        writer.byte(0x5D)
+        try writer.array(value.actions) { item, writer in writer.string(item.rawValue) }
         writer.raw(#","origin":"#)
         writer.string(value.origin)
-        if let fieldValue = value.source {
-            writer.raw(#","source":"#)
-            writer.string(fieldValue)
-        }
+        writer.optional(#","source":"#, value.source)
         if let fieldValue = value.ios {
             writer.raw(#","ios":"#)
             try writeIosNodeInfo(fieldValue, to: &writer)
@@ -3056,14 +2942,8 @@ internal enum GeneratedWireCodec {
             writer.raw(#","rootId":"#)
             writer.int(fieldValue)
         }
-        if let fieldValue = value.isContainer {
-            writer.raw(#","isContainer":"#)
-            writer.bool(fieldValue)
-        }
-        if let fieldValue = value.isPresented {
-            writer.raw(#","isPresented":"#)
-            writer.bool(fieldValue)
-        }
+        writer.optional(#","isContainer":"#, value.isContainer)
+        writer.optional(#","isPresented":"#, value.isPresented)
     }
 
     private static let keysPageNode: Set<String> = ["id", "className", "simpleName", "rootId", "isContainer", "isPresented", "children"]
@@ -3116,19 +2996,22 @@ internal enum GeneratedWireCodec {
             writer.int(fieldValue)
         }
         writer.raw(#","roots":"#)
-        try writer.writeForest(value.roots, children: \.children, childrenPrefix: #","children":["#) { writer, item in
-            try writeRawNodeHeader(item, to: &writer)
-        }
+        try writer.writeForest(
+            value.roots,
+            children: \.children,
+            childrenPrefix: #","children":["#,
+            writeHeader: writeRawNodeHeader
+        )
         if let fieldValue = value.pages {
             writer.raw(#","pages":"#)
-            try writer.writeForest(fieldValue, children: \.children, childrenPrefix: #","children":["#) { writer, item in
-                try writePageNodeHeader(item, to: &writer)
-            }
+            try writer.writeForest(
+                fieldValue,
+                children: \.children,
+                childrenPrefix: #","children":["#,
+                writeHeader: writePageNodeHeader
+            )
         }
-        if let fieldValue = value.truncated {
-            writer.raw(#","truncated":"#)
-            writer.bool(fieldValue)
-        }
+        writer.optional(#","truncated":"#, value.truncated)
         writer.byte(0x7D)
     }
 

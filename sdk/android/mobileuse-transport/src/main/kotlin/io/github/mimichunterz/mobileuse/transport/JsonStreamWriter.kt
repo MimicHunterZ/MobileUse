@@ -25,6 +25,27 @@ internal class JsonStreamWriter internal constructor(
         buffer[size++] = b.toByte()
     }
 
+    internal fun optional(prefix: String, value: String?) {
+        if (value == null) return
+        raw(prefix)
+        string(value)
+    }
+
+    internal fun optional(prefix: String, value: Boolean?) {
+        if (value == null) return
+        raw(prefix)
+        bool(value)
+    }
+
+    internal inline fun <T> array(items: List<T>, write: (T) -> Unit) {
+        byte(0x5B)
+        for (i in items.indices) {
+            if (i > 0) byte(0x2C)
+            write(items[i])
+        }
+        byte(0x5D)
+    }
+
     internal fun bool(value: Boolean) {
         if (value) raw("true") else raw("false")
     }
@@ -163,7 +184,7 @@ internal class JsonStreamWriter internal constructor(
         nodes: List<Node>,
         children: (Node) -> List<Node>?,
         childrenPrefix: String,
-        writeHeader: (JsonStreamWriter, Node) -> Unit,
+        writeHeader: (Node, JsonStreamWriter) -> Unit,
     ) {
         val stack = ArrayList<Pair<List<Node>, Int>>(32)
         stack.add(nodes to 0)
@@ -181,7 +202,7 @@ internal class JsonStreamWriter internal constructor(
             if (index > 0) byte(0x2C)
             stack[topIdx] = siblings to (index + 1)
             val node = siblings[index]
-            writeHeader(this, node)
+            writeHeader(node, this)
             val nested = children(node)
             if (nested != null) {
                 raw(childrenPrefix)
