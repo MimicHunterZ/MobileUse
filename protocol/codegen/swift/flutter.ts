@@ -12,6 +12,7 @@ import { swiftTemplates } from "../templates.ts";
 import {
   emitSwiftFieldDecode,
   emitSwiftJsonPrimitives,
+  emitSwiftJsonTypes,
   emitSwiftTypeDecoder,
   FLUTTER_DECODER,
 } from "./decode.ts";
@@ -56,14 +57,7 @@ function emitSwiftFlutterBridgeSource(
     "import MobileUseProtocol",
     "#endif",
     "",
-    "internal struct FlutterDecodeError: Error, Equatable, Sendable {",
-    "    internal let message: String",
-    "",
-    "    internal init(_ message: String) {",
-    "        self.message = message",
-    "    }",
-    "}",
-    "",
+    ...emitSwiftJsonTypes(FLUTTER_DECODER),
     "internal struct FlutterSnapshotPayload: Sendable {",
     `    internal static let channel = "${constants.flutter.channel}"`,
     `    internal static let method = "${constants.flutter.snapshot}"`,

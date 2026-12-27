@@ -25,6 +25,50 @@ export const FLUTTER_DECODER: SwiftDecoderConfig = {
   allowWireTypes: false,
 };
 
+export function emitSwiftJsonTypes(cfg: SwiftDecoderConfig): string[] {
+  const cases = [
+    ["bool", "Bool"],
+    ["int", "Int64"],
+    ["double", "Double"],
+    ["string", "String"],
+    ["array", "[Self]"],
+    ["object", "[String: Self]"],
+  ] as const;
+  const traits = cfg.allowWireTypes ? "Equatable, Sendable, Decodable" : "Decodable";
+  const label = cfg.allowWireTypes ? "JSON" : "Flutter JSON";
+  return [
+    `internal struct ${cfg.errorType}: Error, Equatable, Sendable {`,
+    "    internal let message: String",
+    "",
+    "    internal init(_ message: String) {",
+    "        self.message = message",
+    "    }",
+    "}",
+    "",
+    `${cfg.visibility} enum ${cfg.valueType}: ${traits} {`,
+    "    case null",
+    ...cases.map(([name, type]) => `    case ${name}(${type})`),
+    "",
+    "    init(from decoder: Decoder) throws {",
+    "        let container = try decoder.singleValueContainer()",
+    "        if container.decodeNil() {",
+    "            self = .null",
+    ...cases.flatMap(([name, type]) => [
+      `        } else if let value = try? container.decode(${type}.self) {`,
+      `            self = .${name}(value)`,
+    ]),
+    "        } else {",
+    "            throw DecodingError.dataCorruptedError(",
+    "                in: container,",
+    `                debugDescription: "Unsupported ${label} value"`,
+    "            )",
+    "        }",
+    "    }",
+    "}",
+    "",
+  ];
+}
+
 function swiftDecodeExpr(
   expr: string,
   type: FieldType,
