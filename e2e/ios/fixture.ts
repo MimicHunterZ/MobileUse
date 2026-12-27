@@ -88,9 +88,8 @@ export function dataFile(device: string, bundle: string, name: string) {
   return join(sim("get_app_container", device, bundle, "data"), "tmp", name);
 }
 export function session(mobileuse: MobileUse, pid: number, bundle: string, lock: string) {
-  const target = ["--app", bundle, "--lock", lock];
   function query(...args: string[]) {
-    return mobileuse(...args, ...target);
+    return mobileuse(...args, ...active.target);
   }
   function tree(...args: string[]) {
     return query("tree", ...args, "--full", "--format", "json");
@@ -133,7 +132,21 @@ export function session(mobileuse: MobileUse, pid: number, bundle: string, lock:
     process.kill(pid, "SIGUSR1");
     await sleep(ms);
   }
-  return { mobileuse, pid, bundle, lock, target, query, tree, expand, capture, advance };
+  const active = {
+    mobileuse,
+    pid,
+    bundle,
+    lock,
+    get target() {
+      return ["--app", bundle, "--lock", this.lock];
+    },
+    query,
+    tree,
+    expand,
+    capture,
+    advance,
+  };
+  return active;
 }
 export type Session = ReturnType<typeof session>;
 export async function run(
@@ -161,8 +174,7 @@ export async function run(
       active = session(mobileuse, pid, bundle, lock);
       await verify(active);
     } finally {
-      // Interruption scenarios replace the lock in the live CLI target.
-      const lockId = active?.target.at(-1) ?? lock;
+      const lockId = active?.lock ?? lock;
       const result = mobileuse("unlock", "--lock", lockId);
       assert(result.released && result.lockId === lockId && result.deviceId === device);
     }
