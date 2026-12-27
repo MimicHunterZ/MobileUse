@@ -62,27 +62,3 @@ it("uses a count-only script's single global capture as the baseline for a later
     adb(device, "shell", "setprop", prop, previous || "''");
   }
 });
-
-it("keeps the old snapshot searchable after a tap and a fresh query", async () => {
-  await launch(["--es", "scene", "state/counter"], ".debug.CaseScenarioActivity");
-  const result = mobileuseJson(
-    "run",
-    `
-    const s = await mobileuse.tree()
-    const [button] = s.find({testId: "state-counter-increment"})
-    const counter = {testId: "state-counter-current-value"}
-    await mobileuse.input.tap(button.ref)
-    let live = await mobileuse.find(counter)
-    const deadline = Date.now() + 5000
-    while (live.matches[0]?.text !== "当前值：1" && Date.now() < deadline) {
-      live = await mobileuse.find(counter)
-    }
-    return {before: s.find(counter), after: live.matches, original: s.snapshotId, latest: live.snapshotId}
-  `,
-  );
-  expect(result.body).toMatchObject({
-    ok: true,
-    data: { before: [{ text: "当前值：0" }], after: [{ text: "当前值：1" }] },
-  });
-  expect(result.body.data.original).not.toEqual(result.body.data.latest);
-});

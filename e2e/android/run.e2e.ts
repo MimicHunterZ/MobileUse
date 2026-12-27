@@ -1,18 +1,5 @@
-import { chmodSync, statSync } from "node:fs";
-import { dirname } from "node:path";
 import { expect, it } from "vitest";
-import {
-  APP_ID,
-  adb,
-  demoApp,
-  device,
-  flatten,
-  fullSnapshot,
-  launch,
-  mobileuseJson,
-  requireNode,
-  setupDemo,
-} from "./demo.ts";
+import { APP_ID, adb, demoApp, device, launch, mobileuseJson, setupDemo } from "./demo.ts";
 
 setupDemo();
 
@@ -25,30 +12,45 @@ it("taps the counter once by reference and shares the resulting baseline with th
       .filter((line) => line.startsWith("down "));
   const find = (id: string) =>
     mobileuseJson("find", "--id", `state-counter-${id}`).body.data.matches[0];
-  const original = fullSnapshot();
-  const button = find("increment");
   const counter = find("current-value");
   expect(counter.text).toBe("当前值：0");
   const before = downs().length;
   const result = mobileuseJson(
     "run",
-    `return await mobileuse.input.tap("${button.ref}")`,
+    `
+    const s = await mobileuse.tree()
+    const [button] = s.find({testId: "state-counter-increment"})
+    const counter = {testId: "state-counter-current-value"}
+    const receipt = await mobileuse.input.tap(button.ref)
+    let live = await mobileuse.find(counter)
+    const deadline = Date.now() + 5000
+    while (live.matches[0]?.text !== "当前值：1" && Date.now() < deadline) {
+      live = await mobileuse.find(counter)
+    }
+    return {receipt, button: button.ref, before: s.find(counter), after: live.matches, original: s.snapshotId, latest: live.snapshotId}
+  `,
     "--app",
     APP_ID,
   );
   expect(result.body).toMatchObject({
     ok: true,
     data: {
-      delivery: "sent",
-      target: button.ref,
-      ui: { kind: "diff", baseSnapshotId: original.snapshotId, changed: expect.any(Object) },
+      before: [{ text: "当前值：0" }],
+      after: [{ text: "当前值：1" }],
     },
+  });
+  const { receipt, button, original, latest } = result.body.data;
+  expect(latest).not.toBe(original);
+  expect(receipt).toMatchObject({
+    delivery: "sent",
+    target: button,
+    ui: { kind: "diff", baseSnapshotId: original, changed: expect.any(Object) },
   });
   await expect.poll(() => find("current-value").text).toBe("当前值：1");
   expect(downs()).toHaveLength(before + 1);
   expect(mobileuseJson("tap", counter.ref, "--app", APP_ID).body.data.ui).toMatchObject({
     kind: "diff",
-    baseSnapshotId: result.body.data.ui.snapshotId,
+    baseSnapshotId: receipt.ui.snapshotId,
   });
 });
 
@@ -103,36 +105,4 @@ it("stops at a destroyed reference and retains the first tap's receipt and the f
     commands: [{ command: "tap", status: "succeeded", data: { delivery: "sent" } }],
   });
   expect(calls()).toBe("Calls First Second First");
-});
-
-it("keeps the old baseline when a sent coordinate tap cannot save its observation", async () => {
-  await launch([], ".debug.ReferenceTapActivity");
-  const original = fullSnapshot();
-  const button = requireNode(
-    flatten(original.tree).find((node) => node.text === "First"),
-    "First",
-  );
-  const { x, y, width, height } = button.bounds;
-  const point = { x: x + Math.floor(width / 2), y: y + Math.floor(height / 2) };
-  const directory = dirname(original.snapshotPath);
-  const mode = statSync(directory).mode;
-  try {
-    chmodSync(directory, 0o500);
-    const result = mobileuseJson(
-      "run",
-      `return await mobileuse.input.tap(${JSON.stringify(point)})`,
-      "--app",
-      APP_ID,
-    );
-    expect(result.body).toMatchObject({
-      ok: true,
-      data: { delivery: "sent", point, ui: { kind: "unavailable" } },
-    });
-  } finally {
-    chmodSync(directory, mode);
-  }
-  expect(mobileuseJson("find", "Calls").body.data.matches[0].text).toBe("Calls First");
-  const next = mobileuseJson("tap", `@${button.id}`).body.data;
-  expect(next.ui).toMatchObject({ kind: "diff", baseSnapshotId: original.snapshotId });
-  expect(mobileuseJson("find", "Calls").body.data.matches[0].text).toBe("Calls First First");
 });

@@ -300,7 +300,9 @@ testScene("swipe", async (entry) => {
   const horizontal = mobileuse("swipe", xy(point), "right", "--distance", "0.25", ...target);
   expect(checkDiff(horizontal)).toMatchObject({ point, end: { y: point.y } });
   expect(horizontal.end.x).toBeGreaterThan(point.x);
-  const expected = ["tap 1", "long 1", "horizontal 1"];
+  const reverse = mobileuse("swipe", xy(horizontal.end), xy(point), "--duration", "400", ...target);
+  expect(checkDiff(reverse)).toMatchObject({ point: horizontal.end, end: point });
+  const expected = ["tap 1", "long 1", "horizontal 1", "horizontal 1"];
   await received(expected);
   const vertical = mobileuse("swipe", id, "up", ...target);
   expect(checkDiff(vertical)).toMatchObject({
@@ -316,7 +318,7 @@ testScene("swipe", async (entry) => {
   expect(start.y).toBeLessThan(box.y + box.height);
   await received([...expected, expect.stringMatching(/^offset /)]);
   const events = read();
-  const offset = Number(events[3]?.split(" ")[1]);
+  const offset = Number(events.at(-1)?.split(" ")[1]);
   expect(offset).toBeGreaterThan(0);
   const livePoint = view.tap(row);
   expect(livePoint.y).toBeLessThan(point.y);
@@ -329,7 +331,13 @@ testScene("swipe", async (entry) => {
   expect(Math.abs(box.y - moved.bounds.y - offset * view.full.screen.scale)).toBeLessThanOrEqual(1);
   expect(fresh.tap(moved)).toEqual(livePoint);
   const oldIndex = 1 + Math.floor((point.y - moved.bounds.y) / box.height);
-  await received([...events, "tap 1", `tap ${oldIndex}`, "tap 1"]);
+  const taps = [...events, "tap 1", `tap ${oldIndex}`, "tap 1"];
+  await received(taps);
+  const center = mobileuse("swipe", "up", "--distance", "120", ...target);
+  expect(checkDiff(center)).toMatchObject({ delivery: "sent", via });
+  expect(center.point.y - center.end.y).toBe(120);
+  await received([...taps, expect.stringMatching(/^offset /)]);
+  expect(Number(read().at(-1)?.split(" ")[1])).toBeGreaterThan(offset);
 });
 
 function background(...args: string[]) {

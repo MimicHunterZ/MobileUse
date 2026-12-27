@@ -6,7 +6,7 @@ import {
   checkCleanup,
   checkClosedLaunchPipe,
   checkHistory,
-  checkLogCallbacks,
+  checkLogUnlock,
   history,
   listen,
 } from "../shared/logs.ts";
@@ -126,8 +126,8 @@ it("streams only new application callbacks while the same lock sends input", asy
   expect(cli("run", code)).toBe(`${token} tap`);
 });
 
-it("stops log callbacks on timeout and preserves failures in scripts", () =>
-  checkLogCallbacks(cli));
+it("stops a script log batch when a second CLI process releases the lock", () =>
+  checkLogUnlock(cli));
 
 it("reaps device logcat for busy or idle timeouts, cancellation, pipe closure and unlock", async () => {
   await checkCleanup(
