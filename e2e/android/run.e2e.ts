@@ -3,8 +3,20 @@ import { APP_ID, adb, demoApp, device, launch, mobileuseJson, setupDemo } from "
 
 setupDemo();
 
+// A resumed activity can report foreground while a system window owns input.
+// Check WindowManager before sending any taps. Never retry a sent operation.
+async function launchFocused(activity: string, args: string[] = []) {
+  await launch(args, activity);
+  await expect
+    .poll(() => adb(device, "shell", "dumpsys window | grep mCurrentFocus= || true").trim(), {
+      timeout: 15_000,
+      interval: 250,
+    })
+    .toContain(activity);
+}
+
 it("taps the counter once by reference and shares the resulting baseline with the CLI", async () => {
-  await launch(["--es", "scene", "state/counter"], ".debug.CaseScenarioActivity");
+  await launchFocused(".debug.CaseScenarioActivity", ["--es", "scene", "state/counter"]);
   const { pid } = demoApp();
   const downs = () =>
     adb(device, "logcat", "-d", "-v", "raw", `--pid=${pid}`, "-s", "DemoTap:I")
@@ -32,7 +44,8 @@ it("taps the counter once by reference and shares the resulting baseline with th
     "--app",
     APP_ID,
   );
-  expect(result.body).toMatchObject({
+  const touches = downs().slice(before);
+  expect(result.body, `Application down events: ${JSON.stringify(touches)}`).toMatchObject({
     ok: true,
     data: {
       before: [{ text: "当前值：0" }],
@@ -56,9 +69,9 @@ it("taps the counter once by reference and shares the resulting baseline with th
 
 it("stops at a destroyed reference and retains the first tap's receipt and the failing line", async () => {
   const ref = (text: string) => mobileuseJson("find", text, "--exact").body.data.matches[0].ref;
-  await launch([], ".debug.ReferenceTapActivity");
+  await launchFocused(".debug.ReferenceTapActivity");
   const stale = ref("First");
-  await launch([], ".debug.ReferenceTapActivity");
+  await launchFocused(".debug.ReferenceTapActivity");
   const first = ref("First");
   const second = ref("Second");
   const script = [first, stale, second]
