@@ -7,6 +7,7 @@ import {
   emitWireShapeUnionCodec,
   emitWireStringEnumCodec,
 } from "./codec.ts";
+import { emitKotlinObjectChecks, TRANSPORT_DECODE_TARGET } from "./decode.ts";
 import { emitKotlinDispatcher } from "./dispatcher.ts";
 import { computeSuperInterfaces, emitKotlinModelDef } from "./model.ts";
 
@@ -60,7 +61,11 @@ export function emitKotlinTransport(
     lines.push(...emitKotlinModelDef(def, envelopeSupers.get(def.name) ?? [], "internal"), "");
   }
 
-  lines.push("internal object GeneratedWireCodec {");
+  lines.push(
+    ...emitKotlinObjectChecks(TRANSPORT_DECODE_TARGET),
+    "",
+    "internal object GeneratedWireCodec {",
+  );
 
   if (hostExtensions) {
     lines.push(...emitTransportHostExtensionsCodec(streamable.has("RawNode")), "");

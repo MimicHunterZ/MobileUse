@@ -9,6 +9,7 @@ import type {
 import { kotlinTemplates } from "../templates.ts";
 import {
   emitKotlinFieldDecode,
+  emitKotlinObjectChecks,
   emitKotlinTypeDecoder,
   FLUTTER_EVAL_DECODE_TARGET,
   FLUTTER_SNAPSHOT_DECODE_TARGET,
@@ -95,7 +96,12 @@ function emitFlutterBridgeSource(
     lines.push("", ...emitKotlinFlutterEvalCall(flutterEval, constants));
   }
 
-  lines.push("", ...kotlinTemplates.flutterJsonParser);
+  lines.push(
+    "",
+    ...emitKotlinObjectChecks(FLUTTER_SNAPSHOT_DECODE_TARGET),
+    "",
+    ...kotlinTemplates.flutterJsonParser,
+  );
 
   return `${lines.join("\n").trimEnd()}\n`;
 }

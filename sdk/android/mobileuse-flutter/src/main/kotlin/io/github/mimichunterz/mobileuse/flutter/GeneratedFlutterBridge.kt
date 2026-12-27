@@ -80,10 +80,7 @@ internal class FlutterSnapshotPayload private constructor(
 
         private val keysRect = setOf("x", "y", "width", "height")
         private fun decodeRect(value: FlutterJsonValue): Rect {
-            val obj = FlutterJsonCodec.asObject(value, "Rect")
-            if (!keysRect.containsAll(obj.entries.keys)) {
-                throw FlutterDecodeException("Unexpected field in Rect")
-            }
+            val obj = strictObject(value, "Rect", keysRect)
             return Rect(
                 x = FlutterJsonCodec.asDouble(obj.require("x", "Rect"), "Rect.x"),
                 y = FlutterJsonCodec.asDouble(obj.require("y", "Rect"), "Rect.y"),
@@ -94,10 +91,7 @@ internal class FlutterSnapshotPayload private constructor(
 
         private val keysFlutterElementTable = setOf("isolateId", "viewId", "byNode", "retained")
         private fun decodeFlutterElementTable(value: FlutterJsonValue): FlutterElementTable {
-            val obj = FlutterJsonCodec.asObject(value, "FlutterElementTable")
-            if (!keysFlutterElementTable.containsAll(obj.entries.keys)) {
-                throw FlutterDecodeException("Unexpected field in FlutterElementTable")
-            }
+            val obj = strictObject(value, "FlutterElementTable", keysFlutterElementTable)
             return FlutterElementTable(
                 isolateId = FlutterJsonCodec.asString(obj.require("isolateId", "FlutterElementTable"), "FlutterElementTable.isolateId"),
                 viewId = FlutterJsonCodec.asInt(obj.require("viewId", "FlutterElementTable"), "FlutterElementTable.viewId"),
@@ -108,10 +102,7 @@ internal class FlutterSnapshotPayload private constructor(
 
         private val keysFlutterSourceSite = setOf("fileIndex", "line", "column", "call", "local")
         private fun decodeFlutterSourceSite(value: FlutterJsonValue): FlutterSourceSite {
-            val obj = FlutterJsonCodec.asObject(value, "FlutterSourceSite")
-            if (!keysFlutterSourceSite.containsAll(obj.entries.keys)) {
-                throw FlutterDecodeException("Unexpected field in FlutterSourceSite")
-            }
+            val obj = strictObject(value, "FlutterSourceSite", keysFlutterSourceSite)
             return FlutterSourceSite(
                 fileIndex = FlutterJsonCodec.asInt(obj.require("fileIndex", "FlutterSourceSite"), "FlutterSourceSite.fileIndex"),
                 line = FlutterJsonCodec.asInt(obj.require("line", "FlutterSourceSite"), "FlutterSourceSite.line"),
@@ -123,10 +114,7 @@ internal class FlutterSnapshotPayload private constructor(
 
         private val keysFlutterSourceTable = setOf("files", "sites", "byNode")
         private fun decodeFlutterSourceTable(value: FlutterJsonValue): FlutterSourceTable {
-            val obj = FlutterJsonCodec.asObject(value, "FlutterSourceTable")
-            if (!keysFlutterSourceTable.containsAll(obj.entries.keys)) {
-                throw FlutterDecodeException("Unexpected field in FlutterSourceTable")
-            }
+            val obj = strictObject(value, "FlutterSourceTable", keysFlutterSourceTable)
             return FlutterSourceTable(
                 files = FlutterJsonCodec.asArray(obj.require("files", "FlutterSourceTable"), "FlutterSourceTable.files").items.map { item -> FlutterJsonCodec.asString(item, "FlutterSourceTable.files[]") },
                 sites = FlutterJsonCodec.asArray(obj.require("sites", "FlutterSourceTable"), "FlutterSourceTable.sites").items.map { item -> decodeFlutterSourceSite(item) },
@@ -150,10 +138,7 @@ internal class FlutterSnapshotPayload private constructor(
 
         private val keysNodeState = setOf("enabled", "checked", "selected", "focused", "scrollable")
         private fun decodeNodeState(value: FlutterJsonValue): NodeState {
-            val obj = FlutterJsonCodec.asObject(value, "NodeState")
-            if (!keysNodeState.containsAll(obj.entries.keys)) {
-                throw FlutterDecodeException("Unexpected field in NodeState")
-            }
+            val obj = strictObject(value, "NodeState", keysNodeState)
             return NodeState(
                 enabled = FlutterJsonCodec.asBoolean(obj.require("enabled", "NodeState"), "NodeState.enabled"),
                 checked = obj.entries["checked"]?.let { FlutterJsonCodec.asBoolean(it, "NodeState.checked") },
@@ -165,27 +150,15 @@ internal class FlutterSnapshotPayload private constructor(
 
         private val keysNodeVisibilityHidden = setOf("kind")
         private fun decodeNodeVisibilityHidden(value: FlutterJsonValue): NodeVisibilityHidden {
-            val obj = FlutterJsonCodec.asObject(value, "NodeVisibilityHidden")
-            if (!keysNodeVisibilityHidden.containsAll(obj.entries.keys)) {
-                throw FlutterDecodeException("Unexpected field in NodeVisibilityHidden")
-            }
-            val actualKind = FlutterJsonCodec.asString(obj.require("kind", "NodeVisibilityHidden"), "NodeVisibilityHidden.kind")
-            if (actualKind != "hidden") {
-                throw FlutterDecodeException("Expected NodeVisibilityHidden.kind == 'hidden', got '$actualKind'")
-            }
+            val obj = strictObject(value, "NodeVisibilityHidden", keysNodeVisibilityHidden)
+            requireLiteral(obj, "NodeVisibilityHidden", "kind", "hidden")
             return NodeVisibilityHidden
         }
 
         private val keysNodeVisibilityOffscreen = setOf("kind", "direction")
         private fun decodeNodeVisibilityOffscreen(value: FlutterJsonValue): NodeVisibilityOffscreen {
-            val obj = FlutterJsonCodec.asObject(value, "NodeVisibilityOffscreen")
-            if (!keysNodeVisibilityOffscreen.containsAll(obj.entries.keys)) {
-                throw FlutterDecodeException("Unexpected field in NodeVisibilityOffscreen")
-            }
-            val actualKind = FlutterJsonCodec.asString(obj.require("kind", "NodeVisibilityOffscreen"), "NodeVisibilityOffscreen.kind")
-            if (actualKind != "offscreen") {
-                throw FlutterDecodeException("Expected NodeVisibilityOffscreen.kind == 'offscreen', got '$actualKind'")
-            }
+            val obj = strictObject(value, "NodeVisibilityOffscreen", keysNodeVisibilityOffscreen)
+            requireLiteral(obj, "NodeVisibilityOffscreen", "kind", "offscreen")
             return NodeVisibilityOffscreen(
                 direction = obj.entries["direction"]?.let { decodeOffscreenDirection(it) }
             )
@@ -193,14 +166,8 @@ internal class FlutterSnapshotPayload private constructor(
 
         private val keysNodeVisibilityBlocked = setOf("kind", "byId", "byName", "inferred")
         private fun decodeNodeVisibilityBlocked(value: FlutterJsonValue): NodeVisibilityBlocked {
-            val obj = FlutterJsonCodec.asObject(value, "NodeVisibilityBlocked")
-            if (!keysNodeVisibilityBlocked.containsAll(obj.entries.keys)) {
-                throw FlutterDecodeException("Unexpected field in NodeVisibilityBlocked")
-            }
-            val actualKind = FlutterJsonCodec.asString(obj.require("kind", "NodeVisibilityBlocked"), "NodeVisibilityBlocked.kind")
-            if (actualKind != "blocked") {
-                throw FlutterDecodeException("Expected NodeVisibilityBlocked.kind == 'blocked', got '$actualKind'")
-            }
+            val obj = strictObject(value, "NodeVisibilityBlocked", keysNodeVisibilityBlocked)
+            requireLiteral(obj, "NodeVisibilityBlocked", "kind", "blocked")
             return NodeVisibilityBlocked(
                 byId = FlutterJsonCodec.asInt(obj.require("byId", "NodeVisibilityBlocked"), "NodeVisibilityBlocked.byId"),
                 byName = FlutterJsonCodec.asString(obj.require("byName", "NodeVisibilityBlocked"), "NodeVisibilityBlocked.byName"),
@@ -220,10 +187,7 @@ internal class FlutterSnapshotPayload private constructor(
 
         private val keysTouchGeometry = setOf("clip", "blockerIds", "clipsChildren")
         private fun decodeTouchGeometry(value: FlutterJsonValue): TouchGeometry {
-            val obj = FlutterJsonCodec.asObject(value, "TouchGeometry")
-            if (!keysTouchGeometry.containsAll(obj.entries.keys)) {
-                throw FlutterDecodeException("Unexpected field in TouchGeometry")
-            }
+            val obj = strictObject(value, "TouchGeometry", keysTouchGeometry)
             return TouchGeometry(
                 clip = obj.entries["clip"]?.let { decodeRect(it) },
                 blockerIds = obj.entries["blockerIds"]?.let { FlutterJsonCodec.asArray(it, "TouchGeometry.blockerIds").items.map { item -> FlutterJsonCodec.asInt(item, "TouchGeometry.blockerIds[]") } },
@@ -233,10 +197,7 @@ internal class FlutterSnapshotPayload private constructor(
 
         private val keysFlutterNodeInfo = setOf("local", "platformViewId", "noBox", "clipRect")
         private fun decodeFlutterNodeInfo(value: FlutterJsonValue): FlutterNodeInfo {
-            val obj = FlutterJsonCodec.asObject(value, "FlutterNodeInfo")
-            if (!keysFlutterNodeInfo.containsAll(obj.entries.keys)) {
-                throw FlutterDecodeException("Unexpected field in FlutterNodeInfo")
-            }
+            val obj = strictObject(value, "FlutterNodeInfo", keysFlutterNodeInfo)
             return FlutterNodeInfo(
                 local = obj.entries["local"]?.let { FlutterJsonCodec.asBoolean(it, "FlutterNodeInfo.local") },
                 platformViewId = obj.entries["platformViewId"]?.let { FlutterJsonCodec.asLong(it, "FlutterNodeInfo.platformViewId") },
@@ -316,10 +277,7 @@ internal class FlutterEvalCall<T> private constructor(
 
         private val keysEvalReleaseResult = setOf("released")
         private fun decodeEvalReleaseResult(value: FlutterJsonValue): EvalReleaseResult {
-            val obj = FlutterJsonCodec.asObject(value, "EvalReleaseResult")
-            if (!keysEvalReleaseResult.containsAll(obj.entries.keys)) {
-                throw FlutterDecodeException("Unexpected field in EvalReleaseResult")
-            }
+            val obj = strictObject(value, "EvalReleaseResult", keysEvalReleaseResult)
             return EvalReleaseResult(
                 released = FlutterJsonCodec.asBoolean(obj.require("released", "EvalReleaseResult"), "EvalReleaseResult.released")
             )
@@ -327,16 +285,28 @@ internal class FlutterEvalCall<T> private constructor(
 
         private val keysFlutterEvalResolveResult = setOf("vmServiceUri", "isolateId", "pinId")
         private fun decodeFlutterEvalResolveResult(value: FlutterJsonValue): FlutterEvalResolveResult {
-            val obj = FlutterJsonCodec.asObject(value, "FlutterEvalResolveResult")
-            if (!keysFlutterEvalResolveResult.containsAll(obj.entries.keys)) {
-                throw FlutterDecodeException("Unexpected field in FlutterEvalResolveResult")
-            }
+            val obj = strictObject(value, "FlutterEvalResolveResult", keysFlutterEvalResolveResult)
             return FlutterEvalResolveResult(
                 vmServiceUri = FlutterJsonCodec.asString(obj.require("vmServiceUri", "FlutterEvalResolveResult"), "FlutterEvalResolveResult.vmServiceUri"),
                 isolateId = FlutterJsonCodec.asString(obj.require("isolateId", "FlutterEvalResolveResult"), "FlutterEvalResolveResult.isolateId"),
                 pinId = FlutterJsonCodec.asString(obj.require("pinId", "FlutterEvalResolveResult"), "FlutterEvalResolveResult.pinId")
             )
         }
+    }
+}
+
+private fun strictObject(value: FlutterJsonValue, label: String, keys: Set<String>): FlutterJsonObject {
+    val obj = FlutterJsonCodec.asObject(value, label)
+    if (!keys.containsAll(obj.entries.keys)) {
+        throw FlutterDecodeException("Unexpected field in $label")
+    }
+    return obj
+}
+
+private fun requireLiteral(obj: FlutterJsonObject, owner: String, key: String, expected: String) {
+    val actual = FlutterJsonCodec.asString(obj.require(key, owner), "$owner.$key")
+    if (actual != expected) {
+        throw FlutterDecodeException("Expected $owner.$key == '$expected', got '$actual'")
     }
 }
 

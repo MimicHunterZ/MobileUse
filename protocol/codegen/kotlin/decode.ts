@@ -1,5 +1,5 @@
 import type { FieldPlan, FieldType, PlanType } from "../plan.ts";
-import { kotlinIdent, pascalCase } from "./types.ts";
+import { kotlinIdent, kotlinStringLiteral } from "./types.ts";
 
 interface KotlinDecodeTarget {
   codec: string;
@@ -35,6 +35,26 @@ export const FLUTTER_EVAL_DECODE_TARGET: KotlinDecodeTarget = {
   ...FLUTTER_SNAPSHOT_DECODE_TARGET,
   indent: "    ",
 };
+
+export function emitKotlinObjectChecks(target: KotlinDecodeTarget): string[] {
+  const object = target.isTransport ? "JsonObject" : "FlutterJsonObject";
+  return [
+    `private fun strictObject(value: ${target.valueType}, label: String, keys: Set<String>): ${object} {`,
+    `    val obj = ${target.codec}.asObject(value, label)`,
+    "    if (!keys.containsAll(obj.entries.keys)) {",
+    `        throw ${target.errorType}("Unexpected field in $label")`,
+    "    }",
+    "    return obj",
+    "}",
+    "",
+    `private fun requireLiteral(obj: ${object}, owner: String, key: String, expected: String) {`,
+    `    val actual = ${target.codec}.asString(obj.require(key, owner), "$owner.$key")`,
+    "    if (actual != expected) {",
+    `        throw ${target.errorType}("Expected $owner.$key == '$expected', got '$actual'")`,
+    "    }",
+    "}",
+  ];
+}
 
 function kotlinDecodeExpr(
   expr: string,
@@ -150,22 +170,14 @@ export function emitKotlinTypeDecoder(def: PlanType, target: KotlinDecodeTarget)
       lines.push(
         `${i}${target.visibility} fun decode${def.name}(value: ${target.valueType}): ${def.name} {`,
       );
-      lines.push(`${i}    val obj = ${target.codec}.asObject(value, "${def.name}")`);
-      if (def.strictKeys) {
-        lines.push(`${i}    if (!keys${def.name}.containsAll(obj.entries.keys)) {`);
-        lines.push(`${i}        throw ${target.errorType}("Unexpected field in ${def.name}")`);
-        lines.push(`${i}    }`);
-      }
-      for (const lf of def.literalFields) {
-        const actual = `actual${pascalCase(lf.name)}`;
+      const read = def.strictKeys
+        ? `strictObject(value, "${def.name}", keys${def.name})`
+        : `${target.codec}.asObject(value, "${def.name}")`;
+      lines.push(`${i}    val obj = ${read}`);
+      for (const field of def.literalFields) {
         lines.push(
-          `${i}    val ${actual} = ${target.codec}.asString(obj.require("${lf.name}", "${def.name}"), "${def.name}.${lf.name}")`,
+          `${i}    requireLiteral(obj, "${def.name}", "${field.name}", ${kotlinStringLiteral(field.literalString)})`,
         );
-        lines.push(`${i}    if (${actual} != "${lf.literalString}") {`);
-        lines.push(
-          `${i}        throw ${target.errorType}("Expected ${def.name}.${lf.name} == '${lf.literalString}', got '$${actual}'")`,
-        );
-        lines.push(`${i}    }`);
       }
       if (def.nonLiteralFields.length === 0) {
         lines.push(`${i}    return ${def.name}`);

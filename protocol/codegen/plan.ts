@@ -90,7 +90,7 @@ export interface ObjectPlan {
   fields: FieldPlan[];
   mutable: boolean;
   strictKeys: boolean;
-  literalFields: FieldPlan[];
+  literalFields: (FieldPlan & { literalString: string })[];
   nonLiteralFields: FieldPlan[];
   stream: StreamPlan | undefined;
 }
@@ -267,7 +267,9 @@ function planObject(def: ObjectDef, context: StreamContext): ObjectPlan {
     mutable: def.mutable === true,
     strictKeys: def.strictKeys === true,
     fields,
-    literalFields: fields.filter((f) => f.literalString !== undefined),
+    literalFields: fields.filter(
+      (f): f is FieldPlan & { literalString: string } => f.literalString !== undefined,
+    ),
     nonLiteralFields: fields.filter((f) => f.literalString === undefined),
     stream: context.streamable.has(def.name) ? planStream(def.name, fields, context) : undefined,
   };

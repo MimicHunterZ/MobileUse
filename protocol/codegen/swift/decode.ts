@@ -122,23 +122,16 @@ export function emitSwiftTypeDecoder(def: PlanType, cfg: SwiftDecoderConfig): st
           `    private static let keys${def.name}: Set<String> = [${def.fields.map((f) => JSON.stringify(f.name)).join(", ")}]`,
         );
       }
+      const read = def.strictKeys
+        ? `strictObject(value, "${def.name}", keys${def.name})`
+        : `asObject(value, "${def.name}")`;
       lines.push(
         `    ${cfg.visibility} static func decode${def.name}(_ value: ${cfg.valueType}) throws -> ${def.name} {`,
-        `        let obj = try ${h}asObject(value, "${def.name}")`,
+        `        let obj = try ${h}${read}`,
       );
-      if (def.strictKeys) {
+      for (const field of def.literalFields) {
         lines.push(
-          `        guard keys${def.name}.isSuperset(of: obj.keys) else {`,
-          `            throw ${cfg.errorType}("Unexpected field in ${def.name}")`,
-          "        }",
-        );
-      }
-      for (const lf of def.literalFields) {
-        lines.push(
-          `        let decoded_${lf.name} = try ${h}asString(try ${h}require("${lf.name}", in: obj, owner: "${def.name}"), "${def.name}.${lf.name}")`,
-          `        guard decoded_${lf.name} == "${lf.literalString}" else {`,
-          `            throw ${cfg.errorType}("Expected ${def.name}.${lf.name} == '${lf.literalString}', got '\\(decoded_${lf.name})'")`,
-          "        }",
+          `        try ${h}requireLiteral(obj, "${def.name}", "${field.name}", ${JSON.stringify(field.literalString)})`,
         );
       }
       if (def.nonLiteralFields.length === 0) {
@@ -200,6 +193,21 @@ export function emitSwiftJsonPrimitives({
     `            throw ${errorType}("Expected object for \\(label)")`,
     "        }",
     "        return fields",
+    "    }",
+    "",
+    `    ${modifier} func strictObject(_ value: ${valueType}, _ label: String, _ keys: Set<String>) throws -> [String: ${valueType}] {`,
+    "        let obj = try asObject(value, label)",
+    "        guard keys.isSuperset(of: obj.keys) else {",
+    `            throw ${errorType}("Unexpected field in \\(label)")`,
+    "        }",
+    "        return obj",
+    "    }",
+    "",
+    `    ${modifier} func requireLiteral(_ obj: [String: ${valueType}], _ owner: String, _ key: String, _ expected: String) throws {`,
+    '        let actual = try asString(try require(key, in: obj, owner: owner), "\\(owner).\\(key)")',
+    "        guard actual == expected else {",
+    `            throw ${errorType}("Expected \\(owner).\\(key) == '\\(expected)', got '\\(actual)'")`,
+    "        }",
     "    }",
     "",
     `    ${modifier} func asArray(_ value: ${valueType}, _ label: String) throws -> [${valueType}] {`,

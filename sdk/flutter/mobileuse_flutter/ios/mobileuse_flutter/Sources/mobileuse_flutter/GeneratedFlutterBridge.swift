@@ -81,10 +81,7 @@ internal struct FlutterSnapshotPayload: Sendable {
 
     private static let keysRect: Set<String> = ["x", "y", "width", "height"]
     private static func decodeRect(_ value: FlutterJsonValue) throws -> Rect {
-        let obj = try FlutterJsonCodec.asObject(value, "Rect")
-        guard keysRect.isSuperset(of: obj.keys) else {
-            throw FlutterDecodeError("Unexpected field in Rect")
-        }
+        let obj = try FlutterJsonCodec.strictObject(value, "Rect", keysRect)
         return Rect(
             x: try FlutterJsonCodec.asDouble(try FlutterJsonCodec.require("x", in: obj, owner: "Rect"), "Rect.x"),
             y: try FlutterJsonCodec.asDouble(try FlutterJsonCodec.require("y", in: obj, owner: "Rect"), "Rect.y"),
@@ -95,10 +92,7 @@ internal struct FlutterSnapshotPayload: Sendable {
 
     private static let keysFlutterElementTable: Set<String> = ["isolateId", "viewId", "byNode", "retained"]
     private static func decodeFlutterElementTable(_ value: FlutterJsonValue) throws -> FlutterElementTable {
-        let obj = try FlutterJsonCodec.asObject(value, "FlutterElementTable")
-        guard keysFlutterElementTable.isSuperset(of: obj.keys) else {
-            throw FlutterDecodeError("Unexpected field in FlutterElementTable")
-        }
+        let obj = try FlutterJsonCodec.strictObject(value, "FlutterElementTable", keysFlutterElementTable)
         return FlutterElementTable(
             isolateId: try FlutterJsonCodec.asString(try FlutterJsonCodec.require("isolateId", in: obj, owner: "FlutterElementTable"), "FlutterElementTable.isolateId"),
             viewId: try FlutterJsonCodec.asInt(try FlutterJsonCodec.require("viewId", in: obj, owner: "FlutterElementTable"), "FlutterElementTable.viewId"),
@@ -109,10 +103,7 @@ internal struct FlutterSnapshotPayload: Sendable {
 
     private static let keysFlutterSourceSite: Set<String> = ["fileIndex", "line", "column", "call", "local"]
     private static func decodeFlutterSourceSite(_ value: FlutterJsonValue) throws -> FlutterSourceSite {
-        let obj = try FlutterJsonCodec.asObject(value, "FlutterSourceSite")
-        guard keysFlutterSourceSite.isSuperset(of: obj.keys) else {
-            throw FlutterDecodeError("Unexpected field in FlutterSourceSite")
-        }
+        let obj = try FlutterJsonCodec.strictObject(value, "FlutterSourceSite", keysFlutterSourceSite)
         return FlutterSourceSite(
             fileIndex: try FlutterJsonCodec.asInt(try FlutterJsonCodec.require("fileIndex", in: obj, owner: "FlutterSourceSite"), "FlutterSourceSite.fileIndex"),
             line: try FlutterJsonCodec.asInt(try FlutterJsonCodec.require("line", in: obj, owner: "FlutterSourceSite"), "FlutterSourceSite.line"),
@@ -124,10 +115,7 @@ internal struct FlutterSnapshotPayload: Sendable {
 
     private static let keysFlutterSourceTable: Set<String> = ["files", "sites", "byNode"]
     private static func decodeFlutterSourceTable(_ value: FlutterJsonValue) throws -> FlutterSourceTable {
-        let obj = try FlutterJsonCodec.asObject(value, "FlutterSourceTable")
-        guard keysFlutterSourceTable.isSuperset(of: obj.keys) else {
-            throw FlutterDecodeError("Unexpected field in FlutterSourceTable")
-        }
+        let obj = try FlutterJsonCodec.strictObject(value, "FlutterSourceTable", keysFlutterSourceTable)
         return FlutterSourceTable(
             files: try FlutterJsonCodec.asArray(try FlutterJsonCodec.require("files", in: obj, owner: "FlutterSourceTable"), "FlutterSourceTable.files").map { item in try FlutterJsonCodec.asString(item, "FlutterSourceTable.files[]") },
             sites: try FlutterJsonCodec.asArray(try FlutterJsonCodec.require("sites", in: obj, owner: "FlutterSourceTable"), "FlutterSourceTable.sites").map { item in try decodeFlutterSourceSite(item) },
@@ -153,10 +141,7 @@ internal struct FlutterSnapshotPayload: Sendable {
 
     private static let keysNodeState: Set<String> = ["enabled", "checked", "selected", "focused", "scrollable"]
     private static func decodeNodeState(_ value: FlutterJsonValue) throws -> NodeState {
-        let obj = try FlutterJsonCodec.asObject(value, "NodeState")
-        guard keysNodeState.isSuperset(of: obj.keys) else {
-            throw FlutterDecodeError("Unexpected field in NodeState")
-        }
+        let obj = try FlutterJsonCodec.strictObject(value, "NodeState", keysNodeState)
         return NodeState(
             enabled: try FlutterJsonCodec.asBool(try FlutterJsonCodec.require("enabled", in: obj, owner: "NodeState"), "NodeState.enabled"),
             checked: try FlutterJsonCodec.optional("checked", in: obj) { raw in try FlutterJsonCodec.asBool(raw, "NodeState.checked") },
@@ -168,27 +153,15 @@ internal struct FlutterSnapshotPayload: Sendable {
 
     private static let keysNodeVisibilityHidden: Set<String> = ["kind"]
     private static func decodeNodeVisibilityHidden(_ value: FlutterJsonValue) throws -> NodeVisibilityHidden {
-        let obj = try FlutterJsonCodec.asObject(value, "NodeVisibilityHidden")
-        guard keysNodeVisibilityHidden.isSuperset(of: obj.keys) else {
-            throw FlutterDecodeError("Unexpected field in NodeVisibilityHidden")
-        }
-        let decoded_kind = try FlutterJsonCodec.asString(try FlutterJsonCodec.require("kind", in: obj, owner: "NodeVisibilityHidden"), "NodeVisibilityHidden.kind")
-        guard decoded_kind == "hidden" else {
-            throw FlutterDecodeError("Expected NodeVisibilityHidden.kind == 'hidden', got '\(decoded_kind)'")
-        }
+        let obj = try FlutterJsonCodec.strictObject(value, "NodeVisibilityHidden", keysNodeVisibilityHidden)
+        try FlutterJsonCodec.requireLiteral(obj, "NodeVisibilityHidden", "kind", "hidden")
         return NodeVisibilityHidden()
     }
 
     private static let keysNodeVisibilityOffscreen: Set<String> = ["kind", "direction"]
     private static func decodeNodeVisibilityOffscreen(_ value: FlutterJsonValue) throws -> NodeVisibilityOffscreen {
-        let obj = try FlutterJsonCodec.asObject(value, "NodeVisibilityOffscreen")
-        guard keysNodeVisibilityOffscreen.isSuperset(of: obj.keys) else {
-            throw FlutterDecodeError("Unexpected field in NodeVisibilityOffscreen")
-        }
-        let decoded_kind = try FlutterJsonCodec.asString(try FlutterJsonCodec.require("kind", in: obj, owner: "NodeVisibilityOffscreen"), "NodeVisibilityOffscreen.kind")
-        guard decoded_kind == "offscreen" else {
-            throw FlutterDecodeError("Expected NodeVisibilityOffscreen.kind == 'offscreen', got '\(decoded_kind)'")
-        }
+        let obj = try FlutterJsonCodec.strictObject(value, "NodeVisibilityOffscreen", keysNodeVisibilityOffscreen)
+        try FlutterJsonCodec.requireLiteral(obj, "NodeVisibilityOffscreen", "kind", "offscreen")
         return NodeVisibilityOffscreen(
             direction: try FlutterJsonCodec.optional("direction", in: obj) { raw in try decodeOffscreenDirection(raw) }
         )
@@ -196,14 +169,8 @@ internal struct FlutterSnapshotPayload: Sendable {
 
     private static let keysNodeVisibilityBlocked: Set<String> = ["kind", "byId", "byName", "inferred"]
     private static func decodeNodeVisibilityBlocked(_ value: FlutterJsonValue) throws -> NodeVisibilityBlocked {
-        let obj = try FlutterJsonCodec.asObject(value, "NodeVisibilityBlocked")
-        guard keysNodeVisibilityBlocked.isSuperset(of: obj.keys) else {
-            throw FlutterDecodeError("Unexpected field in NodeVisibilityBlocked")
-        }
-        let decoded_kind = try FlutterJsonCodec.asString(try FlutterJsonCodec.require("kind", in: obj, owner: "NodeVisibilityBlocked"), "NodeVisibilityBlocked.kind")
-        guard decoded_kind == "blocked" else {
-            throw FlutterDecodeError("Expected NodeVisibilityBlocked.kind == 'blocked', got '\(decoded_kind)'")
-        }
+        let obj = try FlutterJsonCodec.strictObject(value, "NodeVisibilityBlocked", keysNodeVisibilityBlocked)
+        try FlutterJsonCodec.requireLiteral(obj, "NodeVisibilityBlocked", "kind", "blocked")
         return NodeVisibilityBlocked(
             byId: try FlutterJsonCodec.asInt(try FlutterJsonCodec.require("byId", in: obj, owner: "NodeVisibilityBlocked"), "NodeVisibilityBlocked.byId"),
             byName: try FlutterJsonCodec.asString(try FlutterJsonCodec.require("byName", in: obj, owner: "NodeVisibilityBlocked"), "NodeVisibilityBlocked.byName"),
@@ -228,10 +195,7 @@ internal struct FlutterSnapshotPayload: Sendable {
 
     private static let keysTouchGeometry: Set<String> = ["clip", "blockerIds", "clipsChildren"]
     private static func decodeTouchGeometry(_ value: FlutterJsonValue) throws -> TouchGeometry {
-        let obj = try FlutterJsonCodec.asObject(value, "TouchGeometry")
-        guard keysTouchGeometry.isSuperset(of: obj.keys) else {
-            throw FlutterDecodeError("Unexpected field in TouchGeometry")
-        }
+        let obj = try FlutterJsonCodec.strictObject(value, "TouchGeometry", keysTouchGeometry)
         return TouchGeometry(
             clip: try FlutterJsonCodec.optional("clip", in: obj) { raw in try decodeRect(raw) },
             blockerIds: try FlutterJsonCodec.optional("blockerIds", in: obj) { raw in try FlutterJsonCodec.asArray(raw, "TouchGeometry.blockerIds").map { item in try FlutterJsonCodec.asInt(item, "TouchGeometry.blockerIds[]") } },
@@ -241,10 +205,7 @@ internal struct FlutterSnapshotPayload: Sendable {
 
     private static let keysFlutterNodeInfo: Set<String> = ["local", "platformViewId", "noBox", "clipRect"]
     private static func decodeFlutterNodeInfo(_ value: FlutterJsonValue) throws -> FlutterNodeInfo {
-        let obj = try FlutterJsonCodec.asObject(value, "FlutterNodeInfo")
-        guard keysFlutterNodeInfo.isSuperset(of: obj.keys) else {
-            throw FlutterDecodeError("Unexpected field in FlutterNodeInfo")
-        }
+        let obj = try FlutterJsonCodec.strictObject(value, "FlutterNodeInfo", keysFlutterNodeInfo)
         return FlutterNodeInfo(
             local: try FlutterJsonCodec.optional("local", in: obj) { raw in try FlutterJsonCodec.asBool(raw, "FlutterNodeInfo.local") },
             platformViewId: try FlutterJsonCodec.optional("platformViewId", in: obj) { raw in try FlutterJsonCodec.asInt64(raw, "FlutterNodeInfo.platformViewId") },
@@ -339,10 +300,7 @@ private enum FlutterEvalDecoder {
 
     private static let keysEvalReleaseResult: Set<String> = ["released"]
     fileprivate static func decodeEvalReleaseResult(_ value: FlutterJsonValue) throws -> EvalReleaseResult {
-        let obj = try FlutterJsonCodec.asObject(value, "EvalReleaseResult")
-        guard keysEvalReleaseResult.isSuperset(of: obj.keys) else {
-            throw FlutterDecodeError("Unexpected field in EvalReleaseResult")
-        }
+        let obj = try FlutterJsonCodec.strictObject(value, "EvalReleaseResult", keysEvalReleaseResult)
         return EvalReleaseResult(
             released: try FlutterJsonCodec.asBool(try FlutterJsonCodec.require("released", in: obj, owner: "EvalReleaseResult"), "EvalReleaseResult.released")
         )
@@ -350,10 +308,7 @@ private enum FlutterEvalDecoder {
 
     private static let keysFlutterEvalResolveResult: Set<String> = ["vmServiceUri", "isolateId", "pinId"]
     fileprivate static func decodeFlutterEvalResolveResult(_ value: FlutterJsonValue) throws -> FlutterEvalResolveResult {
-        let obj = try FlutterJsonCodec.asObject(value, "FlutterEvalResolveResult")
-        guard keysFlutterEvalResolveResult.isSuperset(of: obj.keys) else {
-            throw FlutterDecodeError("Unexpected field in FlutterEvalResolveResult")
-        }
+        let obj = try FlutterJsonCodec.strictObject(value, "FlutterEvalResolveResult", keysFlutterEvalResolveResult)
         return FlutterEvalResolveResult(
             vmServiceUri: try FlutterJsonCodec.asString(try FlutterJsonCodec.require("vmServiceUri", in: obj, owner: "FlutterEvalResolveResult"), "FlutterEvalResolveResult.vmServiceUri"),
             isolateId: try FlutterJsonCodec.asString(try FlutterJsonCodec.require("isolateId", in: obj, owner: "FlutterEvalResolveResult"), "FlutterEvalResolveResult.isolateId"),
@@ -439,6 +394,21 @@ private enum FlutterJsonCodec {
             throw FlutterDecodeError("Expected object for \(label)")
         }
         return fields
+    }
+
+    static func strictObject(_ value: FlutterJsonValue, _ label: String, _ keys: Set<String>) throws -> [String: FlutterJsonValue] {
+        let obj = try asObject(value, label)
+        guard keys.isSuperset(of: obj.keys) else {
+            throw FlutterDecodeError("Unexpected field in \(label)")
+        }
+        return obj
+    }
+
+    static func requireLiteral(_ obj: [String: FlutterJsonValue], _ owner: String, _ key: String, _ expected: String) throws {
+        let actual = try asString(try require(key, in: obj, owner: owner), "\(owner).\(key)")
+        guard actual == expected else {
+            throw FlutterDecodeError("Expected \(owner).\(key) == '\(expected)', got '\(actual)'")
+        }
     }
 
     static func asArray(_ value: FlutterJsonValue, _ label: String) throws -> [FlutterJsonValue] {
