@@ -51,6 +51,7 @@ const session: SuiteId[] = [
   "android/forwards",
   "android/snapshot",
   "ios/session",
+  "ios/heartbeat",
   "ios/lifecycle",
   "ios/isolation",
   "ios/multi",

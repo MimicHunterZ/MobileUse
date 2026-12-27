@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { readdirSync } from "node:fs";
-import { createServer } from "node:net";
 import { basename, dirname } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
+import { Worker } from "node:worker_threads";
+import { IOS_SIMULATOR_PORT_START } from "@mimichunterz/mobileuse-protocol";
 import { test } from "vitest";
 import { createMobileUse } from "../shared/cli.ts";
 import {
@@ -89,9 +90,8 @@ function swiftui({ capture, query, expand }: Session) {
   expand(view, one(buttons.filter((n) => !n.state.enabled)), match.ref);
   return match.ref as string;
 }
-test("session discovery, heartbeat, occupied port and SwiftUI diagnostics", async () => {
+test("session discovery, occupied port and SwiftUI diagnostics", async () => {
   const mobileuse = createMobileUse();
-  const server = createServer((socket) => socket.destroy());
   try {
     const { bundle } = install(device, "Demo");
     async function verify(name: string, check: (s: Session) => void, mask?: number) {
@@ -101,7 +101,7 @@ test("session discovery, heartbeat, occupied port and SwiftUI diagnostics", asyn
           mobileuse("devices").devices.some((d: Json) => d.id === device && d.platform === "ios"),
         );
         const app = await waitApp(mobileuse, device, bundle, pid);
-        assert.deepEqual(app.modules, ["ui"]);
+        assert.deepEqual(app.modules, ["ui", "runtime"]);
         assert.deepEqual(await waitApp(mobileuse, device, bundle, pid), app);
         const lock = mobileuse("lock", "-d", device).lockId;
         try {
@@ -109,52 +109,57 @@ test("session discovery, heartbeat, occupied port and SwiftUI diagnostics", asyn
         } finally {
           mobileuse("unlock", "--lock", lock);
         }
-        if (name === "uikit") {
-          const before = mobileuse("daemon", "status");
-          await sleep(16000);
-          const after = mobileuse("daemon", "status");
-          assert(before.pid === after.pid && before.apps === after.apps && after.apps > 0);
-        }
       } finally {
         sim("terminate", device, bundle);
       }
       await waitApp(mobileuse, device, bundle, null);
     }
     await verify("uikit", uikit);
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", (err: NodeJS.ErrnoException) =>
-        err.code === "EADDRINUSE" ? resolve() : reject(err),
-      );
-      server.listen(27100, "127.0.0.1", resolve);
-    });
-    let prior = "";
-    await verify("swiftui", (s) => {
-      prior = swiftui(s);
-    });
-    await verify(
-      "swiftui",
-      ({ capture, query, expand, target }) => {
-        const { view, nodes, tag } = capture(false);
-        const stale = mobileuse.error(3, "tap", prior, ...target);
-        assert.equal(stale.code, "STALE_REF");
-        assert.equal(stale.data.delivery, "not_sent");
-        const button = one(nodes.filter((node) => node.role === "button" && node.state.enabled));
-        expand(view, tag("save"));
-        assert.equal(query("locate", ref(button)).location.kind, "unavailable");
-        const receipt = query("tap", ref(button));
-        assert.equal(receipt.delivery, "sent");
-        const ui = checkedDiff(receipt, view);
-        assert.deepEqual(ui.added, {});
-        assert.deepEqual(ui.removed, []);
-        assert.deepEqual(ui.changed, {});
-        assert.deepEqual(
-          walk(saved(ui).tree).map((node) => node.id),
-          nodes.map((node) => node.id),
-        );
-      },
-      63,
+    // CLI invocations block the test thread. A listener here would delay each
+    // probe until the daemon's hello timeout instead of rejecting it immediately.
+    const server = new Worker(
+      `const { parentPort, workerData } = require("node:worker_threads");
+       const ready = () => parentPort.postMessage("ready");
+       const server = require("node:net").createServer(socket => socket.destroy());
+       server.once("error", (error) => {
+         if (error.code !== "EADDRINUSE") throw error;
+         ready();
+       });
+       server.listen(workerData, "127.0.0.1", ready);`,
+      { eval: true, workerData: IOS_SIMULATOR_PORT_START },
     );
-    server.close();
+    try {
+      await once(server, "message");
+      let prior = "";
+      await verify("swiftui", (s) => {
+        prior = swiftui(s);
+      });
+      await verify(
+        "swiftui",
+        ({ capture, query, expand, target }) => {
+          const { view, nodes, tag } = capture(false);
+          const stale = mobileuse.error(3, "tap", prior, ...target);
+          assert.equal(stale.code, "STALE_REF");
+          assert.equal(stale.data.delivery, "not_sent");
+          const button = one(nodes.filter((node) => node.role === "button" && node.state.enabled));
+          expand(view, tag("save"));
+          assert.equal(query("locate", ref(button)).location.kind, "unavailable");
+          const receipt = query("tap", ref(button));
+          assert.equal(receipt.delivery, "sent");
+          const ui = checkedDiff(receipt, view);
+          assert.deepEqual(ui.added, {});
+          assert.deepEqual(ui.removed, []);
+          assert.deepEqual(ui.changed, {});
+          assert.deepEqual(
+            walk(saved(ui).tree).map((node) => node.id),
+            nodes.map((node) => node.id),
+          );
+        },
+        63,
+      );
+    } finally {
+      await server.terminate();
+    }
     for (const [mask, status, code, reason] of [
       [0, 6, "UNSUPPORTED", "SwiftUI debug records unavailable"],
       [31, 6, "UNSUPPORTED", "SwiftUI debug environment unavailable"],
@@ -171,7 +176,6 @@ test("session discovery, heartbeat, occupied port and SwiftUI diagnostics", asyn
       );
     }
   } finally {
-    if (server.listening) server.close();
     mobileuse.close();
   }
 });

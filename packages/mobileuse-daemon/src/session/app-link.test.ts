@@ -213,6 +213,55 @@ it("cancels one waiter without interrupting the shared ownership query", async (
   expect(registry.resolveApp("A").appId).toBe("demo");
 });
 
+it("keeps the same foreground session through idle pings, suspension and resume until a pong is lost", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { link, registry, signal } = fixture();
+  let peer!: Socket;
+  let pings = 0;
+  await listenRaw((socket) => {
+    peer = socket;
+    const decoder = new FrameDecoder();
+    socket.on("data", (chunk: Buffer) => {
+      for (const frame of decoder.push(chunk)) {
+        if (JSON.parse(frame.toString()).method === SdkMethod.PING) pings++;
+      }
+    });
+    const rpc = new RpcConnection(socket);
+    rpc.onRequest(() => ({}));
+    rpc.sendEvent(SdkMethod.SESSION_HELLO, hello("A"));
+  });
+  await link.scanApps("A", signal);
+  const app = registry.resolveApp("A");
+  const advance = async (ms: number) => {
+    vi.advanceTimersByTime(ms);
+    // An ordered reply guarantees that the peer's previous pongs were processed.
+    await app.connection.request("test.barrier", {});
+    expect(registry.resolveApp("A")).toBe(app);
+  };
+  for (let i = 1; i <= 4; i++) {
+    await advance(5000);
+    expect(pings).toBe(i);
+  }
+  const resume = link.suspendHeartbeat(app);
+  const other = link.suspendHeartbeat(app);
+  resume();
+  resume();
+  await advance(16000);
+  expect(pings).toBe(4);
+  other();
+  await advance(5000);
+  expect(pings).toBe(5);
+  peer.pause();
+  vi.advanceTimersByTime(14999);
+  expect(app.connection.isClosed).toBe(false);
+  vi.advanceTimersByTime(1);
+  expect(app.connection.isClosed).toBe(true);
+  expect(registry.listApps()).toEqual([]);
+});
+
 it("sends welcome as the first frame even when ownership takes longer than the heartbeat interval", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   onTestFinished(() => {
