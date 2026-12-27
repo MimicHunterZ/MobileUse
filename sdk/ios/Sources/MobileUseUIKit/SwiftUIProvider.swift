@@ -631,107 +631,55 @@ enum SwiftUIReflection {
         let range: Range<String.Index>
         let argIndex: Int
         let conversion: Character
-        let isEscapedPercent: Bool
     }
 
     private static func parseFormatPlaceholders(in template: String) -> [FormatPlaceholder]? {
+        func digit(_ c: Character) -> Bool { c.isASCII && c.isNumber }
         var result: [FormatPlaceholder] = []
         var nextSequential = 0
-        var i = template.startIndex
-        while i < template.endIndex {
-            guard template[i] == "%" else {
-                i = template.index(after: i)
+        var rest = template[...]
+        while let start = rest.firstIndex(of: "%") {
+            rest = rest[start...].dropFirst()
+            if rest.first == "%" {
+                rest.removeFirst()
+                result.append(FormatPlaceholder(range: start..<rest.startIndex, argIndex: -1, conversion: "%"))
                 continue
             }
-            let start = i
-            var cursor = template.index(after: i)
-            guard cursor < template.endIndex else { return nil }
-            if template[cursor] == "%" {
-                let end = template.index(after: cursor)
-                result.append(FormatPlaceholder(range: start..<end, argIndex: -1, conversion: "%", isEscapedPercent: true))
-                i = end
-                continue
-            }
-            var explicitIndex: Int?
-            let digitsStart = cursor
-            while cursor < template.endIndex, template[cursor].isASCII, template[cursor].isNumber {
-                cursor = template.index(after: cursor)
-            }
-            if cursor > digitsStart, cursor < template.endIndex, template[cursor] == "$",
-               let parsed = Int(template[digitsStart..<cursor]), parsed > 0 {
-                explicitIndex = parsed - 1
-                cursor = template.index(after: cursor)
+
+            let digits = rest.prefix(while: digit)
+            let index: Int
+            if rest[digits.endIndex...].first == "$", let position = Int(digits), position > 0 {
+                index = position - 1
+                rest = rest[digits.endIndex...].dropFirst()
             } else {
-                cursor = digitsStart
-            }
-            if cursor < template.endIndex, template[cursor] == "#" {
-                let afterHash = template.index(after: cursor)
-                if afterHash < template.endIndex, template[afterHash] == "@" {
-                    var nameEnd = template.index(after: afterHash)
-                    while nameEnd < template.endIndex, template[nameEnd] != "@" {
-                        nameEnd = template.index(after: nameEnd)
-                    }
-                    guard nameEnd < template.endIndex else { return nil }
-                    let end = template.index(after: nameEnd)
-                    let argIndex = explicitIndex ?? {
-                        let idx = nextSequential
-                        nextSequential += 1
-                        return idx
-                    }()
-                    result.append(FormatPlaceholder(range: start..<end, argIndex: argIndex, conversion: "#", isEscapedPercent: false))
-                    i = end
-                    continue
-                }
-            }
-            while cursor < template.endIndex, "-+ #0'".contains(template[cursor]) {
-                cursor = template.index(after: cursor)
-            }
-            while cursor < template.endIndex, template[cursor].isASCII, template[cursor].isNumber {
-                cursor = template.index(after: cursor)
-            }
-            if cursor < template.endIndex, template[cursor] == "." {
-                cursor = template.index(after: cursor)
-                while cursor < template.endIndex, template[cursor].isASCII, template[cursor].isNumber {
-                    cursor = template.index(after: cursor)
-                }
-            }
-            while cursor < template.endIndex, "hlqjzZtL".contains(template[cursor]) {
-                cursor = template.index(after: cursor)
-            }
-            guard cursor < template.endIndex else { return nil }
-            let conversion = template[cursor]
-            guard "@diouxXfFeEgGaAcC".contains(conversion) else { return nil }
-            let end = template.index(after: cursor)
-            let argIndex = explicitIndex ?? {
-                let idx = nextSequential
+                index = nextSequential
                 nextSequential += 1
-                return idx
-            }()
-            result.append(FormatPlaceholder(range: start..<end, argIndex: argIndex, conversion: conversion, isEscapedPercent: false))
-            i = end
+            }
+
+            let conversion: Character
+            if rest.starts(with: "#@") {
+                guard let end = rest.dropFirst(2).firstIndex(of: "@") else { return nil }
+                rest = rest[end...].dropFirst()
+                conversion = "#"
+            } else {
+                rest = rest.drop(while: { "-+ #0'".contains($0) }).drop(while: digit)
+                if rest.first == "." { rest = rest.dropFirst().drop(while: digit) }
+                rest = rest.drop(while: { "hlqjzZtL".contains($0) })
+                guard let verb = rest.popFirst(), "@diouxXfFeEgGaAcC".contains(verb) else { return nil }
+                conversion = verb
+            }
+            result.append(FormatPlaceholder(range: start..<rest.startIndex, argIndex: index, conversion: conversion))
         }
         return result
     }
 
     private static func isCompatible(conversion: Character, argument: ResolvedFormatArg) -> Bool {
-        switch conversion {
-        case "#":
-            return true
-        case "@":
-            if case .string = argument { return true }
-            return false
-        case "d", "i":
-            if case .signedInt = argument { return true }
-            return false
-        case "u", "o", "x", "X":
-            if case .unsignedInt = argument { return true }
-            if case .signedInt = argument { return true }
-            return false
-        case "f", "F", "e", "E", "g", "G", "a", "A":
-            if case .floating = argument { return true }
-            return false
-        default:
-            return false
+        if conversion == "#" { return true }
+        switch argument {
+        case .string: return conversion == "@"
+        case .signedInt: return "diuoxX".contains(conversion)
+        case .unsignedInt: return "uoxX".contains(conversion)
+        case .floating: return "fFeEgGaA".contains(conversion)
         }
     }
 
@@ -740,8 +688,8 @@ enum SwiftUIReflection {
             return template
         }
         let allCompatible = placeholders.allSatisfy { placeholder in
-            if placeholder.isEscapedPercent { return true }
-            guard placeholder.argIndex >= 0, placeholder.argIndex < arguments.count else { return false }
+            if placeholder.conversion == "%" { return true }
+            guard arguments.indices.contains(placeholder.argIndex) else { return false }
             return isCompatible(conversion: placeholder.conversion, argument: arguments[placeholder.argIndex])
         }
         if allCompatible {
@@ -751,9 +699,9 @@ enum SwiftUIReflection {
         var cursor = template.startIndex
         for placeholder in placeholders {
             output.append(contentsOf: template[cursor..<placeholder.range.lowerBound])
-            if placeholder.isEscapedPercent {
+            if placeholder.conversion == "%" {
                 output.append("%")
-            } else if placeholder.argIndex >= 0, placeholder.argIndex < arguments.count {
+            } else if arguments.indices.contains(placeholder.argIndex) {
                 output.append(arguments[placeholder.argIndex].textValue)
             } else {
                 output.append(contentsOf: template[placeholder.range])
