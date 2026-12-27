@@ -198,7 +198,13 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
         return NO;
     }
     if (phase == NSEventTypeLeftMouseDown) {
+        NSArray *previous = _reported;
         [self reportContacts];
+        if (![self wait:0]) {
+            _reported = previous;
+            free(message);
+            return NO;
+        }
         _started = YES;
     }
     if (!sendEvent(_client, message, _deadline)) return NO;
@@ -215,7 +221,8 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
     return YES;
 }
 
-- (BOOL)advanceFrom:(double)previous to:(double)target anchor:(double)anchor up:(NSIndexSet *)up {
+- (BOOL)advanceFrom:(double)previous to:(double)target anchor:(double)anchor up:(NSIndexSet *)up
+           moveOnly:(BOOL)moveOnly {
     BOOL moving = NO;
     for (GestureContact *c in _active) moving |= !CGPointEqualToPoint(c->from, c->to);
     BOOL partial = up.count && up.count < _active.count;
@@ -224,7 +231,7 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
         double remaining = target - previous - (now - anchor);
         double delay = moving && remaining > 2 * frameMs ? frameMs : remaining;
         // SimulatorKit drops closely spaced MOVE constructions, including the first MOVE after DOWN.
-        if (moving || partial) delay = MAX(delay, _lastSend + frameMs - now);
+        if (moving || partial || moveOnly) delay = MAX(delay, _lastSend + frameMs - now);
         if (![self wait:delay]) return NO;
         double time = MIN(target, previous + (nowMs() - anchor));
         BOOL changed = NO;
@@ -237,7 +244,8 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
             c->point = next;
         }
         if (time >= target && partial) return [self send:NSEventTypeLeftMouseDragged departing:up];
-        if (changed && ![self send:NSEventTypeLeftMouseDragged departing:nil]) return NO;
+        if ((changed || (moveOnly && time >= target)) &&
+            ![self send:NSEventTypeLeftMouseDragged departing:nil]) return NO;
         if (time >= target) break;
     }
     return !up.count || [self send:NSEventTypeLeftMouseUp departing:up];
@@ -281,7 +289,7 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
         double time = [frame[@"time"] doubleValue];
         NSMutableIndexSet *up = [NSMutableIndexSet indexSet];
         for (NSNumber *key in frame[@"up"]) [up addIndex:key.unsignedIntegerValue];
-        if (![self advanceFrom:previous to:time anchor:anchor up:up] ||
+        if (![self advanceFrom:previous to:time anchor:anchor up:up moveOnly:[frame[@"moveOnly"] boolValue]] ||
             ![self apply:frame[@"segments"] time:time screen:screen]) {
             if (!_started) {
                 if (_interrupted) puts("expired");

@@ -1,9 +1,12 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { text } from "node:stream/consumers";
 import { assert, expect, it } from "vitest";
 import { deleteAndSubmit } from "../input.ts";
 import {
   APP_ID,
   adb,
+  cli,
   demoApp,
   device,
   flatten,
@@ -16,6 +19,14 @@ import {
 } from "./demo.ts";
 
 setupDemo();
+
+function refByText(nodes: ReturnType<typeof flatten>, text: string) {
+  const node = requireNode(
+    nodes.find((item) => item.text === text),
+    text,
+  );
+  return `@${node.id}`;
+}
 
 it("reports changes since the last complete tree even after a field-only query", async () => {
   await launch(["--es", "scene", "keys"], ".debug.TapAreaActivity");
@@ -90,13 +101,17 @@ it("refreshes script queries after an ordinary CLI tap without changing the save
   expect(readFileSync(first.snapshotPath, "utf8")).toBe(saved);
 });
 
-it("delivers tap and doubletap and reads live counter updates through the same reference", async () => {
-  await launch(["--es", "scene", "state/counter"], ".debug.CaseScenarioActivity");
-  const { pid, target } = demoApp();
-  const downs = () =>
+function counterDowns(pid: number) {
+  return () =>
     adb(device, "logcat", "-d", "-v", "raw", `--pid=${pid}`, "-s", "DemoTap:I")
       .split(/\r?\n/)
       .filter((line) => line.startsWith("down "));
+}
+
+it("delivers tap and doubletap and reads live counter updates through the same reference", async () => {
+  await launch(["--es", "scene", "state/counter"], ".debug.CaseScenarioActivity");
+  const { pid, target } = demoApp();
+  const downs = counterDowns(pid);
   const original = fullSnapshot();
   const file = readFileSync(original.snapshotPath, "utf8");
   const counter = () => mobileuseJson("find", "--id", "state-counter-current-value").body.data;
@@ -260,20 +275,13 @@ it("queries targets and captures the UI once each for every successful reference
     const snapshot = mobileuseJson("tree", "--format", "json", "--depth", "1").body.data;
     const file = readFileSync(snapshot.snapshotPath, "utf8");
     const nodes = flatten(JSON.parse(file).tree);
-    const ref = (name: string) =>
-      `@${
-        requireNode(
-          nodes.find((n) => n.text === name),
-          name,
-        ).id
-      }`;
-    const first = ref("First");
-    const second = ref("Second");
+    const first = refByText(nodes, "First");
+    const second = refByText(nodes, "Second");
     const view = () => mobileuseJson("tree", first, "--format", "json").body.data;
     const original = view();
     expect(original.snapshotId).not.toBe(snapshot.snapshotId);
     await expect.poll(requests).toHaveLength(2);
-    expect(mobileuseJson("tap", ref("Empty")).body.error).toMatchObject({
+    expect(mobileuseJson("tap", refByText(nodes, "Empty")).body.error).toMatchObject({
       code: "UNSUPPORTED",
       data: { delivery: "not_sent" },
     });
@@ -320,20 +328,82 @@ it("queries targets and captures the UI once each for every successful reference
   }
 });
 
-it("gesture reports expiry before first contact and blocks the next input until cleanup", async () => {
+async function gestureCounter() {
   await launch(["--es", "scene", "state/counter"], ".debug.CaseScenarioActivity");
-  const { pid } = demoApp();
-  const downs = () =>
-    adb(device, "logcat", "-d", "-v", "raw", `--pid=${pid}`, "-s", "DemoTap:I")
-      .split(/\r?\n/)
-      .filter((line) => line.startsWith("down "));
+  const downs = counterDowns(demoApp().pid);
   const button = requireNode(
     flatten(fullSnapshot().tree).find((n) => n.testId === "state-counter-increment"),
     "increment",
   );
   const { x, y, width, height } = button.bounds;
   const point = [Math.round(x + width / 2), Math.round(y + height / 2)];
-  const before = downs().length;
+  return { button, point, downs, before: downs().length };
+}
+
+it.each(["idle", "sent"])(
+  "gesture preserves the right receipt when adb pauses after %s",
+  async (phase) => {
+    const { point, downs, before } = await gestureCounter();
+    const tracks = [
+      [
+        [0, ...point],
+        [80, ...point],
+      ],
+    ];
+    if (phase === "idle")
+      tracks.push([
+        [240, ...point],
+        [5000, ...point],
+      ]);
+    const gate = join(cli.home, "gesture-pause");
+    writeFileSync(gate, phase);
+    try {
+      const proc = cli.start("gesture", JSON.stringify(tracks), "--timeout", "10s");
+      const response = text(proc.stdout);
+      await expect.poll(() => readFileSync(gate, "utf8"), { timeout: 5000 }).toBe("paused");
+      await expect.poll(downs).toHaveLength(before + tracks.length);
+      cli("unlock");
+      delete cli.env.MOBILEUSE_LOCK;
+      cli.env.MOBILEUSE_LOCK = cli("lock", "-d", device).lockId;
+      const receipt = JSON.parse(await response);
+      if (phase === "idle") {
+        expect(receipt.error).toMatchObject({
+          code: "LOCK_REQUIRED",
+          data: { delivery: "unknown", release: "unknown" },
+        });
+      } else {
+        expect(receipt.data).toMatchObject({
+          delivery: "sent",
+          release: "confirmed",
+          plannedDurationMs: 80,
+          actualDurationMs: expect.any(Number),
+        });
+      }
+      expect(mobileuseJson("tap", point.join(","), "--timeout", "500ms").body.error).toMatchObject({
+        code: "TIMEOUT",
+        data: { delivery: "not_sent" },
+      });
+      expect(downs()).toHaveLength(before + tracks.length);
+    } finally {
+      unlinkSync(gate);
+    }
+    expect(mobileuseJson("tap", point.join(",")).body.data.delivery).toBe("sent");
+    await expect.poll(downs).toHaveLength(before + tracks.length + 1);
+  },
+);
+
+it("gesture does not press the first button when a later track leaves the screen", async () => {
+  const { button, downs, before } = await gestureCounter();
+  const tracks = "[[[0,0.5,0.5],[80,0.5,0.5]],[[150,0.5,0.5],[200,10000,0.5],[250,0.5,0.5]]]";
+  expect(mobileuseJson("gesture", `@${button.id}`, tracks).body.error).toMatchObject({
+    code: "INVALID_ARGS",
+    data: { delivery: "not_sent" },
+  });
+  expect(downs()).toHaveLength(before);
+});
+
+it("gesture reports expiry before first contact and blocks the next input until cleanup", async () => {
+  const { button, point, downs, before } = await gestureCounter();
   const delayed = JSON.stringify([
     [
       [5000, ...point],
@@ -352,15 +422,8 @@ it("gesture reports expiry before first contact and blocks the next input until 
 it("gesture resolves the moved instance once, allows points outside it and rejects stale targets", async () => {
   await launch([], ".debug.ReferenceTapActivity");
   const original = flatten(fullSnapshot().tree);
-  const ref = (text: string) =>
-    `@${
-      requireNode(
-        original.find((n) => n.text === text),
-        text,
-      ).id
-    }`;
-  const move = ref("Move");
-  const remove = ref("Remove");
+  const move = refByText(original, "Move");
+  const remove = refByText(original, "Remove");
   expect(mobileuseJson("tap", move).body.data.delivery).toBe("sent");
   const press = (x: number) =>
     JSON.stringify([

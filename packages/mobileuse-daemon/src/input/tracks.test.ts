@@ -1,7 +1,10 @@
 import type { GestureTracks, InputParams } from "@mimichunterz/mobileuse-protocol";
 import { expect, it } from "vitest";
+import { LockManager } from "../lock-manager.ts";
 import { AdbInput } from "./adb-input.ts";
+import { executeInput } from "./input-execution.ts";
 import { prepareGesture } from "./input-gesture.ts";
+import { TrackProgress } from "./track-progress.ts";
 import { prepareTracks } from "./tracks.ts";
 
 const screen = { width: 1080, height: 1920, rotation: 0 };
@@ -17,6 +20,37 @@ const { quantize } = new AdbInput("adb");
 function request(tracks: GestureTracks) {
   return { action: "gesture", tracks, deadlineMs: 10000 } as const satisfies InputParams;
 }
+
+it("preserves expiry before the first DOWN even after the recovery contact was announced", async () => {
+  const locks = new LockManager();
+  const { lockId } = locks.acquire("device");
+  const input = request([
+    [
+      [0, 320, 810],
+      [900, 320, 810],
+    ],
+  ]);
+  const plan = prepareTracks(input, screen, undefined, quantize);
+  const result = executeInput(
+    locks,
+    { lock: lockId, deadlineMs: Date.now() + 5000 },
+    5000,
+    new AbortController().signal,
+    async () => ({
+      checkBeforeSend: () => locks.authorize(lockId, "device"),
+      async send({ onSubmit, signal }) {
+        const progress = new TrackProgress(plan, onSubmit());
+        progress.receive("contacts [80788,[0,320,810]]");
+        locks.release({ lockId });
+        return progress.finish("expired", signal);
+      },
+    }),
+  );
+  await expect(result).rejects.toMatchObject({
+    code: "LOCK_REQUIRED",
+    data: { delivery: "not_sent" },
+  });
+});
 
 it("uses one full, unclipped bound for all segments including outside starts and holds", () => {
   const input = request([
@@ -38,9 +72,9 @@ it("uses one full, unclipped bound for all segments including outside starts and
     frames: [
       { time: 0, up: [], segments: [[0, 20, 400, 800, 300, 400]] },
       { time: 400, up: [], segments: [[1, 360, 400, 1000, 420, 400]] },
-      { time: 800, up: [], segments: [[0, 300, 400, 1200, 580, 400]] },
+      { time: 800, moveOnly: true, up: [], segments: [[0, 300, 400, 1200, 580, 400]] },
       { time: 1000, up: [1], segments: [] },
-      { time: 1200, up: [], segments: [[0, 580, 400, 1500, 580, 400]] },
+      { time: 1200, moveOnly: true, up: [], segments: [[0, 580, 400, 1500, 580, 400]] },
       { time: 1500, up: [0], segments: [] },
     ],
   });
@@ -148,7 +182,11 @@ it("retains all 34 contacts in 17 disjoint pairs and every dense reversal", () =
       [300, 360, 600],
     ],
   ]);
-  expect(prepareTracks(dense, screen, undefined, quantize).frames.map((f) => f.time)).toEqual([
-    0, 100, 108, 116, 300,
+  expect(prepareTracks(dense, screen, undefined, quantize).frames).toMatchObject([
+    { time: 0 },
+    { time: 100, moveOnly: true },
+    { time: 108, moveOnly: true },
+    { time: 116, moveOnly: true },
+    { time: 300 },
   ]);
 });

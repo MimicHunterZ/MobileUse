@@ -27,7 +27,7 @@ export function tapNode(node: RawNode): void {
   });
 }
 
-let cli: MobileUse;
+export let cli: MobileUse;
 export function mobileuse(...args: string[]) {
   return cli.raw(...args);
 }

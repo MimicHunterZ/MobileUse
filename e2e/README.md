@@ -147,7 +147,9 @@ pnpm e2e android --device emulator-5554
 
 ## 自定义手势验收
 
-[Android 输入用例](android/input.e2e.ts)验证原控件移动后的实时定位、从控件外开始、后段越界零输入、旧引用失效和多组触摸的采集次数。[SwiftUI 用例](ios/swiftui-tap.e2e.ts)验证错峰抬起后下一组双指缩放的实际回调。[UIKit 用例](ios/swipe.e2e.ts)在滚动开始后验证取消、超时、换锁和辅助进程退出时的释放与后续点击。
+[Android 输入用例](android/input.e2e.ts)验证原控件移动后的实时定位、从控件外开始、后段越界零输入、旧引用失效和多组触摸的采集次数。[测试程序](shared/scoped-adb.mjs)在转发真实 adb 的组间 `idle` 或最终 `sent` 后暂停，核对换锁时的回执、应用收到的按下次数和下一条命令的排队顺序。
+
+[SwiftUI 用例](ios/swiftui-tap.e2e.ts)验证错峰抬起后下一组双指缩放的实际回调。[UIKit 用例](ios/swipe.e2e.ts)在滚动开始后验证取消、超时、换锁和辅助进程退出时的释放与后续点击。
 
 [Flutter 多指场景](flutter/input.e2e.ts)分别记录指针编号、时间、位置和缩放旋转回调，用于核对两端宿主的多指轨迹和中断清理。各入口按顺序执行，使用已启动的测试设备。
 
