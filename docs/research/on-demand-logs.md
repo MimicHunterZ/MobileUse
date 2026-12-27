@@ -32,7 +32,9 @@ Flutter iOS 同包重装后，`log show` 仍可能指向旧目录。早期实现
 
 仅采用 `RunningBoardServices` 发出的 `com.apple.runningboard` 子系统、`connection` 类别的身份事件。两版系统使用相同的 `Identity resolved as %{public}@` 格式串，16.0 的正文为 `application<包名>`，26.5 为 `app<包名((null))>`。26.5 先扫全归档的身份记录需要 16.63s，超过默认期限。16.0 同时按 PID、子系统和类别回查窗口前记录也曾耗时 40.15s。改用 PID 预筛并在本地核对来源，同一时间上界、同两个 PID 耗时 2.71s。
 
-在 API 37 上用 Code Mode 查历史。首个 `onRecord` 等待脚本捕获 `TIMEOUT` 后再返回，原先同批还有 280 次回调在超时后开始。复测将超时设为 500ms，分别让首个回调异步等待或同步阻塞至超时。两种情况和主动解锁都仅触发一次回调。[脚本用例](../../e2e/shared/logs.ts)中，`onRecord` 和异步 `onReady` 的异常分别定位到第 3 行的 `TypeError` 和第 5 行的 `RangeError`。
+在 API 37 上用 Code Mode 查历史。首个 `onRecord` 等到脚本捕获 `TIMEOUT` 后再返回，旧版仍会触发同批的 280 次回调。复测时，首个回调异步等待或同步阻塞至 500ms 超时，均未触发后续回调。在首个回调内同步执行 `mobileuse unlock` 也只触发一次回调。[脚本用例](../../e2e/shared/logs.ts)中，`onRecord` 的 `TypeError` 和异步 `onReady` 的 `RangeError` 分别定位到第 3、5 行。
+
+握手时暂停隔离的守护进程，执行 `logs --follow --timeout 120ms`。从源码启动 CLI 到退出的耗时从 3,087ms 降到 227ms。另在 Code Mode 中确认，日志请求超时后，共用连接的其他命令仍可执行。
 
 ### 跨帧与管道
 
@@ -42,7 +44,11 @@ iOS 26.5 模拟器执行 `mobileuse logs --since 20m --timeout 3m`，管道逐�
 
 iOS 16 上用 `mobileuse run` 启动 Flutter 应用并监听，通过 eval 向 stdout 写入 2,096,000 个 U+0001，不换行。100ms 后向 stderr 写入等长样本并换行，再过 2ms 向 stdout 写入 62,001 个换行和 `END115`。两条长行逐字匹配，随后收到 62,000 条空行和结束标记。单独核对 stdout 批次，原先整帧 21,380,445 字节，超过 16 MiB，未交付任何记录。拆分后三帧依次交付 15,500、15,501、31,001 条，合计 62,002 条，顺序与内容一致。
 
+Code Mode 在每次回调前用 `setImmediate` 让事件循环接收取消消息。在同一进程内复用已握手的 `CommandSession`，用上述 62,002 条 RPC 记录交替测试新旧版 `scriptLogs.consume`。五轮回调耗时中位数从 4.0ms 增至 818.1ms，每条约增加 13.13μs。用新版 CLI 复测 Flutter 示例，端到端耗时 4.934s，记录齐全。
+
 macOS 上先关闭 stdout 管道的唯一读端，再执行 `logs --app "$app" --launch --follow`。CLI 未报告就绪，应用保持未运行。无匹配记录时将监听输出接到 `sleep 1`，CLI 约 1.1s 后退出。
+
+macOS 上暂停读取伪终端，设置 500ms 超时。RPC 在 495～496ms 取消，`meta.ms` 为 501～502。父进程持有从端时，CLI 在 592ms 退出。CLI 关闭最后一个从端时，内核可能多用约 0.6s 排空输出。非阻塞关闭会丢失已排队数据，因此保留正常关闭方式。stderr 持续写满时可能收不到超时诊断，退出码仍为 7。
 
 Linux 6.12.58 arm64（glibc 2.36，Node.js 24.21.0）上用 Shell 匿名管道测试。启动前或运行中关闭读端，零字节写入仍返回 0，[Node-API 模块](../../packages/cli/native/log-pipe.c)通过 `poll` 检出关闭并报告 `EPIPE`。静默时探测 10,005 次，未写入额外字节，文件描述符数量保持 19。写满 65,536 字节后再探测 1,000 次，均未误报，读回数据完整。
 
