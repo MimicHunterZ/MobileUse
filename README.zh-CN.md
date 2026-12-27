@@ -28,6 +28,7 @@ Agent 不必仅凭截图猜测控件来自哪里，也不必为了每次检查�
 | 📍 | **Source Location · 源码定位** | 从界面节点追踪到创建调用、资源声明或创建栈。 |
 | ⚡ | **Runtime Evaluation · 运行态求值** | 在运行中的 Debug 应用内执行 Kotlin、Swift 或 Dart，查询对象、读取或修改业务状态。 |
 | 🎯 | **UI Interaction · UI 操作** | 使用节点引用或坐标完成手势与按键操作，并观察操作后的界面变化。 |
+| 📋 | **[Device Logs · 设备日志](.agents/skills/mobileuse/references/logs.md)** | 无需 SDK，查询系统保留的日志、监听新增记录，或在启动应用时采集输出。 |
 | ⌘ | **Code Mode · 代码模式** | 用 TypeScript 编排多个命令，在本地搜索冻结快照，仅返回所需数据。 |
 
 SDK 支持 Android View 与 Compose、UIKit 与 SwiftUI，以及 Flutter 和原生框架的混排组件树。

@@ -1,9 +1,11 @@
 import {
   LOGS_DELIVER,
+  type LogDelivery,
   LogLevels,
   type LogPayload,
   type LogRecord,
   type LogsParams,
+  MAX_FRAME_BYTES,
 } from "@mimichunterz/mobileuse-protocol";
 import {
   MAX_RPC_TIMEOUT_MS,
@@ -45,7 +47,7 @@ function matches(p: LogsParams, row: LogRecord, since: number | undefined) {
       (severity !== undefined &&
         p.level.some((level) => LogLevels.indexOf(level) <= LogLevels.indexOf(severity)))) &&
     (!p.text || p.text.some((text) => row.message.includes(text))) &&
-    (since === undefined || Date.parse(row.timestamp) >= since)
+    (since === undefined || (row.timestamp !== undefined && Date.parse(row.timestamp) >= since))
   );
 }
 
@@ -58,8 +60,6 @@ export async function readLogs(
 ) {
   if (params.launch && (!params.follow || params.app?.length !== 1))
     throw new RpcProtocolError("INVALID_ARGS", "--launch requires --follow and a single app");
-  if (params.launch && device.platform === "ios")
-    throw new RpcProtocolError("UNSUPPORTED", "Simulator console launch is unavailable");
   if (device.state !== "online")
     throw new RpcProtocolError("DISCONNECTED", "Log device is offline");
   const end = new AbortController();
@@ -72,19 +72,32 @@ export async function readLogs(
   const timer = setTimeout(() => end.abort(timeout), remaining);
   const done = new Error("Log consumer finished");
   let pending = Promise.resolve();
+  async function packet(payload: LogDelivery["payload"]) {
+    signal.throwIfAborted();
+    const ack = await connection.request(
+      LOGS_DELIVER,
+      { requestId, payload },
+      { signal, timeoutMs: 0 },
+    );
+    if (ack === false) end.abort(done);
+    signal.throwIfAborted();
+    if (ack !== true)
+      throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid log acknowledgement");
+  }
   function deliver(payload: LogPayload) {
-    // Multiple platform streams share one ordered consumer, including async script callbacks.
+    // A single console line can exceed a frame. Allow six bytes per escaped code unit plus metadata.
+    const block = Math.floor(MAX_FRAME_BYTES / 8);
     pending = pending.then(async () => {
-      signal.throwIfAborted();
-      const ack = await connection.request(
-        LOGS_DELIVER,
-        { requestId, payload },
-        { signal, timeoutMs: 0 },
-      );
-      if (ack === false) end.abort(done);
-      signal.throwIfAborted();
-      if (ack !== true)
-        throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid log acknowledgement");
+      if ("ready" in payload || payload.records.every((row) => row.message.length <= block))
+        return packet(payload);
+      for (const record of payload.records) {
+        let message = record.message;
+        while (message.length > block) {
+          await packet({ messagePart: message.slice(0, block) });
+          message = message.slice(block);
+        }
+        await packet({ records: [{ ...record, message }] });
+      }
     });
     return pending;
   }

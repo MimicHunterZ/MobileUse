@@ -91,9 +91,8 @@ export async function runCli(
       pipeClosed = error.code === "EPIPE";
       session.close();
     };
+    const pipe = args.path === "logs" ? monitorLogPipe(stop) : undefined;
     if (args.path === "logs") process.stdout.on("error", stop);
-    const pipe =
-      args.path === "logs" && args.booleans.has("follow") ? monitorLogPipe(stop) : undefined;
     try {
       const result = await session.execute(args, startedAt);
       if (result.path === "logs") return { exitCode: 0, stdout: "" };

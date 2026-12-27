@@ -20,7 +20,11 @@ export function logsCommand(protocol: LogsProtocol) {
       lockOption,
       timeoutOption,
       { name: "follow", kind: "flag", description: "监听新增记录，就绪通知写入 stderr" },
-      { name: "launch", kind: "flag", description: "监听就绪后启动指定的 Android 应用" },
+      {
+        name: "launch",
+        kind: "flag",
+        description: "监听就绪后启动指定应用，iOS 模拟器同时接收应用标准流",
+      },
       {
         ...appOption,
         multiple: true,
@@ -78,7 +82,8 @@ export function logsCommand(protocol: LogsProtocol) {
       result: "logs",
       fields: {
         source: "平台来源",
-        timestamp: "系统记录的产生时间（UTC）",
+        timestamp: "Logcat 和统一日志记录的产生时间（UTC）",
+        receivedAt: "标准流缺少原始时间，仅提供开发机接收时间（UTC）",
         app: "Android 包名或 iOS Bundle ID",
         process: "进程名",
         pid: "进程 ID",

@@ -46,7 +46,13 @@ try {
     Object.keys(JSON.parse(readFileSync(join(cwd, "package-lock.json"), "utf8")).packages),
     ["", "node_modules/@mimichunterz/mobileuse"],
   );
-  for (const name of ["bin.mjs", "daemon-bin.mjs", "mobileuse-indigo", "mobileuse-orientation"])
+  for (const name of [
+    "bin.mjs",
+    "daemon-bin.mjs",
+    "mobileuse-console",
+    "mobileuse-indigo",
+    "mobileuse-orientation",
+  ])
     accessSync(join(pkg, "dist", name), constants.X_OK);
   for (const name of ["adb-watch.mjs", "worker.mjs", "mobileuse-drag.jar", "index.d.mts"])
     accessSync(join(pkg, "dist", name), constants.R_OK);

@@ -34,7 +34,13 @@ const cwd = mkdtempSync(join(tmpdir(), "mobileuse-pack-"));
 try {
   const dist = join(cwd, "dist");
   cpSync(join(cli, "dist"), dist, { recursive: true, filter: (file) => !file.endsWith(".map") });
-  for (const file of ["bin.mjs", "daemon-bin.mjs", "mobileuse-indigo", "mobileuse-orientation"]) {
+  for (const file of [
+    "bin.mjs",
+    "daemon-bin.mjs",
+    "mobileuse-console",
+    "mobileuse-indigo",
+    "mobileuse-orientation",
+  ]) {
     accessSync(join(dist, file), constants.X_OK);
   }
   for (const file of [

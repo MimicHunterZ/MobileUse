@@ -30,8 +30,14 @@ export type LogsParams = Static<typeof LogsParamsSchema>;
 
 export const LogRecordSchema = Type.Object(
   {
-    source: Type.Union([Type.Literal("logcat"), Type.Literal("oslog")]),
-    timestamp: name,
+    source: Type.Union([
+      Type.Literal("logcat"),
+      Type.Literal("oslog"),
+      Type.Literal("stdout"),
+      Type.Literal("stderr"),
+    ]),
+    timestamp: Type.Optional(name),
+    receivedAt: Type.Optional(name),
     app: Type.Optional(name),
     process: Type.Optional(name),
     pid: Type.Optional(id),
@@ -56,4 +62,8 @@ const payload = Type.Union([
   Type.Object({ records: Type.Array(LogRecordSchema, { minItems: 1 }) }, strict),
 ]);
 export type LogPayload = Static<typeof payload>;
-export const LogDeliverySchema = Type.Object({ requestId: name, payload }, strict);
+export const LogDeliverySchema = Type.Object(
+  { requestId: name, payload: Type.Union([payload, Type.Object({ messagePart: name }, strict)]) },
+  strict,
+);
+export type LogDelivery = Static<typeof LogDeliverySchema>;

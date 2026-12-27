@@ -67,6 +67,15 @@ export class CommandSession {
     return client.call;
   }
 
+  private async connectBefore(deadlineMs: number) {
+    const remaining = deadlineMs - Date.now();
+    const timeout = new RpcProtocolError("TIMEOUT", "Logs timed out before request");
+    if (remaining <= 0) throw timeout;
+    const expired = Promise.withResolvers<never>();
+    using _timer = setTimeout(() => expired.reject(timeout), remaining);
+    return await Promise.race([this.connect(), expired.promise]);
+  }
+
   close() {
     this.closed = true;
     this.client?.close();
@@ -82,7 +91,7 @@ export class CommandSession {
     switch (path) {
       case "logs": {
         const params = parseLogs(args, startedAt);
-        const call = await this.connect();
+        const call = await this.connectBefore(params.deadlineMs);
         const remaining = params.deadlineMs - Date.now();
         if (remaining <= 0) throw new RpcProtocolError("TIMEOUT", "Logs timed out before request");
         return {

@@ -3,6 +3,7 @@ import { afterAll, expect, it } from "vitest";
 import { history, listen } from "../shared/logs.ts";
 import { shell, simctl } from "./build.ts";
 import { app, catalog, device, ios, launch, mobileuse, target } from "./fixture.ts";
+import { captureFlutterTree } from "./wait.ts";
 
 afterAll(() => mobileuse?.close());
 
@@ -39,4 +40,49 @@ it("reads a Flutter host through the same platform history", async () => {
   expect(history(mobileuse, ...target, "--since", "2m", "--text", text)).toContainEqual(
     expect.objectContaining({ source: ios ? "oslog" : "logcat", pid, app, message: text }),
   );
+});
+
+it.runIf(ios)("captures Dart standard streams on a fresh Flutter launch", async () => {
+  const id = randomUUID();
+  const stream = listen(mobileuse, ...target, "--launch", "--text", id, "--timeout", "60s");
+  await stream.ready();
+  try {
+    await expect
+      .poll(() => mobileuse("apps", "-d", device).apps, { timeout: 15000 })
+      .toContainEqual(expect.objectContaining({ appId: app, foreground: true }));
+    await captureFlutterTree((ms) => mobileuse.raw("tree", ...target, "--timeout", `${ms}ms`));
+    mobileuse(
+      "eval",
+      ...target,
+      "--runtime",
+      "flutter",
+      "--library",
+      "main.dart",
+      "--timeout",
+      "30s",
+      `stdout.writeln("out-${id}"); stderr.writeln("err-${id}");return true;`,
+    );
+    await expect
+      .poll(() => stream.records, { timeout: 5000 })
+      .toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            app,
+            source: "stdout",
+            message: `out-${id}`,
+            receivedAt: expect.any(String),
+          }),
+          expect.objectContaining({
+            app,
+            source: "stderr",
+            message: `err-${id}`,
+            receivedAt: expect.any(String),
+          }),
+        ]),
+      );
+  } finally {
+    stream.child.kill();
+    await stream.closed;
+    simctl("terminate", device, app);
+  }
 });

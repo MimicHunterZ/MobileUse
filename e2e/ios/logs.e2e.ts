@@ -1,4 +1,6 @@
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, beforeAll, expect, it, onTestFinished } from "vitest";
 import { createMobileUse, type MobileUse } from "../shared/cli.ts";
 import { checkCleanup, checkHistory, history, listen } from "../shared/logs.ts";
 import { build, device, launch, output, sim } from "./host.ts";
@@ -34,6 +36,7 @@ it("maps a terminated no-SDK host by executable path and preserves its category 
   await expect.poll(() => platform(pid), { timeout: 15000 }).toContain(`Console-${pid} error`);
   sim("terminate", device, app);
   const row = checkHistory(cli, app, pid);
+  expect(history(cli, "--app", app, "--text", `Console-${pid} error`)).toContainEqual(row);
   expect(row).toMatchObject({
     source: "oslog",
     nativeLevel: "Error",
@@ -74,6 +77,20 @@ it("reaps log stream for busy or idle timeouts, cancellation, pipe closure and u
   );
 });
 
+it("stops a history scan when the reader closes before any match", async () => {
+  const child = cli.start("logs", "--text", "unmatched-log-history-115", "--timeout", "20s");
+  const reading = () =>
+    output("ps", "-axo", "command").includes(`simctl spawn ${device} log show --style ndjson`);
+  try {
+    await expect.poll(() => child.exitCode === 0 || reading(), { timeout: 5000 }).toBe(true);
+    child.stdout.destroy();
+    await expect.poll(() => child.exitCode, { timeout: 3000 }).toBe(0);
+    await expect.poll(reading, { timeout: 5000 }).toBe(false);
+  } finally {
+    child.kill();
+  }
+});
+
 it("honors the command deadline when a downstream reader does not drain stdout", async () => {
   const child = cli.start("logs", "--timeout", "2s");
   let received = false;
@@ -92,4 +109,132 @@ it("honors the command deadline when a downstream reader does not drain stdout",
     child.stdout.destroy();
     child.kill();
   }
+});
+
+function running() {
+  const line = sim("spawn", device, "launchctl", "list")
+    .split("\n")
+    .find((row) => row.includes(`UIKitApplication:${app}[`));
+  return Number(line?.trim().split(/\s+/)[0]) || undefined;
+}
+
+function consoles() {
+  return output("ps", "-axo", "pid,command")
+    .split("\n")
+    .filter((row) => row.endsWith("/mobileuse-console"))
+    .map((row) => row.trim().split(" ")[0]);
+}
+
+function prepareLaunch() {
+  if (running()) sim("terminate", device, app);
+  onTestFinished(() => {
+    if (running()) sim("terminate", device, app);
+  });
+  return join(sim("get_app_container", device, app, "data"), "tmp");
+}
+
+it.each(["cancel", "unlock", "pipe", "timeout"])(
+  "keeps both streams writable after %s and drains only until exit",
+  async (mode) => {
+    const directory = prepareLaunch();
+    const baseline = consoles();
+    const trial = listen(
+      cli,
+      "--app",
+      app,
+      "--launch",
+      "--text",
+      "Console-",
+      "--timeout",
+      mode === "timeout" ? "5s" : "20s",
+    );
+    await trial.ready();
+    await expect.poll(() => running(), { timeout: 5000 }).toBeTruthy();
+    const pid = running();
+    const token = `Console-${pid}`;
+    const expected = [
+      { source: "stdout", message: `${token} Swift 输出`, receivedAt: expect.any(String) },
+      { source: "stderr", message: `${token} stderr`, receivedAt: expect.any(String) },
+      { source: "oslog", message: `${token} notice`, tag: "Login", timestamp: expect.any(String) },
+    ];
+    await expect
+      .poll(() => trial.records, { timeout: 5000 })
+      .toEqual(
+        expect.arrayContaining(
+          expected.map((row) => expect.objectContaining({ ...row, pid, app })),
+        ),
+      );
+    for (const record of trial.records.filter((row) => row.source !== "oslog")) {
+      for (const field of ["timestamp", "tid", "library", "level", "tag"])
+        expect(record).not.toHaveProperty(field);
+    }
+    if (mode === "cancel") {
+      const busy = cli.raw("logs", "--app", app, "--launch", "--follow");
+      expect(busy).toMatchObject({ code: 4, stdout: "" });
+      expect(JSON.parse(busy.stderr).error).toMatchObject({ code: "DEVICE_BUSY", data: { pid } });
+      trial.child.kill();
+    }
+    if (mode === "unlock") cli("unlock");
+    if (mode === "pipe") trial.child.stdout.destroy();
+    const code = await trial.closed;
+    if (mode === "unlock") {
+      cli.env.MOBILEUSE_LOCK = cli("lock", "-d", device).lockId;
+      expect(code).toBe(4);
+    }
+    if (mode === "pipe") expect(code).toBe(0);
+    if (mode === "timeout") expect(code).toBe(7);
+    expect(running()).toBe(pid);
+    expect(consoles()).toHaveLength(baseline.length + 1);
+    expect(cli("key", "HOME")).toMatchObject({ delivery: "sent" });
+    const receipt = join(directory, token);
+    await expect.poll(() => existsSync(receipt), { timeout: 5000 }).toBe(true);
+    expect(readFileSync(receipt, "utf8")).toBe("[6, 6]");
+    expect(running()).toBe(pid);
+    sim("terminate", device, app);
+    await expect.poll(consoles, { timeout: 5000 }).toEqual(baseline);
+  },
+);
+
+it("keeps a long UTF-8 line and flushes one terminal at EOF", async () => {
+  const directory = prepareLaunch();
+  writeFileSync(join(directory, "long"), "1");
+  const trial = listen(cli, "--app", app, "--launch", "--text", "Console-", "--timeout", "30s");
+  await trial.ready();
+  await expect
+    .poll(() => trial.stdout.includes("still open") && trial.stdout.includes(" last"), {
+      timeout: 15000,
+    })
+    .toBe(true);
+  const token = `Console-${running()}`;
+  const rows = trial.records;
+  const stdout = rows.filter((row) => row.source === "stdout").map((row) => row.message);
+  expect(stdout.includes(`${token} ${"打印😀".repeat(12000)}`)).toBe(true);
+  expect(stdout.includes(`${token} ${"\x01".repeat(3000000)}`)).toBe(true);
+  expect(stdout.at(-1)).toBe(`${token} still open`);
+  expect(rows.filter((row) => row.source === "stderr").at(-1)?.message).toBe(`${token} last`);
+});
+
+it("preserves the console of a competing launch during readiness", async () => {
+  const err = join(prepareLaunch(), "other.stderr");
+  writeFileSync(err, "");
+  const code = `
+    const { execFileSync } = await import("node:child_process")
+    let pid
+    try {
+      await mobileuse.logs({
+        app:"${app}", follow:true,launch:true, onRecord(){},
+        onReady(){
+          const result=execFileSync("xcrun",["simctl","launch","--stderr=${err}","${device}","${app}"],{encoding:"utf8"})
+          pid=Number(result.trim().split(": ")[1])
+        }
+      })
+    } catch(error){return {pid,code:error.code,actual:error.data?.pid}}
+  `;
+  const result = cli("run", code);
+  const pid = running();
+  expect(pid).toBeTruthy();
+  expect(result).toEqual({ pid, code: "DEVICE_BUSY", actual: pid });
+  await expect
+    .poll(() => readFileSync(err, "utf8"), { timeout: 5000 })
+    .toContain(`Console-${pid} stderr`);
 });
