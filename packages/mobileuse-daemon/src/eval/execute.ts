@@ -61,71 +61,21 @@ function buildEvalTarget(
 
 type EvalPlatform = ConnectedApp["hello"]["sdk"]["platform"];
 
-interface EvalBackendContext {
-  app: ConnectedApp;
-  evalTarget: EvalTarget;
-  params: EvalParams;
-  thread: EvalThread;
-  control: EvalControl;
-  link: AppLink;
-  options: ExecuteEvalOptions | undefined;
-}
-
-interface EvalBackend {
-  requiredMethods: readonly string[];
-  unsupportedMessage: string;
-  execute: (ctx: EvalBackendContext) => Promise<EvalValue>;
-}
-
 const NATIVE_SOURCE_PLATFORMS = new Map<string, { platform: EvalPlatform; language: string }>([
   [".kt", { platform: "android", language: "Kotlin" }],
   [".swift", { platform: "ios", language: "Swift" }],
 ]);
 
-const FLUTTER_BACKEND: EvalBackend = {
-  requiredMethods: [SdkModule.RUNTIME.FLUTTER_RESOLVE, SdkModule.RUNTIME.FLUTTER_RELEASE],
-  unsupportedMessage: "Flutter Debug SDK (mobileuse_flutter) with eval support required",
-  execute: (ctx) =>
-    executeFlutterEval(ctx.app, ctx.evalTarget, ctx.params, ctx.control, ctx.options?.flutter),
-};
-
-const NATIVE_BACKENDS: Record<EvalPlatform, EvalBackend> = {
-  ios: {
-    requiredMethods: [
-      SdkModule.RUNTIME.RESOLVE,
-      SdkModule.RUNTIME.EXECUTE,
-      SdkModule.RUNTIME.RELEASE,
-    ],
-    unsupportedMessage: "iOS Debug SDK with eval support required",
-    execute: (ctx) =>
-      executeIosEval(
-        ctx.app,
-        ctx.evalTarget,
-        { code: ctx.params.code, thread: ctx.thread },
-        ctx.control,
-        {
-          suspendHeartbeat: () => ctx.link.suspendHeartbeat(ctx.app),
-          ...(ctx.options?.lldbDapPath !== undefined && { lldbDapPath: ctx.options.lldbDapPath }),
-        },
-      ),
-  },
-  android: {
-    requiredMethods: [SdkModule.RUNTIME.EVAL],
-    unsupportedMessage: "Android Debug SDK with eval support required",
-    execute: (ctx) =>
-      executeAndroidEval(
-        ctx.app,
-        ctx.evalTarget,
-        { code: ctx.params.code, thread: ctx.thread },
-        ctx.control,
-      ),
-  },
-};
+const runtimeMethods = SdkModule.RUNTIME;
+const requiredMethods = {
+  android: [runtimeMethods.EVAL],
+  ios: [runtimeMethods.RESOLVE, runtimeMethods.EXECUTE, runtimeMethods.RELEASE],
+  flutter: [runtimeMethods.FLUTTER_RESOLVE, runtimeMethods.FLUTTER_RELEASE],
+} satisfies Record<EvalPlatform | "flutter", string[]>;
 
 function hasRuntimeMethods(app: ConnectedApp, methods: readonly string[]): boolean {
   return app.hello.modules.some(
-    (m) =>
-      m.name === SdkModule.RUNTIME.NAME && methods.every((method) => m.methods.includes(method)),
+    (m) => m.name === runtimeMethods.NAME && methods.every((method) => m.methods.includes(method)),
   );
 }
 
@@ -147,11 +97,17 @@ function inferRuntimeFromFile(
   return "native";
 }
 
-function resolveRuntimeAndThread(
+function bindEvaluation(
   registry: Registry,
   app: ConnectedApp,
   params: EvalParams,
-): { evalTarget: EvalTarget; runtime: EvalRuntime; thread: EvalThread; backend: EvalBackend } {
+  link: AppLink,
+  options: ExecuteEvalOptions | undefined,
+): {
+  runtime: EvalRuntime;
+  thread: EvalThread;
+  execute: (control: EvalControl) => Promise<EvalValue>;
+} {
   const platform = app.hello.sdk.platform;
   const fromFile = inferRuntimeFromFile(params.file, platform);
   if (params.runtime && fromFile && params.runtime !== fromFile) {
@@ -183,12 +139,15 @@ function resolveRuntimeAndThread(
     );
   }
 
-  const flutterSupported = hasRuntimeMethods(app, FLUTTER_BACKEND.requiredMethods);
+  const flutterSupported = hasRuntimeMethods(app, requiredMethods.flutter);
   const runtime = selected ?? (flutterSupported ? "flutter" : "native");
 
   if (runtime === "flutter") {
     if (!flutterSupported) {
-      throw new RpcProtocolError("UNSUPPORTED", FLUTTER_BACKEND.unsupportedMessage);
+      throw new RpcProtocolError(
+        "UNSUPPORTED",
+        "Flutter Debug SDK (mobileuse_flutter) with eval support required",
+      );
     }
     if (params.thread === "worker") {
       throw new RpcProtocolError(
@@ -196,7 +155,11 @@ function resolveRuntimeAndThread(
         "Flutter eval runs on the target UI Isolate and does not support --thread worker",
       );
     }
-    return { evalTarget, runtime, thread: "main", backend: FLUTTER_BACKEND };
+    return {
+      runtime,
+      thread: "main",
+      execute: (control) => executeFlutterEval(app, evalTarget, params, control, options?.flutter),
+    };
   }
 
   if (params.library !== undefined) {
@@ -206,15 +169,22 @@ function resolveRuntimeAndThread(
     );
   }
 
-  const backend = NATIVE_BACKENDS[platform];
-  if (!hasRuntimeMethods(app, backend.requiredMethods)) {
-    throw new RpcProtocolError("UNSUPPORTED", backend.unsupportedMessage);
+  if (!hasRuntimeMethods(app, requiredMethods[platform])) {
+    const name = platform === "ios" ? "iOS" : "Android";
+    throw new RpcProtocolError("UNSUPPORTED", `${name} Debug SDK with eval support required`);
   }
+  const thread = params.thread ?? (params.target ? "main" : "worker");
+  const source = { code: params.code, thread };
   return {
-    evalTarget,
     runtime,
-    backend,
-    thread: params.thread ?? (params.target ? "main" : "worker"),
+    thread,
+    execute(control) {
+      if (platform === "android") return executeAndroidEval(app, evalTarget, source, control);
+      return executeIosEval(app, evalTarget, source, control, {
+        suspendHeartbeat: () => link.suspendHeartbeat(app),
+        ...(options?.lldbDapPath !== undefined && { lldbDapPath: options.lldbDapPath }),
+      });
+    },
   };
 }
 
@@ -231,69 +201,44 @@ export async function executeEval(
   const timeout = new RpcProtocolError("TIMEOUT", "Eval deadline exceeded");
   const expires = new AbortController();
   const timer = setTimeout(() => expires.abort(timeout), deadline - Date.now());
-  let active = AbortSignal.any([signal, expires.signal]);
+  const queued = AbortSignal.any([signal, expires.signal]);
+  const cancelled = Promise.withResolvers<never>();
+  const cancelQueued = () => cancelled.reject(queued.reason);
+  let active = queued;
   let sent = false;
-  let started = false;
-  let cancelQueued: (() => void) | undefined;
 
   try {
     if (deadline <= Date.now()) throw timeout;
-    const queuedAbort = new Promise<never>((_, reject) => {
-      const onAbort = () => {
-        if (!started) reject(active.reason);
-      };
-      active.addEventListener("abort", onAbort, { once: true });
-      cancelQueued = () => active.removeEventListener("abort", onAbort);
-    });
-
-    const job = locks.enqueueLocked(params, active, async (deviceId, unlocked) => {
-      started = true;
-      cancelQueued?.();
-      active = AbortSignal.any([active, unlocked]);
+    queued.addEventListener("abort", cancelQueued, { once: true });
+    const job = locks.enqueueLocked(params, queued, async (deviceId, unlocked) => {
+      queued.removeEventListener("abort", cancelQueued);
+      active = AbortSignal.any([queued, unlocked]);
       const mismatches = await link.scanApps(deviceId, active);
       active.throwIfAborted();
 
       const app = registry.resolveApp(deviceId, params.app, mismatches);
-      const { target } = params;
-      const isCurrentApp = () => {
-        try {
-          return registry.resolveApp(deviceId, params.app) === app;
-        } catch {
-          return false;
-        }
-      };
-      const onSent = () => {
-        sent = true;
-      };
-
-      const { evalTarget, runtime, thread, backend } = resolveRuntimeAndThread(
-        registry,
-        app,
-        params,
-      );
+      const { runtime, thread, execute } = bindEvaluation(registry, app, params, link, options);
       if (app.hello.sdk.platform === "ios") requireForeground(app);
-      const control: EvalControl = {
+      const response = await execute({
         deadline,
         signal: active,
         timeoutError: timeout,
-        isCurrentApp,
-        onSent,
-      };
-      const response = await backend.execute({
-        app,
-        evalTarget,
-        params,
-        thread,
-        control,
-        link,
-        options,
+        isCurrentApp() {
+          try {
+            return registry.resolveApp(deviceId, params.app) === app;
+          } catch {
+            return false;
+          }
+        },
+        onSent() {
+          sent = true;
+        },
       });
       recordEvalHandles(app.connection, runtime, response.handles);
+      const { target } = params;
       return { ...(target && { target }), thread, value: response.value };
     });
-    job.catch(() => {});
-
-    return await Promise.race([job, queuedAbort]);
+    return await Promise.race([job, cancelled.promise]);
   } catch (error) {
     if (sent && error instanceof RpcRemoteError) {
       if (matchesEvalError(error.code, error.data)) throw error;
@@ -316,7 +261,7 @@ export async function executeEval(
       throw new RpcProtocolError(cause.code, cause.message, data);
     throw new RpcProtocolError("INTERNAL", String(cause), data);
   } finally {
-    cancelQueued?.();
+    queued.removeEventListener("abort", cancelQueued);
     clearTimeout(timer);
   }
 }
