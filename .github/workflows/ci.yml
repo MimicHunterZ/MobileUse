@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    paths: [VERSION]
   pull_request:
   workflow_dispatch:
 
@@ -10,7 +11,6 @@ permissions:
   contents: read
 
 concurrency:
-  # PRs cover their entire diff. Independent pushes must not replace one another in the queue.
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -272,3 +272,15 @@ jobs:
       - name: Build a Flutter host with the minimum Kotlin Gradle plugin
         if: matrix.flutter == '3.35.0'
         run: bash scripts/check-flutter-bridge.sh android-host
+
+  result:
+    name: CI result
+    if: always()
+    needs: [changes, typescript, android, ios, ios-input, ios-locate, flutter]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify job results
+        run: |
+          test "${{ needs.changes.result }}" = success
+          test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

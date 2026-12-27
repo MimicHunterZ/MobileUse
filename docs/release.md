@@ -22,8 +22,7 @@ git log --oneline origin/main..main
 确认工作区干净、没有无关提交且版本未发布。发现同名标签或已有部分产物时，转到[失败恢复](#失败恢复)。有未提交改动时保留原工作区，另用干净工作区操作。
 
 ```bash
-git switch main
-git pull --rebase origin main
+git switch -c "release/$tag" origin/main
 pnpm install --frozen-lockfile
 pnpm run version:set "$version"
 git diff --stat
@@ -40,26 +39,39 @@ git diff --check
 git diff
 ```
 
-核对改动只包含本次发布内容，再提交并推送。
+核对改动只包含本次发布内容，再提交并创建版本 PR。
 
 ```bash
 git add -u
 git diff --cached --stat
 git commit -m "release: $tag"
-sha=$(git rev-parse HEAD)
-git push origin main
+git push -u origin "release/$tag"
+pr=$(gh pr create --base main --head "release/$tag" --title "release: $tag" --body "$(python3 -B scripts/release.py notes)")
 ```
 
 ## 等待 CI 并正式发布
 
-发布前需要目标提交的[全量 CI](development.md#ci-检查范围)。修改 `VERSION` 的推送会自动跑全量。若修复产生新提交，重新记录 `sha`。未改 `VERSION` 时，确认 `main` 仍指向该提交，再手动触发全量检查。
+等待版本 PR 通过[合入检查](development.md#ci-检查范围)。如果 `main` 已更新，先同步分支并等待新一轮检查。
 
 ```bash
+gh pr checks "$pr" --watch &&
+  gh pr merge "$pr" --rebase --match-head-commit "$(git rev-parse HEAD)"
+```
+
+发布前需确认待打标签的提交通过全量 CI。rebase 会改变提交号，从已合入的 PR 读取 `sha`。修改 `VERSION` 时，`main` 自动触发全量检查。
+
+```bash
+git fetch origin main
+sha=$(gh pr view "$pr" --json state,mergeCommit --jq 'select(.state == "MERGED") | .mergeCommit.oid')
+test -n "$sha" && git merge-base --is-ancestor "$sha" origin/main
 ci_event=push
-if git diff --quiet "$sha^" "$sha" -- VERSION; then
-  ci_event=workflow_dispatch
-  gh workflow run ci.yml --ref main
-fi
+```
+
+若后续修复未修改 `VERSION`，将 `pr` 设为已合入的修复 PR，重新执行上面的命令获取 `sha`。只有此时才需要在最新 `main` 手动触发全量检查。
+
+```bash
+ci_event=workflow_dispatch
+test "$sha" = "$(git rev-parse origin/main)" && gh workflow run ci.yml --ref main
 ```
 
 按事件和提交查找运行，若暂未查到，稍后只重试查询。CI 失败时先排查。
