@@ -1,15 +1,6 @@
-import {
-  DaemonMethod,
-  type GestureDirections,
-  type InputErrorData,
-  type InputParams,
-  type InputResult,
-  matchesInputError,
-} from "@mimichunterz/mobileuse-protocol";
-import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
-import { type CommandArgs, snapshotTarget } from "../argv.ts";
-import { type CallDaemon, RequestWrite, receiptTimeoutMs } from "../call-daemon.ts";
-
+import type { GestureDirections, InputParams, InputResult } from "@mimichunterz/mobileuse-protocol";
+import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import type { CommandArgs } from "../argv.ts";
 import { commands } from "../definitions/runtime.ts";
 
 type Action = InputParams["action"];
@@ -74,11 +65,14 @@ function displacement(direction: (typeof GestureDirections)[number], distance: n
 }
 
 export function parseInput(args: CommandArgs<Action>, startedAt: number): InputParams {
+  const { lock, device, app, format } = args.values;
   return {
     ...inputAction(args),
-    format: args.values.format,
+    format,
     deadlineMs: startedAt + args.timeoutMs,
-    ...snapshotTarget(args),
+    ...(lock !== undefined && { lock }),
+    ...(device !== undefined && { device }),
+    ...(app !== undefined && { app }),
   };
 }
 
@@ -94,41 +88,4 @@ export function inputText(input: InputParams, result: InputResult): string {
     return `${receipt}ui: unavailable ${ui.code} ${JSON.stringify(ui.message)}\n`;
   if ("text" in ui) return receipt + ui.text;
   throw new RpcProtocolError("PROTOCOL_MISMATCH", "Expected text input observation");
-}
-
-export function inputNotSentFailure(error: RpcProtocolError): RpcProtocolError {
-  return new RpcProtocolError(error.code, error.message, { delivery: "not_sent" });
-}
-
-export class InputRequest {
-  private readonly write = new RequestWrite();
-  private readonly unknown = { delivery: "unknown", release: "unknown" } satisfies InputErrorData;
-
-  async send(
-    callDaemon: CallDaemon,
-    input: InputParams,
-    onSent?: (receipt: InputErrorData) => void,
-  ) {
-    const remaining = input.deadlineMs - Date.now();
-    if (remaining <= 0) throw new RpcProtocolError("TIMEOUT", "Input deadline exceeded");
-    return callDaemon(
-      DaemonMethod.INPUT,
-      input,
-      receiptTimeoutMs(remaining),
-      this.write.track(this.unknown, onSent),
-    );
-  }
-
-  failure(error: RpcProtocolError, action: InputParams["action"]): RpcProtocolError {
-    if (!this.write.written) return inputNotSentFailure(error);
-    if (!(error instanceof RpcRemoteError)) {
-      return new RpcProtocolError(error.code, error.message, this.unknown);
-    }
-    if (matchesInputError(action, error.data)) return error;
-    return new RpcProtocolError(
-      "PROTOCOL_MISMATCH",
-      "Invalid mobileuse-daemon input error receipt",
-      this.unknown,
-    );
-  }
 }

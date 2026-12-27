@@ -1,5 +1,5 @@
 import { getDaemonMetadata, type MobileUsePaths } from "@mimichunterz/mobileuse-daemon/client";
-import type { JsonValue } from "@mimichunterz/mobileuse-protocol";
+import { DaemonMethod, type JsonValue } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import {
   commandArgs,
@@ -9,7 +9,6 @@ import {
   parseArgv,
 } from "./argv.ts";
 import { runScript } from "./code-mode/runner.ts";
-import { parseDaemon } from "./commands/daemon.ts";
 import { inputText } from "./commands/input.ts";
 import { parseRun } from "./commands/run.ts";
 import { connectExistingDaemon } from "./daemon-client.ts";
@@ -67,11 +66,12 @@ export async function runCli(
     const success = (data: JsonValue) => jsonSuccess(args.path, data, startedAt, pretty);
     if (args.path === "skill install") return success(installSkill(args.values.dir));
     if (args.path === "daemon status" || args.path === "daemon stop") {
-      const request = parseDaemon(args.path);
+      const method =
+        args.path === "daemon status" ? DaemonMethod.DAEMON_STATUS : DaemonMethod.DAEMON_STOP;
       const client = await connectExistingDaemon(options.paths);
-      if (!client) return success(request.offline);
+      if (!client) return success(commands[args.path].output.offline);
       try {
-        return success(await client.call(request.method, {}, args.timeoutMs));
+        return success(await client.call(method, {}, args.timeoutMs));
       } finally {
         client.close();
       }
