@@ -18,7 +18,7 @@ import {
 import { RpcConnection } from "@mimichunterz/mobileuse-rpc";
 import { expect, it, onTestFinished } from "vitest";
 
-async function startLogs(mode: "drain" | "close") {
+async function startLogs(program: string, prefix: string[], timeout: string) {
   const home = mkdtempSync(join(tmpdir(), "mu-pipe-"));
   const start = Promise.withResolvers<{ rpc: RpcConnection; id: string; signal: AbortSignal }>();
   const finish = Promise.withResolvers<void>();
@@ -36,16 +36,10 @@ async function startLogs(mode: "drain" | "close") {
   server.listen(resolveMobileUsePaths(home).socketPath);
   await once(server, "listening");
 
-  // Shell creates a real anonymous pipe. FD 3 lets the test release its reader independently.
-  const reader = mode === "drain" ? "cat" : "exec 0<&-; echo closed";
   const shell = spawn(
-    "bash",
+    program,
     [
-      "-o",
-      "pipefail",
-      "-c",
-      `exec 3<&0; "$@" </dev/null 3<&- | { read -r _ <&3; ${reader}; }`,
-      "logs",
+      ...prefix,
       process.execPath,
       join(import.meta.dirname, "bin.ts"),
       "logs",
@@ -54,7 +48,7 @@ async function startLogs(mode: "drain" | "close") {
       "--app",
       "test.app",
       "--timeout",
-      "3s",
+      timeout,
     ],
     { env: { ...process.env, MOBILEUSE_HOME: home } },
   );
@@ -79,50 +73,56 @@ async function startLogs(mode: "drain" | "close") {
     signal,
     send: (payload: LogPayload) => rpc.request(LOGS_DELIVER, { requestId: id, payload }),
     finish: finish.resolve,
-    async release() {
-      const closed = mode === "close" && once(shell.stdout, "data");
-      shell.stdin.end("release\n");
-      if (closed) await closed;
-    },
+    release: () => shell.stdin.end("release\n"),
+    output: shell.stdout,
     result,
   };
+}
+
+function startPipe(mode: "drain" | "close") {
+  // FD 3 lets the test release a real anonymous pipe reader independently.
+  const reader = mode === "drain" ? "cat" : "exec 0<&-; echo closed";
+  const script = `exec 3<&0; "$@" </dev/null 3<&- | { read -r _ <&3; ${reader}; }`;
+  return startLogs("bash", ["-o", "pipefail", "-c", script, "logs"], "3s");
 }
 
 const record = { source: "logcat" as const, message: "x".repeat(1024 * 1024) };
 const ready = '{"ready":true}\n';
 
 it("declines launch when the pipe closes before readiness", async () => {
-  const logs = await startLogs("close");
-  await logs.release();
+  const logs = await startPipe("close");
+  const closed = once(logs.output, "data");
+  logs.release();
+  await closed;
   expect(await logs.send({ ready: true })).toBe(false);
   logs.finish();
   expect(await logs.result).toEqual({ code: 0, stdout: "closed\n", stderr: "" });
 });
 
 it("disconnects a quiet follow when its reader exits", async () => {
-  const logs = await startLogs("close");
+  const logs = await startPipe("close");
   expect(await logs.send({ ready: true })).toBe(true);
-  await logs.release();
+  logs.release();
   expect(await logs.result).toEqual({ code: 0, stdout: "closed\n", stderr: ready });
   expect(logs.signal.aborted).toBe(true);
 });
 
 it("disconnects when a reader exits during a blocked write", async () => {
-  const logs = await startLogs("close");
+  const logs = await startPipe("close");
   expect(await logs.send({ ready: true })).toBe(true);
   const ack = logs.send({ records: [record] });
   expect(await Promise.race([ack, setTimeout(350)])).toBeUndefined();
-  await logs.release();
+  logs.release();
   await expect(ack).rejects.toMatchObject({ code: "DISCONNECTED" });
   expect(await logs.result).toEqual({ code: 0, stdout: "closed\n", stderr: ready });
 });
 
 it("preserves a blocked reader and emits only the delivered JSON line", async () => {
-  const logs = await startLogs("drain");
+  const logs = await startPipe("drain");
   expect(await logs.send({ ready: true })).toBe(true);
   const ack = logs.send({ records: [record] });
   expect(await Promise.race([ack, setTimeout(350)])).toBeUndefined();
-  await logs.release();
+  logs.release();
   expect(await ack).toBe(true);
   logs.finish();
   expect(await logs.result).toEqual({
@@ -130,4 +130,126 @@ it("preserves a blocked reader and emits only the delivered JSON line", async ()
     stdout: `${JSON.stringify(record)}\n`,
     stderr: ready,
   });
+});
+
+const outputDriver = `
+import errno, os, pty, subprocess, sys, tty
+mode = sys.argv[1]
+full = mode.startswith("full-")
+reader, writer = os.pipe() if "pipe" in mode else pty.openpty()
+if "pipe" not in mode:
+    tty.setraw(writer)
+if full:
+    os.set_blocking(writer, False)
+    for size in (65536, 1):
+        try:
+            while True:
+                os.write(writer, b"x" * size)
+        except BlockingIOError:
+            pass
+    os.set_blocking(writer, True)
+child = subprocess.Popen(sys.argv[2:], stdout=subprocess.PIPE if full else writer,
+                         stderr=writer if full or mode in ("shared", "live") else None)
+os.close(writer)
+try:
+    if mode.endswith("-close"):
+        sys.stdin.readline()
+        child.stdout.close()
+    if mode == "drain":
+        sys.stdin.readline()
+    elif mode != "live":
+        sys.exit(child.wait(timeout=1.8))
+    while True:
+        try:
+            block = os.read(reader, 65536)
+        except OSError as error:
+            if error.errno == errno.EIO:
+                break
+            raise
+        if not block:
+            break
+        sys.stdout.buffer.write(block)
+    sys.exit(child.wait(timeout=1.8))
+finally:
+    os.close(reader)
+    if child.poll() is None:
+        child.kill()
+        child.wait()
+`;
+
+it.each(["pipe", "tty", "pipe-close", "tty-close"])(
+  "cancels a pending ready message with full stderr (%s)",
+  async (mode) => {
+    const close = mode.endsWith("-close");
+    const logs = await startLogs(
+      "python3",
+      ["-c", outputDriver, `full-${mode}`],
+      close ? "3s" : "500ms",
+    );
+    const ack = logs.send({ ready: true });
+    if (close) {
+      expect(await Promise.race([ack, setTimeout(100)])).toBeUndefined();
+      logs.release();
+    }
+    await expect(ack).rejects.toMatchObject({ code: "DISCONNECTED" });
+    const { code, stderr } = await logs.result;
+    expect(code, stderr).toBe(close ? 0 : 7);
+    expect(logs.signal.aborted).toBe(true);
+  },
+);
+
+it.each(["separate", "shared"])(
+  "times out without draining a terminal with %s stderr",
+  async (mode) => {
+    const logs = await startLogs("python3", ["-c", outputDriver, mode], "500ms");
+    expect(await logs.send({ ready: true })).toBe(true);
+    const ack = logs.send({ records: [record] });
+    await expect(ack).rejects.toMatchObject({ code: "DISCONNECTED" });
+    const { code, stderr } = await logs.result;
+    expect(code, stderr).toBe(7);
+    expect(logs.signal.aborted).toBe(true);
+    if (mode === "separate") {
+      expect(stderr.startsWith(ready)).toBe(true);
+      expect(JSON.parse(stderr.slice(ready.length)).error.code).toBe("TIMEOUT");
+    }
+  },
+);
+
+it("delivers readiness and timeout to a shared terminal that is still draining", async () => {
+  const logs = await startLogs("python3", ["-c", outputDriver, "live"], "500ms");
+  expect(await logs.send({ ready: true })).toBe(true);
+  const { code, stdout } = await logs.result;
+  expect(code).toBe(7);
+  expect(stdout.startsWith(ready)).toBe(true);
+  expect(JSON.parse(stdout.slice(ready.length)).error.code).toBe("TIMEOUT");
+});
+
+it("drains a paused terminal without acknowledging partial JSON", async () => {
+  const logs = await startLogs("python3", ["-c", outputDriver, "drain"], "3s");
+  expect(await logs.send({ ready: true })).toBe(true);
+  const row = { source: "logcat" as const, message: "中文🙂".repeat(65536) };
+  const ack = logs.send({ records: [row] });
+  expect(await Promise.race([ack, setTimeout(350)])).toBeUndefined();
+  logs.release();
+  expect(await ack).toBe(true);
+  logs.finish();
+  expect(await logs.result).toEqual({ code: 0, stdout: `${JSON.stringify(row)}\n`, stderr: ready });
+});
+
+it("keeps delivering logs when stderr closes before readiness", async () => {
+  const logs = await startLogs("bash", ["-c", '"$@" 2> >(true)', "logs"], "3s");
+  expect(await logs.send({ ready: true })).toBe(true);
+  const row = { source: "logcat" as const, message: "delivered" };
+  expect(await logs.send({ records: [row] })).toBe(true);
+  logs.finish();
+  expect(await logs.result).toEqual({ code: 0, stdout: `${JSON.stringify(row)}\n`, stderr: "" });
+});
+
+it.each([false, true])("preserves timeout after stderr closes with blocked=%s", async (blocked) => {
+  const script = blocked ? 'exec 3>&1; "$@" 2> >(head -n 1 >&3) | sleep 1' : '"$@" 2> >(head -n 1)';
+  const logs = await startLogs("bash", ["-o", "pipefail", "-c", script, "logs"], "500ms");
+  expect(await logs.send({ ready: true })).toBe(true);
+  if (blocked)
+    await expect(logs.send({ records: [record] })).rejects.toMatchObject({ code: "DISCONNECTED" });
+  expect(await logs.result).toEqual({ code: 7, stdout: ready, stderr: "" });
 });
