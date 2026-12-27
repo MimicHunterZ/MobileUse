@@ -509,6 +509,60 @@ describe("mobileuse CLI + mobileuse-daemon + fake Android SDK end-to-end", () =>
     checkReport(text.stdout, yaml.stdout, 5);
   });
 
+  it("resolves the same page in all formats and freezes a full file for every view", async () => {
+    snapshot = {
+      ...SAMPLE_TREE,
+      pages: [
+        { id: 10, className: "com.example.MainActivity", simpleName: "MainActivity", rootId: 1 },
+      ],
+    };
+    const paths = resolveMobileUsePaths(tmpHome);
+    const lock = await runCli(["lock"], { paths, env: {} });
+    const env = { MOBILEUSE_LOCK: JSON.parse(lock.stdout).data.lockId };
+    const run = async (...args: string[]) => {
+      const result = await runCli(args, { paths, env });
+      expect(result.exitCode, result.stdout).toBe(0);
+      return result.stdout;
+    };
+    const current = await run("tree");
+    expect(current).toMatch(/\ntree:\nDecorView @1/);
+    expect(current).not.toContain(" folded");
+    const page = current.match(/MainActivity (@\d+) root=@1\b/)?.[1];
+    assert(page, current);
+    const text = await run("tree", page);
+    const explicit = await run("tree", page, "--format", "text");
+    expect(text.split("\ntree:\n")[1]).toEqual(explicit.split("\ntree:\n")[1]);
+    expect(text).toContain("DecorView @1");
+    const depth = parseYaml(await run("tree", "--depth", "1", "--format", "yaml"));
+    const before = readFileSync(depth.snapshotPath, "utf8");
+    const json = JSON.parse(await run("tree", page, "--format", "json")).data;
+    expect(json.tree[0].id).toBe(1);
+    const yaml = parseYaml(await run("tree", page, "--format", "yaml"));
+    expect(JSON.stringify(yaml.tree)).toContain("DecorView @1");
+    const found = JSON.parse(await run("find", "--id", "input_user")).data;
+    expect(found.matches).toMatchObject([{ text: "alice" }]);
+    const views = [
+      ...[current, text, explicit].map((output) =>
+        parseYaml(output.slice(0, output.indexOf("\ntree:\n"))),
+      ),
+      depth,
+      json,
+      yaml,
+      found,
+    ];
+    expect(captures).toBe(views.length);
+    expect(new Set(views.map((view) => view.snapshotId)).size).toBe(views.length);
+    expect(new Set(views.map((view) => view.snapshotPath)).size).toBe(views.length);
+    for (const view of views) {
+      const full = JSON.parse(readFileSync(view.snapshotPath, "utf8"));
+      expect(full.snapshotId).toBe(view.snapshotId);
+      expect(full.tree[0].id).toBe(1);
+      expect(full.tree[0].children[0].simpleName).toBe("FrameLayout");
+      expect(full.pages).toMatchObject([{ id: Number(page.slice(1)), rootId: 1 }]);
+    }
+    expect(readFileSync(depth.snapshotPath, "utf8")).toBe(before);
+  });
+
   it("combines find filters and uses explicit targets before environment defaults", async () => {
     const paths = resolveMobileUsePaths(tmpHome);
     const lock = await runCli(["lock"], { paths, env: {} });

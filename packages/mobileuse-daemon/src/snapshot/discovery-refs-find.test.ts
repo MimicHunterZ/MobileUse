@@ -3,7 +3,9 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
+  unlinkSync,
   watch,
   writeFileSync,
 } from "node:fs";
@@ -1637,6 +1639,45 @@ esac
       });
       expect(sdk.queries).toEqual([null, [7]]);
       expect(submittedCommands()).toEqual([]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "keeps the last baseline and never resends a tap when saving the observation fails",
+    async () => {
+      const { cli, lock, submittedCommands } = await startAdbInput();
+      const first = await requestDaemon(cli, DaemonMethod.TREE_GET, { lock });
+      const original = readFileSync(first.snapshotPath);
+      const tap = () =>
+        requestDaemon(cli, DaemonMethod.INPUT, {
+          lock,
+          app: "com.example.a",
+          action: "tap",
+          format: "json",
+          target: { x: 21, y: 32 },
+          deadlineMs: Date.now() + 10000,
+        });
+      // A regular file blocks mkdir even on hosts where chmod cannot prevent writes.
+      const directory = dirname(first.snapshotPath);
+      const saved = `${directory}.saved`;
+      renameSync(directory, saved);
+      try {
+        writeFileSync(directory, "blocked");
+        await expect(tap()).resolves.toMatchObject({
+          delivery: "sent",
+          ui: { kind: "unavailable", code: "INTERNAL" },
+        });
+        expect(submittedCommands()).toEqual(["input tap 21 32"]);
+      } finally {
+        unlinkSync(directory);
+        renameSync(saved, directory);
+      }
+      expect(readFileSync(first.snapshotPath)).toEqual(original);
+      await expect(tap()).resolves.toMatchObject({
+        delivery: "sent",
+        ui: { kind: "diff", baseSnapshotId: first.snapshotId },
+      });
+      expect(submittedCommands()).toEqual(["input tap 21 32", "input tap 21 32"]);
     },
   );
 

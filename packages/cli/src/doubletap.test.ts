@@ -1,34 +1,16 @@
-import { randomUUID } from "node:crypto";
-import { once } from "node:events";
-import { createServer } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { resolveMobileUsePaths } from "@mimichunterz/mobileuse-daemon/client";
-import { DaemonMethod, type JsonValue, PROTOCOL_VERSION } from "@mimichunterz/mobileuse-protocol";
-import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { expect, it, onTestFinished } from "vitest";
+import { DaemonMethod, type JsonValue } from "@mimichunterz/mobileuse-protocol";
+import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { expect, it } from "vitest";
+import { hello, listen } from "../test/daemon.ts";
 import { runCli } from "./index.ts";
 
 async function request(args: string[], receipt: Record<string, JsonValue>) {
-  const paths = {
-    ...resolveMobileUsePaths(tmpdir()),
-    socketPath: join(tmpdir(), `doubletap-${randomUUID().slice(0, 12)}.sock`),
-  };
-  const requests: unknown[] = [];
-  const server = createServer((socket) => {
-    const rpc = new RpcConnection(socket);
-    rpc.onRequest(({ method, params }) => {
-      if (method === DaemonMethod.CLI_HELLO)
-        return { protocol: PROTOCOL_VERSION, daemonVersion: "0.1.0" };
-      requests.push({ method, params });
-      throw new RpcProtocolError("TIMEOUT", "Input deadline exceeded", receipt);
-    });
+  const { paths, requests } = await listen((_, { method }) => {
+    if (method === DaemonMethod.CLI_HELLO) return hello;
+    throw new RpcProtocolError("TIMEOUT", "Input deadline exceeded", receipt);
   });
-  server.listen(paths.socketPath);
-  await once(server, "listening");
-  onTestFinished(() => new Promise<void>((resolve) => server.close(() => resolve())));
   const result = await runCli(args, { paths, env: {} });
-  return { requests, error: JSON.parse(result.stdout).error };
+  return { requests: requests.slice(1), error: JSON.parse(result.stdout).error };
 }
 
 const partial = { delivery: "unknown", release: "confirmed", completedTaps: 1 };

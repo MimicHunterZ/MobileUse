@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { checkJson } from "@mimichunterz/mobileuse-snapshot-test";
 import { beforeAll, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import {
@@ -10,7 +9,6 @@ import {
   flatten,
   fullSnapshot,
   launch,
-  mobileuse,
   mobileuseJson,
   requireNode,
   setupDemo,
@@ -81,34 +79,6 @@ it("keeps the original find reference across background rejection and resume", a
   }
 });
 
-it("defaults to compact text and resolves the same page as text, YAML and JSON", () => {
-  const current = mobileuse("tree");
-  expect(current.code, current.stdout).toBe(0);
-  expect(current.stdout).toMatch(/\ntree:\nDecorView @\d+/);
-  expect(current.stdout).not.toContain(" folded");
-  const match = current.stdout.match(/MainActivity (@\d+) root=@(\d+)/);
-  if (!match?.[1]) throw new Error(current.stdout);
-  const page = match[1];
-  const yaml = parseYaml(tree(page));
-  const text = mobileuse("tree", page);
-  const explicit = mobileuse("tree", page, "--format", "text");
-  expect(text.code, text.stdout).toBe(0);
-  expect(explicit.code, explicit.stdout).toBe(0);
-  expect(text.stdout.split("\ntree:\n")[1]).toBe(explicit.stdout.split("\ntree:\n")[1]);
-  expect(text.stdout).toContain(`DecorView @${match[2]}`);
-  const json = mobileuseJson("tree", page, "--format", "json").body.data;
-  expect(json.tree[0].id).toBe(Number(match[2]));
-  const ids = [yaml.snapshotId, json.snapshotId];
-  for (const view of [current, text, explicit]) {
-    const id = /^snapshotId: (.+)$/m.exec(view.stdout)?.[1];
-    const path = /^snapshotPath: (.+)$/m.exec(view.stdout)?.[1];
-    if (!id || !path) throw new Error(view.stdout);
-    expect(JSON.parse(readFileSync(path, "utf8")).snapshotId).toBe(id);
-    ids.push(id);
-  }
-  expect(new Set(ids).size).toBe(5);
-});
-
 it("tree: valid YAML, separated text fields, label omitted when equal to text", () => {
   const yaml = tree();
   const parsed = parseYaml(yaml) as { snapshotId: string; tree: unknown[] };
@@ -120,28 +90,6 @@ it("tree: valid YAML, separated text fields, label omitted when equal to text", 
   expect(yaml).not.toContain('label="帮助"');
   expect(yaml).toMatch(/\+\d+ folded/);
   expect(yaml).toMatch(/\+\d+ below/);
-});
-
-it("writes a fresh complete file for each depth, page and search view", () => {
-  const view = parseYaml(tree("--depth", "1"));
-  const full = JSON.parse(readFileSync(view.snapshotPath, "utf8"));
-  expect(full.snapshotId).toBe(view.snapshotId);
-  expect(full.tree[0].children.length).toBeGreaterThan(0);
-  const page = full.pages[0];
-  const sub = mobileuseJson("tree", `@${page.id}`, "--format", "json").body.data;
-  expect(sub.tree[0].id).toBe(page.rootId);
-  const found = mobileuseJson("find", "--id", "input_user").body.data;
-  const views = [view, sub, found, parseYaml(tree())];
-  expect(new Set(views.map((data) => data.snapshotPath)).size).toBe(views.length);
-  expect(new Set(views.map((data) => data.snapshotId)).size).toBe(views.length);
-  for (const data of views) {
-    const saved = JSON.parse(readFileSync(data.snapshotPath, "utf8"));
-    expect(saved.snapshotId).toBe(data.snapshotId);
-    expect(saved.tree[0].id).toBe(page.rootId);
-    expect(saved.tree[0].children.length).toBeGreaterThan(0);
-    expect(saved.pages[0]).toMatchObject({ id: page.id, rootId: page.rootId });
-  }
-  checkJson(JSON.parse(readFileSync(view.snapshotPath, "utf8")), full);
 });
 
 it("routes adapter, provider and accessibility nodes into the same snapshot", () => {
