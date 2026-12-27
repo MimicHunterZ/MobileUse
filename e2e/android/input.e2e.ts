@@ -299,11 +299,103 @@ it("queries targets and captures the UI once each for every successful reference
       await expect.poll(requests).toHaveLength(before + 3);
       expect(readFileSync(snapshot.snapshotPath, "utf8")).toBe(file);
     }
-    expect(flatten(fullSnapshot().tree).map((n) => n.text)).toContain("Calls First Second First");
-    await expect.poll(requests).toHaveLength(13);
+    const twoGroups = "[[[0,0.5,0.5],[80,0.5,0.5]],[[260,0.5,0.5],[340,0.5,0.5]]]";
+    const gesture = mobileuseJson("gesture", second, twoGroups);
+    expect(gesture.body).toMatchObject({
+      ok: true,
+      data: {
+        target: second,
+        action: "gesture",
+        release: "confirmed",
+        ui: { kind: "diff", baseSnapshotId: baseline },
+      },
+    });
+    await expect.poll(requests).toHaveLength(14);
+    expect(flatten(fullSnapshot().tree).map((n) => n.text)).toContain(
+      "Calls First Second First Second Second",
+    );
+    await expect.poll(requests).toHaveLength(15);
   } finally {
     adb(device, "shell", "setprop", prop, previous || "''");
   }
+});
+
+it("gesture reports expiry before first contact and blocks the next input until cleanup", async () => {
+  await launch(["--es", "scene", "state/counter"], ".debug.CaseScenarioActivity");
+  const { pid } = demoApp();
+  const downs = () =>
+    adb(device, "logcat", "-d", "-v", "raw", `--pid=${pid}`, "-s", "DemoTap:I")
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith("down "));
+  const button = requireNode(
+    flatten(fullSnapshot().tree).find((n) => n.testId === "state-counter-increment"),
+    "increment",
+  );
+  const { x, y, width, height } = button.bounds;
+  const point = [Math.round(x + width / 2), Math.round(y + height / 2)];
+  const before = downs().length;
+  const delayed = JSON.stringify([
+    [
+      [5000, ...point],
+      [5200, ...point],
+    ],
+  ]);
+  expect(mobileuseJson("gesture", delayed, "--timeout", "2s").body.error).toMatchObject({
+    code: "TIMEOUT",
+    data: { delivery: "not_sent" },
+  });
+  expect(mobileuseJson("tap", `@${button.id}`).body.data.delivery).toBe("sent");
+  expect(downs()).toHaveLength(before + 1);
+  expect(flatten(fullSnapshot().tree).map((n) => n.text)).toContain("当前值：1");
+});
+
+it("gesture resolves the moved instance once, allows points outside it and rejects stale targets", async () => {
+  await launch([], ".debug.ReferenceTapActivity");
+  const original = flatten(fullSnapshot().tree);
+  const ref = (text: string) =>
+    `@${
+      requireNode(
+        original.find((n) => n.text === text),
+        text,
+      ).id
+    }`;
+  const move = ref("Move");
+  const remove = ref("Remove");
+  expect(mobileuseJson("tap", move).body.data.delivery).toBe("sent");
+  const press = (x: number) =>
+    JSON.stringify([
+      [
+        [0, x, 0.5],
+        [80, x, 0.5],
+      ],
+    ]);
+  const result = mobileuseJson("gesture", move, press(0.1)).body;
+  expect(result).toMatchObject({
+    ok: true,
+    data: {
+      deviceId: device,
+      via: "adb",
+      target: move,
+      delivery: "sent",
+      release: "confirmed",
+      plannedDurationMs: 80,
+    },
+  });
+  expect(result.data.actualDurationMs).toBeGreaterThanOrEqual(80);
+  expect(mobileuseJson("gesture", move, press(-0.35)).body.data.target).toBe(move);
+  const invalid = "[[[0,0.1,0.5],[50,0.1,0.5]],[[100,0.1,0.5],[150,1,0.5],[200,0.1,0.5]]]";
+  expect(mobileuseJson("gesture", move, invalid).body.error).toMatchObject({
+    code: "INVALID_ARGS",
+    data: { delivery: "not_sent" },
+  });
+  expect(mobileuseJson("tap", remove).body.data.delivery).toBe("sent");
+  expect(mobileuseJson("gesture", remove, press(0.5)).body.error).toMatchObject({
+    code: expect.stringMatching(/^(NOT_HITTABLE|STALE_REF)$/),
+    data: { delivery: "not_sent" },
+  });
+  expect(flatten(fullSnapshot().tree).map((n) => n.text)).toContain(
+    "Calls move move behind remove",
+  );
 });
 
 it("follows the moved button and refuses to retarget a same-label replacement", async () => {

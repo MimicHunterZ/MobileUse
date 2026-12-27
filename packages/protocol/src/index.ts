@@ -17,6 +17,7 @@ import {
   EvalValueSchema,
   type FlutterEvalResolveResult,
   FlutterEvalResolveResultSchema,
+  type GestureTracks,
   type InputErrorData,
   InputErrorDataSchema,
   type InputParams,
@@ -224,11 +225,25 @@ export function matchesInputError(
 
 export function inputReferences(input: InputParams) {
   const ref =
-    "target" in input && input.target !== "center" && "ref" in input.target
+    "target" in input && input.target && input.target !== "center" && "ref" in input.target
       ? input.target.ref
       : undefined;
   const endRef = "end" in input && "ref" in input.end ? input.end.ref : undefined;
   return { ref, endRef };
+}
+
+export function gestureDurationMs(tracks: GestureTracks): number | undefined {
+  let duration = 0;
+  for (const track of tracks) {
+    if (!track) return undefined;
+    let previous = -1;
+    for (const point of track) {
+      if (!point || point[0] <= previous) return undefined;
+      previous = point[0];
+    }
+    duration = Math.max(duration, previous);
+  }
+  return duration;
 }
 
 function matchesReceipt(input: InputParams, data: InputResult): boolean {
@@ -266,7 +281,16 @@ function matchesReceipt(input: InputParams, data: InputResult): boolean {
     }
   }
   if (input.action === "key") return "key" in data && data.key === input.key;
-  if ("key" in data) return false;
+  if (input.action === "gesture")
+    return (
+      "action" in data &&
+      data.action === input.action &&
+      data.deviceId.length > 0 &&
+      data.target === (ref === undefined ? undefined : `@${ref}`) &&
+      data.plannedDurationMs === gestureDurationMs(input.tracks) &&
+      data.actualDurationMs >= data.plannedDurationMs
+    );
+  if ("key" in data || "action" in data) return false;
   const moving = input.action === "swipe" || input.action === "drag";
   if (moving !== (data.end !== undefined)) return false;
   return (

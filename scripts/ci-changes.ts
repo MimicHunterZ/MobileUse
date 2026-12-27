@@ -59,7 +59,7 @@ function affected(path: string): readonly Check[] {
   if (under("sdk/flutter", "demos/flutter")) return ["dart"];
   if (path === "scripts/test-indigo.sh") return ["darwin"];
   if (under("packages/mobileuse-daemon/native"))
-    return /\/(MobileUseDrag|build-drag)/.test(path) ? ["tarball"] : ["darwin"];
+    return /\/(MobileUse(?:Drag|Gesture|Touch)|build-drag)/.test(path) ? ["tarball"] : ["darwin"];
   if (
     /^packages\/mobileuse-daemon\/src\/(logs\/(ios|platform)|input\/(doubletap|simulator-input))/.test(
       path,

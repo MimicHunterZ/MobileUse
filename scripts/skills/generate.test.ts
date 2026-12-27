@@ -231,7 +231,7 @@ test("input failures follow the protocol and only doubletap exposes progress", c
   writeFileSync(
     protocol,
     schema
-      .replace('release: Type.Literal("confirmed")', 'release: Type.Literal("released")')
+      .replaceAll('release: Type.Literal("confirmed")', 'release: Type.Literal("released")')
       .replace(
         "completedTaps: Type.Optional(Type.Literal(1))",
         "completedTaps: Type.Optional(Type.Literal(3))",
@@ -240,10 +240,11 @@ test("input failures follow the protocol and only doubletap exposes progress", c
   const errors = fail("--check");
   expect(errors).toContain("SKILL.md");
   expect(errors).toContain("references/doubletap.md");
+  expect(errors).toContain("references/gesture.md");
   run();
   expect(readFileSync(index, "utf8")).toContain("`released`");
   expect(read("doubletap")).toContain("`3`");
-  for (const action of ["tap", "key", "longpress", "drag", "swipe"]) {
+  for (const action of ["tap", "key", "longpress", "drag", "swipe", "gesture"]) {
     expect(read(action)).not.toContain("completedTaps");
   }
 });

@@ -175,6 +175,13 @@
     "report": false
   },
   {
+    "id": "gesture",
+    "title": "多指手势",
+    "group": "输入与回调",
+    "description": "按触点编号记录位置和时刻，核对多指缩放、旋转和中断后的释放。",
+    "report": false
+  },
+  {
     "id": "remount",
     "title": "重新挂载视图",
     "group": "输入与回调",

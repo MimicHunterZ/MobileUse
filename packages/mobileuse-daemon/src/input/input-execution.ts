@@ -15,12 +15,8 @@ export interface InputExecutionContext {
   remaining(): number;
 }
 
-type InputProgress = {
-  [R in "unknown" | "confirmed"]: Omit<Extract<InputErrorData, { release: R }>, "delivery">;
-}["unknown" | "confirmed"];
-
 export interface ActiveInput {
-  report(progress: InputProgress): void;
+  report(progress: InputErrorData): void;
   checkBeforeSend(): void;
 }
 
@@ -49,7 +45,7 @@ export async function executeInput<T>(
 ): Promise<T> {
   const deadline = Math.min(params.deadlineMs, Date.now() + timeoutMs);
   let submitted = false;
-  let progress: InputProgress | undefined;
+  let progress: InputErrorData | undefined;
   const interrupted = new AbortController();
   const active = AbortSignal.any([signal, interrupted.signal]);
   const timeout = new RpcProtocolError("TIMEOUT", "Input deadline exceeded");
@@ -115,7 +111,7 @@ export async function executeInput<T>(
         ? error
         : new RpcProtocolError("INTERNAL", error instanceof Error ? error.message : String(error));
     const { delivery } = cause.data ?? {};
-    if (!submitted || (!progress && delivery === "not_sent")) {
+    if (!submitted || (progress?.delivery ?? delivery) === "not_sent") {
       throw new RpcProtocolError(cause.code, cause.message, {
         ...cause.data,
         delivery: "not_sent",

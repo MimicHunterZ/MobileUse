@@ -20,6 +20,17 @@ export interface InputDisplay {
   ): Promise<InputScreen>;
 }
 
+export function pathPoint(
+  point: Point,
+  { width, height }: InputScreen,
+  quantize: (p: Point) => Point,
+) {
+  const result = quantize(point);
+  if ([point, result].some(({ x, y }) => !(x >= 0 && y >= 0 && x < width && y < height)))
+    throw new RpcProtocolError("INVALID_ARGS", `Path outside ${width}x${height} display`);
+  return result;
+}
+
 export function checkScreen(initial: InputScreen, current: InputScreen): void {
   if (
     initial.rotation !== current.rotation ||

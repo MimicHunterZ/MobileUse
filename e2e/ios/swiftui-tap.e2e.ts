@@ -49,6 +49,44 @@ test(
   300_000,
 );
 
+test("gesture releases staggered fingers before the next SwiftUI pinch", () =>
+  run("Demo", ["-scenario", "transforms"], ({ capture, query, bundle, pid }) => {
+    const { nodes, view } = capture(true);
+    const file = dataFile(device, bundle, `callbacks-${pid}`);
+    rmSync(file, { force: true });
+    const stagger = query("gesture", "[[[0,300,600],[200,300,600]],[[0,600,600],[100,600,600]]]");
+    assert.equal(stagger.release, "confirmed");
+    checkedDiff(stagger, view);
+    const pinch = one(
+      nodes.filter(
+        (item) =>
+          item.gesture?.tree.kind === "pinch" &&
+          walk([item]).some((child) => child.text === "缩放"),
+      ),
+    );
+    const target = ref(pinch);
+    const input = {
+      target,
+      tracks: [
+        [
+          [0, 0.15, 0.5],
+          [500, -1.5, 0.5],
+        ],
+        [
+          [0, 0.85, 0.5],
+          [500, 2.5, 0.5],
+        ],
+      ],
+    };
+    const sent = query("run", `return await mobileuse.input.gesture(${JSON.stringify(input)})`);
+    assert.equal(sent.target, target);
+    assert.equal(sent.release, "confirmed");
+    assert.equal(sent.plannedDurationMs, 500);
+    assert(sent.actualDurationMs >= 500);
+    checkedDiff(sent, stagger.ui);
+    assert(readFileSync(file, "utf8").split("、").includes("缩放"));
+  }));
+
 test("transform gestures", () =>
   run("Demo", ["-scenario", "transforms"], ({ capture }) => {
     const { nodes, yaml } = capture(true);

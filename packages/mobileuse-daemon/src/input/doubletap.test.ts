@@ -145,6 +145,7 @@ it.skipIf(process.platform !== "darwin")(
       "-framework",
       "Foundation",
       join(import.meta.dirname, "../../native/doubletap.test.m"),
+      join(import.meta.dirname, "../../native/indigo-gesture.m"),
       "-o",
       binary,
     ]);

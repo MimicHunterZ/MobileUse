@@ -14,18 +14,18 @@ export class DoubleTap {
       case "tap 1":
         this.expect("first");
         this.phase = "interval";
-        this.input.report({ completedTaps: 1, release: "confirmed" });
+        this.input.report({ delivery: "unknown", completedTaps: 1, release: "confirmed" });
         return "progress";
       case "ready":
         this.expect("interval");
         this.input.checkBeforeSend();
         this.phase = "second";
-        this.input.report({ completedTaps: 1, release: "unknown" });
+        this.input.report({ delivery: "unknown", completedTaps: 1, release: "unknown" });
         return "continue";
       case "tap 2":
         this.expect("second");
         this.phase = "complete";
-        this.input.report({ completedTaps: 2, release: "confirmed" });
+        this.input.report({ delivery: "unknown", completedTaps: 2, release: "confirmed" });
         return "progress";
       case "sent":
         this.expect("complete");

@@ -375,7 +375,7 @@ function targets(path: string): SuiteId[] | "full" {
         "ios/logs",
         "flutter/catalog",
       ];
-    if (/^(input\/adb-|native\/(MobileUseDrag|build-drag))/.test(file))
+    if (/^(input\/adb-|native\/(MobileUse(?:Drag|Gesture|Touch)|build-drag))/.test(file))
       return input.filter((id) => !id.startsWith("ios/"));
     if (/^(input\/simulator-|native\/(indigo|orientation))/.test(file))
       return input.filter((id) => !id.startsWith("android/"));
@@ -418,7 +418,7 @@ export function nativeSide(path: string) {
     /^src\/(logs\/android|input\/adb-|discovery\/adb-|eval\/(kotlin|android|toolchain))/.test(
       file,
     ) ||
-    /^native\/(MobileUseDrag|build-drag)/.test(file)
+    /^native\/(MobileUse(?:Drag|Gesture|Touch)|build-drag)/.test(file)
   )
     return "android";
   if (

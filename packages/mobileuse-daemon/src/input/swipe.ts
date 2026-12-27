@@ -1,6 +1,6 @@
 import type { InputParams, Point } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import type { InputScreen } from "./input-display.ts";
+import { type InputScreen, pathPoint } from "./input-display.ts";
 import { type Box, targetRegions } from "./tap-point.ts";
 import type { TargetGeometry } from "./target-resolver.ts";
 
@@ -103,12 +103,7 @@ export function swipePath(
   quantize: (p: Point) => Point,
 ) {
   const { width, height } = screen;
-  function checked(p: Point) {
-    const q = quantize(p);
-    if ([p, q].some(({ x, y }) => !(x >= 0 && y >= 0 && x < width && y < height)))
-      invalid(`Path outside ${width}x${height} display`);
-    return q;
-  }
+  const checked = (p: Point) => pathPoint(p, screen, quantize);
   const finish = (point: Point, end: Point) => {
     if (point.x === end.x && point.y === end.y)
       invalid("Path endpoints coincide after device rounding");

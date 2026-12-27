@@ -83,7 +83,22 @@ async function prepareSubmission<D extends DiscoveredDevice>(
   return {
     ...(app && { sessionSignal: app.connection.closedSignal }),
     checkBeforeSend,
-    async send(submission) {
+    async send(submission): Promise<InputResult> {
+      if (gesture.action === "gesture") {
+        const sent = await backend.sendTracks(device, gesture, screen, {
+          ...submission,
+          revalidate,
+        });
+        return {
+          deviceId,
+          ...sent,
+          ...refs,
+          action: gesture.action,
+          delivery: "sent",
+          release: "confirmed",
+          plannedDurationMs: gesture.plannedDurationMs,
+        };
+      }
       const { point, end } = gesture;
       if (point.x >= screen.width || point.y >= screen.height) {
         throw new RpcProtocolError(

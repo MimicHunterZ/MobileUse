@@ -5,6 +5,7 @@
 #import <unistd.h>
 #import <signal.h>
 #import <poll.h>
+#import "indigo-gesture.h"
 
 @protocol Screen
 - (unsigned)uiOrientation;
@@ -37,8 +38,6 @@
 
 typedef void *(*ButtonBuilder)(int, int, int);
 typedef void *(*KeyboardBuilder)(int, int);
-typedef void *(*TouchBuilder)(CGPoint *, CGPoint *, unsigned, NSUInteger, CGSize, unsigned);
-typedef struct { double width, height; unsigned rotation; } Viewport;
 
 static BOOL unavailable(NSString *reason) {
     NSString *line = [[reason componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]
@@ -103,7 +102,7 @@ static BOOL readViewport(id device, NSUUID *udid, NSTask *__strong *probe, Viewp
     return unavailable(@"Missing main display port");
 }
 
-static CGPoint normalizedPoint(Viewport screen, double x, double y) {
+CGPoint normalizedPoint(Viewport screen, double x, double y) {
     x /= screen.width;
     y /= screen.height;
     switch (screen.rotation) {
@@ -114,7 +113,7 @@ static CGPoint normalizedPoint(Viewport screen, double x, double y) {
     }
 }
 
-static BOOL sendEvent(id client, void *message, dispatch_time_t deadline) {
+BOOL sendEvent(id client, void *message, dispatch_time_t deadline) {
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     __block BOOL success = NO;
     [client sendWithMessage:message freeWhenDone:YES completionQueue:dispatch_get_global_queue(0, 0)
@@ -125,7 +124,7 @@ static BOOL sendEvent(id client, void *message, dispatch_time_t deadline) {
     return dispatch_semaphore_wait(done, deadline) == 0 && success;
 }
 
-static volatile sig_atomic_t stopping;
+volatile sig_atomic_t stopping;
 static void stopAfterRelease(int signum) {
     stopping = signum;
 }
@@ -258,10 +257,18 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
     id client = nil;
     NSDate *boot = nil;
     NSTask *probe = nil;
+    IndigoGesture *plan = nil;
 
     char *line = NULL;
     size_t capacity = 0;
     while (getline(&line, &capacity, stdin) > 0) @autoreleasepool {
+        if (strncmp(line, "tracks ", 7) == 0) {
+            if (!client || !touch) return unavailable(@"Missing gesture transport");
+            plan = [IndigoGesture prepare:line + 7 touch:touch];
+            if (!plan) return unavailable(@"Incompatible Indigo touch template");
+            puts("ready");
+            continue;
+        }
         BOOL keys = strcmp(line, "keys\n") == 0;
         BOOL key = strncmp(line, "key ", 4) == 0;
         Viewport screen = {0};
@@ -273,6 +280,7 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
         }
         if (keys || strcmp(line, "screen\n") == 0) {
             if (![boot isEqual:[device lastBootedAt]]) {
+                if (plan) return unavailable(@"Simulator restarted during gesture preparation");
                 boot = [device lastBootedAt];
                 if (!boot) return unavailable(@"Missing simulator boot time");
                 Class hid = NSClassFromString(@"SimulatorKit.SimDeviceLegacyHIDClient");
@@ -287,6 +295,12 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
             continue;
         }
         double lastBoot, lastX, lastY;
+        if (strncmp(line, "release tracks ", 15) == 0) {
+            if (!client || ![boot isEqual:[device lastBootedAt]] ||
+                ![IndigoGesture releaseContacts:line + 15 client:client touch:touch boot:boot]) return NO;
+            puts("released");
+            continue;
+        }
         if (sscanf(line, "release %lf %lf %lf", &lastBoot, &lastX, &lastY) == 3) {
             if (!client || ![boot isEqual:[device lastBootedAt]] ||
                 lastBoot != boot.timeIntervalSince1970 ||
@@ -306,7 +320,16 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
             puts("changed");
             continue;
         }
-        if (key) {
+        BOOL gesture = strncmp(line, "gesture ", 8) == 0;
+        if (gesture) {
+            if (!plan || sscanf(line, "gesture %lf %lf %u %lf", &expected.width, &expected.height,
+                                &expected.rotation, &deadlineMs) != 4) return NO;
+            if (expected.width != screen.width || expected.height != screen.height ||
+                expected.rotation != screen.rotation) {
+                puts("changed");
+                return NO;
+            }
+        } else if (key) {
             if (sscanf(line, "key %6s %lf", name, &deadlineMs) != 2) return NO;
         } else {
             if (strncmp(line, "doubletap ", 10) == 0) {
@@ -346,6 +369,14 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
             continue;
         }
         dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(remaining * NSEC_PER_SEC));
+        if (gesture) {
+            signal(SIGTERM, stopAfterRelease);
+            BOOL sent = [plan play:client screen:screen boot:boot deadline:deadline remainingMs:remaining * 1000];
+            signal(SIGTERM, SIG_DFL);
+            plan = nil;
+            if (!sent || stopping) return NO;
+            continue;
+        }
         if (key) {
             PressResult result = pressKey(client, button, keyboard, name, deadline);
             reportPress(result, 1, 1);

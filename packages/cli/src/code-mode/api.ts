@@ -5,6 +5,7 @@ import type {
   EvalParams,
   FindParams,
   GestureDirections,
+  GestureTracks,
   InputParams,
   LocateParams,
   LockAcquireParams,
@@ -84,6 +85,9 @@ export function createMobileUse(execution: Execution) {
       },
       drag: (start: InputTarget, end: InputTarget, ...args: Options<DragOptions>) =>
         execution.call("drag", [inputOperand(start), inputOperand(end)], args),
+      gesture: (
+        ...args: [options: WithTimeout<InputOptions & { target?: string; tracks: GestureTracks }>]
+      ) => execution.call("gesture", [], args),
       key: (key: DeviceKey, ...args: Options<InputOptions>) => execution.call("key", [key], args),
     },
     devices: (...args: []) => execution.call("devices", args, []),
