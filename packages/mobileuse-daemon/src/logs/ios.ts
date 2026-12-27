@@ -213,11 +213,14 @@ export async function iosLogs(device: IosDevice, query: LogQuery) {
   const clauses = ['type == "logEvent"'];
   // On iOS 16, resolving the process name before a PID match scans the whole archive.
   if (params.pid) clauses.push(`(${params.pid.map((pid) => `processID == ${pid}`).join(" OR ")})`);
-  else if (params.app) {
-    const paths = [...bundles.paths]
-      .filter(([, app]) => params.app?.includes(app))
-      .map(([path]) => `processImagePath ENDSWITH ${JSON.stringify(executableSuffix(path))}`);
-    if (!paths.length) return;
+  else if (params.app || params.process) {
+    const suffixes = params.app
+      ? [...bundles.paths]
+          .filter(([, app]) => params.app?.includes(app))
+          .map(([path]) => executableSuffix(path))
+      : params.process;
+    if (!suffixes?.length) return;
+    const paths = suffixes.map((suffix) => `processImagePath ENDSWITH ${JSON.stringify(suffix)}`);
     clauses.push(`(${paths.join(" OR ")})`);
   }
   const args = [

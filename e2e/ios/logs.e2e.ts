@@ -35,6 +35,9 @@ it("maps a terminated no-SDK host by executable path and preserves its category 
   const pid = launch(device, app, []);
   await expect.poll(() => platform(pid), { timeout: 15000 }).toContain(`Console-${pid} error`);
   sim("terminate", device, app);
+  const rows = history(cli, "--since", "30s", "--process", "Host", "--process", "SpringBoard");
+  expect(new Set(rows.map((event) => event.process))).toEqual(new Set(["Host", "SpringBoard"]));
+  expect(history(cli, "--since", "30s", "--process", "Board", "--process", 'Host"\\')).toEqual([]);
   const row = checkHistory(cli, app, pid);
   expect(history(cli, "--app", app, "--text", `Console-${pid} error`)).toContainEqual(row);
   expect(row).toMatchObject({
@@ -47,7 +50,6 @@ it("maps a terminated no-SDK host by executable path and preserves its category 
   });
   expect(platform(pid)).toContain(JSON.stringify(row?.message));
   expect(history(cli, "--app", "org.example.console", "--text", `Console-${pid}`)).toEqual([]);
-  expect(history(cli, "--since", "30s", "--process", "SpringBoard").length).toBeGreaterThan(0);
 });
 
 it("delivers the HOME background callback after readiness without replaying startup", async () => {
