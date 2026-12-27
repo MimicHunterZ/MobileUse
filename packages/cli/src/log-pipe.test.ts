@@ -134,7 +134,7 @@ it("preserves a blocked reader and emits only the delivered JSON line", async ()
 });
 
 const outputDriver = `
-import errno, os, pty, subprocess, sys, tty
+import errno, os, pty, subprocess, sys, termios, tty
 mode = sys.argv[1]
 full = mode.startswith("full-")
 reader, writer = os.pipe() if "pipe" in mode else pty.openpty()
@@ -149,6 +149,9 @@ if full:
         except BlockingIOError:
             pass
     os.set_blocking(writer, True)
+    if os.isatty(writer):
+        # A PTY can regain write capacity after EAGAIN even without a reader draining it.
+        termios.tcflow(writer, termios.TCOOFF)
 child = subprocess.Popen(sys.argv[2:], stdout=subprocess.PIPE if full else writer,
                          stderr=writer if full or mode in ("shared", "live") else None)
 os.close(writer)
