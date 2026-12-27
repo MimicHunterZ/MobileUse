@@ -27,6 +27,43 @@ function targetSocket() {
   }
 }
 
+async function relayGesture(gate) {
+  const phase = readFileSync(gate, "utf8");
+  const child = spawn(executable, args, {
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  const exit = once(child, "exit");
+  let ready = false;
+  async function forward() {
+    const delayed = [];
+    for await (const chunk of process.stdin) {
+      if (phase === "continue" && ready) delayed.push(chunk);
+      else child.stdin.write(chunk);
+    }
+    if (delayed.length) {
+      const command = Buffer.concat(delayed);
+      assert(command.toString().startsWith("continue "));
+      child.stdin.write(command);
+      await sleep(300);
+    }
+    child.stdin.end();
+  }
+  const closed = forward();
+  for await (const line of createInterface({ input: child.stdout })) {
+    if (line === "ready") ready = true;
+    if (phase === "continue" && (line === "sent" || line === "expired")) writeFileSync(gate, line);
+    if (phase === "in-flight" && line === "sent") {
+      writeFileSync(gate, "paused");
+      await closed;
+    }
+    process.stdout.write(`${line}\n`);
+    if (line !== phase || !existsSync(gate)) continue;
+    writeFileSync(gate, "paused");
+    while (existsSync(gate)) await sleep(10);
+  }
+  process.exitCode = (await exit)[0] ?? 1;
+}
+
 if (args.join(" ") === "track-devices -l" || args.join(" ") === "forward --list") {
   process.execve(executable, [executable, ...args], process.env);
 } else if (!serial || !app) {
@@ -44,16 +81,7 @@ if (args.join(" ") === "track-devices -l" || args.join(" ") === "forward --list"
   );
   const gate = `${process.env.MOBILEUSE_HOME}/gesture-pause`;
   if (args.at(-1).endsWith("app_process / MobileUseGesture") && existsSync(gate)) {
-    const pauseAfter = readFileSync(gate, "utf8");
-    const child = spawn(executable, args, { stdio: ["inherit", "pipe", "inherit"] });
-    const exit = once(child, "exit");
-    for await (const line of createInterface({ input: child.stdout })) {
-      process.stdout.write(`${line}\n`);
-      if (line !== pauseAfter || !existsSync(gate)) continue;
-      writeFileSync(gate, "paused");
-      while (existsSync(gate)) await sleep(10);
-    }
-    process.exitCode = (await exit)[0] ?? 1;
+    await relayGesture(gate);
   } else {
     process.execve(executable, [executable, ...args], process.env);
   }

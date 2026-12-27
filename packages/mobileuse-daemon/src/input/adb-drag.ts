@@ -45,7 +45,7 @@ async function runHelper(
   entry: string,
   data: string,
   { signal, revalidate, onSubmit, deadlineMs }: GestureSubmission,
-  start?: (active: ActiveInput) => TrackProgress,
+  progress?: TrackProgress,
 ) {
   const submission = launch(adbPath, device, entry, data);
   const { child } = submission;
@@ -57,7 +57,6 @@ async function runHelper(
   if (!stdin || !stdout)
     throw (await exited) ?? new RpcProtocolError("UNSUPPORTED", "Missing adb pipes");
   let active: ActiveInput | undefined;
-  let progress: TrackProgress | undefined;
   let terminal: string | undefined;
   let confirmed = false;
   const interrupt = () => {
@@ -70,6 +69,7 @@ async function runHelper(
     const lines = createInterface({ input: stdout });
     for await (const line of lines) {
       if (!active && line === "ready") {
+        const budget = deadlineMs - Date.now();
         signal.throwIfAborted();
         await revalidate();
         signal.throwIfAborted();
@@ -83,19 +83,18 @@ async function runHelper(
             "DISCONNECTED",
             "Android touch helper exited before submission",
           );
-        const remaining = deadlineMs - Date.now();
-        if (remaining <= 0)
+        if (Date.now() >= deadlineMs)
           throw new RpcProtocolError("TIMEOUT", "Android touch deadline exceeded");
-        active = onSubmit(start ? exited : undefined);
-        progress = start?.(active);
-        stdin.write(progress ? `continue ${remaining}\n` : "continue\n");
+        active = onSubmit();
+        progress?.start(active);
+        stdin.write(progress ? `continue ${budget}\n` : "continue\n");
         continue;
       }
       if (!active || terminal)
         throw new RpcProtocolError("PROTOCOL_MISMATCH", "Unexpected Android touch receipt");
       if (progress) {
         if (progress.receive(line) === "progress") continue;
-        const elapsed = progress.finish(line, signal);
+        const elapsed = progress.finish(line, signal, exited);
         confirmed = true;
         return elapsed;
       }
@@ -105,7 +104,7 @@ async function runHelper(
       terminal = line;
     }
     const failure = await exited;
-    if (!active && start && failure?.code !== "DISCONNECTED") {
+    if (!active && progress && failure?.code !== "DISCONNECTED") {
       signal.throwIfAborted();
       throw new RpcProtocolError("UNSUPPORTED", "Cannot prepare Android gesture helper");
     }
@@ -144,7 +143,7 @@ export async function sendTracks(
   gesture: PreparedTracks,
   options: GestureSubmission,
 ) {
-  let progress: TrackProgress | undefined;
+  const progress = new TrackProgress(gesture);
   try {
     const actualDurationMs = await runHelper(
       adbPath,
@@ -152,16 +151,12 @@ export async function sendTracks(
       "MobileUseGesture",
       JSON.stringify(gesture.frames),
       options,
-      (active) => {
-        progress = new TrackProgress(gesture, active);
-        return progress;
-      },
+      progress,
     );
     if (actualDurationMs === undefined)
       throw new RpcProtocolError("PROTOCOL_MISMATCH", "Missing gesture duration");
     return { via: "adb" as const, actualDurationMs };
   } catch (error) {
-    if (!progress) throw error;
     return progress.recover(error, options.deadlineMs, async (contacts, timeout) => {
       const cleanup = launch(adbPath, device, "MobileUseGesture cancel", contacts, timeout);
       cleanup.child.stdin?.end();

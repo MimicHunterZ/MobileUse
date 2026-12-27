@@ -39,7 +39,7 @@ it("preserves expiry before the first DOWN even after the recovery contact was a
     async () => ({
       checkBeforeSend: () => locks.authorize(lockId, "device"),
       async send({ onSubmit, signal }) {
-        const progress = new TrackProgress(plan, onSubmit());
+        const progress = new TrackProgress(plan).start(onSubmit());
         progress.receive("contacts [80788,[0,320,810]]");
         locks.release({ lockId });
         return progress.finish("expired", signal);

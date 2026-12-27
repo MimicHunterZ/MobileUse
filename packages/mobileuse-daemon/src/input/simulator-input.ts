@@ -300,7 +300,7 @@ export class SimulatorInput implements InputBackend<IosDevice> {
   ) {
     const client = this.clients.get(device.id);
     if (!client) throw unavailable();
-    let progress: TrackProgress | undefined;
+    const progress = new TrackProgress(gesture);
     try {
       const plan = `tracks ${gesture.peak} ${JSON.stringify(gesture.frames)}`;
       if ((await client.request(plan, signal)) !== "ready")
@@ -310,22 +310,13 @@ export class SimulatorInput implements InputBackend<IosDevice> {
       const line = await client.request(
         `gesture ${width} ${height} ${rotation} ${deadlineMs}`,
         signal,
-        {
-          onSubmit,
-          start(active) {
-            progress = new TrackProgress(gesture, active);
-            return progress;
-          },
-        },
+        { onSubmit, start: progress.start },
       );
       if (line === "changed")
         throw notSent(signal, "INVALID_ARGS", "Simulator changed before gesture");
-      if (!progress)
-        throw new RpcProtocolError("PROTOCOL_MISMATCH", "Missing simulator gesture submission");
       return { via: "indigo" as const, actualDurationMs: progress.finish(line, signal) };
     } catch (error) {
       client.close();
-      if (!progress) throw error;
       return progress.recover(error, deadlineMs, (contacts, timeout) =>
         this.releaseContact(device, contacts, AbortSignal.timeout(timeout)),
       );

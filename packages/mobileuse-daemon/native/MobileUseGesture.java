@@ -154,9 +154,8 @@ public final class MobileUseGesture extends MobileUseTouch {
         }
     }
 
-    private void play(JSONArray frames, double budget) throws Exception {
+    private void play(JSONArray frames) throws Exception {
         double start = now();
-        deadline = start + budget;
         double anchor = start;
         double previous = 0;
         for (int i = 0; i < frames.length(); i++) {
@@ -198,11 +197,14 @@ public final class MobileUseGesture extends MobileUseTouch {
             gesture.recover(data);
             return;
         }
+        // Revalidation and delivery of continue must consume the same remaining budget.
+        double ready = now();
         System.out.println("ready");
         String command = reader.readLine();
         if (command == null || !command.startsWith("continue ")) return;
         try {
-            gesture.play(data, Double.parseDouble(command.substring("continue ".length())));
+            gesture.deadline = ready + Double.parseDouble(command.substring("continue ".length()));
+            gesture.play(data);
         } catch (InterruptedException interrupted) {
             gesture.cancel();
             System.out.println(gesture.started ? "released" : "expired");

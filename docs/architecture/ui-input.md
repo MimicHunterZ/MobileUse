@@ -26,7 +26,7 @@ flowchart TB
 
 [InputRouter](../../packages/mobileuse-daemon/src/input/input-router.ts) 使用 [LiveResolver](../../packages/mobileuse-daemon/src/input/live-resolver.ts) 一次查询手势的全部目标，结合设备约束生成操作计划。显式坐标绕过引用解析。[调度模块](../../packages/mobileuse-daemon/src/input/input-dispatch.ts) 提交计划并组装回执，设备后端只接收量化后的动作。
 
-[输入执行模块](../../packages/mobileuse-daemon/src/input/input-execution.ts) 负责设备队列、取消与发送状态。CLI 从命令开始计算截止时间。排队、发现、定位和发送共用预算，超时后只给 RPC 留出回传错误的时间。新增手势可复用定位和执行路径，后端无法执行时在提交前拒绝。
+[输入执行模块](../../packages/mobileuse-daemon/src/input/input-execution.ts) 负责设备队列、取消与发送状态。CLI 从命令开始计算截止时间。排队、发现、定位和发送共用预算，截止后只留出回传已有结果的时间。新增手势可复用定位和执行路径，后端无法执行时在提交前拒绝。
 
 ## 2. 一次按引用操作
 
@@ -216,7 +216,9 @@ iOS 模拟器复用滑动的中断和释放流程。拖动的最后一次移动�
 
 每组触点全部释放后，辅助程序报告 `idle`。还有后续触摸时，下一组可能已经按下，进度消息仍在传输。此时中断且未收到清理确认，守护进程返回 `release=unknown`。只有最终释放或中断清理得到确认，才报告 `release=confirmed`。
 
-Android 收到完整的 `sent` 回执后即可观察界面并返回结果。[设备队列](../../packages/mobileuse-daemon/src/input/input-execution.ts)仍等到 adb 退出才执行下一条命令。中断后只清理尚未结束的触点。辅助进程异常退出时，Android 按原 adb 连接尝试取消，iOS 在确认同次模拟器启动后尝试补发抬起。清理期间设备队列继续等待，不重放手势。
+Android 辅助程序在发出 `ready` 前记录设备单调时间。守护进程收到 `ready` 时计算剩余预算，复核通过后交给设备。设备从已记录的时间起算，复核和 `continue` 传输消耗同一份预算。这样无需同步两端时钟，设备侧的截止时间可能提前一个就绪消息的传输时长。实际手势时长仍从执行轨迹时开始计算。
+
+在回执等待期内收到完整的 `sent` 时，保留已验证的发送结果和时长。此时若已取消，绑定应用的观察结果为 `ui.kind=unavailable`。[设备队列](../../packages/mobileuse-daemon/src/input/input-execution.ts)仍等到 adb 退出才执行下一条命令。辅助进程异常退出时，Android 按原 adb 连接尝试取消，iOS 在确认同次模拟器启动后尝试补发抬起。只清理尚未结束的触点，不重放手势。
 
 ### 长按与中断
 
