@@ -73,44 +73,4 @@ internal object JsonCodec {
     }
 
     fun stringify(value: JsonValue): String = encode(value).decodeToString()
-
-    fun asObject(value: JsonValue, label: String): JsonObject =
-        value as? JsonObject ?: throw ProtocolDecodeException("Expected object for $label, got ${value::class.simpleName}")
-
-    fun asArray(value: JsonValue, label: String): JsonArray =
-        value as? JsonArray ?: throw ProtocolDecodeException("Expected array for $label, got ${value::class.simpleName}")
-
-    fun asString(value: JsonValue, label: String): String =
-        (value as? JsonString)?.value
-            ?: throw ProtocolDecodeException("Expected string for $label, got ${value::class.simpleName}")
-
-    fun asBoolean(value: JsonValue, label: String): Boolean =
-        (value as? JsonBool)?.value
-            ?: throw ProtocolDecodeException("Expected boolean for $label, got ${value::class.simpleName}")
-
-    fun asInt(value: JsonValue, label: String): Int {
-        val num = value as? JsonNumber
-            ?: throw ProtocolDecodeException("Expected integer for $label, got ${value::class.simpleName}")
-        return try {
-            num.toInt()
-        } catch (e: ArithmeticException) {
-            throw ProtocolDecodeException("Expected 32-bit integer for $label, got ${num.raw}", e)
-        }
-    }
-
-    fun asLong(value: JsonValue, label: String): Long {
-        val num = value as? JsonNumber
-            ?: throw ProtocolDecodeException("Expected int64 for $label, got ${value::class.simpleName}")
-        return try {
-            num.toLong()
-        } catch (e: ArithmeticException) {
-            throw ProtocolDecodeException("Expected 64-bit integer for $label, got ${num.raw}", e)
-        }
-    }
-
-    fun asDouble(value: JsonValue, label: String): Double {
-        val num = value as? JsonNumber
-            ?: throw ProtocolDecodeException("Expected number for $label, got ${value::class.simpleName}")
-        return num.toDouble()
-    }
 }

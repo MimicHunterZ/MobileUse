@@ -129,7 +129,7 @@ export function emitTransportHostExtensionsCodec(streamable: boolean): string[] 
   lines.push(
     "",
     "    internal fun decodeHostExtensions(value: JsonValue): HostExtensions {",
-    '        val obj = JsonCodec.asObject(value, "HostExtensions")',
+    '        val obj = value.asObject("HostExtensions")',
     "        return HostExtensions.build {",
     "            for ((k, v) in obj.entries) {",
     "                put(k, decodeExtValue(v))",

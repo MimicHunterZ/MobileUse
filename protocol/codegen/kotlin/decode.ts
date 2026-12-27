@@ -2,7 +2,6 @@ import type { FieldPlan, FieldType, PlanType } from "../plan.ts";
 import { kotlinIdent, kotlinStringLiteral } from "./types.ts";
 
 interface KotlinDecodeTarget {
-  codec: string;
   valueType: string;
   nullType: string;
   errorType: string;
@@ -12,7 +11,6 @@ interface KotlinDecodeTarget {
 }
 
 export const TRANSPORT_DECODE_TARGET: KotlinDecodeTarget = {
-  codec: "JsonCodec",
   valueType: "JsonValue",
   nullType: "JsonNull",
   errorType: "ProtocolDecodeException",
@@ -22,7 +20,6 @@ export const TRANSPORT_DECODE_TARGET: KotlinDecodeTarget = {
 };
 
 export const FLUTTER_SNAPSHOT_DECODE_TARGET: KotlinDecodeTarget = {
-  codec: "FlutterJsonCodec",
   valueType: "FlutterJsonValue",
   nullType: "FlutterJsonNull",
   errorType: "FlutterDecodeException",
@@ -36,26 +33,6 @@ export const FLUTTER_EVAL_DECODE_TARGET: KotlinDecodeTarget = {
   indent: "    ",
 };
 
-export function emitKotlinObjectChecks(target: KotlinDecodeTarget): string[] {
-  const object = target.isTransport ? "JsonObject" : "FlutterJsonObject";
-  return [
-    `private fun strictObject(value: ${target.valueType}, label: String, keys: Set<String>): ${object} {`,
-    `    val obj = ${target.codec}.asObject(value, label)`,
-    "    if (!keys.containsAll(obj.entries.keys)) {",
-    `        throw ${target.errorType}("Unexpected field in $label")`,
-    "    }",
-    "    return obj",
-    "}",
-    "",
-    `private fun requireLiteral(obj: ${object}, owner: String, key: String, expected: String) {`,
-    `    val actual = ${target.codec}.asString(obj.require(key, owner), "$owner.$key")`,
-    "    if (actual != expected) {",
-    `        throw ${target.errorType}("Expected $owner.$key == '$expected', got '$actual'")`,
-    "    }",
-    "}",
-  ];
-}
-
 function kotlinDecodeExpr(
   expr: string,
   type: FieldType,
@@ -64,24 +41,24 @@ function kotlinDecodeExpr(
 ): string {
   switch (type.kind) {
     case "string":
-      return `${target.codec}.asString(${expr}, "${fieldLabel}")`;
+      return `${expr}.asString("${fieldLabel}")`;
     case "boolean":
-      return `${target.codec}.asBoolean(${expr}, "${fieldLabel}")`;
+      return `${expr}.asBoolean("${fieldLabel}")`;
     case "int":
-      return `${target.codec}.asInt(${expr}, "${fieldLabel}")`;
+      return `${expr}.asInt("${fieldLabel}")`;
     case "int64":
-      return `${target.codec}.asLong(${expr}, "${fieldLabel}")`;
+      return `${expr}.asLong("${fieldLabel}")`;
     case "double":
-      return `${target.codec}.asDouble(${expr}, "${fieldLabel}")`;
+      return `${expr}.asDouble("${fieldLabel}")`;
     case "ref":
       return `decode${type.name}(${expr})`;
     case "array":
-      return `${target.codec}.asArray(${expr}, "${fieldLabel}").items.map { item -> ${kotlinDecodeExpr("item", type.item, `${fieldLabel}[]`, target)} }`;
+      return `${expr}.asArray("${fieldLabel}").items.map { item -> ${kotlinDecodeExpr("item", type.item, `${fieldLabel}[]`, target)} }`;
     case "jsonValue":
       if (target.isTransport) return expr;
       throw new Error(`Unsupported Flutter bridge field type: ${type.kind}`);
     case "jsonObject":
-      if (target.isTransport) return `${target.codec}.asObject(${expr}, "${fieldLabel}").entries`;
+      if (target.isTransport) return `${expr}.asObject("${fieldLabel}").entries`;
       throw new Error(`Unsupported Flutter bridge field type: ${type.kind}`);
     case "hostExtensions":
       if (target.isTransport) return `decodeHostExtensions(${expr})`;
@@ -105,8 +82,7 @@ export function emitKotlinFieldDecode(
     f.type.item.kind === "ref" &&
     f.type.item.name === "FlutterSnapshotNode"
   ) {
-    const decode = (expr: string) =>
-      `${target.codec}.asArray(${expr}, "${label}").items.map(::${nodeDecoder})`;
+    const decode = (expr: string) => `${expr}.asArray("${label}").items.map(::${nodeDecoder})`;
     return f.optional
       ? `obj.entries["${f.name}"]?.takeUnless { it is ${target.nullType} }?.let { ${decode("it")} }`
       : decode(`obj.require("${f.name}", "${owner}")`);
@@ -127,7 +103,7 @@ export function emitKotlinTypeDecoder(def: PlanType, target: KotlinDecodeTarget)
       return [
         `${i}private val all${def.name} = ${def.name}.values()`,
         `${i}${target.visibility} fun decode${def.name}(value: ${target.valueType}): ${def.name} {`,
-        `${i}    val raw = ${target.codec}.asString(value, "${def.name}")`,
+        `${i}    val raw = value.asString("${def.name}")`,
         `${i}    return all${def.name}.firstOrNull { it.wireValue == raw }`,
         `${i}        ?: throw ${target.errorType}("Unknown ${def.name}: $raw")`,
         `${i}}`,
@@ -135,8 +111,8 @@ export function emitKotlinTypeDecoder(def: PlanType, target: KotlinDecodeTarget)
     case "discriminatedUnion":
       return [
         `${i}${target.visibility} fun decode${def.name}(value: ${target.valueType}): ${def.name} {`,
-        `${i}    val obj = ${target.codec}.asObject(value, "${def.name}")`,
-        `${i}    return when (val tag = ${target.codec}.asString(obj.require("${def.discriminator}", "${def.name}"), "${def.name}.${def.discriminator}")) {`,
+        `${i}    val obj = value.asObject("${def.name}")`,
+        `${i}    return when (val tag = obj.require("${def.discriminator}", "${def.name}").asString("${def.name}.${def.discriminator}")) {`,
         ...def.variants.map((v) => `${i}        "${v.tagValue}" -> decode${v.memberName}(obj)`),
         `${i}        else -> throw ${target.errorType}("Unknown ${def.name}.${def.discriminator}: $tag")`,
         `${i}    }`,
@@ -148,7 +124,7 @@ export function emitKotlinTypeDecoder(def: PlanType, target: KotlinDecodeTarget)
       }
       return [
         `${i}${target.visibility} fun decode${def.name}(value: ${target.valueType}): ${def.name} {`,
-        `${i}    val obj = ${target.codec}.asObject(value, "${def.name}")`,
+        `${i}    val obj = value.asObject("${def.name}")`,
         `${i}    val keys = obj.entries.keys`,
         `${i}    return when {`,
         ...def.variants.map((v) => {
@@ -172,7 +148,7 @@ export function emitKotlinTypeDecoder(def: PlanType, target: KotlinDecodeTarget)
       );
       const read = def.strictKeys
         ? `strictObject(value, "${def.name}", keys${def.name})`
-        : `${target.codec}.asObject(value, "${def.name}")`;
+        : `value.asObject("${def.name}")`;
       lines.push(`${i}    val obj = ${read}`);
       for (const field of def.literalFields) {
         lines.push(
