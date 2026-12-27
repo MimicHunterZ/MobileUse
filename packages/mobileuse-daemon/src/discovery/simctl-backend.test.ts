@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -119,16 +119,13 @@ it.skipIf(process.platform === "win32")(
 );
 
 // The child publishes its PID only after installing the signal handler.
-function waitForChild(dir: string, key: string) {
+async function waitForChild(dir: string, key: string) {
   const marker = join(dir, `xcrun.${key}`);
-  const ready = Promise.withResolvers<number>();
-  const watcher = watch(dir, () => {
-    if (!existsSync(marker)) return;
-    watcher.close();
-    ready.resolve(Number(readFileSync(marker, "utf8")));
-  });
-  onTestFinished(() => watcher.close());
-  return ready.promise;
+  // The marker is atomically renamed. Filesystem events may be coalesced.
+  await expect.poll(() => existsSync(marker), { interval: 10, timeout: 2000 }).toBe(true);
+  const pid = Number(readFileSync(marker, "utf8"));
+  expect(pid).toBeGreaterThan(0);
+  return pid;
 }
 
 it.skipIf(process.platform === "win32")(
@@ -150,10 +147,9 @@ exec /bin/sleep 30`);
     const one = new AbortController();
     const two = new AbortController();
     const { signal } = new AbortController();
-    const started = waitForChild(dir, "A");
     const first = backend.listRunningApps("A", one.signal);
     const second = backend.listRunningApps("A", two.signal);
-    const pid = await started;
+    const pid = await waitForChild(dir, "A");
     one.abort();
     await expect(first).rejects.toBe(one.signal.reason);
     expect(process.kill(pid, 0)).toBe(true);
@@ -162,12 +158,11 @@ exec /bin/sleep 30`);
     await expect(second).rejects.toBe(two.signal.reason);
     expect((await retry).get(123)).toBe("com.app.retry");
 
-    const children = Promise.all([waitForChild(dir, "B"), waitForChild(dir, "list")]);
     const scans = Promise.allSettled([
       backend.listRunningApps("B", signal),
       backend.listDevices(signal),
     ]);
-    const active = await children;
+    const active = await Promise.all([waitForChild(dir, "B"), waitForChild(dir, "list")]);
     await backend.stop();
     expect((await scans).map((result) => result.status)).toEqual(["rejected", "rejected"]);
     for (const child of [pid, ...active]) {

@@ -30,6 +30,7 @@ export const suites = {
     controls: daily,
     eval: daily,
     geometry: full,
+    heartbeat: full,
     identity: full,
     input: full,
     isolation: { scope: "full", devices: "pairAndAndroid" },
