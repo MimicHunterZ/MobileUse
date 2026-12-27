@@ -12,7 +12,13 @@
 | iOS 16.0、26.5 模拟器 | 用 `log show` 按 PID 和子系统核对。多个应用的可执行文件都叫 Host，按安装路径识别应用。将子系统名传给 `--app` 查无结果，进程筛选可读 SpringBoard。 |
 | Flutter Android、iOS | 在 Debug 示例中通过原生求值写入唯一标识，分别由 Logcat、统一日志和 CLI 读回相同正文及 PID。 |
 
+Android 的 `com.android.settings` 与其他包共享 UID。用 `dumpsys activity processes com.android.settings` 核对 PID、UID 和唯一的 `packageList` 成员。对同一 PID 的历史分别按进程名和包名查询，API 37 按包名从 0 条恢复到 78 条，与按进程名查询一致。API 24 两次均为 21 条。
+
 iOS 16 上同一进程历史的两次独立 `log show` 查询都返回 66 行。进程名和 PID 同时交给系统时耗时 18.55s，仅传 PID 时为 0.61s。现在指定 PID 时由系统先筛 PID，守护进程再核对其他字段。仅指定应用时，先按 `/<应用目录>.app/<可执行文件>` 后缀筛选，再核对映像归属。
+
+Flutter iOS 重装后，`log show` 仍可能指向旧目录。Runner 的 arm64 UUID 与 `processImageUUID` 一致，按唯一映像 UUID 和应用内可执行文件路径可识别同包重装。不同包共用同一 Mach-O UUID 时也观察到旧目录。路径与当前安装不符且 UUID 对应多个包时，记录省略 `app`。受控实验在 `listapps` 与 `dwarfdump` 之间移除原路径，未按应用筛选时仍读到无归属的正文。
+
+在 API 37 上用 Code Mode 查历史。首个 `onRecord` 等待脚本捕获 `TIMEOUT` 后再返回，原先同批还有 280 次回调在超时后开始。复测将超时设为 500ms，分别让首个回调异步等待或同步阻塞至超时。两种情况和主动解锁都仅触发一次回调。[脚本用例](../../e2e/shared/logs.ts)中，`onRecord` 和异步 `onReady` 的异常分别定位到第 3 行的 `TypeError` 和第 5 行的 `RangeError`。
 
 ### 跨帧与管道
 
@@ -20,19 +26,27 @@ iOS 16 上同一进程历史的两次独立 `log show` 查询都返回 66 行。
 
 iOS 26.5 模拟器执行 `mobileuse logs --since 20m --timeout 3m`，管道逐行解析 96,522 条 oslog，共 36,503,493 字节。两次输出总量均超过单帧容量，实际数量取决于系统留存。
 
+iOS 16 上用 `mobileuse run` 启动 Flutter 应用并监听，通过 eval 向 stdout 写入 2,096,000 个 U+0001，不换行。100ms 后向 stderr 写入等长样本并换行，再过 2ms 向 stdout 写入 62,001 个换行和 `END115`。两条长行逐字匹配，随后收到 62,000 条空行和结束标记。单独核对 stdout 批次，原先整帧 21,380,445 字节，超过 16 MiB，未交付任何记录。拆分后三帧依次交付 15,500、15,501、31,001 条，合计 62,002 条，顺序与内容一致。
+
+macOS 上先关闭 stdout 管道的唯一读端，再执行 `logs --app "$app" --launch --follow`。CLI 未报告就绪，应用保持未运行。无匹配记录时将监听输出接到 `sleep 1`，CLI 约 1.1s 后退出。
+
 ## 实时监听
 
 同一批测试设备。Android 用同锁点击无 SDK 应用，iOS 模拟器用同锁 HOME 触发应用进入后台。独立的 Logcat 与 `log show` 均确认回调，CLI 只返回就绪后的匹配记录。Android 还从 Code Mode 的 `onReady` 发送点击，`onRecord` 收到回调即返回 false。Flutter 双宿主的原生样本同时在实时流和历史查询中命中。
 
 - 持续输出与无匹配两种情况下，设置 4s 均按原期限返回 TIMEOUT。另在 iOS 模拟器的历史查询中保持管道打开且不读，2s 到期退出。历史查询无匹配时，下游关闭也会停止扫描。管道中断时，正在写的最后一条记录可能不完整。
 - 两个 Android 版本与两版 iOS 模拟器上分别执行 SIGTERM、停止读取并关闭管道、主动解锁。对照执行前和结束后的进程列表，Android 的 `logcat -B -T 1` 和模拟器的两路 `log stream` 均回到测试前状态。
-- Flutter iOS 重装后，`log show` 中相同二进制的路径仍指向旧安装目录。独立查询确认 Runner 的 arm64 UUID 与记录的 processImageUUID 一致。按当前路径优先、旧路径补充核对映像 UUID 和应用内可执行文件路径后，同包重装复测通过。映像匹配多个已安装应用时省略无法确定的归属。
+- iOS 16 上通过 `readLogs` 与双向 RPC 按应用监听。就绪后新装应用，再换装不同 UUID 的构建。两次启动的首条记录均能识别 Bundle ID。监听遇到未知应用路径时先刷新安装清单，再判断本批记录的归属。
 
 ## Android 启动采集
 
-API 24、37 的独立应用均在 Logcat 就绪后启动。系统可按包名解析测试应用的 Launcher Activity，API 37 直接把包名传给 `am start` 时仍会报无法解析。改为把系统返回的组件交给 `am start -n`，不要求 Activity 已显示。CLI 收到同一进程的首批 Login 记录及后续点击，与独立 Logcat 一致。再请求启动返回 DEVICE_BUSY，停止监听后原 PID 保持不变。在就绪回调中取消，应用保持未运行。
+API 24、37 的独立应用均在 Logcat 就绪后启动。系统可按包名解析测试应用的 Launcher Activity，API 37 直接把包名传给 `am start` 时仍会报无法解析。改为把系统返回的组件交给 `am start -n`，不要求 Activity 已显示。
 
-在应用的 files 目录设置一次性崩溃标记后执行同一命令。启动阶段抛出的异常与 crash 缓冲区正文一致，包含完整调用栈。未依赖 SDK 连接或应用成功显示。
+冷启动时 `ps` 可能先显示 `<pre-initialized>`，此时从 ActivityManager 读取进程名，后续批次继续复核。连续三次用 `--process "$app" --tag Login` 过滤示例应用，均收到首批 info、warning 和后续 tap 记录，与独立 Logcat 一致。再请求启动返回 `DEVICE_BUSY`，停止监听后原 PID 保持不变。在就绪回调中取消，应用保持未运行。
+
+API 37 上从 `onReady` 异步调用 adb，分别延迟 10、20、25ms 启动同包的 MainActivity。用 `dumpsys activity activities` 核对任务栈。原先 CLI 会再打开 LogActivity，复测均返回 `DEVICE_BUSY`，仅保留 MainActivity。在 API 24、37 上让同一守护进程的两个启动请求同时完成就绪回调，每次只有一个请求成功。
+
+在应用的 files 目录设置一次性崩溃标记后，用 `--launch --follow --tag AndroidRuntime` 采集启动日志。启动阶段抛出的异常与 crash 缓冲区正文一致，包含完整调用栈。未依赖 SDK 连接或应用成功显示。
 
 ## iOS 模拟器启动采集
 
@@ -41,8 +55,9 @@ API 24、37 的独立应用均在 Logcat 就绪后启动。系统可按包名解
 | 场景 | 独立核对 |
 |---|---|
 | 已运行和并发启动 | 已运行时返回 DEVICE_BUSY。在 Code Mode 的就绪回调中先用 simctl 启动并指定 stderr 文件，MobileUse 报告相同 PID，文件中仍有该进程的启动标识。 |
+| 校验期间退出 | iOS 16 上暂缓本次 `lsof`，独立确认进程的两个伪终端后用 `simctl terminate` 结束应用。再等 250ms 恢复校验，原先只收到两条统一日志，复测还收到 stdout 和 stderr 各一条。 |
 | 长行和单路关闭 | 12,000 组中文与表情符号逐字匹配。3,000,000 个 U+0001 经 JSON 转义后超过 16 MiB，CLI 仍输出一条记录。stderr 关闭时交付无换行末行，stdout 继续可读。 |
-| 终端排空 | 分别取消、解锁、关闭管道和等待超时。每次均通过 HOME 触发应用回调，用独立文件读回两个 `write` 的结果，均为 6 字节，原 PID 仍在。应用退出后转发进程数恢复到启动前。 |
+| 终端排空 | 分别在终端校验中和交付后取消，另测解锁、关闭管道和超时。每次均通过 HOME 触发应用回调，用独立文件读回两个 `write` 的结果，均为 6 字节，原 PID 仍在。应用退出后转发进程数恢复到启动前。 |
 
 ## 安装包
 
