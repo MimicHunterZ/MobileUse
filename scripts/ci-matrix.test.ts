@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,15 @@ import { type Gate, workflowPlan } from "./ci-changes.ts";
 import { suiteIds } from "./ci-e2e.ts";
 import { type Evidence, verifyCI } from "./ci-evidence.ts";
 import { devicePlan, macMatrix } from "./ci-matrix.ts";
+
+test.each(["android", "ios"])("%s provisioning refuses local and self-hosted runners", (host) => {
+  for (const env of [{}, { GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "self-hosted" }]) {
+    const script = join(import.meta.dirname, `ci-${host}.sh`);
+    const result = spawnSync("bash", [script], { env, encoding: "utf8" });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Requires a GitHub-hosted runner");
+  }
+});
 
 function runs(...paths: string[]) {
   return devicePlan(paths)
