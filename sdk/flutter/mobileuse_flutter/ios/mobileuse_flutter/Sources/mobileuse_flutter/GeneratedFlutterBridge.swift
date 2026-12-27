@@ -13,6 +13,40 @@ internal struct FlutterDecodeError: Error, Equatable, Sendable {
     }
 }
 
+private enum FlutterJsonValue: Decodable {
+    case null
+    case bool(Bool)
+    case int(Int64)
+    case double(Double)
+    case string(String)
+    case array([Self])
+    case object([String: Self])
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .null
+        } else if let value = try? container.decode(Bool.self) {
+            self = .bool(value)
+        } else if let value = try? container.decode(Int64.self) {
+            self = .int(value)
+        } else if let value = try? container.decode(Double.self) {
+            self = .double(value)
+        } else if let value = try? container.decode(String.self) {
+            self = .string(value)
+        } else if let value = try? container.decode([Self].self) {
+            self = .array(value)
+        } else if let value = try? container.decode([String: Self].self) {
+            self = .object(value)
+        } else {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Unsupported Flutter JSON value"
+            )
+        }
+    }
+}
+
 internal struct FlutterSnapshotPayload: Sendable {
     internal static let channel = "io.github.mimichunterz.mobileuse/tree"
     internal static let method = "snapshot"
@@ -306,40 +340,6 @@ private enum FlutterEvalDecoder {
             isolateId: try FlutterJsonCodec.asString(try FlutterJsonCodec.require("isolateId", in: obj, owner: "FlutterEvalResolveResult"), "FlutterEvalResolveResult.isolateId"),
             pinId: try FlutterJsonCodec.asString(try FlutterJsonCodec.require("pinId", in: obj, owner: "FlutterEvalResolveResult"), "FlutterEvalResolveResult.pinId")
         )
-    }
-}
-
-private enum FlutterJsonValue: Decodable {
-    case null
-    case bool(Bool)
-    case int(Int64)
-    case double(Double)
-    case string(String)
-    case array([FlutterJsonValue])
-    case object([String: FlutterJsonValue])
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if container.decodeNil() {
-            self = .null
-        } else if let value = try? container.decode(Bool.self) {
-            self = .bool(value)
-        } else if let value = try? container.decode(Int64.self) {
-            self = .int(value)
-        } else if let value = try? container.decode(Double.self) {
-            self = .double(value)
-        } else if let value = try? container.decode(String.self) {
-            self = .string(value)
-        } else if let value = try? container.decode([FlutterJsonValue].self) {
-            self = .array(value)
-        } else if let value = try? container.decode([String: FlutterJsonValue].self) {
-            self = .object(value)
-        } else {
-            throw DecodingError.dataCorruptedError(
-                in: container,
-                debugDescription: "Unsupported Flutter JSON value"
-            )
-        }
     }
 }
 

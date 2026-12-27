@@ -5,7 +5,7 @@ import {
   emitWireShapeUnionCodec,
   emitWireStringEnumCodec,
 } from "./codec.ts";
-import { emitSwiftJsonPrimitives } from "./decode.ts";
+import { emitSwiftJsonPrimitives, emitSwiftJsonTypes, WIRE_DECODER } from "./decode.ts";
 import { emitSwiftDispatcher } from "./dispatcher.ts";
 import { emitSwiftModelDef } from "./model.ts";
 import { screamingToCamel, swiftRawStringLiteral } from "./types.ts";
@@ -49,16 +49,7 @@ export function emitSwiftTransport(
   }
   lines.push("");
 
-  lines.push(
-    "internal struct ProtocolDecodeError: Error, Equatable, Sendable {",
-    "    internal let message: String",
-    "",
-    "    internal init(_ message: String) {",
-    "        self.message = message",
-    "    }",
-    "}",
-    "",
-  );
+  lines.push(...emitSwiftJsonTypes(WIRE_DECODER));
 
   for (const def of envelopeDefs) {
     lines.push(...emitSwiftModelDef(def, "internal"), "");
