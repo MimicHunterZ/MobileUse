@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { closeSync, openSync, statSync, unlinkSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
+import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
   ensureMobileUseHome,
@@ -14,20 +16,15 @@ import { bindDaemon, type CallDaemon } from "./call-daemon.ts";
 const START_LOCK_STALE_MS = 15_000;
 const START_WAIT_TIMEOUT_MS = 5_000;
 
-function connectUnixSocket(socketPath: string): Promise<Socket> {
-  return new Promise((resolve, reject) => {
-    const socket = createConnection(socketPath);
-    const onError = (err: Error) => {
-      socket.off("connect", onConnect);
-      reject(err);
-    };
-    const onConnect = () => {
-      socket.off("error", onError);
-      resolve(socket);
-    };
-    socket.once("error", onError);
-    socket.once("connect", onConnect);
-  });
+async function connectUnixSocket(socketPath: string, signal?: AbortSignal) {
+  const socket = createConnection(socketPath);
+  try {
+    await once(socket, "connect", signal && { signal });
+    return socket;
+  } catch (error) {
+    socket.destroy();
+    throw error;
+  }
 }
 
 function resolveDaemonBinPath(): string {
@@ -64,16 +61,16 @@ function tryAcquireStartLock(lockPath: string): number | null {
   }
 }
 
-async function waitForSocket(socketPath: string, assertOpen: () => void): Promise<Socket> {
+async function waitForSocket(socketPath: string, signal: AbortSignal): Promise<Socket> {
   const deadline = Date.now() + START_WAIT_TIMEOUT_MS;
   let lastError: unknown;
   while (Date.now() < deadline) {
-    assertOpen();
+    signal.throwIfAborted();
     try {
-      return await connectUnixSocket(socketPath);
+      return await connectUnixSocket(socketPath, signal);
     } catch (err) {
       lastError = err;
-      await new Promise((r) => setTimeout(r, 50));
+      await setTimeout(50, undefined, { signal });
     }
   }
   throw new RpcProtocolError(
@@ -82,17 +79,19 @@ async function waitForSocket(socketPath: string, assertOpen: () => void): Promis
   );
 }
 
-async function handshake(socket: Socket, assertOpen?: () => void): Promise<DaemonClient> {
+async function handshake(socket: Socket, signal?: AbortSignal): Promise<DaemonClient> {
   const rpc = new RpcConnection(socket);
   const call = bindDaemon(rpc);
+  const close = () => rpc.close();
+  signal?.addEventListener("abort", close, { once: true });
   try {
-    assertOpen?.();
+    signal?.throwIfAborted();
     await call(DaemonMethod.CLI_HELLO, { protocol: PROTOCOL_VERSION }, 3000);
   } catch (err) {
-    rpc.close();
+    close();
     throw err;
   }
-  return { call, close: () => rpc.close() };
+  return { call, close };
 }
 
 export async function connectExistingDaemon(paths?: MobileUsePaths): Promise<DaemonClient | null> {
@@ -108,24 +107,24 @@ export async function connectExistingDaemon(paths?: MobileUsePaths): Promise<Dae
 
 export async function connectOrStartDaemon(
   options: { paths?: MobileUsePaths; daemonBinPath?: string },
-  assertOpen: () => void,
+  signal: AbortSignal,
 ): Promise<DaemonClient> {
   const paths = options.paths ?? resolveMobileUsePaths();
   let socket: Socket;
 
   try {
-    socket = await connectUnixSocket(paths.socketPath);
+    socket = await connectUnixSocket(paths.socketPath, signal);
   } catch {
-    assertOpen();
+    signal.throwIfAborted();
     ensureMobileUseHome(paths);
     const lockFd = tryAcquireStartLock(paths.startLockPath);
     if (lockFd !== null) {
       try {
         // Double-check in case daemon finished starting right before we took the lock
         try {
-          socket = await connectUnixSocket(paths.socketPath);
+          socket = await connectUnixSocket(paths.socketPath, signal);
         } catch {
-          assertOpen();
+          signal.throwIfAborted();
           const binPath = options.daemonBinPath ?? resolveDaemonBinPath();
           const child = spawn(process.execPath, [binPath], {
             detached: true,
@@ -136,7 +135,7 @@ export async function connectOrStartDaemon(
             },
           });
           child.unref();
-          socket = await waitForSocket(paths.socketPath, assertOpen);
+          socket = await waitForSocket(paths.socketPath, signal);
         }
       } finally {
         try {
@@ -151,9 +150,9 @@ export async function connectOrStartDaemon(
         }
       }
     } else {
-      socket = await waitForSocket(paths.socketPath, assertOpen);
+      socket = await waitForSocket(paths.socketPath, signal);
     }
   }
 
-  return handshake(socket, assertOpen);
+  return handshake(socket, signal);
 }

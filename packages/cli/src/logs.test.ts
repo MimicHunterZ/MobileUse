@@ -1,5 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveMobileUsePaths } from "@mimichunterz/mobileuse-daemon/client";
@@ -71,6 +73,60 @@ it("includes the daemon startup wait in the log deadline", async () => {
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+it("exits at the log deadline while the daemon handshake is pending", async () => {
+  const home = mkdtempSync(join(tmpdir(), "mu-logs-"));
+  let received = false;
+  const server = createServer((socket) => {
+    socket.on("data", () => {
+      received = true;
+    });
+  });
+  server.listen(resolveMobileUsePaths(home).socketPath);
+  await once(server, "listening");
+  try {
+    const start = performance.now();
+    const child = spawn(
+      process.execPath,
+      [join(import.meta.dirname, "bin.ts"), "logs", "--follow", "--timeout", "120ms"],
+      { env: { ...process.env, MOBILEUSE_HOME: home } },
+    );
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", (chunk) => {
+      stderr += chunk;
+    });
+    expect(await once(child, "close")).toEqual([7, null]);
+    expect(received).toBe(true);
+    expect(JSON.parse(stderr).error.code).toBe("TIMEOUT");
+    expect(performance.now() - start).toBeLessThan(2000);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  [["--follow=true", "logs"], "Flag --follow does not accept a value"],
+  [["--tag", "--level", "info", "logs"], "Missing value for option --tag"],
+  [["--unknown", "--launch=true", "logs"], "Unknown option: --unknown"],
+] as const)(
+  "reports the first invalid option before logs on stderr (%s)",
+  async (args, message) => {
+    const result = await runCli(args, { env: {} });
+    expect(result).toMatchObject({ exitCode: 2, stdout: "" });
+    expect(JSON.parse(result.stderr ?? "")).toMatchObject({
+      command: "logs",
+      error: { code: "INVALID_ARGS", message },
+    });
+  },
+);
+
+it("keeps a logs option value out of command detection", async () => {
+  const result = await runCli(["--follow=true", "--tag", "logs", "tree"], { env: {} });
+  expect(result.exitCode).toBe(2);
+  expect(result.stderr).toBeUndefined();
+  expect(JSON.parse(result.stdout).command).toBe("mobileuse");
 });
 
 it.each([

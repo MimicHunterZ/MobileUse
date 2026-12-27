@@ -97,6 +97,27 @@ export function checkLogCallbacks(cli: MobileUse) {
       }`;
     expect(cli("run", script), wait).toEqual({ code: "TIMEOUT", calls: 1 });
   }
+
+  const result = cli(
+    "run",
+    `
+    import { execFileSync } from "node:child_process"
+    let calls = 0, unlock
+    try {
+      await mobileuse.logs({
+        onRecord() {
+          if (++calls !== 1) return
+          const json = execFileSync(process.execPath, [${JSON.stringify(CLI)}, "unlock"], { encoding: "utf8" })
+          unlock = JSON.parse(json).data
+        }
+      })
+    } catch (error) {
+      return { code: error.code, calls, unlock }
+    }`,
+  );
+  if (result?.unlock?.released)
+    cli.env.MOBILEUSE_LOCK = cli("lock", "-d", result.unlock.deviceId).lockId;
+  expect(result).toMatchObject({ code: "LOCK_REQUIRED", calls: 1, unlock: { released: true } });
 }
 
 export function checkClosedLaunchPipe(cli: MobileUse, app: string) {

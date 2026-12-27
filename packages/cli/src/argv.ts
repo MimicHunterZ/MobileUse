@@ -110,6 +110,10 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
   const booleans = new Set<BoolFlagName>();
   const explicit = new Set<string>();
   const repeated = new Map<string, string>();
+  let invalid: ParseArgvError | undefined;
+  function fail(message: string) {
+    invalid ??= new ParseArgvError(message, commandPath(positionals));
+  }
 
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
@@ -125,28 +129,33 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
     const name = optionName(token);
     const inline = name.length !== token.length;
     const option = tokens.get(name);
-    if (!option) throw new ParseArgvError(`Unknown option: ${name}`, commandPath(positionals));
+    if (!option) {
+      fail(`Unknown option: ${name}`);
+      continue;
+    }
     if (explicit.has(option.name)) repeated.set(option.name, name);
     explicit.add(option.name);
     if (option.kind === "flag") {
-      if (inline)
-        throw new ParseArgvError(`Flag ${name} does not accept a value`, commandPath(positionals));
+      if (inline) fail(`Flag ${name} does not accept a value`);
       booleans.add(option.name);
       continue;
     }
-    const value = inline ? token.slice(name.length + 1) : argv[++i];
+    const value = inline ? token.slice(name.length + 1) : argv[i + 1];
     if (
       value === undefined ||
       (!inline && (value.startsWith("--") || tokens.has(optionName(value))))
     ) {
-      throw new ParseArgvError(`Missing value for option ${name}`, commandPath(positionals));
+      fail(`Missing value for option ${name}`);
+      continue;
     }
+    if (!inline) i++;
     const previous = values[option.name];
     if (Array.isArray(previous)) previous.push(value);
     else values[option.name] = previous === undefined ? value : [previous, value];
   }
 
   const path = commandPath(positionals);
+  if (invalid) throw path === "logs" ? new ParseArgvError(invalid.message, path) : invalid;
   if (!path && positionals[0] !== undefined) {
     const command = positionals[0];
     const subcommand = positionals[1];
@@ -320,7 +329,7 @@ export function scriptArgs(
     });
     if (option?.kind === "value" && "multiple" in option) {
       const entries = Array.isArray(value) ? Array.from(value) : [value];
-      const numeric = option.name === "pid" || option.name === "tid";
+      const numeric = "numeric" in option.value;
       if (
         !entries.length ||
         entries.some((item) => typeof item !== "string" && !(numeric && typeof item === "number"))

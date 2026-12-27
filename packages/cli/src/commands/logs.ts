@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { parseDurationMs } from "@mimichunterz/mobileuse-daemon/client";
 import {
   checkSchema,
@@ -93,6 +94,8 @@ export function scriptLogs(options: Record<string, unknown>) {
     try {
       if ("ready" in payload) return (await onReady?.()) !== false;
       for (const record of payload.records) {
+        // A chain of synchronous callbacks would starve cancellation frames on the RPC socket.
+        await setImmediate();
         checkActive();
         if ((await onRecord(record)) === false) return false;
       }

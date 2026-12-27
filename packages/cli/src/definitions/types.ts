@@ -3,6 +3,7 @@ import type { InputParams } from "@mimichunterz/mobileuse-protocol";
 export interface ValueType {
   syntax: string;
   unit?: "ms";
+  numeric?: true;
   label?: string;
   minLength?: number;
   parse?: (raw: string) => unknown;
