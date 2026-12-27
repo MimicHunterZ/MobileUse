@@ -48,7 +48,8 @@ function affected(path: string): readonly Check[] {
   // The Flutter Android bridge compiles sources from the core, transport and SDK modules.
   if (under("sdk/android")) return ["android", "flutter_android"];
   if (under("sdk/ios/locate")) return [];
-  if (under("sdk/ios/Tests")) return ["ios"];
+  if (under("sdk/ios/Tests", "sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Tests"))
+    return ["ios"];
   if (
     under("sdk/ios", "sdk/flutter/mobileuse_flutter/ios") ||
     path === "Package.swift" ||
