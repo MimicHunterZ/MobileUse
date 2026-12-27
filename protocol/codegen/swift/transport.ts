@@ -1,10 +1,5 @@
 import type { GenerationPlan, ProtocolConstants } from "../plan.ts";
-import {
-  emitWireDiscriminatedUnionCodec,
-  emitWireObjectCodec,
-  emitWireShapeUnionCodec,
-  emitWireStringEnumCodec,
-} from "./codec.ts";
+import { emitWireCodec } from "./codec.ts";
 import { emitSwiftJsonPrimitives, emitSwiftJsonTypes, WIRE_DECODER } from "./decode.ts";
 import { emitSwiftDispatcher } from "./dispatcher.ts";
 import { emitSwiftModelDef } from "./model.ts";
@@ -37,15 +32,12 @@ export function emitSwiftTransport(
     "#if !os(iOS) || (DEBUG && targetEnvironment(simulator))",
     "import Foundation",
   ];
-  if (hasProtocolImports || iosRpcModules.length > 0) {
+  if (hasProtocolImports) {
     lines.push("#if !MOBILEUSE_SINGLE_MODULE");
     if (iosRpcModules.length > 0) {
       lines.push("import MobileUseCore");
     }
-    if (hasProtocolImports) {
-      lines.push("import MobileUseProtocol");
-    }
-    lines.push("#endif");
+    lines.push("import MobileUseProtocol", "#endif");
   }
   lines.push("");
 
@@ -67,20 +59,7 @@ export function emitSwiftTransport(
   }
 
   for (const def of defs) {
-    switch (def.kind) {
-      case "stringEnum":
-        lines.push("", ...emitWireStringEnumCodec(def));
-        break;
-      case "object":
-        lines.push("", ...emitWireObjectCodec(def));
-        break;
-      case "discriminatedUnion":
-        lines.push("", ...emitWireDiscriminatedUnionCodec(def, streamable.has(def.name)));
-        break;
-      case "shapeUnion":
-        lines.push("", ...emitWireShapeUnionCodec(def));
-        break;
-    }
+    lines.push("", ...emitWireCodec(def, streamable.has(def.name)));
   }
 
   if (byName.has("RpcSuccessResponse")) {
