@@ -71,22 +71,22 @@ function decode(line: string) {
     ...(typeof subsystem === "string" && { subsystem }),
     ...(typeof category === "string" && { category, tag: category }),
   };
-  let identity: string | null | undefined;
+  let identityChange: { app: string | null } | undefined;
   if (
     sender === runningBoard &&
     subsystem === "com.apple.runningboard" &&
     category === "connection"
   ) {
-    if (formatString === "Initializing connection") identity = null;
+    if (formatString === "Initializing connection") identityChange = { app: null };
     if (formatString === "Identity resolved as %{public}@") {
       const matched =
         /^Identity resolved as (?:application<([\w.-]+)>|app<([\w.-]+)\(\(null\)\)>)$/.exec(
           message,
         );
-      identity = matched?.[1] ?? matched?.[2] ?? null;
+      identityChange = { app: matched?.[1] ?? matched?.[2] ?? null };
     }
   }
-  return { record, image, uuid, boot, at, identity };
+  return { record, image, uuid, boot, at, identityChange };
 }
 
 function events(lines: string[]) {
@@ -102,7 +102,7 @@ type Event = ReturnType<typeof events>[number];
 
 function historyOwners() {
   const owners = new Map<number, { boot: string; uuid: string; at: number; app: string }>();
-  return ({ record: { pid }, boot, uuid, at, identity }: Event) => {
+  return ({ record: { pid }, boot, uuid, at, identityChange }: Event) => {
     if (
       !pid ||
       typeof boot !== "string" ||
@@ -114,8 +114,8 @@ function historyOwners() {
       return;
     const previous = owners.get(pid);
     if (previous?.boot === boot && previous.at > at) return;
-    if (identity) owners.set(pid, { boot, uuid, at, app: identity });
-    else if (identity === null || previous?.boot !== boot || previous.uuid !== uuid)
+    if (identityChange?.app) owners.set(pid, { boot, uuid, at, app: identityChange.app });
+    else if (identityChange?.app === null || previous?.boot !== boot || previous.uuid !== uuid)
       owners.delete(pid);
     return owners.get(pid)?.app;
   };
@@ -169,7 +169,8 @@ async function follow(
       `type == "logEvent" AND ${predicate}`,
     ];
     let first = true;
-    for await (const lines of lineBatches(readChunks("xcrun", args, signal, query.abort))) {
+    const chunks = readChunks("xcrun", args, signal, query.abort);
+    for await (const lines of lineBatches(chunks, "ndjson")) {
       if (first) {
         first = false;
         opened++;
@@ -237,7 +238,8 @@ async function* show(device: string, signal: AbortSignal, clauses: string[], win
     ['type == "logEvent"', ...clauses].join(" AND "),
     ...window,
   ];
-  for await (const lines of lineBatches(readChunks("xcrun", args, signal))) yield events(lines);
+  const chunks = readChunks("xcrun", args, signal);
+  for await (const lines of lineBatches(chunks, "ndjson")) yield events(lines);
 }
 
 export async function iosLogs(device: IosDevice, query: LogQuery) {
@@ -261,10 +263,10 @@ export async function iosLogs(device: IosDevice, query: LogQuery) {
     if (start) {
       // A time window can begin after the app's RunningBoard handshake.
       const missing = new Set<number>();
-      for (const { record, image, identity } of batch) {
+      for (const { record, image, identityChange } of batch) {
         const { pid } = record;
         if (!pid || !image?.includes(applicationDirectory)) continue;
-        if (identity !== undefined) {
+        if (identityChange) {
           checked.add(pid);
           missing.delete(pid);
         } else if (!checked.has(pid) && query.matchesWithoutApp(record, since)) {

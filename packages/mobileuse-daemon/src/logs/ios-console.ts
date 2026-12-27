@@ -91,7 +91,7 @@ export async function launchConsole(
     query.checkActive();
     const process = basename(executable);
     async function read(source: "stdout" | "stderr") {
-      for await (const lines of lineBatches(child[source])) {
+      for await (const lines of lineBatches(child[source], "console")) {
         signal.throwIfAborted();
         const receivedAt = new Date().toISOString();
         await query.send(
