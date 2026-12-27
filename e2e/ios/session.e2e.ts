@@ -96,13 +96,13 @@ let bundle: string;
 beforeAll(() => {
   bundle = install(device, "Demo").bundle;
   mobileuse = createMobileUse();
+  assert(mobileuse("devices").devices.some((d: Json) => d.id === device && d.platform === "ios"));
 });
 afterAll(() => mobileuse?.close());
 
 async function verify(name: string, check: (s: Session) => void, mask?: number) {
   const pid = launch(device, bundle, ["-scenario", name], mask);
   try {
-    assert(mobileuse("devices").devices.some((d: Json) => d.id === device && d.platform === "ios"));
     const app = await waitApp(mobileuse, device, bundle, pid);
     assert.deepEqual(app.modules, ["ui", "runtime"]);
     assert.deepEqual(await waitApp(mobileuse, device, bundle, pid), app);
