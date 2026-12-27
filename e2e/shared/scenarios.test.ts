@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { expect, test } from "vitest";
+import { devicePlan } from "../../scripts/ci-matrix.ts";
 import { availableSuites } from "../suites.ts";
 import { collect } from "./selection.ts";
 
@@ -30,6 +31,22 @@ test.each(["android", "ios"] as const)(
     for (const file of files) {
       const titles = tests.filter((t) => t.file === file).map((t) => t.name);
       expect(new Set(titles).size, file).toBe(titles.length);
+    }
+    // Catch renamed or deleted smoke cases in the workspace check, even when
+    // this PR would never select their device job.
+    for (const paths of [
+      [],
+      ["packages/cli/src/code-mode/execution.ts"],
+      ["sdk/android/mobileuse-compose/src/main/kotlin/ComposeProvider.kt"],
+      ["e2e/ios/PathCheck.swift"],
+    ]) {
+      for (const { batches } of devicePlan(paths).jobs) {
+        for (const batch of batches) {
+          if (batch.platform !== platform || !batch.only) continue;
+          const file = join(root, "e2e", batch.app, `${batch.suites[0]}.e2e.ts`);
+          for (const name of batch.only) expect(tests).toContainEqual({ file, name });
+        }
+      }
     }
     if (platform === "android") {
       const android = tests.filter(
