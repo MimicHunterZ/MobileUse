@@ -4,7 +4,11 @@
 
 ## 准备并提交版本
 
-在仓库根目录使用已登录的 `gh`、Python 3.11+ 和[开发工具链](development.md#从源码运行)。以下示例在同一 Bash 会话执行，每步成功后再继续。将 `0.1.3` 换成目标版本，也支持 `0.1.3-beta.1` 和 `0.1.3-rc.1`。
+在仓库根目录使用已登录的 `gh`、Python 3.11+ 和[开发工具链](development.md#从源码运行)。
+
+在 macOS 本地[构建 npm 包](../scripts/npm-pack.ts)还需 Node.js 头文件、支持 Linux 目标的 LLVM Clang 和 LLD。构建脚本自动查找 Homebrew 的 `llvm` 或版本化安装，也可用 `LLVM_BIN` 指定工具目录。若 `ld.lld` 单独安装，将其所在目录加入 `PATH`。
+
+以下示例在同一 Bash 会话执行，每步成功后再继续。将 `0.1.3` 换成目标版本，也支持 `0.1.3-beta.1` 和 `0.1.3-rc.1`。
 
 ```bash
 version=0.1.3
