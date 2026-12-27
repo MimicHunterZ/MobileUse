@@ -60,9 +60,16 @@ export function checkLogCallbacks(cli: MobileUse) {
       throw new RangeError("ready")
     }
   })`;
+  const marker = `const marker = Object.create(null)
+  try {
+    await mobileuse.logs({ follow: true, onRecord() {}, onReady() { throw marker } })
+  } catch (error) {
+    if (error === marker) throw new Error("caught original value")
+  }`;
   for (const [script, name, line] of [
     [record, "TypeError", 3],
     [ready, "RangeError", 5],
+    [marker, "Error", 5],
   ] as const) {
     expect(cli.error(1, "run", script)).toMatchObject({
       code: "INTERNAL",
