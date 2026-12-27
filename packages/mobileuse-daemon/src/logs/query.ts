@@ -1,6 +1,7 @@
 import {
   LOGS_DELIVER,
   LogLevels,
+  type LogPayload,
   type LogRecord,
   type LogsParams,
 } from "@mimichunterz/mobileuse-protocol";
@@ -21,6 +22,7 @@ export interface LogPeer {
 export interface LogQuery {
   signal: AbortSignal;
   params: LogsParams;
+  ready(): Promise<void>;
   send(records: LogRecord[], since: number | undefined): Promise<void>;
 }
 
@@ -62,27 +64,37 @@ export async function readLogs(
     throw new RpcProtocolError("INVALID_ARGS", "Log deadline exceeds the RPC timer range");
   const timer = setTimeout(() => end.abort(timeout), remaining);
   const done = new Error("Log consumer finished");
-  const query: LogQuery = {
-    signal,
-    params,
-    async send(batch, since) {
+  let pending = Promise.resolve();
+  function deliver(payload: LogPayload) {
+    // Multiple platform streams share one ordered consumer, including async script callbacks.
+    pending = pending.then(async () => {
       signal.throwIfAborted();
-      const records = batch.filter((row) => matches(params, row, since));
-      if (!records.length) return;
       const ack = await connection.request(
         LOGS_DELIVER,
-        { requestId, records },
+        { requestId, payload },
         { signal, timeoutMs: 0 },
       );
       if (ack === false) end.abort(done);
       signal.throwIfAborted();
       if (ack !== true)
         throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid log acknowledgement");
+    });
+    return pending;
+  }
+  const query: LogQuery = {
+    signal,
+    params,
+    ready: () => deliver({ ready: true }),
+    async send(batch, since) {
+      signal.throwIfAborted();
+      const records = batch.filter((row) => matches(params, row, since));
+      if (records.length) await deliver({ records });
     },
   };
   try {
     await (device.platform === "android" ? androidLogs(device, query) : iosLogs(device, query));
     signal.throwIfAborted();
+    if (params.follow) throw new RpcProtocolError("DISCONNECTED", "Log stream ended unexpectedly");
   } catch (error) {
     if (signal.reason !== done) {
       signal.throwIfAborted();

@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Process
 import android.util.Log
-import android.view.KeyEvent
 import android.widget.Button
 
 class LogActivity : Activity() {
@@ -24,12 +23,6 @@ class LogActivity : Activity() {
         if (intent.getBooleanExtra("worker", false)) {
             startActivity(Intent(this, WorkerActivity::class.java))
         }
-    }
-
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode != KeyEvent.KEYCODE_ENTER) return super.onKeyDown(keyCode, event)
-        Log.i("Login", "$token enter")
-        return true
     }
 }
 

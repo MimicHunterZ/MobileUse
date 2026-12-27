@@ -17,3 +17,11 @@
 在专用 API 37 模拟器上用 shell 的 `log -p w -t Stream115` 写入 3,400 条带批次标识、递增编号和 960 个 U+0001 的消息。用 `logcat -d -v raw -s Stream115:W` 按标识筛选作为对照。执行 `mobileuse logs --tag Stream115 --text "$id" --timeout 60s` 并重定向，得到 20,351,290 字节。逐行解析的 3,400 条 message 与对照顺序及内容完全一致，管道接 `rg -c` 结果相同。接 `head -n 1` 时上下游正常退出。
 
 iOS 26.5 模拟器执行 `mobileuse logs --since 20m --timeout 3m`，管道逐行解析 96,522 条 oslog，共 36,503,493 字节。两次输出总量均超过单帧容量，实际数量取决于系统留存。
+
+## 实时监听
+
+同一批测试设备。Android 用同锁点击无 SDK 应用，iOS 模拟器用同锁 HOME 触发应用进入后台。独立的 Logcat 与 `log show` 均确认回调，CLI 只返回就绪后的匹配记录。Android 还从 Code Mode 的 `onReady` 发送点击，`onRecord` 收到回调即返回 false。Flutter 双宿主的原生样本同时在实时流和历史查询中命中。
+
+- 持续输出与无匹配两种情况下，设置 4s 均按原期限返回 TIMEOUT。另在 iOS 模拟器的历史查询中保持管道打开且不读，2s 到期退出。未完成的末行可能在下游中断时只写出一部分。
+- 两个 Android 版本与两版 iOS 模拟器上分别执行 SIGTERM、停止读取并关闭管道、主动解锁。对照执行前和结束后的进程列表，Android 的 `logcat -B -T 1` 和模拟器的两路 `log stream` 均回到测试前状态。
+- Flutter iOS 重装后，`log show` 中相同二进制的路径仍指向旧安装目录。独立查询确认 Runner 的 arm64 UUID 与记录的 processImageUUID 一致。按当前路径优先、旧路径补充核对映像 UUID 和进程文件名后，同包重装复测通过。映像匹配多个已安装应用时省略无法确定的归属。

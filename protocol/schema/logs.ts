@@ -19,6 +19,7 @@ export const LogsParamsSchema = Type.Object(
     tag: Type.Optional(Type.Array(name, { minItems: 1 })),
     level: Type.Optional(Type.Array(level, { minItems: 1 })),
     text: Type.Optional(Type.Array(name, { minItems: 1 })),
+    follow: Type.Optional(Type.Boolean()),
     sinceMs: Type.Optional(Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })),
     deadlineMs: Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
   },
@@ -49,11 +50,9 @@ export const LogRecordSchema = Type.Object(
 export type LogRecord = Static<typeof LogRecordSchema>;
 
 export const LOGS_DELIVER = "logs.deliver";
-export const LogBatchSchema = Type.Object(
-  {
-    requestId: name,
-    records: Type.Array(LogRecordSchema, { minItems: 1 }),
-  },
-  strict,
-);
-export type LogBatch = Static<typeof LogBatchSchema>;
+const payload = Type.Union([
+  Type.Object({ ready: Type.Literal(true) }, strict),
+  Type.Object({ records: Type.Array(LogRecordSchema, { minItems: 1 }) }, strict),
+]);
+export type LogPayload = Static<typeof payload>;
+export const LogDeliverySchema = Type.Object({ requestId: name, payload }, strict);
