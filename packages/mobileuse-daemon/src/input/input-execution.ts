@@ -23,7 +23,7 @@ export interface ActiveInput {
 export interface InputSubmission {
   deadlineMs: number;
   signal: AbortSignal;
-  onSubmit(): ActiveInput;
+  onSubmit(cleanup?: Promise<unknown>): ActiveInput;
 }
 
 export interface PreparedInput<T> {
@@ -57,15 +57,13 @@ export async function executeInput<T>(
   let timer: NodeJS.Timeout | undefined;
   let appSignal: AbortSignal | undefined;
   const disconnect = () => interrupted.abort(appSignal?.reason);
-  let cancel!: () => void;
-  const cancelled = new Promise<never>((_, reject) => {
-    cancel = () => {
-      // Use half the CLI receipt margin for release confirmation. The queue still awaits the backend.
-      clearTimeout(timer);
-      if (!submitted) reject(active.reason);
-      else if (!signal.aborted) timer = setTimeout(() => reject(active.reason), 100);
-    };
-  });
+  const reply = Promise.withResolvers<T>();
+  const cancel = () => {
+    // Use half the CLI receipt margin for release confirmation. The queue still awaits the backend.
+    clearTimeout(timer);
+    if (!submitted) reply.reject(active.reason);
+    else if (!signal.aborted) timer = setTimeout(() => reply.reject(active.reason), 100);
+  };
   try {
     active.throwIfAborted();
     timer = setTimeout(() => interrupted.abort(timeout), remaining());
@@ -83,11 +81,13 @@ export async function executeInput<T>(
       appSignal?.throwIfAborted();
       appSignal?.addEventListener("abort", disconnect, { once: true });
       active.throwIfAborted();
+      let cleanup: Promise<unknown> | undefined;
       const result = await input.send({
         deadlineMs: deadline,
         signal: active,
-        onSubmit() {
+        onSubmit(settled) {
           submitted = true;
+          cleanup = settled;
           return {
             checkBeforeSend,
             report(value) {
@@ -96,15 +96,21 @@ export async function executeInput<T>(
           };
         },
       });
-      if (active.aborted || Date.now() >= deadline) {
-        const reason = active.reason instanceof RpcProtocolError ? active.reason : timeout;
-        throw new RpcProtocolError(reason.code, reason.message, { release: "confirmed" });
+      try {
+        if (active.aborted || Date.now() >= deadline) {
+          const reason = active.reason instanceof RpcProtocolError ? active.reason : timeout;
+          throw new RpcProtocolError(reason.code, reason.message, { release: "confirmed" });
+        }
+        active.removeEventListener("abort", cancel);
+        appSignal?.removeEventListener("abort", disconnect);
+        reply.resolve(input.afterSend ? await input.afterSend(result) : result);
+      } finally {
+        // Keep the device queue occupied without extending the caller's receipt deadline.
+        if (cleanup) await cleanup;
       }
-      active.removeEventListener("abort", cancel);
-      appSignal?.removeEventListener("abort", disconnect);
-      return input.afterSend ? await input.afterSend(result) : result;
     });
-    return await Promise.race([task, cancelled]);
+    task.catch(reply.reject);
+    return await reply.promise;
   } catch (error) {
     const cause =
       error instanceof RpcProtocolError

@@ -119,15 +119,21 @@ public final class MobileUseGesture extends MobileUseTouch {
             index = active.size();
             if (index == 0) downTime = SystemClock.uptimeMillis();
             active.add(next);
-            // Publish possible contacts before DOWN so another process can cancel after a hard kill.
-            reportContacts();
+            // Publishing the recovery state can block until after cancellation.
+            try {
+                reportContacts();
+                check(0);
+            } catch (Exception error) {
+                active.remove(index);
+                throw error;
+            }
             started = true;
             send(index == 0 ? MotionEvent.ACTION_DOWN :
                     MotionEvent.ACTION_POINTER_DOWN | (index << MotionEvent.ACTION_POINTER_INDEX_SHIFT));
         }
     }
 
-    private void advance(double previous, double target, double anchor) throws Exception {
+    private void advance(double previous, double target, double anchor, boolean moveOnly) throws Exception {
         boolean moving = false;
         for (Contact contact : active)
             moving |= contact.x != contact.endX || contact.y != contact.endY;
@@ -142,7 +148,7 @@ public final class MobileUseGesture extends MobileUseTouch {
             double time = Math.min(target, previous + (sample - anchor));
             boolean changed = false;
             for (Contact contact : active) changed |= contact.advance(time);
-            if (changed) send(MotionEvent.ACTION_MOVE);
+            if (changed || (moveOnly && time >= target)) send(MotionEvent.ACTION_MOVE);
             if (time >= target) return;
             nextMove = sample + FRAME_MS;
         }
@@ -156,9 +162,9 @@ public final class MobileUseGesture extends MobileUseTouch {
         for (int i = 0; i < frames.length(); i++) {
             JSONObject frame = frames.getJSONObject(i);
             double time = frame.getDouble("time");
-            advance(previous, time, anchor);
+            advance(previous, time, anchor, frame.optBoolean("moveOnly"));
             update(time, frame.getJSONArray("up"), frame.getJSONArray("segments"));
-            // Start the next interval at acknowledgement, including holds and gaps between groups.
+            // Late injection must not shorten the next hold or gap.
             anchor = now();
             System.out.println("frame " + i + " " + (anchor - start));
             previous = time;

@@ -9,6 +9,7 @@ interface Frame {
   time: number;
   up: number[];
   segments: Segment[];
+  moveOnly?: true;
 }
 
 export interface PreparedTracks {
@@ -57,12 +58,13 @@ export function prepareTracks(
     if (previous) frame(previous.time).up.push(index);
   }
 
-  // Both backends release before adding at the same time. Only changed segments travel on the wire.
+  // Reuse IDs before counting arrivals so back-to-back contacts don't inflate the peak.
   const frames = [...times.values()].sort((a, b) => a.time - b.time);
   const ids = new Map<number, number>();
   const free: number[] = [];
   let peak = 0;
   for (const frame of frames) {
+    const before = ids.size;
     frame.up = frame.up.map((track) => {
       const id = ids.get(track);
       if (id === undefined) throw new Error("Missing active gesture contact");
@@ -76,6 +78,8 @@ export function prepareTracks(
       ids.set(track, id);
       segment[0] = id;
     }
+    // Without a DOWN or UP, even the end of a stationary segment needs its own MOVE.
+    if (!frame.up.length && ids.size === before) frame.moveOnly = true;
   }
   return { action: "gesture", frames, peak, plannedDurationMs };
 }

@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+import { setTimeout as sleep } from "node:timers/promises";
 
 const {
   MOBILEUSE_E2E_REAL_ADB: executable,
@@ -38,8 +42,21 @@ if (args.join(" ") === "track-devices -l" || args.join(" ") === "forward --list"
     (args[0] === "-s" || args[0] === "-t") && selected === serial,
     "Unexpected Android device",
   );
-  // Preserve the bidirectional pipes and cancellation of the real input process.
-  process.execve(executable, [executable, ...args], process.env);
+  const gate = `${process.env.MOBILEUSE_HOME}/gesture-pause`;
+  if (args.at(-1).endsWith("app_process / MobileUseGesture") && existsSync(gate)) {
+    const pauseAfter = readFileSync(gate, "utf8");
+    const child = spawn(executable, args, { stdio: ["inherit", "pipe", "inherit"] });
+    const exit = once(child, "exit");
+    for await (const line of createInterface({ input: child.stdout })) {
+      process.stdout.write(`${line}\n`);
+      if (line !== pauseAfter || !existsSync(gate)) continue;
+      writeFileSync(gate, "paused");
+      while (existsSync(gate)) await sleep(10);
+    }
+    process.exitCode = (await exit)[0] ?? 1;
+  } else {
+    process.execve(executable, [executable, ...args], process.env);
+  }
 } else {
   assert(
     args[0] === "-s" && args[1] === serial,

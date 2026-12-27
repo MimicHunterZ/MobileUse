@@ -22,7 +22,9 @@ export class TrackProgress {
     }
     if (line === "idle") {
       this.contacts = undefined;
-      this.input.report({ delivery: "unknown", release: "confirmed" });
+      // A later DOWN can reach the device before its progress reaches the daemon.
+      const final = this.next === this.frames.length - 1;
+      this.input.report({ delivery: "unknown", release: final ? "confirmed" : "unknown" });
       return "progress";
     }
     if (!line.startsWith("frame ")) return "terminal";
@@ -62,7 +64,8 @@ export class TrackProgress {
 
   finish(line: string, signal: AbortSignal) {
     const reason = signal.reason instanceof RpcProtocolError ? signal.reason : undefined;
-    if (line === "expired" && !this.contacts && this.next === 0) {
+    if (line === "expired" && this.next === 0) {
+      this.contacts = undefined;
       this.input.report({ delivery: "not_sent" });
       throw new RpcProtocolError(
         reason?.code ?? "TIMEOUT",

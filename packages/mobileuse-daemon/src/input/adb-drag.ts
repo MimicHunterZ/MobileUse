@@ -59,7 +59,7 @@ async function runHelper(
   let active: ActiveInput | undefined;
   let progress: TrackProgress | undefined;
   let terminal: string | undefined;
-  let elapsed: number | undefined;
+  let confirmed = false;
   const interrupt = () => {
     stdin.end();
     // After continue, only the device can confirm release. Keep the queue until adb exits.
@@ -86,7 +86,7 @@ async function runHelper(
         const remaining = deadlineMs - Date.now();
         if (remaining <= 0)
           throw new RpcProtocolError("TIMEOUT", "Android touch deadline exceeded");
-        active = onSubmit();
+        active = onSubmit(start ? exited : undefined);
         progress = start?.(active);
         stdin.write(progress ? `continue ${remaining}\n` : "continue\n");
         continue;
@@ -95,9 +95,11 @@ async function runHelper(
         throw new RpcProtocolError("PROTOCOL_MISMATCH", "Unexpected Android touch receipt");
       if (progress) {
         if (progress.receive(line) === "progress") continue;
-        // The receipt can precede app_process exit by more than the cancellation grace period.
-        elapsed = progress.finish(line, signal);
-      } else if (line === "sent" || line === "released") {
+        const elapsed = progress.finish(line, signal);
+        confirmed = true;
+        return elapsed;
+      }
+      if (line === "sent" || line === "released") {
         active.report({ delivery: "unknown", release: "confirmed" });
       }
       terminal = line;
@@ -108,7 +110,7 @@ async function runHelper(
       throw new RpcProtocolError("UNSUPPORTED", "Cannot prepare Android gesture helper");
     }
     signal.throwIfAborted();
-    if (progress && !terminal)
+    if (progress)
       throw new RpcProtocolError(
         "DISCONNECTED",
         "Android gesture helper exited before the receipt",
@@ -116,10 +118,10 @@ async function runHelper(
     if (failure) throw failure;
     if (terminal !== "sent")
       throw new RpcProtocolError("PROTOCOL_MISMATCH", "Incomplete Android touch receipt");
-    return elapsed;
+    return undefined;
   } finally {
     stdin.end();
-    await exited;
+    if (!confirmed) await exited;
     signal.removeEventListener("abort", interrupt);
   }
 }
