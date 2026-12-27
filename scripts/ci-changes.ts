@@ -1,75 +1,86 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { comparison, isDocumentation, planE2E } from "./ci-e2e.ts";
+import { isDocumentation, planE2E, unmappedSuites } from "./ci-e2e.ts";
 import { devicePlan, macMatrix } from "./ci-matrix.ts";
 
-const all = ["android", "ios", "simulators", "dart", "flutter_android"] as const;
+const all = [
+  "android",
+  "ios",
+  "ios_bridge",
+  "dart",
+  "flutter_android",
+  "darwin",
+  "tarball",
+] as const;
 type Check = (typeof all)[number];
 
-// An empty list is reserved for documentation covered by version:check and docs.test.ts.
+// Host checks augment the Linux workspace check. The device plan owns the fallback
+// for unknown changes as well as the decision to install a tarball on a simulator.
 function affected(path: string): readonly Check[] {
   const under = (...dirs: string[]) => dirs.some((dir) => path.startsWith(`${dir}/`));
   if (isDocumentation(path)) return [];
-
+  if (
+    under(
+      ".agents/skills/mobileuse",
+      "packages/cli/skill",
+      "scripts/skills",
+      "packages/cli/native",
+    ) ||
+    ["packages/cli/src/skill.ts", "scripts/npm-check.ts"].includes(path)
+  )
+    return ["tarball"];
+  if (under("sdk/android/mobileuse-flutter", "sdk/flutter/mobileuse_flutter/android"))
+    return ["flutter_android"];
   if (
     under(
       "demos/android",
-      "e2e/android",
       "e2e/compose",
       "sdk/android/mobileuse-compose",
       "sdk/android/xml-locate-plugin",
       "sdk/android/central",
       "sdk/android/maven-test",
     ) ||
-    /^e2e\/android-performance(\.test)?\.mjs$/.test(path) ||
-    path === "sdk/android/check-maven.py"
-  ) {
+    path === "sdk/android/check-maven.py" ||
+    /^sdk\/android\/[^/]+\/src\/(test|androidTest)\//.test(path)
+  )
     return ["android"];
-  }
-  if (under("sdk/android/mobileuse-flutter", "sdk/flutter/mobileuse_flutter/android")) {
-    return ["flutter_android"];
-  }
-  // The Flutter debug host compiles the SDK's protocol, core, transport and sdk sources.
+  // The Flutter Android bridge compiles sources from the core, transport and SDK modules.
   if (under("sdk/android")) return ["android", "flutter_android"];
-
-  if (under("sdk/flutter/mobileuse_flutter/ios", "sdk/ios/Tests")) return ["ios"];
-  if (under("sdk/ios") || path === "Package.swift" || path === "MobileUse.podspec") {
-    return ["ios", "simulators"];
-  }
-  if (under("demos/ios", "e2e/ios") || path === "scripts/test-indigo.sh") return ["simulators"];
+  if (under("sdk/ios/locate")) return [];
+  if (under("sdk/ios/Tests")) return ["ios"];
   if (
-    under(
-      "demos/flutter",
-      "e2e/flutter",
-      "sdk/flutter/mobileuse_flutter/lib",
-      "sdk/flutter/mobileuse_flutter/test",
-      "sdk/flutter/ui_packages_test",
+    under("sdk/ios", "sdk/flutter/mobileuse_flutter/ios") ||
+    path === "Package.swift" ||
+    path === "MobileUse.podspec"
+  )
+    return ["ios", "ios_bridge"];
+  if (under("sdk/flutter", "demos/flutter")) return ["dart"];
+  if (path === "scripts/test-indigo.sh") return ["darwin"];
+  if (under("packages/mobileuse-daemon/native"))
+    return /\/(MobileUseDrag|build-drag)/.test(path) ? ["tarball"] : ["darwin"];
+  if (
+    /^packages\/mobileuse-daemon\/src\/(logs\/(ios|platform)|input\/(doubletap|simulator-input))/.test(
+      path,
     )
-  ) {
-    return ["dart"];
-  }
-
-  // Shared CLI changes exercise Android APK checks and both iOS simulator suites.
-  if (
-    /^packages\/(cli|mobileuse-daemon|rpc)\/(src|native|skill|test)\//.test(path) ||
-    under(".agents/skills/mobileuse", "e2e/shared")
-  ) {
-    return ["android", "simulators"];
-  }
-  // This includes protocol, version, lockfile and workflow changes.
-  return all;
+  )
+    return ["darwin"];
+  return [];
 }
 
-export function selectChecks(paths: string[]) {
-  const checks = new Set(paths.length ? paths.flatMap(affected) : all);
+export function selectChecks(paths: string[], plan = devicePlan(paths)) {
+  const checks = new Set(plan.full ? all : paths.flatMap(affected));
+  if (plan.jobs.some((job) => job.batches.some((b) => b.suites.includes("package"))))
+    checks.add("tarball");
   return {
-    docs_only: checks.size === 0,
+    docs_only: paths.length > 0 && paths.every(isDocumentation),
     android: checks.has("android"),
     ios: checks.has("ios"),
-    simulators: checks.has("simulators"),
+    ios_bridge: checks.has("ios_bridge"),
     dart: checks.has("dart"),
     flutter_android: checks.has("flutter_android"),
+    darwin: checks.has("darwin"),
+    tarball: checks.has("tarball"),
   };
 }
 
@@ -96,38 +107,32 @@ function changedFiles(): string[] {
 
 export const flutterVersions = ["3.35.0", "3.47.6", "3.50.3"];
 
-export function workflowPlan(paths: string[], union = true) {
-  const old = selectChecks(paths);
-  const plan = devicePlan(paths, union ? old : undefined);
-  const checks = plan.full ? selectChecks([]) : old;
+export function workflowPlan(paths: string[]) {
+  const plan = devicePlan(paths);
+  const checks = selectChecks(paths, plan);
   const matrix = macMatrix(plan);
   const mac = matrix.filter((row) => !row.tarball);
   const installed = matrix.filter((row) => row.tarball);
   const apk = plan.jobs.filter((job) => job.runtime === "offline").map(({ id }) => ({ id }));
   const android = plan.jobs.some((job) => job.id === "android-device");
-  const tarball = installed.length > 0;
-  const darwin =
-    (union && checks.simulators) ||
-    plan.full ||
-    tarball ||
-    paths.some((path) =>
-      /^(packages\/mobileuse-daemon\/(src\/(logs\/(ios|platform)|input\/(doubletap|simulator-input)|discovery\/simctl-backend)|native\/(console|indigo|orientation|doubletap))|scripts\/test-indigo\.sh)/.test(
-        path,
-      ),
-    );
   const required = {
     changes: true,
     typescript: !checks.docs_only,
     android: checks.android,
     ios: checks.ios,
     flutter: checks.dart || checks.flutter_android,
-    "mac-host": darwin,
+    "mac-host": checks.darwin || checks.tarball,
     "android-device": android,
     apk: apk.length > 0,
     simulator: mac.length > 0,
-    installed: tarball,
+    installed: installed.length > 0,
   };
-  const gate = { required, jobs: plan.jobs, versions: required.flutter ? flutterVersions : [] };
+  const gate = {
+    required,
+    jobs: plan.jobs,
+    versions: required.flutter ? flutterVersions : [],
+    unmapped: unmappedSuites(paths).length,
+  };
   return { checks, gate, plan, mac, installed, apk };
 }
 
@@ -138,8 +143,19 @@ function report(paths: string[], workflow: ReturnType<typeof workflowPlan>) {
   const scope = checks.docs_only ? "Documentation only" : plan.full ? "Full CI" : "Incremental CI";
   const lines = [
     `**${scope}**`,
-    comparison(paths, checks),
-    "#### Required E2E jobs (union during migration)",
+    "",
+    `Selected jobs: ${Object.entries(workflow.gate.required)
+      .filter(([, run]) => run)
+      .map(([name]) => name)
+      .join(", ")}`,
+    `Skipped jobs: ${
+      Object.entries(workflow.gate.required)
+        .filter(([, run]) => !run)
+        .map(([name]) => name)
+        .join(", ") || "none"
+    }`,
+    "",
+    "#### Required E2E jobs",
     "",
     ...plan.jobs.map(
       (job) =>
@@ -152,19 +168,34 @@ function report(paths: string[], workflow: ReturnType<typeof workflowPlan>) {
     ),
   ];
   if (!plan.jobs.length) lines.push("No device or APK tests selected.");
+  for (const path of unmappedSuites(paths)) {
+    lines.push(
+      `- Missing suite registration or migration: \`${path.replace(/[^a-zA-Z0-9_./-]/g, "?")}\``,
+    );
+  }
   if (plan.manual.length) {
     lines.push("", "#### Additional checks requiring dedicated devices (not run by CI)", "");
+    const { GITHUB_SHA: revision } = process.env;
+    if (revision && /^[0-9a-f]{40}$/.test(revision)) lines.push(`Checkout: \`${revision}\``, "");
     for (const { id, host, reason } of plan.manual) {
       const [app, suite] = id.split("/");
       const extra =
         host === "flutter-android"
-          ? " --platform android"
-          : ' --second-device "$SECOND_UDID"' +
+          ? ' --platform android --device "$SERIAL"'
+          : ' --device "$UDID" --second-device "$SECOND_UDID"' +
             (suite === "isolation" ? ' --android-device "$SERIAL"' : "");
       lines.push(`- ${reason} · \`pnpm e2e ${app} --suite ${suite}${extra}\``);
     }
   }
   lines.push("", "#### Selection details", "");
+  if (plan.full) {
+    const reasons = paths
+      .filter((path) => planE2E([path]).full)
+      .map((path) => path.replace(/[^a-zA-Z0-9_./-]/g, "?"));
+    lines.push(
+      `- Full CI: ${reasons.length ? reasons.join(", ").slice(0, 400) : "no reliable PR diff or full workflow event"}`,
+    );
+  }
   for (const { id, paths: reasons } of planE2E(paths).affected) {
     const safe = reasons.map((path) => path.replace(/[^a-zA-Z0-9_./-]/g, "?")).join(", ");
     lines.push(`- \`${id}\` ← \`${safe.slice(0, 400)}\``);
@@ -175,13 +206,16 @@ function report(paths: string[], workflow: ReturnType<typeof workflowPlan>) {
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const preview = process.argv[2] === "--dry-run";
   const paths = preview ? process.argv.slice(3) : changedFiles();
+  const workflow = workflowPlan(paths);
   if (preview) {
     console.log(
       JSON.stringify(
         {
-          union: workflowPlan(paths).gate,
-          targeted: workflowPlan(paths, false).gate,
-          manual: devicePlan(paths).manual,
+          ...workflow.gate,
+          full: workflow.plan.full,
+          checks: workflow.checks,
+          manual: workflow.plan.manual,
+          affected: planE2E(paths).affected,
         },
         null,
         2,
@@ -189,7 +223,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     );
     process.exit(0);
   }
-  const workflow = workflowPlan(paths);
   const { checks, gate, mac, installed, apk } = workflow;
   const outputs = Object.entries({ ...checks, gate, mac, installed, apk })
     .map(([key, value]) => `${key}=${JSON.stringify(value)}\n`)

@@ -22,7 +22,10 @@ jobs:
     outputs:
       docs_only: ${{ steps.select.outputs.docs_only }}
       android: ${{ steps.select.outputs.android }}
+      darwin: ${{ steps.select.outputs.darwin }}
+      tarball: ${{ steps.select.outputs.tarball }}
       ios: ${{ steps.select.outputs.ios }}
+      ios_bridge: ${{ steps.select.outputs.ios_bridge }}
       gate: ${{ steps.select.outputs.gate }}
       mac: ${{ steps.select.outputs.mac }}
       installed: ${{ steps.select.outputs.installed }}
@@ -123,6 +126,18 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 7
+      - &upload-diagnostics
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: ci-diagnostics-${{ env.CI_JOB }}
+          path: |
+            artifacts/*/expected.json
+            artifacts/*/coverage.json
+            artifacts/*/timings.jsonl
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
 
   android:
     name: Android / Kotlin SDK
@@ -184,6 +199,7 @@ jobs:
       - name: Run selected Android checks
         run: bash scripts/ci-android.sh node scripts/ci-device.ts
       - *upload-proof
+      - *upload-diagnostics
 
   ios:
     name: iOS / Swift SDK
@@ -198,13 +214,16 @@ jobs:
       - name: Build and test SwiftPM targets
         run: swift test
       - name: Check Swift protocol compile-time boundaries
+        if: needs.changes.outputs.ios_bridge == 'true'
         run: python3 scripts/protocol-compile-probes/check.py swift
       - uses: subosito/flutter-action@v2
+        if: needs.changes.outputs.ios_bridge == 'true'
         with:
           flutter-version: "3.47.6"
           channel: stable
           cache: true
       - name: Verify single-module Swift compilation including the Flutter bridge
+        if: needs.changes.outputs.ios_bridge == 'true'
         run: flutter precache --ios && bash scripts/check-flutter-bridge.sh ios
 
   mac-host:
@@ -232,12 +251,13 @@ jobs:
           packages: "platforms;android-35 build-tools;35.0.0"
       - run: pnpm install --frozen-lockfile
       - name: Test Indigo gesture release without a simulator
+        if: needs.changes.outputs.darwin == 'true'
         run: bash scripts/test-indigo.sh
       - name: Build CLI for host checks
-        if: needs.changes.outputs.installed == '[]'
+        if: needs.changes.outputs.tarball == 'false'
         run: pnpm run build
       - name: Build and check the release tarball
-        if: needs.changes.outputs.installed != '[]'
+        if: needs.changes.outputs.tarball == 'true'
         run: |
           prefix=$(brew --prefix)
           if ! compgen -G "$prefix/opt/llvm*/bin/clang" >/dev/null; then brew install llvm; fi
@@ -246,6 +266,7 @@ jobs:
           pnpm --filter @mimichunterz/mobileuse run pack:local
           node scripts/npm-check.ts
       - name: Test Darwin log and input backends
+        if: needs.changes.outputs.darwin == 'true'
         run: >-
           pnpm exec vitest run packages/mobileuse-daemon/src/logs/ios.test.ts
           packages/mobileuse-daemon/src/logs/platform.test.ts
@@ -292,7 +313,6 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: "platforms;android-35 build-tools;35.0.0"
-      - run: pnpm install --frozen-lockfile
       - uses: subosito/flutter-action@v2
         if: matrix.flutter
         with: *flutter-toolchain
@@ -322,6 +342,7 @@ jobs:
           fi
           bash scripts/ci-ios.sh
       - *upload-proof
+      - *upload-diagnostics
 
   # Only installed-package jobs wait for the tarball.
   installed:

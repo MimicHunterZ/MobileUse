@@ -68,6 +68,7 @@ export function verifyCI(
   evidence: Evidence[],
   revision: string,
 ) {
+  assert.equal(gate.unmapped, 0, "Missing E2E registration or migration. See Select checks.");
   assert.deepEqual(
     Object.keys(needs).sort(),
     Object.keys(gate.required).sort(),

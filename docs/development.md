@@ -26,11 +26,25 @@ mobileuse devices
 
 日常改动通过 PR 合入 `main`。[CI](../.github/workflows/ci.yml) 比较两个分支的共同祖先与 PR 最新提交。同一 PR 推送新提交时，取消上一轮检查。合入前需与最新 `main` 同步并通过 `CI result`。该检查汇总所有作业的结果。按范围跳过的平台不影响合入，任何作业失败或取消都会阻止合入。
 
-[选择脚本](../scripts/ci-changes.ts) 合并所有变更文件涉及的检查，移动文件时同时考虑新旧路径。只改普通文档时，`Select checks` 在 Ubuntu 上校验版本、链接和索引。其他改动都执行 `pnpm run check`，再按依赖运行平台检查。例如 Compose 改动只加跑 Android，Android Core 改动还会验证 Flutter Android 桥接和最低版本宿主。CLI Skill 源文与生成文件随 CLI 检查。共享协议、`VERSION`、CI 配置、未识别路径及无法可靠比较的改动执行全量检查。
+[选择脚本](../scripts/ci-changes.ts)合并所有路径的影响范围，移动文件时同时考虑新旧路径。只改普通文档时，`Select checks` 在 Ubuntu 校验版本、链接和索引。其他 PR 都运行 `pnpm run check`，再执行命中的主机、产物和设备任务。用下列命令在本地预览矩阵和待验项。
 
-`Select checks` 同时列出原有检查、[按变更路径选中的套件](../scripts/ci-e2e.ts)和[最终设备矩阵](../scripts/ci-matrix.ts)。过渡期执行两者的并集。用 `node scripts/ci-changes.ts --dry-run e2e/ios/logs.e2e.ts e2e/input.ts` 比较并集与仅按影响范围执行的结果。新增套件时登记[平台和设备要求](../e2e/suites.ts)。
+```sh
+node scripts/ci-changes.ts --dry-run e2e/ios/logs.e2e.ts e2e/input.ts
+```
 
-APK 检查只构建产物。原生 Android 验收使用 GitHub 托管 Linux 上的一次性 API 35 x86_64 模拟器。iOS 的安装包检查与独立套件分开排队，只有前者等待正式 tarball。每个设备任务按[验收计划](../e2e/README.md#定向执行)运行，`CI result` 核对必跑作业、Flutter 工具链版本、实际通过的测试与提交。Flutter Android 需要 ARM64，双机及跨端隔离需要额外设备。受影响时，摘要单列这些待验项和命令。
+| 改动示例 | 工作区检查之外的验证 |
+|---|---|
+| CLI 帮助、树文本格式或普通 TypeScript 单测 | 无需模拟器。Darwin 专有用例在 Mac 上运行 |
+| CLI Skill 源文、生成物 | 在 Mac 上打包并离线安装，校验入口和二进制 |
+| 仅 `e2e/ios/logs.e2e.ts` | iOS 26.0 的 logs，全文件收集 |
+| `packages/mobileuse-daemon/src/logs/ios.ts` | Darwin 主机、原生 iOS 与 Flutter iOS 日志 |
+| 仅 `e2e/android/locate-apk.e2e.ts` | Linux 构建并核对 APK，修改构建夹具还会跑设备 XML 定位 |
+| Android Compose 采集 | JVM、Android 构建和模拟器。instrumentation 核对完整目录初态，CLI 对混排和弹窗做交互验收 |
+| iOS SDK 测试 | SwiftPM 测试。修改 SDK 源码时增加桥接编译和对应设备套件 |
+
+[路径规则](../scripts/ci-e2e.ts)决定受影响的套件，[设备矩阵](../scripts/ci-matrix.ts)决定宿主与系统版本。直接修改整套测试优先于场景抽样。新增套件时登记[平台和设备要求](../e2e/suites.ts)。移动或删除套件时，在路径规则的 `consumers` 中将旧路径指向接手的套件。确需撤销覆盖时显式登记空列表并写明原因。原生 Android 使用临时 API 35 x86_64 模拟器。iOS 模拟器启动与工作区构建并行，只有安装包验收等待正式 tarball。iOS 26.0 前两次启动若连续 60 秒停在 BackBoard，回收该次启动。其余情况保留 150 秒上限，最多启动 3 次。已进入用例后不会自动重发操作。每个任务按[验收计划](../e2e/README.md#定向执行)运行，`CI result` 核对必跑作业、Flutter 工具链版本、实际用例和提交。Flutter Android 的 ARM64、双 iPhone 与跨端隔离在摘要中单列待验项和命令。
+
+共享协议、`VERSION`、工作流、选择器、未识别路径、空改动或无法可靠比较时执行 `Full CI`。它保留所有主机检查、Android APK、原生 Android 模拟器、iOS 18.5 与 26.0 的定位、身份、安装包、输入及重连，以及 iOS 26.0 差异链、会话和 Flutter iOS 冒烟。明确命中的其他套件仍会执行。完整设备回归见[验收入口](../e2e/README.md)，正式候选包另做[分发验收](../e2e/distribution/README.md)。
 
 普通 PR 合入后不再触发 CI。`main` 上修改 `VERSION` 时，自动对[待发布提交](release.md#等待-ci-并正式发布)执行全量检查。需要手动跑全量时，在 Actions 选择 **CI → Run workflow**，或执行 `gh workflow run ci.yml --ref main`。这不会发布软件包。
 
