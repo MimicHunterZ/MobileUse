@@ -70,6 +70,11 @@ jobs:
           packages: "platforms;android-35 build-tools;35.0.0"
       - run: pnpm install --frozen-lockfile
       - run: pnpm run check
+      - name: Test release, distribution evidence and iOS source markers offline
+        run: |
+          python3 -B scripts/release_test.py
+          python3 -B e2e/distribution/evidence_test.py
+          python3 -B sdk/ios/locate/prepare_test.py
       - name: Verify packaged Android XML layouts and Manifest
         if: needs.changes.outputs.android == 'true'
         run: pnpm e2e android --suite locate-apk
@@ -99,8 +104,38 @@ jobs:
           :mobileuse-compose:testDebugUnitTest
           :mobileuse-sdk:testDebugUnitTest
           :mobileuse-core:assembleDebug :mobileuse-transport:assembleDebug :mobileuse-sdk:assembleDebug :demo-app:assembleDebug
+          :mobileuse-sdk:assembleDebugAndroidTest :demo-app:assembleDebugAndroidTest
       - name: Test XML source markers
         run: sdk/android/gradlew -p sdk/android/xml-locate-plugin test
+
+  android-device:
+    name: Android emulator / SDK and CLI
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ANDROID_IMAGE: system-images;android-35;google_apis;x86_64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0 platform-tools emulator ${{ env.ANDROID_IMAGE }}"
+      - run: pnpm install --frozen-lockfile
+      - name: Verify real Android providers and the script-to-CLI baseline
+        run: bash scripts/ci-android.sh pnpm e2e android --suite run
 
   ios:
     name: iOS / Swift SDK
@@ -158,6 +193,11 @@ jobs:
           export PATH="$prefix/opt/lld/bin:$PATH"
           pnpm --filter @mimichunterz/mobileuse run pack:local
           node scripts/npm-check.ts
+      - name: Test Darwin log and input backends
+        run: >-
+          pnpm exec vitest run packages/mobileuse-daemon/src/logs/ios.test.ts
+          packages/mobileuse-daemon/src/logs/platform.test.ts
+          packages/mobileuse-daemon/src/input/doubletap.test.ts
       - uses: actions/upload-artifact@v4
         with:
           name: cli-tarball
@@ -321,7 +361,7 @@ jobs:
   result:
     name: CI result
     if: always()
-    needs: [changes, typescript, android, ios, npm, ios-input, ios-locate, flutter]
+    needs: [changes, typescript, android, android-device, ios, npm, ios-input, ios-locate, flutter]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

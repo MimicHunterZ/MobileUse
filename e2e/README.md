@@ -50,6 +50,19 @@ adb -s "$SERIAL" shell am start -S -W -n dev.mobileuse.snapshot_demo/.MainActivi
 SIMCTL_CHILD_MOBILEUSE_SCENE=groups xcrun simctl launch --terminate-running-process "$UDID" dev.mobileuse.iosSnapshotDemo
 ```
 
+## 分层回归
+
+先用 `pnpm run check` 验证 CLI、Code Mode、daemon 和协议。脚本参数、日志回调异常、心跳边界和快照写入失败在主机上注入。设备回归用真实回调、日志或文件核对执行结果。iOS 的 `session` 验证注册与端口冲突，`--suite heartbeat` 在空闲 16 秒后重新使用同一引用，随 `--full` 运行。
+
+| 覆盖 | 执行方式 |
+|---|---|
+| Android Eval 编码与深层集合 | `sdk/android/gradlew -p sdk/android :mobileuse-sdk:testDebugUnitTest` |
+| Android 目录初态、Compose 句柄和无障碍动作 | `ANDROID_SERIAL="$SERIAL" sdk/android/gradlew -p sdk/android :demo-app:connectedDebugAndroidTest :mobileuse-sdk:connectedDebugAndroidTest` |
+| Flutter 滚动边界、弹层和透明遮挡 | 在 `sdk/flutter/mobileuse_flutter` 运行 `flutter test test/catalog_test.dart` |
+| iOS XIB、Storyboard 标记与 Swift overlay | `python3 -B sdk/ios/locate/prepare_test.py` |
+
+Android instrumentation 与完整目录报告共用[独立标记](../demos/android/src/androidTest/assets/catalog.json)，只装入测试 APK。对话框遮挡与点击次数仍在目录设备用例中核对。Flutter 的 `input` 负责真实手势时序和落点，`run-input` 用双击验证脚本中断时已完成的次数。
+
 ## 设备日志
 
 用 `pnpm e2e android --suite logs` 和 `pnpm e2e ios --suite logs` 分别安装独立的无 SDK 测试应用。用 Logcat 和 `log show` 核对退出前的记录、进程归属、多行错误、产生时间、筛选和 Code Mode 回调。Flutter 使用 `pnpm e2e flutter --platform android --suite logs` 或 `pnpm e2e flutter --platform ios --suite logs`，通过原生求值写入可独立核对的宿主日志。实时监听测试在就绪后通过同一把锁点击 Android 按钮或发送模拟器 HOME，核对新增回调，并检查超时、取消、管道关闭与解锁时的平台进程。启动用例覆盖已运行目标、Android 启动异常、iOS 并发启动、长行、终端排空和 Flutter 标准流。实测结果见[按需设备日志验收](../docs/research/on-demand-logs.md)。
