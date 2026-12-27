@@ -30,6 +30,19 @@ import kotlin.test.assertTrue
 
 class JsonStreamWriterTest {
     @Test
+    fun `stream fields and RPC messages keep their own lone surrogate encoding`() {
+        val objectValue = JsonObject(mapOf("\uD800🚀" to JsonArray(listOf(JsonString("é\uDC00")))))
+        val writer = JsonStreamWriter(64, null)
+        writer.jsonValue(objectValue)
+        assertEquals("""{"?🚀":["é?"]}""", writer.toByteArray().decodeToString())
+
+        val message = RpcSuccessResponse("surrogate", objectValue)
+        val bytes = GeneratedWireCodec.encodeMessage(message)
+        assertEquals("""{"id":"surrogate","result":{"\ud800🚀":["é\udc00"]}}""", bytes.decodeToString())
+        assertEquals(message, GeneratedWireCodec.decodeMessage(bytes))
+    }
+
+    @Test
     fun `full fields round-trip matches JsonCodec serialization`() {
         val screen = ScreenInfo(
             width = 1080,
