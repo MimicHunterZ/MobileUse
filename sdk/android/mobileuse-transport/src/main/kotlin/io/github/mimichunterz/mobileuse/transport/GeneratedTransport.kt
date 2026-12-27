@@ -271,25 +271,9 @@ internal object GeneratedWireCodec {
                 is ExtValue.Int -> writer.long(node.value)
                 is ExtValue.Double -> writer.double(node.value)
                 is ExtValue.String -> writer.string(node.value)
-                is ExtValue.Array -> {
-                    writer.byte(0x5B)
-                    for (i in node.items.indices) {
-                        if (i > 0) writer.byte(0x2C)
-                        callRecursive(node.items[i])
-                    }
-                    writer.byte(0x5D)
-                }
-                is ExtValue.Object -> {
-                    writer.byte(0x7B)
-                    var first = true
-                    for ((k, v) in node.entries) {
-                        if (!first) writer.byte(0x2C)
-                        first = false
-                        writer.string(k)
-                        writer.byte(0x3A)
-                        callRecursive(v)
-                    }
-                    writer.byte(0x7D)
+                is ExtValue.Array -> writer.array(node.items) { callRecursive(it) }
+                is ExtValue.Object -> writer.jsonObject(node.entries, escapeUnpaired = false) {
+                    callRecursive(it)
                 }
             }
         }(value)
@@ -308,16 +292,7 @@ internal object GeneratedWireCodec {
         JsonObject(value.entries.mapValues { (_, v) -> encodeExtValue(v) })
 
     internal fun writeHostExtensions(value: HostExtensions, writer: JsonStreamWriter) {
-        writer.byte(0x7B)
-        var first = true
-        for ((k, v) in value.entries) {
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.string(k)
-            writer.byte(0x3A)
-            writeExtValue(v, writer)
-        }
-        writer.byte(0x7D)
+        writer.jsonObject(value.entries, escapeUnpaired = false) { writeExtValue(it, writer) }
     }
 
     internal fun decodeEvalData(value: JsonValue): EvalData = DeepRecursiveFunction<JsonValue, EvalData> { node ->
@@ -363,25 +338,9 @@ internal object GeneratedWireCodec {
                 is EvalData.Int -> writer.long(node.value)
                 is EvalData.Double -> writer.double(node.value)
                 is EvalData.String -> writer.string(node.value)
-                is EvalData.Array -> {
-                    writer.byte(0x5B)
-                    for (i in node.items.indices) {
-                        if (i > 0) writer.byte(0x2C)
-                        callRecursive(node.items[i])
-                    }
-                    writer.byte(0x5D)
-                }
-                is EvalData.Object -> {
-                    writer.byte(0x7B)
-                    var first = true
-                    for ((k, v) in node.entries) {
-                        if (!first) writer.byte(0x2C)
-                        first = false
-                        writer.string(k)
-                        writer.byte(0x3A)
-                        callRecursive(v)
-                    }
-                    writer.byte(0x7D)
+                is EvalData.Array -> writer.array(node.items) { callRecursive(it) }
+                is EvalData.Object -> writer.jsonObject(node.entries, escapeUnpaired = false) {
+                    callRecursive(it)
                 }
                 is EvalData.Handle -> writeEvalHandle(node.value, writer)
                 is EvalData.Summary -> writeEvalValueSummary(node.value, writer)

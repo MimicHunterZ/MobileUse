@@ -46,6 +46,23 @@ internal class JsonStreamWriter internal constructor(
         byte(0x5D)
     }
 
+    internal inline fun <T> jsonObject(
+        entries: Map<String, T>,
+        escapeUnpaired: Boolean,
+        write: (T) -> Unit,
+    ) {
+        byte(0x7B)
+        var first = true
+        for ((key, item) in entries) {
+            if (!first) byte(0x2C)
+            first = false
+            string(key, escapeUnpaired)
+            byte(0x3A)
+            write(item)
+        }
+        byte(0x7D)
+    }
+
     internal fun bool(value: Boolean) {
         if (value) raw("true") else raw("false")
     }
@@ -153,26 +170,8 @@ internal class JsonStreamWriter internal constructor(
                 is JsonBool -> bool(value.value)
                 is JsonNumber -> raw(value.raw)
                 is JsonString -> string(value.value, escapeUnpaired = true)
-                is JsonArray -> {
-                    byte(0x5B)
-                    value.items.forEachIndexed { index, item ->
-                        if (index > 0) byte(0x2C)
-                        callRecursive(item)
-                    }
-                    byte(0x5D)
-                }
-                is JsonObject -> {
-                    byte(0x7B)
-                    var first = true
-                    for ((key, item) in value.entries) {
-                        if (!first) byte(0x2C)
-                        first = false
-                        string(key, escapeUnpaired = true)
-                        byte(0x3A)
-                        callRecursive(item)
-                    }
-                    byte(0x7D)
-                }
+                is JsonArray -> array(value.items) { callRecursive(it) }
+                is JsonObject -> jsonObject(value.entries, escapeUnpaired = true) { callRecursive(it) }
             }
         }(root)
     }
