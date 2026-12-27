@@ -126,28 +126,13 @@ interface PackageConfigEntry {
   languageVersion: string;
 }
 
-function parsePackageUri(importUri: string): { name: string; sub: string } | null {
-  if (!importUri.startsWith("package:")) return null;
-  const rest = importUri.slice("package:".length);
-  const slash = rest.indexOf("/");
-  if (slash <= 0 || slash === rest.length - 1) return null;
-  return { name: rest.slice(0, slash), sub: rest.slice(slash + 1) };
-}
-
-function prefixToRootUri(prefix: string): { rootUri: string; packageUri: string } {
-  const hasLib = prefix.endsWith("/lib/");
-  return {
-    rootUri: hasLib ? prefix.slice(0, -"/lib/".length) : prefix,
-    packageUri: hasLib ? "lib/" : "",
-  };
-}
-
-function extractSourceTablePairs(
+function* componentPackages(
   raw: Buffer,
   start: number,
-  libOffsStart: number,
-  libCount: number,
-): Array<{ importUri: string; fileUri: string; languageVersion: string }> {
+  componentEnd: number,
+): Generator<PackageConfigEntry> {
+  const libCount = raw.readUInt32BE(componentEnd - 8);
+  const libOffsStart = componentEnd - 8 - (libCount + 1) * 4;
   const indexFixedBytes = 36;
   if (libOffsStart < start + 8 + indexFixedBytes) {
     throw new RpcProtocolError("INTERNAL", "Truncated Dart Kernel component index");
@@ -181,7 +166,6 @@ function extractSourceTablePairs(
 
   // Library.fileUri indexes UriSource, which also contains parts and non-package sources.
   // A single component can contain libraries from packages with different Dart versions.
-  const pairs: Array<{ importUri: string; fileUri: string; languageVersion: string }> = [];
   for (let i = 0; i < libCount; i++) {
     const offset = start + raw.readUInt32BE(libOffsStart + i * 4);
     const end = start + raw.readUInt32BE(libOffsStart + (i + 1) * 4);
@@ -211,13 +195,22 @@ function extractSourceTablePairs(
     if (importPos + importLen > limit)
       throw new RpcProtocolError("INTERNAL", "Invalid Dart Kernel import URI");
     const importUri = raw.toString("utf8", importPos, importPos + importLen);
+    if (!importUri.startsWith("package:")) continue;
+    const rest = importUri.slice("package:".length);
+    const slash = rest.indexOf("/");
+    if (slash <= 0 || slash === rest.length - 1) continue;
     const fileUri = raw.toString("utf8", uriPos, uriPos + uriLen);
-    if (importUri.startsWith("package:") && fileUri.startsWith("file:///")) {
-      pairs.push({ importUri, fileUri, languageVersion: `${major}.${minor}` });
-    }
+    const subpath = rest.slice(slash + 1);
+    if (!fileUri.startsWith("file:///") || !fileUri.endsWith(`/${subpath}`)) continue;
+    const prefix = fileUri.slice(0, -subpath.length);
+    const hasLib = prefix.endsWith("/lib/");
+    yield {
+      name: rest.slice(0, slash),
+      rootUri: hasLib ? prefix.slice(0, -"/lib/".length) : prefix,
+      packageUri: hasLib ? "lib/" : "",
+      languageVersion: `${major}.${minor}`,
+    };
   }
-
-  return pairs;
 }
 
 export function synthesizePackageConfig(
@@ -225,20 +218,11 @@ export function synthesizePackageConfig(
   outPath: string,
 ): SynthesizedPackageConfig {
   const raw = readFileSync(kernelBlobPath);
-  const components = splitKernelComponents(raw);
-
   const pkgInfo = new Map<string, PackageConfigEntry>();
 
-  for (const [start, end] of components) {
-    const libCount = raw.readUInt32BE(end - 8);
-    const libOffsStart = end - 8 - (libCount + 1) * 4;
-    const sources = extractSourceTablePairs(raw, start, libOffsStart, libCount);
-    for (const { importUri, fileUri, languageVersion } of sources) {
-      const parsed = parsePackageUri(importUri);
-      if (!parsed || pkgInfo.has(parsed.name)) continue;
-      if (!fileUri.endsWith(`/${parsed.sub}`)) continue;
-      const prefix = fileUri.slice(0, fileUri.length - parsed.sub.length);
-      pkgInfo.set(parsed.name, { name: parsed.name, ...prefixToRootUri(prefix), languageVersion });
+  for (const [start, end] of splitKernelComponents(raw)) {
+    for (const entry of componentPackages(raw, start, end)) {
+      if (!pkgInfo.has(entry.name)) pkgInfo.set(entry.name, entry);
     }
   }
 
@@ -247,19 +231,33 @@ export function synthesizePackageConfig(
   return { path: outPath, packageCount: packages.length };
 }
 
-// Invalidate synthesized package_config.json when the extraction algorithm changes.
-function kernelFingerprint(identity: string): string {
-  return createHash("sha256")
+interface KernelRequest {
+  deviceId: string;
+  appId: string;
+  cacheRoot: string;
+  signal: AbortSignal;
+}
+
+interface KernelEntry {
+  dir: string;
+  fingerprint: string;
+}
+
+function kernelEntry(
+  platform: "android" | "ios",
+  { deviceId, appId, cacheRoot }: KernelRequest,
+  identity: string,
+): KernelEntry {
+  const scope = createHash("sha256")
+    .update(JSON.stringify([platform, deviceId, appId]))
+    .digest("hex");
+  // Invalidate synthesized package_config.json when the extraction algorithm changes.
+  const fingerprint = createHash("sha256")
     .update("package-config-v2\0")
     .update(identity)
     .digest("hex")
     .slice(0, 24);
-}
-
-function cacheScope(platform: "android" | "ios", deviceId: string, appId: string): string {
-  return createHash("sha256")
-    .update(JSON.stringify([platform, deviceId, appId]))
-    .digest("hex");
+  return { dir: join(cacheRoot, scope, fingerprint), fingerprint };
 }
 
 export function pruneKernelCache(
@@ -291,24 +289,25 @@ function fileSize(path: string): number {
   return statSync(path, { throwIfNoEntry: false })?.size ?? 0;
 }
 
-function ensurePackageConfig(kernelBlobPath: string, packageConfigPath: string): void {
-  if (fileSize(packageConfigPath) > 0) return;
-  const tmpOut = `${packageConfigPath}.${process.pid}.${Date.now()}.tmp`;
-  try {
-    synthesizePackageConfig(kernelBlobPath, tmpOut);
-    renameSync(tmpOut, packageConfigPath);
-  } finally {
-    rmSync(tmpOut, { force: true });
-  }
-}
-
 function finalizeCachedArtifact(
+  { dir, fingerprint }: KernelEntry,
   kernelBlobPath: string,
-  packageConfigPath: string,
-  fingerprint: string,
-  formatVersion: number,
+  extractedPath: string | undefined,
 ): CachedKernelArtifact {
-  ensurePackageConfig(kernelBlobPath, packageConfigPath);
+  const { formatVersion } = readKernelHeader(extractedPath ?? kernelBlobPath);
+  if (extractedPath) renameSync(extractedPath, kernelBlobPath);
+
+  const packageConfigPath = join(dir, "package_config.json");
+  if (!fileSize(packageConfigPath)) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmpOut = `${packageConfigPath}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      synthesizePackageConfig(kernelBlobPath, tmpOut);
+      renameSync(tmpOut, packageConfigPath);
+    } finally {
+      rmSync(tmpOut, { force: true });
+    }
+  }
   return { kernelBlobPath, packageConfigPath, fingerprint, formatVersion };
 }
 
@@ -335,15 +334,10 @@ export async function unzipKernelBlob(
   return path;
 }
 
-export async function extractAndroidKernelBlob(options: {
-  adb: AdbExecutor;
-  deviceId: string;
-  appId: string;
-  cacheRoot: string;
-  timeoutMs: number;
-  signal: AbortSignal;
-}): Promise<CachedKernelArtifact> {
-  const { adb, deviceId, appId, cacheRoot, timeoutMs, signal } = options;
+export async function extractAndroidKernelBlob(
+  options: KernelRequest & { adb: AdbExecutor; timeoutMs: number },
+): Promise<CachedKernelArtifact> {
+  const { adb, deviceId, appId, timeoutMs, signal } = options;
   // adb shell passes the arguments to a remote shell even when spawned without a local shell.
   if (!/^[A-Za-z0-9_.]+$/.test(appId))
     throw new RpcProtocolError("INVALID_ARGS", "Invalid Android package name");
@@ -387,27 +381,16 @@ export async function extractAndroidKernelBlob(options: {
     apks.push({ path: apkPath, bytes });
     statLines.push(`${apkPath}|${statOut}`);
   }
-  const fingerprint = kernelFingerprint(statLines.join("\n"));
-
-  const entryDir = join(cacheRoot, cacheScope("android", deviceId, appId), fingerprint);
-  const kernelBlobPath = join(entryDir, "kernel_blob.bin");
-  const packageConfigPath = join(entryDir, "package_config.json");
-
+  const entry = kernelEntry("android", options, statLines.join("\n"));
+  const kernelBlobPath = join(entry.dir, "kernel_blob.bin");
   if (fileSize(kernelBlobPath) > 0) {
-    const header = readKernelHeader(kernelBlobPath);
-    return finalizeCachedArtifact(
-      kernelBlobPath,
-      packageConfigPath,
-      fingerprint,
-      header.formatVersion,
-    );
+    return finalizeCachedArtifact(entry, kernelBlobPath, undefined);
   }
 
-  mkdirSync(entryDir, { recursive: true, mode: 0o700 });
-  // Keep workDir inside entryDir so renameSync stays on the same filesystem without EXDEV.
-  const workDir = await mkdtemp(join(entryDir, ".extract-"));
+  mkdirSync(entry.dir, { recursive: true, mode: 0o700 });
+  // Keep workDir inside the cache entry so renameSync stays on the same filesystem without EXDEV.
+  const workDir = await mkdtemp(join(entry.dir, ".extract-"));
   try {
-    let extractedPath: string | undefined;
     for (const [i, apk] of apks.entries()) {
       signal.throwIfAborted();
       const localApk = join(workDir, `apk_${i}.apk`);
@@ -416,40 +399,27 @@ export async function extractAndroidKernelBlob(options: {
         path: localApk,
         bytes: apk.bytes,
       });
+      let extractedPath: string | undefined;
       try {
         extractedPath = await unzipKernelBlob(localApk, workDir, timeoutMs, signal);
-        if (extractedPath) break;
       } finally {
         rmSync(localApk, { force: true });
       }
+      if (extractedPath) return finalizeCachedArtifact(entry, kernelBlobPath, extractedPath);
     }
-    if (!extractedPath) {
-      throw new RpcProtocolError(
-        "UNSUPPORTED",
-        `Installed APK for ${appId} does not contain ${KERNEL_BLOB_APK_ENTRY} (Debug build required)`,
-      );
-    }
-    const header = readKernelHeader(extractedPath);
-    renameSync(extractedPath, kernelBlobPath);
-    return finalizeCachedArtifact(
-      kernelBlobPath,
-      packageConfigPath,
-      fingerprint,
-      header.formatVersion,
+    throw new RpcProtocolError(
+      "UNSUPPORTED",
+      `Installed APK for ${appId} does not contain ${KERNEL_BLOB_APK_ENTRY} (Debug build required)`,
     );
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }
 }
 
-export async function resolveIosKernelBlob(options: {
-  getAppContainer: IosAppContainerResolver;
-  deviceId: string;
-  appId: string;
-  cacheRoot: string;
-  signal: AbortSignal;
-}): Promise<CachedKernelArtifact> {
-  const { getAppContainer, deviceId, appId, cacheRoot, signal } = options;
+export async function resolveIosKernelBlob(
+  options: KernelRequest & { getAppContainer: IosAppContainerResolver },
+): Promise<CachedKernelArtifact> {
+  const { getAppContainer, deviceId, appId, signal } = options;
   signal.throwIfAborted();
   let appContainer: string;
   try {
@@ -483,14 +453,10 @@ export async function resolveIosKernelBlob(options: {
     );
   }
 
-  const header = readKernelHeader(kernelBlobPath);
-  const fingerprint = kernelFingerprint(`${kernelBlobPath}|${st.size}:${Math.trunc(st.mtimeMs)}`);
-  const entryDir = join(cacheRoot, cacheScope("ios", deviceId, appId), fingerprint);
-  mkdirSync(entryDir, { recursive: true, mode: 0o700 });
-  return finalizeCachedArtifact(
-    kernelBlobPath,
-    join(entryDir, "package_config.json"),
-    fingerprint,
-    header.formatVersion,
+  const entry = kernelEntry(
+    "ios",
+    options,
+    `${kernelBlobPath}|${st.size}:${Math.trunc(st.mtimeMs)}`,
   );
+  return finalizeCachedArtifact(entry, kernelBlobPath, undefined);
 }
