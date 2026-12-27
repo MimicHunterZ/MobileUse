@@ -112,65 +112,73 @@ struct JsonStreamWriter {
         nibble < 10 ? 0x30 + nibble : 0x57 + nibble
     }
 
-    private enum ValueStep {
-        case value(JsonValue)
-        case closeArray
-        case closeObject
-        case comma
+    enum Container<Value> {
+        case array([Value])
+        case object([String: Value])
+    }
+
+    private enum ValueStep<Value> {
+        case value(Value)
+        case byte(UInt8)
         case objectKey(String)
     }
 
-    mutating func jsonValue(_ root: JsonValue) throws {
-        var stack: [ValueStep] = [.value(root)]
+    mutating func writeTree<Value>(
+        _ root: Value,
+        _ write: (Value, inout Self) throws -> Container<Value>?
+    ) rethrows {
+        var stack = [ValueStep.value(root)]
         while let step = stack.popLast() {
             switch step {
-            case .comma:
-                byte(0x2C)
-            case .closeArray:
-                byte(0x5D)
-            case .closeObject:
-                byte(0x7D)
+            case .byte(let delimiter):
+                byte(delimiter)
             case .objectKey(let key):
                 string(key)
                 byte(0x3A)
-            case .value(let current):
-                switch current {
-                case .null:
-                    raw("null")
-                case .bool(let b):
-                    bool(b)
-                case .int(let n):
-                    int64(n)
-                case .double(let d):
-                    try double(d)
-                case .string(let s):
-                    string(s)
+            case .value(let item):
+                switch try write(item, &self) {
+                case nil:
+                    continue
                 case .array(let items):
                     byte(0x5B)
-                    if items.isEmpty {
-                        byte(0x5D)
-                        continue
-                    }
-                    stack.append(.closeArray)
-                    for i in stride(from: items.count - 1, through: 0, by: -1) {
+                    stack.append(.byte(0x5D))
+                    for i in items.indices.reversed() {
                         stack.append(.value(items[i]))
-                        if i > 0 { stack.append(.comma) }
+                        if i > 0 { stack.append(.byte(0x2C)) }
                     }
-                case .object(let dict):
+                case .object(let fields):
                     byte(0x7B)
-                    if dict.isEmpty {
-                        byte(0x7D)
-                        continue
-                    }
-                    stack.append(.closeObject)
-                    let pairs = Array(dict)
-                    for i in stride(from: pairs.count - 1, through: 0, by: -1) {
+                    stack.append(.byte(0x7D))
+                    let pairs = Array(fields)
+                    for i in pairs.indices.reversed() {
                         stack.append(.value(pairs[i].value))
                         stack.append(.objectKey(pairs[i].key))
-                        if i > 0 { stack.append(.comma) }
+                        if i > 0 { stack.append(.byte(0x2C)) }
                     }
                 }
             }
+        }
+    }
+
+    mutating func jsonValue(_ root: JsonValue) throws {
+        try writeTree(root) { value, writer in
+            switch value {
+            case .null:
+                writer.raw("null")
+            case .bool(let flag):
+                writer.bool(flag)
+            case .int(let number):
+                writer.int64(number)
+            case .double(let number):
+                try writer.double(number)
+            case .string(let text):
+                writer.string(text)
+            case .array(let items):
+                return .array(items)
+            case .object(let fields):
+                return .object(fields)
+            }
+            return nil
         }
     }
 
