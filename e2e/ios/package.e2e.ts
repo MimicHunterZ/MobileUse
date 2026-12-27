@@ -40,12 +40,18 @@ test("installed CLI starts its bundled daemon and dispatches one tap through Ind
         const file = dataFile(device, bundle, `callbacks-${pid}`);
         rmSync(file, { force: true });
         await waitApp(cli, device, bundle, pid);
-        const lock = cli("lock", "-d", device).lockId;
+        const lock = measure(dir, "installed CLI lock", () => cli("lock", "-d", device).lockId);
         try {
           const target = ["--app", bundle, "--lock", lock];
-          const tree = cli("tree", "--full", "--format", "json", ...target);
+          const tree = measure(dir, "installed CLI first tree", () =>
+            cli("tree", "--full", "--format", "json", ...target),
+          );
           const key = ref(node(tree, "item-A"));
-          const result = cli("tap", key, ...target);
+          // This first tap also starts the packaged Indigo helper. Use the
+          // same cold-input budget as tap.ts, and still send it exactly once.
+          const result = measure(dir, "installed CLI first tap", () =>
+            cli("tap", key, "--timeout", "30s", ...target),
+          );
           assert.equal(result.delivery, "sent");
           assert.equal(result.via, "indigo");
           assert.equal(result.target, key);
