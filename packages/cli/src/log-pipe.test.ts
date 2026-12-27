@@ -292,8 +292,22 @@ it("keeps delivering logs when stderr closes before readiness", async () => {
 });
 
 it.each([false, true])("preserves timeout after stderr closes with blocked=%s", async (blocked) => {
-  const script = blocked ? 'exec 3>&1; "$@" 2> >(head -n 1 >&3) | sleep 1' : '"$@" 2> >(head -n 1)';
-  const logs = await startLogs("bash", ["-o", "pipefail", "-c", script, "logs"], "500ms");
+  // Keep the blocked reader open until the CLI exits. An independent sleep can close
+  // it during a cold start, turning the intended timeout into a successful disconnect.
+  const script = `
+import subprocess, sys
+output = subprocess.PIPE if sys.argv[1] == "blocked" else None
+child = subprocess.Popen(sys.argv[2:], stdout=output, stderr=subprocess.PIPE)
+try:
+    with child.stderr:
+        sys.stdout.buffer.write(child.stderr.readline())
+    sys.exit(child.wait(timeout=2))
+finally:
+    if child.poll() is None:
+        child.kill()
+        child.wait()
+`;
+  const logs = await startLogs("python3", ["-c", script, blocked ? "blocked" : "live"], "500ms");
   expect(await logs.send({ ready: true })).toBe(true);
   if (blocked)
     await expect(logs.send({ records: [record] })).rejects.toMatchObject({ code: "DISCONNECTED" });
