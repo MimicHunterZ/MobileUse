@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { beforeAll, test } from "vitest";
+import { runDirectory } from "../shared/run.ts";
+import { measure } from "../shared/timing.ts";
 import { checkedDiff, type Item, one, ref, run, type Session } from "./fixture.ts";
 import { device, install } from "./host.ts";
 
@@ -10,8 +12,8 @@ beforeAll(() => {
   install(device, "Locate");
 });
 
-function locate(s: Session, item: Item) {
-  const result = s.query("locate", ref(item));
+function locate(s: Session, item: Item, ...options: string[]) {
+  const result = s.query("locate", ref(item), ...options);
   assert.deepEqual(Object.keys(result).sort(), ["location", "ref"]);
   assert.equal(result.ref, ref(item));
   return result.location;
@@ -166,7 +168,10 @@ test("symbolicates the UIKit constructor, not the later title setter", async () 
   try {
     await run("Locate", ["-page", "creation"], (s) => {
       const { tag } = s.capture(false);
-      const site = locate(s, tag("save"));
+      // Only live UIKit creation stacks invoke atos on a cold Xcode host.
+      const site = measure(runDirectory(), "locate UIKit creation stack", () =>
+        locate(s, tag("save"), "--timeout", "30s"),
+      );
       assert.equal(site.kind, "uiKit", JSON.stringify(site));
       assert.equal(site.resolution, "live");
       assert(
