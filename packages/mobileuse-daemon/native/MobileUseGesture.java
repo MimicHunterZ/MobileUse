@@ -14,6 +14,7 @@ public final class MobileUseGesture extends MobileUseTouch {
     private final ArrayList<Contact> active = new ArrayList<>();
     private long downTime;
     private double deadline;
+    private double lastSend;
     private boolean started;
 
     private MobileUseGesture() throws ReflectiveOperationException {
@@ -75,6 +76,7 @@ public final class MobileUseGesture extends MobileUseTouch {
         }
         inject(MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, count,
                 properties, positions, 0, 0, 1, 1, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0));
+        lastSend = now();
     }
 
     private void reportContacts() throws JSONException {
@@ -163,8 +165,8 @@ public final class MobileUseGesture extends MobileUseTouch {
             double time = frame.getDouble("time");
             advance(previous, time, anchor, frame.optBoolean("moveOnly"));
             update(time, frame.getJSONArray("up"), frame.getJSONArray("segments"));
-            // Late injection must not shorten the next hold or gap.
-            anchor = now();
+            // A blocked progress pipe must not extend the measured touch lifetime.
+            anchor = lastSend;
             System.out.println("frame " + i + " " + (anchor - start));
             previous = time;
         }

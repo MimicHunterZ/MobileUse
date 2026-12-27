@@ -106,7 +106,10 @@ async function prepareSubmission<D extends DiscoveredDevice>(
           `Point outside ${screen.width}x${screen.height} display`,
         );
       }
-      const via = await backend.sendGesture(device, gesture, screen, { ...submission, revalidate });
+      const via = await backend.sendPointGesture(device, gesture, screen, {
+        ...submission,
+        revalidate,
+      });
       return { deviceId, via, delivery: "sent", point, ...(end && { end }), ...refs };
     },
   };

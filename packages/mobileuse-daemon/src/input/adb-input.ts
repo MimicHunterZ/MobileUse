@@ -282,7 +282,7 @@ export class AdbInput implements InputBackend<AndroidDevice> {
     return sendTracks(this.adbPath, device, gesture, options);
   }
 
-  public async sendGesture(
+  public async sendPointGesture(
     device: AndroidDevice,
     gesture: PointGesture,
     screen: AdbScreen,

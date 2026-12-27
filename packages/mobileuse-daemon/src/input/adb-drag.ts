@@ -11,11 +11,15 @@ import type { PreparedTracks } from "./tracks.ts";
 
 const helper = new URL("./mobileuse-drag.jar", import.meta.url);
 
+type TouchCommand =
+  | { entry: `MobileUseDrag ${string}`; data?: never; progress?: never }
+  | { entry: "MobileUseGesture"; data: string; progress: TrackProgress };
+
 function launch(
   adbPath: string,
   device: AndroidDevice,
   entry: string,
-  data: string,
+  data: string | undefined,
   timeout?: number,
 ) {
   let payload: Buffer;
@@ -35,17 +39,15 @@ function launch(
   const { child } = submission;
   child.stdin?.on("error", () => child.stdin?.end());
   child.stdin?.write(payload);
-  if (data) child.stdin?.write(`${data}\n`);
+  if (data !== undefined) child.stdin?.write(`${data}\n`);
   return submission;
 }
 
 async function runHelper(
   adbPath: string,
   device: AndroidDevice,
-  entry: string,
-  data: string,
+  { entry, data, progress }: TouchCommand,
   { signal, revalidate, onSubmit, deadlineMs }: GestureSubmission,
-  progress?: TrackProgress,
 ) {
   const submission = launch(adbPath, device, entry, data);
   const { child } = submission;
@@ -132,8 +134,9 @@ export async function sendDrag(
   options: GestureSubmission,
 ): Promise<"adb"> {
   const { point, end, holdMs, durationMs, pauseMs } = gesture;
-  const entry = `MobileUseDrag ${point.x} ${point.y} ${end.x} ${end.y} ${holdMs} ${durationMs} ${pauseMs}`;
-  await runHelper(adbPath, device, entry, "", options);
+  const entry =
+    `MobileUseDrag ${point.x} ${point.y} ${end.x} ${end.y} ${holdMs} ${durationMs} ${pauseMs}` as const;
+  await runHelper(adbPath, device, { entry }, options);
   return "adb";
 }
 
@@ -148,10 +151,8 @@ export async function sendTracks(
     const actualDurationMs = await runHelper(
       adbPath,
       device,
-      "MobileUseGesture",
-      JSON.stringify(gesture.frames),
+      { entry: "MobileUseGesture", data: JSON.stringify(gesture.frames), progress },
       options,
-      progress,
     );
     if (actualDurationMs === undefined)
       throw new RpcProtocolError("PROTOCOL_MISMATCH", "Missing gesture duration");
