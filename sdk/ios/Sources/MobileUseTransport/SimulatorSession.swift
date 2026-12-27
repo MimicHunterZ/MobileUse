@@ -35,128 +35,148 @@ internal final class SimulatorSession: @unchecked Sendable {
         case evalTarget(Int)
     }
 
-    private enum DeferredAction: Sendable {
-        case capture(UiGetTreeParams, CaptureMode)
-        case execute(SessionObjects.Evaluation)
-        case flutterResolve(FlutterEvalResolveRpcParams, any FlutterEvalService)
-        case flutterRelease(EvalReleaseParams, any FlutterEvalService)
-    }
+    private typealias Work = @Sendable () async throws -> Reply
+    private typealias Outcome<Result> = GeneratedRpcOutcome<Result, Work>
 
     private struct SessionRequestHandler: GeneratedRpcHandler {
         let session: SimulatorSession
 
+        private func capture<Result>(
+            _ id: String, _ options: UiGetTreeParams, _ mode: CaptureMode
+        ) throws -> Outcome<Result> {
+            guard let service = session.uiService else {
+                throw CaptureError(.unsupported, "UI unavailable")
+            }
+            return .deferred { [base = session.registry] in
+                try await SimulatorSession.capture(id, options, mode, base, service)
+            }
+        }
+
         func handleUiGetTree(
-            id _: String,
+            id: String,
             params: UiGetTreeParams
-        ) throws -> GeneratedRpcOutcome<UiGetTreeResult, DeferredAction> {
-            guard params.targetIds.map({ !$0.isEmpty && $0.allSatisfy(SimulatorSession.validIds.contains) }) ?? true else {
+        ) throws -> Outcome<UiGetTreeResult> {
+            if let ids = params.targetIds, ids.isEmpty || !ids.allSatisfy(SimulatorSession.validIds.contains) {
                 throw CaptureError(.invalidArgs, "Invalid tree request")
             }
-            return .deferred(.capture(params, .tree))
+            return try capture(id, params, .tree)
         }
 
         func handleUiLocate(
-            id _: String,
+            id: String,
             params: UiLocateParams
-        ) throws -> GeneratedRpcOutcome<UiLocateResult, DeferredAction> {
+        ) throws -> Outcome<UiLocateResult> {
             guard SimulatorSession.validIds.contains(params.localId) else {
                 throw CaptureError(.invalidArgs, "Invalid locate request")
             }
-            return .deferred(
-                .capture(
-                    UiGetTreeParams(includeHidden: true, targetIds: [params.localId]),
-                    .locate(params)
-                )
-            )
+            let options = UiGetTreeParams(includeHidden: true, targetIds: [params.localId])
+            return try capture(id, options, .locate(params))
+        }
+
+        private func validate(_ target: EvalTarget) throws {
+            switch target {
+            case .unbound:
+                break
+            case .node(let node):
+                guard SimulatorSession.validIds.contains(node.localId) else {
+                    throw CaptureError(.invalidArgs, "Invalid eval node")
+                }
+            case .object(let object):
+                guard SessionObjects.isValidHandleFormat(object.handle) else {
+                    throw CaptureError(.invalidArgs, "Invalid object handle")
+                }
+            }
         }
 
         func handleRuntimeResolve(
-            id _: String,
+            id: String,
             params: IosEvalResolveParams
-        ) throws -> GeneratedRpcOutcome<IosEvalResolveResult, DeferredAction> {
+        ) throws -> Outcome<IosEvalResolveResult> {
+            try validate(params.target)
             switch params.target {
             case .unbound:
                 return .immediate(session.resolveResult(pinning: nil))
-            case .object(let evalObject):
-                guard SessionObjects.isValidHandleFormat(evalObject.handle) else {
-                    throw CaptureError(.invalidArgs, "Invalid object handle")
-                }
-                guard let instance = session.objects.resolve(evalObject.handle) else {
+            case .object(let object):
+                guard let instance = session.objects.resolve(object.handle) else {
                     throw CaptureError(.staleRef, "Object collected or session changed")
                 }
                 return .immediate(session.resolveResult(pinning: instance))
-            case .node(let evalNode):
-                guard SimulatorSession.validIds.contains(evalNode.localId) else {
-                    throw CaptureError(.invalidArgs, "Invalid eval node")
-                }
-                return .deferred(
-                    .capture(
-                        UiGetTreeParams(includeHidden: true, targetIds: [evalNode.localId]),
-                        .evalTarget(evalNode.localId)
-                    )
-                )
+            case .node(let node):
+                let options = UiGetTreeParams(includeHidden: true, targetIds: [node.localId])
+                return try capture(id, options, .evalTarget(node.localId))
             }
         }
 
         func handleRuntimeExecute(
-            id _: String,
+            id: String,
             params: IosEvalExecuteParams
-        ) throws -> GeneratedRpcOutcome<EvalValue, DeferredAction> {
+        ) throws -> Outcome<EvalValue> {
             guard !params.pinId.isEmpty else {
                 throw CaptureError(.invalidArgs, "Invalid eval execution request")
             }
             guard let evaluation = session.objects.takeEvaluation(pinId: params.pinId) else {
                 throw CaptureError(.staleRef, "No pending evaluation for this pin")
             }
-            return .deferred(.execute(evaluation))
+            return .deferred { [objects = session.objects] in
+                do {
+                    let value = try await evaluation(objects)
+                    return try SimulatorSession.encodedReply(GeneratedWireCodec.asResponse(value, id: id), capture: nil)
+                } catch {
+                    throw CaptureError(.evalFailed, MobileUseEvalBridge.failureMessage(error))
+                }
+            }
         }
 
         func handleRuntimeRelease(
             id _: String,
             params: EvalReleaseParams
-        ) throws -> GeneratedRpcOutcome<EvalReleaseResult, DeferredAction> {
+        ) throws -> Outcome<EvalReleaseResult> {
             guard !params.pinId.isEmpty else {
                 throw CaptureError(.invalidArgs, "Invalid eval release request")
             }
             return .immediate(EvalReleaseResult(released: session.objects.release(pinId: params.pinId)))
         }
 
-        func handleRuntimeFlutterResolve(
-            id _: String,
-            params: FlutterEvalResolveRpcParams
-        ) throws -> GeneratedRpcOutcome<FlutterEvalResolveResult, DeferredAction> {
-            guard let flutterEvalService = session.flutterEvalService else {
+        private func flutterService() throws -> any FlutterEvalService {
+            guard let service = session.flutterEvalService else {
                 throw CaptureError(.unsupported, "Flutter eval service is not registered")
             }
-            if let pinTtlMs = params.pinTtlMs, !(1...Int(Int32.max)).contains(pinTtlMs) {
+            return service
+        }
+
+        func handleRuntimeFlutterResolve(
+            id: String,
+            params: FlutterEvalResolveRpcParams
+        ) throws -> Outcome<FlutterEvalResolveResult> {
+            let service = try flutterService()
+            if let ttl = params.pinTtlMs, !(1...Int(Int32.max)).contains(ttl) {
                 throw CaptureError(.invalidArgs, "Invalid Flutter eval pin TTL")
             }
-            switch params.target {
-            case .unbound:
-                break
-            case .node(let evalNode):
-                guard SimulatorSession.validIds.contains(evalNode.localId) else {
-                    throw CaptureError(.invalidArgs, "Invalid eval node")
-                }
-            case .object(let evalObject):
-                guard SessionObjects.isValidHandleFormat(evalObject.handle) else {
-                    throw CaptureError(.invalidArgs, "Invalid object handle")
-                }
+            try validate(params.target)
+            session.usedFlutterEval = true
+            let options = FlutterEvalResolveParams(
+                target: params.target,
+                session: session.evalSessionId,
+                pinTtlMs: params.pinTtlMs
+            )
+            return .deferred { [base = session.registry] in
+                let result = try await service.flutterResolve(options, nodes: base)
+                return try SimulatorSession.encodedReply(GeneratedWireCodec.asResponse(result, id: id), capture: nil)
             }
-            return .deferred(.flutterResolve(params, flutterEvalService))
         }
 
         func handleRuntimeFlutterRelease(
-            id _: String,
+            id: String,
             params: EvalReleaseParams
-        ) throws -> GeneratedRpcOutcome<EvalReleaseResult, DeferredAction> {
-            guard let flutterEvalService = session.flutterEvalService else {
-                throw CaptureError(.unsupported, "Flutter eval service is not registered")
-            }
+        ) throws -> Outcome<EvalReleaseResult> {
+            let service = try flutterService()
             guard !params.pinId.isEmpty else {
                 throw CaptureError(.invalidArgs, "Invalid Flutter eval release request")
             }
-            return .deferred(.flutterRelease(params, flutterEvalService))
+            return .deferred {
+                let result = try await service.flutterRelease(params)
+                return try SimulatorSession.encodedReply(GeneratedWireCodec.asResponse(result, id: id), capture: nil)
+            }
         }
     }
 
@@ -365,58 +385,24 @@ internal final class SimulatorSession: @unchecked Sendable {
             emitRpc(id: id, status: "ok", decodeNs: duration, receivedAt: receivedAt)
             #endif
         }
-        let action: GeneratedDispatchResult<DeferredAction>
+        let action: Outcome<RpcSuccessResponse>
         do {
             action = try GeneratedDispatcher.dispatch(request, to: SessionRequestHandler(session: self))
         } catch let error as CaptureError {
             return try reject(error.code, error.message)
         }
-        let deferred: DeferredAction
+        let work: Work
         switch action {
         case .immediate(let response):
             return try replyNow(response)
         case .deferred(let pending):
-            deferred = pending
+            work = pending
         }
         let token = UUID()
-        let base = registry
         #if MOBILEUSE_PERFORMANCE
         let decodeNs = DispatchTime.now().uptimeNanoseconds - decodeStarted
         #endif
         let deadline = DispatchTime.now() + .milliseconds(timeoutMs)
-        let work: @Sendable () async throws -> Reply
-        switch deferred {
-        case .capture(let options, let mode):
-            guard let uiService else {
-                return try reject(.unsupported, "UI unavailable")
-            }
-            work = { try await Self.capture(id, options, mode, base, uiService) }
-        case .execute(let evaluation):
-            work = { [objects] in
-                do {
-                    let value = try await evaluation(objects)
-                    return try Self.encodedReply(GeneratedWireCodec.asResponse(value, id: id), capture: nil)
-                } catch {
-                    throw CaptureError(.evalFailed, MobileUseEvalBridge.failureMessage(error))
-                }
-            }
-        case .flutterResolve(let params, let flutterEvalService):
-            usedFlutterEval = true
-            let sessionParams = FlutterEvalResolveParams(
-                target: params.target,
-                session: evalSessionId,
-                pinTtlMs: params.pinTtlMs
-            )
-            work = {
-                let result = try await flutterEvalService.flutterResolve(sessionParams, nodes: base)
-                return try Self.encodedReply(GeneratedWireCodec.asResponse(result, id: id), capture: nil)
-            }
-        case .flutterRelease(let params, let flutterEvalService):
-            work = {
-                let result = try await flutterEvalService.flutterRelease(params)
-                return try Self.encodedReply(GeneratedWireCodec.asResponse(result, id: id), capture: nil)
-            }
-        }
         let task = Task { [weak self, queue] in
             let response: Result<Reply, CaptureError>
             do {

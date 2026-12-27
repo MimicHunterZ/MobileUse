@@ -80,6 +80,30 @@ func simulatorSession() async throws {
     #expect(response.id == "1")
     #expect(response.error.code == .unsupported)
 
+    for (method, message) in [
+        (ProtocolMethods.uiGetTree, "Invalid tree request"),
+        (ProtocolMethods.uiLocate, "Invalid locate request"),
+        (ProtocolMethods.runtimeResolve, "Invalid eval resolve request"),
+        (ProtocolMethods.runtimeExecute, "Invalid eval execution request"),
+        (ProtocolMethods.runtimeRelease, "Invalid eval release request"),
+        (ProtocolMethods.runtimeFlutterResolve, "Invalid Flutter eval resolve request"),
+        (ProtocolMethods.runtimeFlutterRelease, "Invalid Flutter eval release request"),
+    ] {
+        try client.send(.request(.init(id: method, method: method, params: ["extra": .bool(true)], timeoutMs: nil)))
+        guard case .errorResponse(let invalid) = try await client.readMessage() else {
+            Issue.record("Expected invalid parameters for \(method)")
+            return
+        }
+        #expect(invalid.id == method)
+        #expect(invalid.error.code == .invalidArgs)
+        #expect(invalid.error.message == message)
+        if method == ProtocolMethods.runtimeExecute {
+            #expect(invalid.error.data == ["execution": .string("not_started")])
+        } else {
+            #expect(invalid.error.data == nil)
+        }
+    }
+
     server.start(sdk: hello.sdk, app: hello.app, device: hello.device, screen: hello.screen) { _ in
         Issue.record("Resuming must reuse the listener")
     }
