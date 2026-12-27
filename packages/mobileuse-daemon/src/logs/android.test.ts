@@ -1,0 +1,42 @@
+import { expect, it } from "vitest";
+import { parseIdentities } from "./android.ts";
+
+it("attributes a shared UID only to a live PID with one package on API 24", () => {
+  const { identify } = parseIdentities(
+    ` 1176  1000 system_server
+ 1420  1000 com.android.settings
+  *PERS* UID 1000 ProcessRecord{ef8b3d5 1176:system/1000}
+    packageList={android, com.android.providers.settings, com.android.server.telecom, com.android.location.fused}
+  *APP* UID 1000 ProcessRecord{1888f8c 1420:com.android.settings/1000}
+    packageList={com.android.settings}
+  Package [android] (dbb0558):
+    userId=1000
+  Package [com.android.settings] (b783722):
+    userId=1000`,
+    new Map(),
+  );
+  function record(pid: number, uid: number) {
+    const row = { source: "logcat" as const, message: "", pid, uid };
+    identify(row);
+    return row;
+  }
+  expect(record(1420, 1000)).toMatchObject({ app: "com.android.settings" });
+  expect(record(1176, 1000)).toMatchObject({ process: "system_server" });
+  expect(record(1176, 1000)).not.toHaveProperty("app");
+  expect(record(1420, 101000)).not.toHaveProperty("app");
+  expect(record(9999, 1000)).not.toHaveProperty("app");
+});
+
+it("resolves the first log while ps still shows the API 37 startup placeholder", () => {
+  const app = "io.github.mimichunterz.mobileuse.demo.logs";
+  const { identify } = parseIdentities(
+    ` 5833 10237 <pre-initialized>
+  *APP* UID 10237 ProcessRecord{d277f7f 5833:${app}/u0a237}
+    packageList={${app}}
+package:${app} uid:10237`,
+    new Map(),
+  );
+  const row = { source: "logcat" as const, message: "", pid: 5833, uid: 10237 };
+  identify(row);
+  expect(row).toMatchObject({ process: app, app });
+});

@@ -1,7 +1,7 @@
 import { LogLevels, type LogRecord } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { AndroidDevice } from "../discovery/device.ts";
-import { output, readChunks } from "./platform.ts";
+import { addOwner, output, readChunks } from "./platform.ts";
 import type { LogQuery } from "./query.ts";
 
 const buffers = new Map([
@@ -15,18 +15,48 @@ case "$now" in
   *[!0-9]*) dumpsys alarm | sed -n 's/.*nowRTC=\\([0-9]*\\).*/\\1/p' ;;
   *) echo "$now" ;;
 esac`;
-const listProcesses = "toybox ps -A -o PID,UID,NAME";
+const listProcesses = `toybox ps -A -o PID,UID,NAME
+dumpsys activity processes | sed -n '/^  \\*.* UID /p; /^    packageList=/p'`;
+const processHeader = /^ {2}\*\S+\* UID (\d+) ProcessRecord\{\S+ (\d+):([^/]+)\//m;
+const launching = new Set<string>();
+const userRange = 100_000;
+const appIdFromUid = (uid: number) => uid % userRange;
 const listPackages = `cmd package list packages -U 2>/dev/null | grep '^package:.* uid:' ||
 dumpsys package packages | grep -E '^  Package \\[|^    userId='`;
 
-function identities(text: string) {
-  const processes = new Map<number, { uid: number; name: string }>();
-  const apps = new Map<number, string | null>();
+interface AndroidProcess {
+  uid: number;
+  name: string;
+  packages?: string[];
+  pending?: boolean;
+}
+
+type AndroidLog = LogRecord & { pid: number; uid: number };
+
+export function parseIdentities(text: string, apps: Map<number, string | null>) {
+  const processes = new Map<number, AndroidProcess>();
+  let managed: AndroidProcess | undefined;
   let pkg: string | undefined;
   for (const line of text.split("\n")) {
     const ps = /^\s*(\d+)\s+(\d+)\s+(\S+)/.exec(line);
     if (ps?.[3]) {
-      processes.set(Number(ps[1]), { uid: Number(ps[2]), name: ps[3] });
+      if (ps[3] !== "<pre-initialized>")
+        processes.set(Number(ps[1]), { uid: Number(ps[2]), name: ps[3] });
+      continue;
+    }
+    const entry = processHeader.exec(line);
+    if (entry?.[3]) {
+      const uid = Number(entry[1]);
+      const pid = Number(entry[2]);
+      const current = processes.get(pid);
+      managed = current?.uid === uid ? current : { uid, name: entry[3], pending: true };
+      if (pid) processes.set(pid, managed);
+      continue;
+    }
+    const packages = /^ {4}packageList=\{([^}]*)\}/.exec(line)?.[1];
+    if (managed && packages !== undefined) {
+      managed.packages = packages ? packages.split(/,\s*/) : [];
+      managed = undefined;
       continue;
     }
     const installed = /^package:(\S+) uid:(\d+)/.exec(line);
@@ -36,48 +66,74 @@ function identities(text: string) {
     const uid = installed?.[2] ?? /^ {4}userId=(\d+)/.exec(line)?.[1];
     if (!app || !uid) continue;
     pkg = undefined;
-    const id = Number(uid) % 100000;
-    const previous = apps.get(id);
-    apps.set(id, previous === undefined || previous === app ? app : null);
+    addOwner(apps, appIdFromUid(Number(uid)), app);
   }
-  return { apps, processes };
+  function identify(row: AndroidLog) {
+    const proc = processes.get(row.pid);
+    let app = apps.get(appIdFromUid(row.uid));
+    if (proc?.uid === row.uid) {
+      row.process = proc.name;
+      if (proc.packages) app = proc.packages.length === 1 ? proc.packages[0] : undefined;
+    }
+    if (app) row.app = app;
+  }
+  return { apps, processes, identify };
 }
 
-function assertStopped(app: string, { apps, processes }: ReturnType<typeof identities>) {
-  for (const [pid, { name, uid }] of processes) {
-    if (name === app || name.startsWith(`${app}:`) || apps.get(uid % 100000) === app) {
+function assertStopped(app: string, { apps, processes }: ReturnType<typeof parseIdentities>) {
+  for (const [pid, { name, uid, packages }] of processes) {
+    if (
+      name === app ||
+      name.startsWith(`${app}:`) ||
+      packages?.includes(app) ||
+      apps.get(appIdFromUid(uid)) === app
+    ) {
       throw new RpcProtocolError("DEVICE_BUSY", "Application is already running", { app, pid });
     }
   }
 }
 
-async function launch(app: string, shell: string[], query: LogQuery) {
+async function launch(device: AndroidDevice, app: string, shell: string[], query: LogQuery) {
+  const key = `${device.id}:${app}`;
+  if (launching.has(key))
+    throw new RpcProtocolError("DEVICE_BUSY", "Application is starting", { app });
+  launching.add(key);
+  await startActivity(app, shell, query).finally(() => launching.delete(key));
+}
+
+async function startActivity(app: string, shell: string[], query: LogQuery) {
   const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
   const intent = "-a android.intent.action.MAIN -c android.intent.category.LAUNCHER";
   const check = await output(
     "adb",
-    [
-      ...shell,
-      `cmd package resolve-activity --brief ${intent} -p ${quote(app)}\n${listProcesses}\n${listPackages}`,
-    ],
+    [...shell, `cmd package resolve-activity --brief ${intent} -p ${quote(app)}`],
     query.signal,
   );
   const component = check.split("\n").find((line) => line.startsWith(`${app}/`));
   if (!component) throw new RpcProtocolError("NOT_FOUND", "No Android launcher activity", { app });
-  assertStopped(app, identities(check));
+  // ActivityManager registers pending starts before the zygote assigns a PID.
+  const command = `state=$(dumpsys activity processes ${quote(app)}) || exit 1
+case "$state" in
+  *'* UID '*' ProcessRecord{'*) printf '%s\\n' "$state" ;;
+  'ACTIVITY MANAGER RUNNING PROCESSES'*) exec am start ${intent} -n ${quote(component)} 2>&1 ;;
+  *) exit 1 ;;
+esac`;
   query.checkActive();
-  const result = await output(
-    "adb",
-    [...shell, `am start ${intent} -n ${quote(component)} 2>&1`],
-    query.signal,
-  );
+  const result = await output("adb", [...shell, command], query.signal);
+  if (result.startsWith("ACTIVITY MANAGER")) {
+    const pid = Number(processHeader.exec(result)?.[2]);
+    throw new RpcProtocolError("DEVICE_BUSY", "Application is already running or starting", {
+      app,
+      ...(pid && { pid }),
+    });
+  }
   if (/^Warning: Activity not started/m.test(result))
     throw new RpcProtocolError("DEVICE_BUSY", "Android reused a running activity", { app });
   if (/^Error|Exception occurred/m.test(result))
     throw new RpcProtocolError("INTERNAL", result.trim(), { app });
 }
 
-function decode(header: Buffer, data: Buffer): LogRecord & { pid: number; uid: number } {
+function decode(header: Buffer, data: Buffer): AndroidLog {
   const pid = header.readUInt32LE(4);
   const tid = header.readUInt32LE(8);
   const seconds = header.readUInt32LE(12);
@@ -110,7 +166,7 @@ export async function androidLogs(device: AndroidDevice, query: LogQuery) {
     [...shell, `${params.sinceMs ? readClock : ""}\n${listProcesses}\n${listPackages}`],
     signal,
   );
-  let snapshot = identities(info);
+  let snapshot = parseIdentities(info, new Map());
   if (query.launch) assertStopped(query.launch, snapshot);
   const now = Number(info.split("\n", 1)[0]);
   if (params.sinceMs !== undefined && (!Number.isSafeInteger(now) || now <= 0))
@@ -128,7 +184,7 @@ export async function androidLogs(device: AndroidDevice, query: LogQuery) {
   for await (const chunk of chunks) {
     const bytes = tail.length ? Buffer.concat([tail, chunk]) : chunk;
     let offset = 0;
-    const records: ReturnType<typeof decode>[] = [];
+    const records: AndroidLog[] = [];
     while (offset + 4 <= bytes.length) {
       const length = bytes.readUInt16LE(offset);
       const header = bytes.readUInt16LE(offset + 2);
@@ -142,30 +198,26 @@ export async function androidLogs(device: AndroidDevice, query: LogQuery) {
       if (first) {
         first = false;
         await query.ready();
-        if (query.launch) await launch(query.launch, shell, query);
+        if (query.launch) await launch(device, query.launch, shell, query);
       } else records.push(row);
       offset = end;
     }
     tail = Buffer.from(bytes.subarray(offset));
     if (params.follow) {
-      const unknown = records.filter(
-        ({ pid, uid }) =>
-          snapshot.processes.get(pid)?.uid !== uid && (uid % 100000 >= 10000 || params.process),
-      );
+      const unknown = records.filter(({ pid, uid }) => {
+        const proc = snapshot.processes.get(pid);
+        if (proc?.uid === uid && !proc.pending) return false;
+        const id = appIdFromUid(uid);
+        return id >= 10_000 || params.process || snapshot.apps.get(id) === null;
+      });
       if (unknown.length) {
-        const packages = unknown.some(({ uid }) => !snapshot.apps.has(uid % 100000));
+        const packages = unknown.some(({ uid }) => !snapshot.apps.has(appIdFromUid(uid)));
         const command = packages ? `${listProcesses}\n${listPackages}` : listProcesses;
-        const current = identities(await output("adb", [...shell, command], signal));
-        if (!packages) current.apps = snapshot.apps;
-        snapshot = current;
+        const current = await output("adb", [...shell, command], signal);
+        snapshot = parseIdentities(current, packages ? new Map() : snapshot.apps);
       }
     }
-    for (const row of records) {
-      const proc = snapshot.processes.get(row.pid);
-      if (proc?.uid === row.uid) row.process = proc.name;
-      const app = snapshot.apps.get(row.uid % 100000);
-      if (app) row.app = app;
-    }
+    for (const row of records) snapshot.identify(row);
     await query.send(records, since);
   }
   if (tail.length) throw new Error("Incomplete binary Logcat record");
