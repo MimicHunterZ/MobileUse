@@ -31,11 +31,20 @@ test("packed CLI and bundled Indigo helpers", async () => {
       cli = join(modules, ".bin/mobileuse"),
       dist = join(modules, "@mimichunterz/mobileuse-daemon/dist"),
       helper = join(dist, "mobileuse-indigo");
-    for (const file of [cli, helper, join(dist, "mobileuse-orientation")]) {
+    for (const file of [
+      cli,
+      helper,
+      join(dist, "mobileuse-console"),
+      join(dist, "mobileuse-orientation"),
+    ]) {
       assert(statSync(file).isFile());
       accessSync(file, constants.X_OK);
     }
     assert.match(output("xcrun", "vtool", "-show-build", helper), /^\s*minos 15\.6$/m);
+    assert.match(
+      output("xcrun", "vtool", "-show-build", join(dist, "mobileuse-console")),
+      /^\s*minos 15\.6$/m,
+    );
     await tap([cli], helper);
   } finally {
     rmSync(root, { recursive: true, force: true });

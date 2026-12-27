@@ -1,6 +1,6 @@
 ## 查询已有日志
 
-先按[设备锁](../SKILL.md#设备锁)取得锁。无须先运行 `apps`。用 `--app` 指定包名或 Bundle ID。进程号单独传给 `--pid`。
+先按[设备锁](../SKILL.md#设备锁)取得锁。无须先运行 `apps`。用 `--app` 指定包名或 Bundle ID。进程号单独传给 `--pid`。已有 `MOBILEUSE_APP` 时可沿用 `apps` 返回的单个 `target`，设备须与锁一致，显式 `--pid` 优先。启动采集请使用不带 PID 的应用标识。
 
 ```sh
 mobileuse logs --app com.example.shop --since 5m --tag Login --tag Auth --level warn
@@ -8,7 +8,7 @@ mobileuse logs --since 1m --level error | rg 'Exception|timeout'
 mobileuse logs --since 5m --timeout 60s > logs.jsonl
 ```
 
-系统可能已淘汰历史。Android 用 Logcat 中的 UID 和安装信息识别应用，已退出进程可能只有包名。iOS 模拟器按进程映像路径识别应用，旧路径可用唯一匹配的映像 UUID 和进程文件名核对，系统未保存的 Debug 消息和普通打印无法事后补回。查询同名进程时可用 `--pid` 核对。无结果时去掉依赖身份的条件或扩大时间范围。设备全部历史较长时可调大 `--timeout`。
+系统可能已淘汰历史。Android 用 Logcat 中的 UID 和安装信息识别应用，已退出进程可能只有包名。iOS 模拟器按进程映像路径识别应用，旧路径可用唯一匹配的映像 UUID 和应用内可执行文件路径核对，系统未保存的 Debug 消息和普通打印无法事后补回。查询同名进程时可用 `--pid` 核对。无结果时去掉依赖身份的条件或扩大时间范围。设备全部历史较长时可调大 `--timeout`。
 
 ## 实时监听
 
@@ -28,7 +28,11 @@ kill "$listener"
 mobileuse logs --app com.example.shop --launch --follow --timeout 30s
 ```
 
-Android 在 Logcat 就绪后通过应用的启动入口打开目标。就绪表示监听通道可读，应用可能仍在启动。若已有进程，命令返回 `DEVICE_BUSY`，可去掉 `--launch` 监听后续输出。结束监听保留应用进程。查询启动崩溃时可按 `--tag AndroidRuntime` 查看堆栈。
+Android 在 Logcat 就绪后通过应用的启动入口打开目标。iOS 模拟器先启动统一日志监听，再为新进程绑定两个独立的终端。就绪表示监听通道可读，应用可能仍在启动。若已有进程，命令返回 `DEVICE_BUSY`，可去掉 `--launch` 监听后续输出。结束监听保留应用进程。查询启动崩溃时可按 `--tag AndroidRuntime` 查看堆栈。
+
+iOS 模拟器在同一条 JSONL 流里通过 `source` 区分 `oslog`、`stdout`、`stderr`。Swift `print` 和可用的 Dart 标准流按行返回。应用 stderr 也写入 JSONL，CLI 自身的就绪和错误信息单独写到 stderr。标准流通常没有线程、标签或日志级别，指定这些筛选项会排除标准流。可用 `--text` 跨来源查找。
+
+从主屏幕或其他工具启动时，标准流沿用原有去向。普通查询或后开监听只能看到平台仍提供的记录。需要普通打印时，等应用退出后再使用 `--launch --follow` 复现。
 
 ## 在 Code Mode 中处理
 

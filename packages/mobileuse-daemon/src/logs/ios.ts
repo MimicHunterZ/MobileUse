@@ -1,7 +1,8 @@
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { LogLevel, LogRecord } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { IosDevice } from "../discovery/device.ts";
+import { assertStopped, launchConsole } from "./ios-console.ts";
 import { lineBatches, output, readChunks } from "./platform.ts";
 import type { LogQuery } from "./query.ts";
 
@@ -13,6 +14,10 @@ const levels = new Map<string, LogLevel>([
   ["Error", "error"],
   ["Fault", "fatal"],
 ]);
+
+function executableSuffix(path: string) {
+  return `/${basename(dirname(path))}/${basename(path)}`;
+}
 
 async function installedApps(device: string, signal: AbortSignal) {
   const plist = await output("xcrun", ["simctl", "listapps", device], signal);
@@ -34,7 +39,7 @@ async function installedApps(device: string, signal: AbortSignal) {
       if (!uuid || !path) continue;
       const app = paths.get(path);
       if (!app) continue;
-      const key = `${uuid.toUpperCase()}/${basename(path)}`;
+      const key = `${uuid.toUpperCase()}${executableSuffix(path)}`;
       const previous = images.get(key);
       images.set(key, previous === undefined || previous === app ? app : null);
     }
@@ -43,7 +48,7 @@ async function installedApps(device: string, signal: AbortSignal) {
     const exact = paths.get(path);
     if (exact || typeof uuid !== "string" || !path.includes("/Containers/Bundle/Application/"))
       return exact;
-    return images.get(`${uuid.toUpperCase()}/${basename(path)}`) ?? undefined;
+    return images.get(`${uuid.toUpperCase()}${executableSuffix(path)}`) ?? undefined;
   }
   return { paths, identify };
 }
@@ -106,8 +111,14 @@ async function follow(
   query: LogQuery,
   since: number | undefined,
 ) {
-  const stop = new AbortController();
-  const signal = AbortSignal.any([query.signal, stop.signal]);
+  const { signal, launch } = query;
+  const executable = launch && [...bundles.paths].find(([, app]) => app === launch)?.[0];
+  if (launch) {
+    if (!executable)
+      throw new RpcProtocolError("NOT_FOUND", "Simulator application not found", { app: launch });
+    await assertStopped(device, launch, signal);
+  }
+  const subscribed = Promise.withResolvers<void>();
   const installed = 'processImagePath CONTAINS "/Containers/Bundle/Application/"';
   const sources = [installed, `NOT (${installed})`];
   let opened = 0;
@@ -128,7 +139,7 @@ async function follow(
       `type == "logEvent" AND ${predicate}`,
     ];
     let first = true;
-    for await (const lines of lineBatches(readChunks("xcrun", args, signal))) {
+    for await (const lines of lineBatches(readChunks("xcrun", args, signal, query.abort))) {
       if (first) {
         first = false;
         opened++;
@@ -139,6 +150,7 @@ async function follow(
         if (opened === sources.length && observed) {
           ready = true;
           await query.ready();
+          subscribed.resolve();
         }
         continue;
       }
@@ -147,11 +159,15 @@ async function follow(
     throw new RpcProtocolError("DISCONNECTED", "Simulator log stream ended");
   }
   const streams = sources.map(read);
+  if (launch && executable)
+    streams.push(subscribed.promise.then(() => launchConsole(device, launch, executable, query)));
   try {
     await Promise.all(streams);
-  } finally {
-    stop.abort();
+  } catch (error) {
+    query.abort(error instanceof Error ? error : new Error(String(error)));
+    subscribed.resolve();
     await Promise.allSettled(streams);
+    throw error;
   }
 }
 
@@ -161,14 +177,15 @@ export async function iosLogs(device: IosDevice, query: LogQuery) {
   const bundles = await installedApps(device.id, signal);
   if (params.follow) return follow(device.id, bundles, query, since);
   const clauses = ['type == "logEvent"'];
-  if (params.app) {
+  // On iOS 16, resolving the process name before a PID match scans the whole archive.
+  if (params.pid) clauses.push(`(${params.pid.map((pid) => `processID == ${pid}`).join(" OR ")})`);
+  else if (params.app) {
     const paths = [...bundles.paths]
       .filter(([, app]) => params.app?.includes(app))
-      .map(([path]) => `process == ${JSON.stringify(basename(path))}`);
+      .map(([path]) => `processImagePath ENDSWITH ${JSON.stringify(executableSuffix(path))}`);
     if (!paths.length) return;
     clauses.push(`(${paths.join(" OR ")})`);
   }
-  if (params.pid) clauses.push(`(${params.pid.map((pid) => `processID == ${pid}`).join(" OR ")})`);
   const args = [
     "simctl",
     "spawn",

@@ -76,12 +76,19 @@ export async function* readChunks(
 
 export async function* lineBatches(chunks: AsyncIterable<Buffer>) {
   const decoder = new TextDecoder();
-  let pending = "";
+  const pending: string[] = [];
   for await (const chunk of chunks) {
-    const lines = (pending + decoder.decode(chunk, { stream: true })).split("\n");
-    pending = lines.pop() ?? "";
-    if (lines.length) yield lines;
+    const lines = decoder.decode(chunk, { stream: true }).split("\n");
+    const tail = lines.pop() ?? "";
+    if (lines.length) {
+      if (pending.length) {
+        lines[0] = pending.join("") + (lines[0] ?? "");
+        pending.length = 0;
+      }
+      yield lines;
+    }
+    if (tail) pending.push(tail);
   }
-  pending += decoder.decode();
-  if (pending) yield [pending];
+  const last = pending.join("") + decoder.decode();
+  if (last) yield [last];
 }

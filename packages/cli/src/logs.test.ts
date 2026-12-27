@@ -1,8 +1,12 @@
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resolveMobileUsePaths } from "@mimichunterz/mobileuse-daemon/client";
 import { expect, it } from "vitest";
 import { commandArgs, parseArgv, scriptArgs } from "./argv.ts";
 import { parseLogs } from "./commands/logs.ts";
+import { runCli } from "./index.ts";
 
 it("parses the same log filters for the shell and scripts", () => {
   const args = commandArgs(
@@ -45,6 +49,30 @@ it("parses the same log filters for the shell and scripts", () => {
   expect(() => parseArgv(["tree", "-a", "a", "--app", "b"])).toThrow(/Repeated/);
 });
 
+it("honors a selected app target without looking up a session", () => {
+  const args = commandArgs(parseArgv(["logs"]), { MOBILEUSE_APP: "emulator-5554/com.example:123" });
+  if (args.path !== "logs") throw new Error("Expected logs");
+  expect(parseLogs(args, 1)).toEqual({
+    device: "emulator-5554",
+    app: ["com.example"],
+    pid: [123],
+    deadlineMs: 10001,
+  });
+});
+
+it("includes the daemon startup wait in the log deadline", async () => {
+  const home = mkdtempSync(join(tmpdir(), "mu-logs-"));
+  const paths = resolveMobileUsePaths(home);
+  try {
+    writeFileSync(paths.startLockPath, "", { flag: "wx" });
+    const result = await runCli(["logs", "--timeout", "45ms"], { paths, env: {} });
+    expect(result).toMatchObject({ exitCode: 7, stdout: "" });
+    expect(JSON.parse(result.stderr ?? "").error.code).toBe("TIMEOUT");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 it.each([
   ["--level", "notice"],
   ["--tag", ""],
@@ -54,6 +82,7 @@ it.each([
   ["--timeout", "1m", "--timeout", "2s"],
   ["-d", "a", "--device", "b"],
   ["--lock", "a", "-l", "b"],
+  ["--follow", "--launch", "--app", "a:123"],
   ["--launch"],
   ["--app", "a", "--launch"],
   ["--launch", "--follow"],

@@ -22,6 +22,18 @@ export function parseLogs(
   const launch = booleans.has("launch");
   if (launch && (!booleans.has("follow") || filters.app?.length !== 1))
     throw new RpcProtocolError("INVALID_ARGS", commands.logs.constraints[0]);
+  const target = filters.app?.length === 1 ? filters.app[0] : undefined;
+  if (target) {
+    const [, device, app, pid] = /^(?:(.+)\/)?([^/:]+)(?::([1-9]\d*))?$/.exec(target) ?? [];
+    if (!app || (device && filters.device && device !== filters.device) || (pid && launch))
+      throw new RpcProtocolError(
+        "INVALID_ARGS",
+        "Expected an app ID on the selected device. Use --pid for process filtering.",
+      );
+    if (device) filters.device = device;
+    filters.app = [app];
+    if (pid) filters.pid ??= [Number(pid)];
+  }
   const sinceMs = since?.reduce((max, value) => Math.max(max, parseDurationMs(value, "since")), 0);
   if (sinceMs !== undefined && !Number.isSafeInteger(sinceMs))
     throw new RpcProtocolError("INVALID_ARGS", "Invalid --since duration");
@@ -38,15 +50,29 @@ export function parseLogs(
 }
 
 export function bindLogConsumers(rpc: RpcConnection) {
-  const consumers = new Map<string, LogConsumer>();
+  const consumers = new Map<string, { consume: LogConsumer; prefix: string }>();
   rpc.onRequest(async ({ method, params }, signal) => {
     if (method !== LOGS_DELIVER || !checkSchema(LogDeliverySchema, params))
       throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid log delivery");
-    const consume = consumers.get(params.requestId);
-    if (!consume) throw new RpcProtocolError("DISCONNECTED", "Log request ended");
-    return consume(params.payload, signal);
+    const stream = consumers.get(params.requestId);
+    if (!stream) throw new RpcProtocolError("DISCONNECTED", "Log request ended");
+    const { payload } = params;
+    if ("messagePart" in payload) {
+      stream.prefix += payload.messagePart;
+      return true;
+    }
+    if (stream.prefix) {
+      if (!("records" in payload) || payload.records.length !== 1 || !payload.records[0])
+        throw new RpcProtocolError("PROTOCOL_MISMATCH", "Missing log continuation");
+      payload.records[0].message = stream.prefix + payload.records[0].message;
+      stream.prefix = "";
+    }
+    return stream.consume(payload, signal);
   });
-  return consumers;
+  return (id: string, consume: LogConsumer) => {
+    consumers.set(id, { consume, prefix: "" });
+    return () => consumers.delete(id);
+  };
 }
 
 export function scriptLogs(options: Record<string, unknown>) {

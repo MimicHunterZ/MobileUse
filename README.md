@@ -28,6 +28,7 @@ Instead of guessing which component is on screen or repeatedly adding logs and r
 | 📍 | **Source Location** | Trace a UI node back to a creation call, resource declaration or creation stack. |
 | ⚡ | **Runtime Evaluation** | Execute Kotlin, Swift or Dart in the running debug app; inspect live objects and modify state. |
 | 🎯 | **UI Interaction** | Target controls by reference or coordinates, perform gestures and keys, and observe post-input UI changes. |
+| 📋 | **[Device Logs](.agents/skills/mobileuse/references/logs.md)** | Read system history, follow new records, or capture output at launch without integrating the SDK. |
 | ⌘ | **Code Mode** | Orchestrate multiple commands in TypeScript, query a frozen snapshot locally, and return selected data. |
 
 The SDK supports Android View and Compose, UIKit and SwiftUI, and native–Flutter mixed hierarchies.

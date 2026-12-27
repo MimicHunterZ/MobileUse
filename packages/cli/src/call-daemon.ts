@@ -31,7 +31,7 @@ export function receiptTimeoutMs(remainingMs: number): number {
 }
 
 export function bindDaemon(rpc: RpcConnection) {
-  const consumers = bindLogConsumers(rpc);
+  const subscribe = bindLogConsumers(rpc);
   return async function callDaemon<M extends DaemonMethodName>(
     method: M,
     params: DaemonParams<NoInfer<M>>,
@@ -43,8 +43,8 @@ export function bindDaemon(rpc: RpcConnection) {
       timeoutMs,
       ...(onSent && { onSent }),
     });
-    if (consume) consumers.set(requestId, consume);
-    const result = await response.finally(() => consumers.delete(requestId));
+    const unsubscribe = consume && subscribe(requestId, consume);
+    const result = await response.finally(unsubscribe);
     if (!matchesDaemonResult(method, params, result)) {
       throw new RpcProtocolError(
         "PROTOCOL_MISMATCH",
