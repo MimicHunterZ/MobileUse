@@ -83,52 +83,28 @@ export function toSwiftCaseFromMember(unionName: string, memberName: string): st
   return cleaned.slice(0, 1).toLowerCase() + cleaned.slice(1);
 }
 
+const typeNames = {
+  string: "String",
+  boolean: "Bool",
+  int: "Int",
+  int64: "Int64",
+  double: "Double",
+  jsonValue: "JsonValue",
+  jsonObject: "[String: JsonValue]",
+  hostExtensions: "HostExtensions",
+  evalData: "EvalData",
+};
+
 export function swiftType(type: FieldType, optional: boolean): string {
   let base: string;
-  switch (type.kind) {
-    case "string":
-      base = "String";
-      break;
-    case "boolean":
-      base = "Bool";
-      break;
-    case "int":
-      base = "Int";
-      break;
-    case "int64":
-      base = "Int64";
-      break;
-    case "double":
-      base = "Double";
-      break;
-    case "jsonValue":
-      base = "JsonValue";
-      break;
-    case "evalData":
-      base = "EvalData";
-      break;
-    case "jsonObject":
-      base = "[String: JsonValue]";
-      break;
-    case "hostExtensions":
-      base = "HostExtensions";
-      break;
-    case "ref":
-      base = type.name;
-      break;
-    case "array":
-      base = `[${swiftType(type.item, false)}]`;
-      break;
-  }
+  if (type.kind === "ref") base = type.name;
+  else if (type.kind === "array") base = `[${swiftType(type.item, false)}]`;
+  else base = typeNames[type.kind];
   return optional ? `${base}?` : base;
 }
 
 export function screamingToCamel(name: string): string {
   return name.toLowerCase().replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
-}
-
-export function pascalCase(name: string): string {
-  return name.slice(0, 1).toUpperCase() + name.slice(1);
 }
 
 export function swiftRawStringLiteral(text: string): string {

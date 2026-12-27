@@ -42,50 +42,26 @@ export function toEnumIdentifier(wireValue: string): string {
     .toUpperCase();
 }
 
+const typeNames = {
+  string: "String",
+  boolean: "Boolean",
+  int: "Int",
+  int64: "Long",
+  double: "Double",
+  jsonValue: "JsonValue",
+  jsonObject: "Map<String, JsonValue>",
+  hostExtensions: "HostExtensions",
+  evalData: "EvalData",
+};
+
 export function kotlinType(type: FieldType, optional: boolean): string {
   let base: string;
-  switch (type.kind) {
-    case "string":
-      base = "String";
-      break;
-    case "boolean":
-      base = "Boolean";
-      break;
-    case "int":
-      base = "Int";
-      break;
-    case "int64":
-      base = "Long";
-      break;
-    case "double":
-      base = "Double";
-      break;
-    case "jsonValue":
-      base = "JsonValue";
-      break;
-    case "jsonObject":
-      base = "Map<String, JsonValue>";
-      break;
-    case "hostExtensions":
-      base = "HostExtensions";
-      break;
-    case "evalData":
-      base = "EvalData";
-      break;
-    case "ref":
-      base = type.name;
-      break;
-    case "array":
-      base = `List<${kotlinType(type.item, false)}>`;
-      break;
-  }
+  if (type.kind === "ref") base = type.name;
+  else if (type.kind === "array") base = `List<${kotlinType(type.item, false)}>`;
+  else base = typeNames[type.kind];
   return optional ? `${base}?` : base;
 }
 
 export function kotlinStringLiteral(text: string): string {
   return JSON.stringify(text).replace(/\$/g, "\\$");
-}
-
-export function pascalCase(name: string): string {
-  return name.slice(0, 1).toUpperCase() + name.slice(1);
 }
