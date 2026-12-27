@@ -67,6 +67,34 @@ it("delivers the HOME background callback after readiness without replaying star
   }
 });
 
+it("attributes the first events from a replacement build installed after readiness", async () => {
+  const replacement = build("Console", "release");
+  const trial = listen(
+    cli,
+    "--app",
+    app,
+    "--tag",
+    "Login",
+    "--text",
+    "Console-",
+    "--timeout",
+    "30s",
+  );
+  await trial.ready();
+  try {
+    sim("install", device, replacement.app);
+    const pid = launch(device, app, []);
+    const message = `Console-${pid} notice`;
+    await expect.poll(() => platform(pid), { timeout: 15000 }).toContain(message);
+    await expect
+      .poll(() => trial.records, { timeout: 5000 })
+      .toContainEqual(expect.objectContaining({ app, pid, message, source: "oslog" }));
+  } finally {
+    if (running()) sim("terminate", device, app);
+    sim("install", device, build("Console", "control").app);
+  }
+});
+
 it("reaps log stream for busy or idle timeouts, cancellation, pipe closure and unlock", async () => {
   await checkCleanup(cli, device, () =>
     output("ps", "-axo", "pid,command")
@@ -143,6 +171,8 @@ it.each(["cancel", "unlock", "pipe", "timeout"])(
       "--app",
       app,
       "--launch",
+      "--since",
+      "1m",
       "--text",
       "Console-",
       "--timeout",
