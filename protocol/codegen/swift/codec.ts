@@ -102,50 +102,39 @@ export function emitWireObjectCodec(def: ObjectPlan): string[] {
   return lines;
 }
 
-function emitWireWriteValue(expr: string, type: StreamValue, indent: string, depth = 0): string[] {
+function streamValue(type: StreamValue, expr: string, indent: string): string {
   switch (type.kind) {
     case "string":
-      return [`${indent}writer.string(${expr})`];
-    case "boolean":
-      return [`${indent}writer.bool(${expr})`];
     case "int":
-      return [`${indent}writer.int(${expr})`];
     case "int64":
-      return [`${indent}writer.int64(${expr})`];
-    case "double":
-      return [`${indent}try writer.double(${expr})`];
-    case "jsonValue":
-      return [`${indent}try writer.jsonValue(${expr})`];
-    case "evalData":
-      return [`${indent}try writeEvalData(${expr}, to: &writer)`];
-    case "jsonObject":
-      return [`${indent}try writer.jsonObject(${expr})`];
-    case "hostExtensions":
-      return [`${indent}try writeHostExtensions(${expr}, to: &writer)`];
+      return `writer.${type.kind}(${expr})`;
+    case "boolean":
+      return `writer.bool(${expr})`;
     case "stringEnum":
-      return [`${indent}writer.string(${expr}.rawValue)`];
-    case "object": {
-      return [`${indent}try write${type.name}(${expr}, to: &writer)`];
-    }
-    case "forest": {
-      return [
-        `${indent}try writer.writeForest(${expr}, children: \\.${swiftIdent(type.children)}, childrenPrefix: ${swiftRawStringLiteral(type.prefix)}) { writer, item in`,
-        `${indent}    try write${type.name}Header(item, to: &writer)`,
-        `${indent}}`,
-      ];
-    }
+      return `writer.string(${expr}.rawValue)`;
+    case "evalData":
+      return `try writeEvalData(${expr}, to: &writer)`;
+    case "hostExtensions":
+      return `try writeHostExtensions(${expr}, to: &writer)`;
+    case "object":
+      return `try write${type.name}(${expr}, to: &writer)`;
     case "array": {
-      const idxVar = depth === 0 ? "i" : `i${depth}`;
-      const itemVar = depth === 0 ? "item" : `item${depth}`;
-      return [
-        `${indent}writer.byte(0x5B)`,
-        `${indent}for (${idxVar}, ${itemVar}) in ${expr}.enumerated() {`,
-        `${indent}    if ${idxVar} > 0 { writer.byte(0x2C) }`,
-        ...emitWireWriteValue(itemVar, type.item, `${indent}    `, depth + 1),
-        `${indent}}`,
-        `${indent}writer.byte(0x5D)`,
-      ];
+      if (type.item.kind === "object") return `try writer.array(${expr}, write${type.item.name})`;
+      return `try writer.array(${expr}) { item, writer in ${streamValue(type.item, "item", indent)} }`;
     }
+    case "forest":
+      return [
+        "try writer.writeForest(",
+        `    ${expr},`,
+        `    children: \\.${swiftIdent(type.children)},`,
+        `    childrenPrefix: ${swiftRawStringLiteral(type.prefix)},`,
+        `    writeHeader: write${type.name}Header`,
+        ")",
+      ].join(`\n${indent}`);
+    case "double":
+    case "jsonValue":
+    case "jsonObject":
+      return `try writer.${type.kind}(${expr})`;
   }
 }
 
@@ -159,8 +148,13 @@ function emitWireStreamWrite(typeName: string, plan: StreamPlan): string[] {
   if (plan.opening !== "inline") lines.push("        writer.byte(0x7B)");
   if (plan.opening === "trackFirst") lines.push("        var first = true");
   for (const field of plan.fields) {
-    const { key, value, optional } = field;
+    const { key, value, presence } = field;
     const member = `value.${swiftIdent(field.name)}`;
+    if (presence === "optionalScalar") {
+      lines.push(`        writer.optional(${swiftRawStringLiteral(key)}, ${member})`);
+      continue;
+    }
+    const optional = presence === "guarded";
     const indent = optional ? "            " : "        ";
     if (optional) lines.push(`        if let fieldValue = ${member} {`);
     if (field.checkFirst) lines.push(`${indent}if !first { writer.byte(0x2C) }`);
@@ -170,7 +164,7 @@ function emitWireStreamWrite(typeName: string, plan: StreamPlan): string[] {
       continue;
     }
     lines.push(`${indent}writer.raw(${swiftRawStringLiteral(key)})`);
-    lines.push(...emitWireWriteValue(optional ? "fieldValue" : member, value, indent));
+    lines.push(indent + streamValue(value, optional ? "fieldValue" : member, indent));
     if (optional) lines.push("        }");
   }
   if (!plan.headerOnly) lines.push("        writer.byte(0x7D)");

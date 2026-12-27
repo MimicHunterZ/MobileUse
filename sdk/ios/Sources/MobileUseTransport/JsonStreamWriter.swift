@@ -17,6 +17,27 @@ struct JsonStreamWriter {
         bytes.append(b)
     }
 
+    mutating func optional(_ prefix: StaticString, _ value: String?) {
+        guard let value else { return }
+        raw(prefix)
+        string(value)
+    }
+
+    mutating func optional(_ prefix: StaticString, _ value: Bool?) {
+        guard let value else { return }
+        raw(prefix)
+        bool(value)
+    }
+
+    mutating func array<T>(_ items: [T], _ write: (T, inout Self) throws -> Void) throws {
+        byte(0x5B)
+        for i in items.indices {
+            if i > 0 { byte(0x2C) }
+            try write(items[i], &self)
+        }
+        byte(0x5D)
+    }
+
     mutating func bool(_ value: Bool) {
         if value { raw("true") } else { raw("false") }
     }
@@ -162,7 +183,7 @@ struct JsonStreamWriter {
         _ nodes: [Node],
         children: KeyPath<Node, [Node]?>,
         childrenPrefix: StaticString,
-        writeHeader: (inout JsonStreamWriter, Node) throws -> Void
+        writeHeader: (Node, inout JsonStreamWriter) throws -> Void
     ) throws {
         var stack = [nodes[...]]
         byte(0x5B)
@@ -176,7 +197,7 @@ struct JsonStreamWriter {
             if siblings.startIndex > 0 { byte(0x2C) }
             siblings.removeFirst()
             stack.append(siblings)
-            try writeHeader(&self, node)
+            try writeHeader(node, &self)
             if let nested = node[keyPath: children] {
                 raw(childrenPrefix)
                 stack.append(nested[...])

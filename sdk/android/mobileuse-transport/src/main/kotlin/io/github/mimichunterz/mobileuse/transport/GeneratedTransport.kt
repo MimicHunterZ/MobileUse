@@ -467,10 +467,7 @@ internal object GeneratedWireCodec {
             writer.raw(",\"windowOrigin\":")
             writePoint(fieldValue, writer)
         }
-        value.hasWindowFocus?.let { fieldValue ->
-            writer.raw(",\"hasWindowFocus\":")
-            writer.bool(fieldValue)
-        }
+        writer.optional(",\"hasWindowFocus\":", value.hasWindowFocus)
         writer.byte(0x7D)
     }
 
@@ -1023,12 +1020,7 @@ internal object GeneratedWireCodec {
         writer.raw("{\"value\":")
         writeEvalData(value.value, writer)
         writer.raw(",\"handles\":")
-        writer.byte(0x5B)
-        for (i in value.handles.indices) {
-            if (i > 0) writer.byte(0x2C)
-            writer.string(value.handles[i])
-        }
-        writer.byte(0x5D)
+        writer.array(value.handles) { writer.string(it) }
         writer.byte(0x7D)
     }
 
@@ -1546,22 +1538,10 @@ internal object GeneratedWireCodec {
     internal fun writeNodeState(value: NodeState, writer: JsonStreamWriter) {
         writer.raw("{\"enabled\":")
         writer.bool(value.enabled)
-        value.checked?.let { fieldValue ->
-            writer.raw(",\"checked\":")
-            writer.bool(fieldValue)
-        }
-        value.selected?.let { fieldValue ->
-            writer.raw(",\"selected\":")
-            writer.bool(fieldValue)
-        }
-        value.focused?.let { fieldValue ->
-            writer.raw(",\"focused\":")
-            writer.bool(fieldValue)
-        }
-        value.scrollable?.let { fieldValue ->
-            writer.raw(",\"scrollable\":")
-            writer.bool(fieldValue)
-        }
+        writer.optional(",\"checked\":", value.checked)
+        writer.optional(",\"selected\":", value.selected)
+        writer.optional(",\"focused\":", value.focused)
+        writer.optional(",\"scrollable\":", value.scrollable)
         writer.byte(0x7D)
     }
 
@@ -1633,10 +1613,7 @@ internal object GeneratedWireCodec {
         writer.int(value.byId)
         writer.raw(",\"byName\":")
         writer.string(value.byName)
-        value.inferred?.let { fieldValue ->
-            writer.raw(",\"inferred\":")
-            writer.bool(fieldValue)
-        }
+        writer.optional(",\"inferred\":", value.inferred)
         writer.byte(0x7D)
     }
 
@@ -1685,12 +1662,7 @@ internal object GeneratedWireCodec {
     internal fun writeHitPathM(value: HitPathM, writer: JsonStreamWriter) {
         writer.raw("{\"verb\":\"M\"")
         writer.raw(",\"coords\":")
-        writer.byte(0x5B)
-        for (i in value.coords.indices) {
-            if (i > 0) writer.byte(0x2C)
-            writer.double(value.coords[i])
-        }
-        writer.byte(0x5D)
+        writer.array(value.coords) { writer.double(it) }
         writer.byte(0x7D)
     }
 
@@ -1712,12 +1684,7 @@ internal object GeneratedWireCodec {
     internal fun writeHitPathL(value: HitPathL, writer: JsonStreamWriter) {
         writer.raw("{\"verb\":\"L\"")
         writer.raw(",\"coords\":")
-        writer.byte(0x5B)
-        for (i in value.coords.indices) {
-            if (i > 0) writer.byte(0x2C)
-            writer.double(value.coords[i])
-        }
-        writer.byte(0x5D)
+        writer.array(value.coords) { writer.double(it) }
         writer.byte(0x7D)
     }
 
@@ -1739,12 +1706,7 @@ internal object GeneratedWireCodec {
     internal fun writeHitPathQ(value: HitPathQ, writer: JsonStreamWriter) {
         writer.raw("{\"verb\":\"Q\"")
         writer.raw(",\"coords\":")
-        writer.byte(0x5B)
-        for (i in value.coords.indices) {
-            if (i > 0) writer.byte(0x2C)
-            writer.double(value.coords[i])
-        }
-        writer.byte(0x5D)
+        writer.array(value.coords) { writer.double(it) }
         writer.byte(0x7D)
     }
 
@@ -1766,12 +1728,7 @@ internal object GeneratedWireCodec {
     internal fun writeHitPathC(value: HitPathC, writer: JsonStreamWriter) {
         writer.raw("{\"verb\":\"C\"")
         writer.raw(",\"coords\":")
-        writer.byte(0x5B)
-        for (i in value.coords.indices) {
-            if (i > 0) writer.byte(0x2C)
-            writer.double(value.coords[i])
-        }
-        writer.byte(0x5D)
+        writer.array(value.coords) { writer.double(it) }
         writer.byte(0x7D)
     }
 
@@ -1793,12 +1750,7 @@ internal object GeneratedWireCodec {
     internal fun writeHitPathZ(value: HitPathZ, writer: JsonStreamWriter) {
         writer.raw("{\"verb\":\"Z\"")
         writer.raw(",\"coords\":")
-        writer.byte(0x5B)
-        for (i in value.coords.indices) {
-            if (i > 0) writer.byte(0x2C)
-            writer.double(value.coords[i])
-        }
-        writer.byte(0x5D)
+        writer.array(value.coords) { writer.double(it) }
         writer.byte(0x7D)
     }
 
@@ -1854,12 +1806,7 @@ internal object GeneratedWireCodec {
         writer.raw(",\"evenOdd\":")
         writer.bool(value.evenOdd)
         writer.raw(",\"elements\":")
-        writer.byte(0x5B)
-        for (i in value.elements.indices) {
-            if (i > 0) writer.byte(0x2C)
-            writeHitPathElement(value.elements[i], writer)
-        }
-        writer.byte(0x5D)
+        writer.array(value.elements) { writeHitPathElement(it, writer) }
         writer.byte(0x7D)
     }
 
@@ -1892,12 +1839,7 @@ internal object GeneratedWireCodec {
             if (!first) writer.byte(0x2C)
             first = false
             writer.raw("\"blockerIds\":")
-            writer.byte(0x5B)
-            for (i in fieldValue.indices) {
-                if (i > 0) writer.byte(0x2C)
-                writer.int(fieldValue[i])
-            }
-            writer.byte(0x5D)
+            writer.array(fieldValue) { writer.int(it) }
         }
         value.clipsChildren?.let { fieldValue ->
             if (!first) writer.byte(0x2C)
@@ -2189,12 +2131,7 @@ internal object GeneratedWireCodec {
     internal fun writeGestureExclusive(value: GestureExclusive, writer: JsonStreamWriter) {
         writer.raw("{\"kind\":\"exclusive\"")
         writer.raw(",\"children\":")
-        writer.byte(0x5B)
-        for (i in value.children.indices) {
-            if (i > 0) writer.byte(0x2C)
-            writeGestureTree(value.children[i], writer)
-        }
-        writer.byte(0x5D)
+        writer.array(value.children) { writeGestureTree(it, writer) }
         writer.byte(0x7D)
     }
 
@@ -2216,12 +2153,7 @@ internal object GeneratedWireCodec {
     internal fun writeGestureSequence(value: GestureSequence, writer: JsonStreamWriter) {
         writer.raw("{\"kind\":\"sequence\"")
         writer.raw(",\"children\":")
-        writer.byte(0x5B)
-        for (i in value.children.indices) {
-            if (i > 0) writer.byte(0x2C)
-            writeGestureTree(value.children[i], writer)
-        }
-        writer.byte(0x5D)
+        writer.array(value.children) { writeGestureTree(it, writer) }
         writer.byte(0x7D)
     }
 
@@ -2243,12 +2175,7 @@ internal object GeneratedWireCodec {
     internal fun writeGestureSimultaneous(value: GestureSimultaneous, writer: JsonStreamWriter) {
         writer.raw("{\"kind\":\"simultaneous\"")
         writer.raw(",\"children\":")
-        writer.byte(0x5B)
-        for (i in value.children.indices) {
-            if (i > 0) writer.byte(0x2C)
-            writeGestureTree(value.children[i], writer)
-        }
-        writer.byte(0x5D)
+        writer.array(value.children) { writeGestureTree(it, writer) }
         writer.byte(0x7D)
     }
 
@@ -2452,12 +2379,7 @@ internal object GeneratedWireCodec {
         writer.string(value.byName)
         value.cells?.let { fieldValue ->
             writer.raw(",\"cells\":")
-            writer.byte(0x5B)
-            for (i in fieldValue.indices) {
-                if (i > 0) writer.byte(0x2C)
-                writeRect(fieldValue[i], writer)
-            }
-            writer.byte(0x5D)
+            writer.array(fieldValue) { writeRect(it, writer) }
         }
         writer.raw(",\"source\":")
         writer.string(value.source.wireValue)
@@ -2492,19 +2414,9 @@ internal object GeneratedWireCodec {
         writer.raw(",\"tested\":")
         writeRect(value.tested, writer)
         writer.raw(",\"remaining\":")
-        writer.byte(0x5B)
-        for (i in value.remaining.indices) {
-            if (i > 0) writer.byte(0x2C)
-            writeRect(value.remaining[i], writer)
-        }
-        writer.byte(0x5D)
+        writer.array(value.remaining) { writeRect(it, writer) }
         writer.raw(",\"blockers\":")
-        writer.byte(0x5B)
-        for (i in value.blockers.indices) {
-            if (i > 0) writer.byte(0x2C)
-            writeOcclusionBlocker(value.blockers[i], writer)
-        }
-        writer.byte(0x5D)
+        writer.array(value.blockers) { writeOcclusionBlocker(it, writer) }
         writer.byte(0x7D)
     }
 
@@ -2555,30 +2467,12 @@ internal object GeneratedWireCodec {
         writer.string(value.className)
         writer.raw(",\"simpleName\":")
         writer.string(value.simpleName)
-        value.role?.let { fieldValue ->
-            writer.raw(",\"role\":")
-            writer.string(fieldValue)
-        }
-        value.text?.let { fieldValue ->
-            writer.raw(",\"text\":")
-            writer.string(fieldValue)
-        }
-        value.label?.let { fieldValue ->
-            writer.raw(",\"label\":")
-            writer.string(fieldValue)
-        }
-        value.hint?.let { fieldValue ->
-            writer.raw(",\"hint\":")
-            writer.string(fieldValue)
-        }
-        value.value?.let { fieldValue ->
-            writer.raw(",\"value\":")
-            writer.string(fieldValue)
-        }
-        value.testId?.let { fieldValue ->
-            writer.raw(",\"testId\":")
-            writer.string(fieldValue)
-        }
+        writer.optional(",\"role\":", value.role)
+        writer.optional(",\"text\":", value.text)
+        writer.optional(",\"label\":", value.label)
+        writer.optional(",\"hint\":", value.hint)
+        writer.optional(",\"value\":", value.value)
+        writer.optional(",\"testId\":", value.testId)
         writer.raw(",\"bounds\":")
         writeRect(value.bounds, writer)
         writer.raw(",\"state\":")
@@ -2588,18 +2482,10 @@ internal object GeneratedWireCodec {
             writeNodeVisibility(fieldValue, writer)
         }
         writer.raw(",\"actions\":")
-        writer.byte(0x5B)
-        for (i in value.actions.indices) {
-            if (i > 0) writer.byte(0x2C)
-            writer.string(value.actions[i].wireValue)
-        }
-        writer.byte(0x5D)
+        writer.array(value.actions) { writer.string(it.wireValue) }
         writer.raw(",\"origin\":")
         writer.string(value.origin)
-        value.source?.let { fieldValue ->
-            writer.raw(",\"source\":")
-            writer.string(fieldValue)
-        }
+        writer.optional(",\"source\":", value.source)
         value.ios?.let { fieldValue ->
             writer.raw(",\"ios\":")
             writeIosNodeInfo(fieldValue, writer)
@@ -2693,14 +2579,8 @@ internal object GeneratedWireCodec {
             writer.raw(",\"rootId\":")
             writer.int(fieldValue)
         }
-        value.isContainer?.let { fieldValue ->
-            writer.raw(",\"isContainer\":")
-            writer.bool(fieldValue)
-        }
-        value.isPresented?.let { fieldValue ->
-            writer.raw(",\"isPresented\":")
-            writer.bool(fieldValue)
-        }
+        writer.optional(",\"isContainer\":", value.isContainer)
+        writer.optional(",\"isPresented\":", value.isPresented)
     }
 
     private val keysPageNode = setOf("id", "className", "simpleName", "rootId", "isContainer", "isPresented", "children")
@@ -2753,19 +2633,12 @@ internal object GeneratedWireCodec {
             writer.int(fieldValue)
         }
         writer.raw(",\"roots\":")
-        writer.writeForest(value.roots, { it.children }, ",\"children\":[") { w, item ->
-            writeRawNodeHeader(item, w)
-        }
+        writer.writeForest(value.roots, { it.children }, ",\"children\":[", ::writeRawNodeHeader)
         value.pages?.let { fieldValue ->
             writer.raw(",\"pages\":")
-            writer.writeForest(fieldValue, { it.children }, ",\"children\":[") { w, item ->
-                writePageNodeHeader(item, w)
-            }
+            writer.writeForest(fieldValue, { it.children }, ",\"children\":[", ::writePageNodeHeader)
         }
-        value.truncated?.let { fieldValue ->
-            writer.raw(",\"truncated\":")
-            writer.bool(fieldValue)
-        }
+        writer.optional(",\"truncated\":", value.truncated)
         writer.byte(0x7D)
     }
 
