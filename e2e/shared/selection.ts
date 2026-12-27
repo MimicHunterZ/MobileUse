@@ -11,6 +11,16 @@ export interface Batch {
   only?: string[];
 }
 
+// CoreSimulator's iOS-26-0 runtime can boot a 26.0.1 system image. The matrix
+// identifies a major/minor pair, while the device reports its full OS version.
+export function verifyIOSVersion(runtime: string, version: unknown) {
+  const parts = typeof version === "string" && /^(\d+)\.(\d+)(?:\.\d+)?$/.exec(version);
+  assert(
+    parts && `${parts[1]}-${parts[2]}` === runtime,
+    `Wrong simulator runtime: expected iOS-${runtime}, got ${version}`,
+  );
+}
+
 export function readBatch(value: unknown, app: Demo, platform: Platform): Batch {
   assert(value && typeof value === "object" && !Array.isArray(value), "Invalid E2E plan");
   const batch = value as Batch;

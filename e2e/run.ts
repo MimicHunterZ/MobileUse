@@ -20,6 +20,7 @@ import {
   counts,
   exactPattern,
   readBatch,
+  verifyIOSVersion,
   verifyResults,
 } from "./shared/selection.ts";
 import { measure, startPhase } from "./shared/timing.ts";
@@ -60,24 +61,27 @@ function output(command: string, ...args: string[]) {
   return execFileSync(command, args, { cwd: root, encoding: "utf8" }).trim();
 }
 
-function devices(platform: string, target?: string): string[] {
+function devices(platform: string, target?: string): { online: string[]; iosVersion?: string } {
   if (platform === "android") {
-    return output("adb", "devices")
+    const online = output("adb", "devices")
       .split("\n")
       .flatMap((line) => line.match(/^(\S+)\s+device$/)?.[1] ?? []);
+    return { online };
   }
   const { MOBILEUSE_E2E_IOS_RUNTIME: runtime } = process.env;
   if (runtime && target) {
     // CI already resolved a unique UDID from the runtime-specific list. Validate
     // that exact live simulator without traversing every installed runtime again.
-    const version = output("xcrun", "simctl", "getenv", target, "SIMULATOR_RUNTIME_VERSION");
-    assert.equal(version, runtime.replaceAll("-", "."), "Wrong simulator runtime");
-    return [target];
+    const iosVersion = output("xcrun", "simctl", "getenv", target, "SIMULATOR_RUNTIME_VERSION");
+    verifyIOSVersion(runtime, iosVersion);
+    console.log(`[e2e] iOS ${iosVersion} on ${target}`);
+    return { online: [target], iosVersion };
   }
   const { devices } = JSON.parse(output("xcrun", "simctl", "list", "devices", "booted", "--json"));
-  return Object.entries<{ udid: string }[]>(devices)
+  const online = Object.entries<{ udid: string }[]>(devices)
     .filter(([key]) => key.includes(".iOS-"))
     .flatMap(([, items]) => items.map((item) => item.udid));
+  return { online };
 }
 
 function directory(name: string) {
@@ -159,8 +163,8 @@ async function main() {
   if (isolation) assert(android, "Specify --android-device SERIAL for isolation");
   const dir = directory(app === "flutter" ? `flutter-${platform}` : app);
   const requested = values.device ?? runEnv.MOBILEUSE_E2E_DEVICE;
-  const online = offline
-    ? []
+  const { online, iosVersion } = offline
+    ? { online: [] }
     : measure(dir, "devices", () => devices(platform, second ? undefined : requested));
   const device = offline ? undefined : (requested ?? (online.length === 1 ? online[0] : undefined));
   if (!offline)
@@ -173,7 +177,8 @@ async function main() {
       device !== second && online.includes(second),
       "Expected a distinct booted second device",
     );
-  if (android) assert(devices("android").includes(android), "Expected an online Android device");
+  if (android)
+    assert(devices("android").online.includes(android), "Expected an online Android device");
   const report = review ? join(dir, "review.html") : undefined;
   const env = {
     ...process.env,
@@ -192,6 +197,7 @@ async function main() {
       {
         app,
         platform,
+        iosVersion,
         device,
         second,
         android,
@@ -253,7 +259,7 @@ async function main() {
   const { GITHUB_STEP_SUMMARY: summary } = process.env;
   if (batch && summary) {
     const lines = [
-      `#### ${app} on ${platform}`,
+      `#### ${app} on ${iosVersion ? `iOS ${iosVersion}` : platform}`,
       "",
       "| Suite | Planned | Passed | Failed | Skipped | Missing | Duplicate |",
       "|---|---:|---:|---:|---:|---:|---:|",
@@ -280,9 +286,13 @@ async function main() {
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line));
-    writeFileSync(receipt, JSON.stringify({ app, platform, device, expected, passed, timings }), {
-      flag: "wx",
-    });
+    writeFileSync(
+      receipt,
+      JSON.stringify({ app, platform, device, iosVersion, expected, passed, timings }),
+      {
+        flag: "wx",
+      },
+    );
   }
   if (report) assert(existsSync(report), `Missing report: ${report}`);
 }

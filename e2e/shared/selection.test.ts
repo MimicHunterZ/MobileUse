@@ -1,12 +1,27 @@
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { checkSelection, counts, exactPattern, readBatch, verifyResults } from "./selection.ts";
+import {
+  checkSelection,
+  counts,
+  exactPattern,
+  readBatch,
+  verifyIOSVersion,
+  verifyResults,
+} from "./selection.ts";
 
 const root = process.cwd();
 const file = "e2e/ios/session.e2e.ts";
 const other = "e2e/ios/identity.e2e.ts";
 const expected = [{ file, name: "session > query (1)" }];
 const plan = { app: "ios", platform: "ios", suites: ["session"], only: ["session > query (1)"] };
+
+test("matches the reported iOS version to the selected runtime, including patch releases", () => {
+  verifyIOSVersion("18-5", "18.5");
+  verifyIOSVersion("26-0", "26.0");
+  verifyIOSVersion("26-0", "26.0.1");
+  for (const other of [undefined, "", "26", "26.0.", "26.0x", "26.0.1.2", "26.01", "26.1", "18.5"])
+    expect(() => verifyIOSVersion("26-0", other)).toThrow(/Wrong simulator runtime/);
+});
 
 test("plans have an exact host, file and test set", () => {
   const batch = readBatch(plan, "ios", "ios");

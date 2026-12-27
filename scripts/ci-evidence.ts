@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkSelection, type Registration, testKeys } from "../e2e/shared/selection.ts";
+import {
+  checkSelection,
+  type Registration,
+  testKeys,
+  verifyIOSVersion,
+} from "../e2e/shared/selection.ts";
 import type { Gate } from "./ci-changes.ts";
 import type { DeviceJob } from "./ci-matrix.ts";
 
@@ -9,6 +14,7 @@ export interface Receipt {
   app: string;
   platform: string;
   device?: string;
+  iosVersion?: string;
   expected: Registration[];
   passed: Registration[];
 }
@@ -56,6 +62,14 @@ export function verifyJob(job: DeviceJob, evidence: Evidence) {
         run.device === evidence.device,
       `Wrong host for ${job.id}`,
     );
+    if (batch.platform === "ios") {
+      verifyIOSVersion(job.runtime, run.iosVersion);
+      assert.equal(
+        run.iosVersion,
+        evidence.runs[0]?.iosVersion,
+        `iOS version changed in ${job.id}`,
+      );
+    } else assert.equal(run.iosVersion, undefined, job.id);
     const files = batch.suites.map((name) => `e2e/${batch.app}/${name}.e2e.ts`);
     checkSelection(run.expected, files, batch.only);
     assert.deepEqual(testKeys(run.expected), testKeys(run.passed), `Incomplete run: ${job.id}`);
