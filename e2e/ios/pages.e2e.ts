@@ -53,13 +53,16 @@ test("page roots, window order and presentation", () =>
     assert(walk([alert.page("UIAlertController")]).some((n) => n.text === "Review changes"));
     await advance(500);
     const other = snapshot();
-    assert.equal(other.page("OtherPage").testId, "other");
+    const old = other.page("OtherPage");
+    assert.equal(old.testId, "other");
+    const page = one(other.pages.filter((p) => p.simpleName === "OtherPage"));
+    assert.equal(page.rootId, old.id);
     assert(!other.pages.some((p) => ["DetailPage", "UIAlertController"].includes(p.simpleName)));
     await advance(500);
-    const old = other.page("OtherPage");
     const error = (code: number, ...args: string[]) =>
       mobileuse.error(code, "tree", ...args, "--format", "json", ...target).code;
     assert.equal(error(8), "APP_NOT_FOREGROUND");
+    assert.equal(error(8, ref(page)), "APP_NOT_FOREGROUND");
     assert.equal(error(8, ref(old)), "APP_NOT_FOREGROUND");
     await advance(500);
     const restored = snapshot().page("OtherPage");
