@@ -36,10 +36,7 @@ export function buildStreamContext(
         `Stream JSON encoding does not support shapeUnion "${def.name}" reachable from [${roots.join(", ")}]`,
       );
     }
-    const refs = references(def);
-    if (def.kind === "object" && def.name === "EvalValue")
-      refs.push("EvalHandle", "EvalValueSummary");
-    return refs;
+    return references(def);
   });
 
   const recursiveFieldByObject = new Map<string, FieldDef>();

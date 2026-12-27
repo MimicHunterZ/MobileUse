@@ -13,7 +13,7 @@ import { emitTransportEvalDataCodec, emitTransportHostExtensionsCodec } from "./
 
 export function emitSwiftTransport(
   {
-    types: defs,
+    transportTypes: { ios: defs },
     rpcEnvelopeTypes,
     streamable,
     rpcSuccessEnvelope,
@@ -67,11 +67,11 @@ export function emitSwiftTransport(
   lines.push("internal enum GeneratedWireCodec {");
   lines.push(...emitWirePrimitives(byName.has("RpcMessage")));
 
-  if (hostExtensions) {
+  if (hostExtensions && byName.has("RawNode")) {
     lines.push("", ...emitTransportHostExtensionsCodec(streamable.has("RawNode")));
   }
 
-  if (evalData) {
+  if (evalData && byName.has(evalData.ownerType)) {
     lines.push("", ...emitTransportEvalDataCodec(evalData, streamable.has(evalData.ownerType)));
   }
 

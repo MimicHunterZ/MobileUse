@@ -14,7 +14,7 @@ import { computeSuperInterfaces, emitKotlinModelDef } from "./model.ts";
 
 export function emitKotlinTransport(
   {
-    types: defs,
+    transportTypes: { android: defs },
     rpcEnvelopeTypes,
     streamable,
     rpcSuccessEnvelope,
@@ -70,11 +70,11 @@ export function emitKotlinTransport(
     "internal object GeneratedWireCodec {",
   );
 
-  if (hostExtensions) {
+  if (hostExtensions && byName.has("RawNode")) {
     lines.push(...emitTransportHostExtensionsCodec(streamable.has("RawNode")), "");
   }
 
-  if (evalData) {
+  if (evalData && byName.has(evalData.ownerType)) {
     lines.push(...emitTransportEvalDataCodec(evalData, streamable.has(evalData.ownerType)), "");
   }
 

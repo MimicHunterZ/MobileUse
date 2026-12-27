@@ -1,12 +1,16 @@
 import type { TSchema } from "@sinclair/typebox";
-import { FLUTTER_EVAL_EXTENSION } from "../schema/eval.ts";
 import {
+  FLUTTER_EVAL_EXTENSION,
   FLUTTER_EVAL_OPERATIONS,
+  PingParamsSchema,
+  SDK_OUTBOUND_EVENTS,
   type SdkErrorDataSpec,
   type SdkModuleSpec,
   type SdkPlatform,
   type SdkServices,
-} from "../schema/methods.ts";
+  SessionRejectParamsSchema,
+  SessionWelcomeParamsSchema,
+} from "../schema/index.ts";
 import type {
   DiscriminatedUnionDef,
   FieldDef,
@@ -166,6 +170,7 @@ export interface RpcModulePlan<P extends SdkPlatform> {
 
 export interface GenerationPlan {
   types: PlanType[];
+  transportTypes: Record<SdkPlatform, PlanType[]>;
   rpcEnvelopeTypes: ReadonlySet<string>;
   streamable: ReadonlySet<string>;
   rpcSuccessEnvelope: RpcSuccessEnvelopePlan | undefined;
@@ -552,11 +557,39 @@ export function buildGenerationPlan(
   const rpcServices = collectPlatformServices(rpcModules);
   const iosRpcModules = planPlatformRpcModules(context.byName, sdkModules, "ios");
   const iosRpcServices = collectPlatformServices(iosRpcModules);
+
+  function transportTypes(modules: RpcModulePlan<SdkPlatform>[]) {
+    if (!sdkModules.length) return types;
+    const events = [
+      PingParamsSchema,
+      SessionRejectParamsSchema,
+      SessionWelcomeParamsSchema,
+      ...Object.values(SDK_OUTBOUND_EVENTS),
+    ];
+    const codecs = [
+      ...rpcEnvelopeTypes,
+      ...roots,
+      ...events.map((schema) => schemaId(schema, "Session event")),
+    ];
+    for (const { methods } of modules) {
+      for (const { paramsType, resultType, invalidArgsErrorData } of methods) {
+        codecs.push(paramsType, resultType);
+        if (invalidArgsErrorData) codecs.push(invalidArgsErrorData.typeName);
+      }
+    }
+    const reachable = reachableTypes(context.byName, codecs, references);
+    return types.filter((type) => reachable.has(type.name));
+  }
+
   const hostExtensions = types.some(
     (def) =>
       def.kind === "object" && def.fields.some((field) => field.type.kind === "hostExtensions"),
   );
   return {
+    transportTypes: {
+      android: transportTypes(rpcModules),
+      ios: transportTypes(iosRpcModules),
+    },
     streamable: context.streamable,
     rpcEnvelopeTypes,
     rpcSuccessEnvelope: planRpcSuccessEnvelope(defs),

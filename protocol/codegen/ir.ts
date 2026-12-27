@@ -57,10 +57,13 @@ export type TypeDef = StringEnumDef | ObjectDef | DiscriminatedUnionDef | ShapeU
 export function references(def: TypeDef): string[] {
   if (def.kind === "stringEnum") return [];
   if (def.kind !== "object") return def.variants.map((variant) => variant.memberName);
-  return def.fields.flatMap(({ type }) => {
+  const refs = def.fields.flatMap(({ type }) => {
     while (type.kind === "array") type = type.item;
     return type.kind === "ref" ? [type.name] : [];
   });
+  // EvalData wraps typed values behind the schema's open JSON field.
+  if (def.name === "EvalValue") refs.push("EvalHandle", "EvalValueSummary");
+  return refs;
 }
 
 export function reachableTypes(

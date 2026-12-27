@@ -902,54 +902,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    internal fun encodeIosEvalResolveParams(value: IosEvalResolveParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["target"] = encodeEvalTarget(value.target)
-        return JsonObject(map)
-    }
-
-    private val keysIosEvalResolveParams = setOf("target")
-    internal fun decodeIosEvalResolveParams(value: JsonValue): IosEvalResolveParams {
-        val obj = strictObject(value, "IosEvalResolveParams", keysIosEvalResolveParams)
-        return IosEvalResolveParams(
-            target = decodeEvalTarget(obj.require("target", "IosEvalResolveParams"))
-        )
-    }
-
-    internal fun encodeIosEvalResolveResult(value: IosEvalResolveResult): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["session"] = JsonNumber.of(value.session)
-        map["bridgeModule"] = JsonString(value.bridgeModule)
-        map["pinId"] = JsonString(value.pinId)
-        value.address?.let { map["address"] = JsonString(it) }
-        return JsonObject(map)
-    }
-
-    private val keysIosEvalResolveResult = setOf("session", "bridgeModule", "pinId", "address")
-    internal fun decodeIosEvalResolveResult(value: JsonValue): IosEvalResolveResult {
-        val obj = strictObject(value, "IosEvalResolveResult", keysIosEvalResolveResult)
-        return IosEvalResolveResult(
-            session = JsonCodec.asInt(obj.require("session", "IosEvalResolveResult"), "IosEvalResolveResult.session"),
-            bridgeModule = JsonCodec.asString(obj.require("bridgeModule", "IosEvalResolveResult"), "IosEvalResolveResult.bridgeModule"),
-            pinId = JsonCodec.asString(obj.require("pinId", "IosEvalResolveResult"), "IosEvalResolveResult.pinId"),
-            address = obj.entries["address"]?.let { JsonCodec.asString(it, "IosEvalResolveResult.address") }
-        )
-    }
-
-    internal fun encodeIosEvalExecuteParams(value: IosEvalExecuteParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["pinId"] = JsonString(value.pinId)
-        return JsonObject(map)
-    }
-
-    private val keysIosEvalExecuteParams = setOf("pinId")
-    internal fun decodeIosEvalExecuteParams(value: JsonValue): IosEvalExecuteParams {
-        val obj = strictObject(value, "IosEvalExecuteParams", keysIosEvalExecuteParams)
-        return IosEvalExecuteParams(
-            pinId = JsonCodec.asString(obj.require("pinId", "IosEvalExecuteParams"), "IosEvalExecuteParams.pinId")
-        )
-    }
-
     internal fun encodeFlutterEvalResolveRpcParams(value: FlutterEvalResolveRpcParams): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["target"] = encodeEvalTarget(value.target)
@@ -994,24 +946,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    internal fun encodeFlutterEvalResolveParams(value: FlutterEvalResolveParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["target"] = encodeEvalTarget(value.target)
-        map["session"] = JsonNumber.of(value.session)
-        value.pinTtlMs?.let { map["pinTtlMs"] = JsonNumber.of(it) }
-        return JsonObject(map)
-    }
-
-    private val keysFlutterEvalResolveParams = setOf("target", "session", "pinTtlMs")
-    internal fun decodeFlutterEvalResolveParams(value: JsonValue): FlutterEvalResolveParams {
-        val obj = strictObject(value, "FlutterEvalResolveParams", keysFlutterEvalResolveParams)
-        return FlutterEvalResolveParams(
-            target = decodeEvalTarget(obj.require("target", "FlutterEvalResolveParams")),
-            session = JsonCodec.asInt(obj.require("session", "FlutterEvalResolveParams"), "FlutterEvalResolveParams.session"),
-            pinTtlMs = obj.entries["pinTtlMs"]?.let { JsonCodec.asInt(it, "FlutterEvalResolveParams.pinTtlMs") }
-        )
-    }
-
     internal fun encodeFlutterEvalResolveResult(value: FlutterEvalResolveResult): JsonObject {
         val map = LinkedHashMap<String, JsonValue>()
         map["vmServiceUri"] = JsonString(value.vmServiceUri)
@@ -1027,20 +961,6 @@ internal object GeneratedWireCodec {
             vmServiceUri = JsonCodec.asString(obj.require("vmServiceUri", "FlutterEvalResolveResult"), "FlutterEvalResolveResult.vmServiceUri"),
             isolateId = JsonCodec.asString(obj.require("isolateId", "FlutterEvalResolveResult"), "FlutterEvalResolveResult.isolateId"),
             pinId = JsonCodec.asString(obj.require("pinId", "FlutterEvalResolveResult"), "FlutterEvalResolveResult.pinId")
-        )
-    }
-
-    internal fun encodeFlutterEvalCloseParams(value: FlutterEvalCloseParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["session"] = JsonNumber.of(value.session)
-        return JsonObject(map)
-    }
-
-    private val keysFlutterEvalCloseParams = setOf("session")
-    internal fun decodeFlutterEvalCloseParams(value: JsonValue): FlutterEvalCloseParams {
-        val obj = strictObject(value, "FlutterEvalCloseParams", keysFlutterEvalCloseParams)
-        return FlutterEvalCloseParams(
-            session = JsonCodec.asInt(obj.require("session", "FlutterEvalCloseParams"), "FlutterEvalCloseParams.session")
         )
     }
 
@@ -1189,66 +1109,6 @@ internal object GeneratedWireCodec {
             call = JsonCodec.asString(obj.require("call", "FlutterCallSite"), "FlutterCallSite.call"),
             local = JsonCodec.asBoolean(obj.require("local", "FlutterCallSite"), "FlutterCallSite.local"),
             depth = JsonCodec.asInt(obj.require("depth", "FlutterCallSite"), "FlutterCallSite.depth")
-        )
-    }
-
-    internal fun encodeFlutterElementTable(value: FlutterElementTable): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["isolateId"] = JsonString(value.isolateId)
-        map["viewId"] = JsonNumber.of(value.viewId)
-        map["byNode"] = JsonArray(value.byNode.map { item -> JsonNumber.of(item) })
-        map["retained"] = JsonArray(value.retained.map { item -> JsonNumber.of(item) })
-        return JsonObject(map)
-    }
-
-    private val keysFlutterElementTable = setOf("isolateId", "viewId", "byNode", "retained")
-    internal fun decodeFlutterElementTable(value: JsonValue): FlutterElementTable {
-        val obj = strictObject(value, "FlutterElementTable", keysFlutterElementTable)
-        return FlutterElementTable(
-            isolateId = JsonCodec.asString(obj.require("isolateId", "FlutterElementTable"), "FlutterElementTable.isolateId"),
-            viewId = JsonCodec.asInt(obj.require("viewId", "FlutterElementTable"), "FlutterElementTable.viewId"),
-            byNode = JsonCodec.asArray(obj.require("byNode", "FlutterElementTable"), "FlutterElementTable.byNode").items.map { item -> JsonCodec.asInt(item, "FlutterElementTable.byNode[]") },
-            retained = JsonCodec.asArray(obj.require("retained", "FlutterElementTable"), "FlutterElementTable.retained").items.map { item -> JsonCodec.asInt(item, "FlutterElementTable.retained[]") }
-        )
-    }
-
-    internal fun encodeFlutterSourceSite(value: FlutterSourceSite): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["fileIndex"] = JsonNumber.of(value.fileIndex)
-        map["line"] = JsonNumber.of(value.line)
-        map["column"] = JsonNumber.of(value.column)
-        map["call"] = JsonString(value.call)
-        map["local"] = JsonBool(value.local)
-        return JsonObject(map)
-    }
-
-    private val keysFlutterSourceSite = setOf("fileIndex", "line", "column", "call", "local")
-    internal fun decodeFlutterSourceSite(value: JsonValue): FlutterSourceSite {
-        val obj = strictObject(value, "FlutterSourceSite", keysFlutterSourceSite)
-        return FlutterSourceSite(
-            fileIndex = JsonCodec.asInt(obj.require("fileIndex", "FlutterSourceSite"), "FlutterSourceSite.fileIndex"),
-            line = JsonCodec.asInt(obj.require("line", "FlutterSourceSite"), "FlutterSourceSite.line"),
-            column = JsonCodec.asInt(obj.require("column", "FlutterSourceSite"), "FlutterSourceSite.column"),
-            call = JsonCodec.asString(obj.require("call", "FlutterSourceSite"), "FlutterSourceSite.call"),
-            local = JsonCodec.asBoolean(obj.require("local", "FlutterSourceSite"), "FlutterSourceSite.local")
-        )
-    }
-
-    internal fun encodeFlutterSourceTable(value: FlutterSourceTable): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["files"] = JsonArray(value.files.map { item -> JsonString(item) })
-        map["sites"] = JsonArray(value.sites.map { item -> encodeFlutterSourceSite(item) })
-        map["byNode"] = JsonArray(value.byNode.map { item -> JsonNumber.of(item) })
-        return JsonObject(map)
-    }
-
-    private val keysFlutterSourceTable = setOf("files", "sites", "byNode")
-    internal fun decodeFlutterSourceTable(value: JsonValue): FlutterSourceTable {
-        val obj = strictObject(value, "FlutterSourceTable", keysFlutterSourceTable)
-        return FlutterSourceTable(
-            files = JsonCodec.asArray(obj.require("files", "FlutterSourceTable"), "FlutterSourceTable.files").items.map { item -> JsonCodec.asString(item, "FlutterSourceTable.files[]") },
-            sites = JsonCodec.asArray(obj.require("sites", "FlutterSourceTable"), "FlutterSourceTable.sites").items.map { item -> decodeFlutterSourceSite(item) },
-            byNode = JsonCodec.asArray(obj.require("byNode", "FlutterSourceTable"), "FlutterSourceTable.byNode").items.map { item -> JsonCodec.asInt(item, "FlutterSourceTable.byNode[]") }
         )
     }
 
@@ -2982,9 +2842,6 @@ internal object GeneratedWireCodec {
 
     internal fun asResponse(value: EvalValue, id: String): RpcSuccessResponse =
         RpcSuccessResponse(id, encodeEvalValue(value))
-
-    internal fun asResponse(value: IosEvalResolveResult, id: String): RpcSuccessResponse =
-        RpcSuccessResponse(id, encodeIosEvalResolveResult(value))
 
     internal fun asResponse(value: EvalReleaseResult, id: String): RpcSuccessResponse =
         RpcSuccessResponse(id, encodeEvalReleaseResult(value))
