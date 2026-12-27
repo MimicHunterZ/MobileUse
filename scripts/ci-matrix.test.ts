@@ -39,6 +39,18 @@ test("all registered files select their own suite on every applicable host", () 
   }
 });
 
+test("only native Eval and Flutter log producers need the debugger before simulator boot", () => {
+  const needsDebugger = (path: string) =>
+    macMatrix(devicePlan([path]))
+      .filter((row) => row.lldb)
+      .map((row) => row.id);
+  expect(needsDebugger("e2e/ios/logs.e2e.ts")).toEqual([]);
+  expect(needsDebugger("e2e/flutter/run-input.e2e.ts")).toEqual([]);
+  expect(needsDebugger("e2e/ios/eval.e2e.ts")).toEqual(["ios-26-0-eval"]);
+  expect(needsDebugger("e2e/flutter/eval.e2e.ts")).toEqual(["flutter-ios-26-0"]);
+  expect(needsDebugger("e2e/flutter/logs.e2e.ts")).toEqual(["flutter-ios-26-0"]);
+});
+
 test("the default gate includes the old simulator matrix, Android instrumentation and Flutter smoke", () => {
   const plan = devicePlan([]);
   expect(plan.jobs.find((job) => job.id === "android-device")?.instrumentation).toBe(true);
