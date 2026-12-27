@@ -210,6 +210,23 @@ import Testing
     #expect(extNonNull)
 }
 
+@Test func strictVariantsCheckKeysBeforeReadingTheRequiredLiteral() throws {
+    let invalid = [
+        (#"{"kind":"node","unexpected":true}"#, "Unexpected field in EvalUnbound"),
+        ("{}", "Missing required field 'kind' in EvalUnbound"),
+        (#"{"kind":null}"#, "Expected string for EvalUnbound.kind"),
+        (#"{"kind":"node"}"#, "Expected EvalUnbound.kind == 'unbound', got 'node'"),
+    ]
+    for (source, reason) in invalid {
+        let value = try GeneratedWireCodec.parseJson(Data(source.utf8))
+        #expect(throws: ProtocolDecodeError(reason)) {
+            _ = try GeneratedWireCodec.decodeEvalUnbound(value)
+        }
+    }
+    let valid = try GeneratedWireCodec.parseJson(Data(#"{"kind":"unbound"}"#.utf8))
+    #expect(try GeneratedWireCodec.decodeEvalUnbound(valid) == EvalUnbound())
+}
+
 @Test func rejectsUnknownKeysAndInvalidTypesInStrictPayloads() {
     #expect(throws: ProtocolDecodeError.self) {
         _ = try GeneratedWireCodec.decodeUiGetTreeParams(.object(["unknownKey": .bool(true)]))

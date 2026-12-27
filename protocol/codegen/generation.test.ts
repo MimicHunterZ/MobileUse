@@ -146,7 +146,10 @@ it("keeps Kotlin and Swift wire codecs internal inside transport", () => {
   expect(transportKt).toContain(
     "internal fun writeSample(value: Sample, writer: JsonStreamWriter)",
   );
-  expect(transportKt).toContain("if (!keysSample.containsAll(obj.entries.keys))");
+  expect(transportKt).toContain('private val keysSample = setOf("label", "kind", "count")');
+  expect(transportKt).toContain('val obj = strictObject(value, "Sample", keysSample)');
+  expect(transportKt).toContain("if (!keys.containsAll(obj.entries.keys))");
+  expect(transportKt).toContain('requireLiteral(obj, "Sample", "kind", "示例")');
   expect(transportKt).not.toContain("public ");
 
   expect(protoSwift).not.toContain("JsonValue");
@@ -162,7 +165,12 @@ it("keeps Kotlin and Swift wire codecs internal inside transport", () => {
   expect(transportSwift).toContain(
     "internal static func writeSample(_ value: Sample, to writer: inout JsonStreamWriter) throws",
   );
-  expect(transportSwift).toContain("guard keysSample.isSuperset(of: obj.keys) else");
+  expect(transportSwift).toContain(
+    'private static let keysSample: Set<String> = ["label", "kind", "count"]',
+  );
+  expect(transportSwift).toContain('let obj = try strictObject(value, "Sample", keysSample)');
+  expect(transportSwift).toContain("guard keys.isSuperset(of: obj.keys) else");
+  expect(transportSwift).toContain('try requireLiteral(obj, "Sample", "kind", "示例")');
   expect(transportSwift).not.toContain("public ");
   expect(transportSwift).not.toContain("package ");
 });

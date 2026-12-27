@@ -141,6 +141,21 @@ internal enum GeneratedWireCodec {
         return fields
     }
 
+    private static func strictObject(_ value: JsonValue, _ label: String, _ keys: Set<String>) throws -> [String: JsonValue] {
+        let obj = try asObject(value, label)
+        guard keys.isSuperset(of: obj.keys) else {
+            throw ProtocolDecodeError("Unexpected field in \(label)")
+        }
+        return obj
+    }
+
+    private static func requireLiteral(_ obj: [String: JsonValue], _ owner: String, _ key: String, _ expected: String) throws {
+        let actual = try asString(try require(key, in: obj, owner: owner), "\(owner).\(key)")
+        guard actual == expected else {
+            throw ProtocolDecodeError("Expected \(owner).\(key) == '\(expected)', got '\(actual)'")
+        }
+    }
+
     private static func asArray(_ value: JsonValue, _ label: String) throws -> [JsonValue] {
         guard case .array(let items) = value else {
             throw ProtocolDecodeError("Expected array for \(label)")
@@ -661,10 +676,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysPoint: Set<String> = ["x", "y"]
     internal static func decodePoint(_ value: JsonValue) throws -> Point {
-        let obj = try asObject(value, "Point")
-        guard keysPoint.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in Point")
-        }
+        let obj = try strictObject(value, "Point", keysPoint)
         return Point(
             x: try asDouble(try require("x", in: obj, owner: "Point"), "Point.x"),
             y: try asDouble(try require("y", in: obj, owner: "Point"), "Point.y")
@@ -694,10 +706,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysRect: Set<String> = ["x", "y", "width", "height"]
     internal static func decodeRect(_ value: JsonValue) throws -> Rect {
-        let obj = try asObject(value, "Rect")
-        guard keysRect.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in Rect")
-        }
+        let obj = try strictObject(value, "Rect", keysRect)
         return Rect(
             x: try asDouble(try require("x", in: obj, owner: "Rect"), "Rect.x"),
             y: try asDouble(try require("y", in: obj, owner: "Rect"), "Rect.y"),
@@ -742,10 +751,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysScreenInfo: Set<String> = ["width", "height", "unit", "scale", "rotation", "windowOrigin", "hasWindowFocus"]
     internal static func decodeScreenInfo(_ value: JsonValue) throws -> ScreenInfo {
-        let obj = try asObject(value, "ScreenInfo")
-        guard keysScreenInfo.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in ScreenInfo")
-        }
+        let obj = try strictObject(value, "ScreenInfo", keysScreenInfo)
         return ScreenInfo(
             width: try asInt(try require("width", in: obj, owner: "ScreenInfo"), "ScreenInfo.width"),
             height: try asInt(try require("height", in: obj, owner: "ScreenInfo"), "ScreenInfo.height"),
@@ -767,10 +773,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysRpcError: Set<String> = ["code", "message", "data"]
     internal static func decodeRpcError(_ value: JsonValue) throws -> RpcError {
-        let obj = try asObject(value, "RpcError")
-        guard keysRpcError.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in RpcError")
-        }
+        let obj = try strictObject(value, "RpcError", keysRpcError)
         return RpcError(
             code: try decodeErrorCode(try require("code", in: obj, owner: "RpcError")),
             message: try asString(try require("message", in: obj, owner: "RpcError"), "RpcError.message"),
@@ -789,10 +792,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysRpcRequest: Set<String> = ["id", "method", "params", "timeoutMs"]
     internal static func decodeRpcRequest(_ value: JsonValue) throws -> RpcRequest {
-        let obj = try asObject(value, "RpcRequest")
-        guard keysRpcRequest.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in RpcRequest")
-        }
+        let obj = try strictObject(value, "RpcRequest", keysRpcRequest)
         return RpcRequest(
             id: try asString(try require("id", in: obj, owner: "RpcRequest"), "RpcRequest.id"),
             method: try asString(try require("method", in: obj, owner: "RpcRequest"), "RpcRequest.method"),
@@ -810,10 +810,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysRpcSuccessResponse: Set<String> = ["id", "result"]
     internal static func decodeRpcSuccessResponse(_ value: JsonValue) throws -> RpcSuccessResponse {
-        let obj = try asObject(value, "RpcSuccessResponse")
-        guard keysRpcSuccessResponse.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in RpcSuccessResponse")
-        }
+        let obj = try strictObject(value, "RpcSuccessResponse", keysRpcSuccessResponse)
         return RpcSuccessResponse(
             id: try asString(try require("id", in: obj, owner: "RpcSuccessResponse"), "RpcSuccessResponse.id"),
             result: try require("result", in: obj, owner: "RpcSuccessResponse")
@@ -829,10 +826,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysRpcErrorResponse: Set<String> = ["id", "error"]
     internal static func decodeRpcErrorResponse(_ value: JsonValue) throws -> RpcErrorResponse {
-        let obj = try asObject(value, "RpcErrorResponse")
-        guard keysRpcErrorResponse.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in RpcErrorResponse")
-        }
+        let obj = try strictObject(value, "RpcErrorResponse", keysRpcErrorResponse)
         return RpcErrorResponse(
             id: try asString(try require("id", in: obj, owner: "RpcErrorResponse"), "RpcErrorResponse.id"),
             error: try decodeRpcError(try require("error", in: obj, owner: "RpcErrorResponse"))
@@ -868,10 +862,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysRpcCancel: Set<String> = ["id"]
     internal static func decodeRpcCancel(_ value: JsonValue) throws -> RpcCancel {
-        let obj = try asObject(value, "RpcCancel")
-        guard keysRpcCancel.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in RpcCancel")
-        }
+        let obj = try strictObject(value, "RpcCancel", keysRpcCancel)
         return RpcCancel(
             id: try asString(try require("id", in: obj, owner: "RpcCancel"), "RpcCancel.id")
         )
@@ -886,10 +877,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysRpcEvent: Set<String> = ["method", "params"]
     internal static func decodeRpcEvent(_ value: JsonValue) throws -> RpcEvent {
-        let obj = try asObject(value, "RpcEvent")
-        guard keysRpcEvent.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in RpcEvent")
-        }
+        let obj = try strictObject(value, "RpcEvent", keysRpcEvent)
         return RpcEvent(
             method: try asString(try require("method", in: obj, owner: "RpcEvent"), "RpcEvent.method"),
             params: try optional("params", in: obj) { raw in try asObject(raw, "RpcEvent.params") }
@@ -938,10 +926,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysSdkInfo: Set<String> = ["version", "platform"]
     internal static func decodeSdkInfo(_ value: JsonValue) throws -> SdkInfo {
-        let obj = try asObject(value, "SdkInfo")
-        guard keysSdkInfo.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in SdkInfo")
-        }
+        let obj = try strictObject(value, "SdkInfo", keysSdkInfo)
         return SdkInfo(
             version: try asString(try require("version", in: obj, owner: "SdkInfo"), "SdkInfo.version"),
             platform: try decodePlatform(try require("platform", in: obj, owner: "SdkInfo"))
@@ -959,10 +944,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysAppInfo: Set<String> = ["id", "name", "version", "pid"]
     internal static func decodeAppInfo(_ value: JsonValue) throws -> AppInfo {
-        let obj = try asObject(value, "AppInfo")
-        guard keysAppInfo.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in AppInfo")
-        }
+        let obj = try strictObject(value, "AppInfo", keysAppInfo)
         return AppInfo(
             id: try asString(try require("id", in: obj, owner: "AppInfo"), "AppInfo.id"),
             name: try asString(try require("name", in: obj, owner: "AppInfo"), "AppInfo.name"),
@@ -981,10 +963,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysDeviceInfo: Set<String> = ["osVersion", "model", "simulatorUdid"]
     internal static func decodeDeviceInfo(_ value: JsonValue) throws -> DeviceInfo {
-        let obj = try asObject(value, "DeviceInfo")
-        guard keysDeviceInfo.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in DeviceInfo")
-        }
+        let obj = try strictObject(value, "DeviceInfo", keysDeviceInfo)
         return DeviceInfo(
             osVersion: try asString(try require("osVersion", in: obj, owner: "DeviceInfo"), "DeviceInfo.osVersion"),
             model: try asString(try require("model", in: obj, owner: "DeviceInfo"), "DeviceInfo.model"),
@@ -1002,10 +981,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysModuleDescriptor: Set<String> = ["name", "version", "methods"]
     internal static func decodeModuleDescriptor(_ value: JsonValue) throws -> ModuleDescriptor {
-        let obj = try asObject(value, "ModuleDescriptor")
-        guard keysModuleDescriptor.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in ModuleDescriptor")
-        }
+        let obj = try strictObject(value, "ModuleDescriptor", keysModuleDescriptor)
         return ModuleDescriptor(
             name: try asString(try require("name", in: obj, owner: "ModuleDescriptor"), "ModuleDescriptor.name"),
             version: try asInt(try require("version", in: obj, owner: "ModuleDescriptor"), "ModuleDescriptor.version"),
@@ -1021,10 +997,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysSessionForegroundParams: Set<String> = ["foreground"]
     internal static func decodeSessionForegroundParams(_ value: JsonValue) throws -> SessionForegroundParams {
-        let obj = try asObject(value, "SessionForegroundParams")
-        guard keysSessionForegroundParams.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in SessionForegroundParams")
-        }
+        let obj = try strictObject(value, "SessionForegroundParams", keysSessionForegroundParams)
         return SessionForegroundParams(
             foreground: try asBool(try require("foreground", in: obj, owner: "SessionForegroundParams"), "SessionForegroundParams.foreground")
         )
@@ -1044,10 +1017,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysSessionHelloParams: Set<String> = ["protocol", "sdk", "app", "device", "screen", "modules", "foreground"]
     internal static func decodeSessionHelloParams(_ value: JsonValue) throws -> SessionHelloParams {
-        let obj = try asObject(value, "SessionHelloParams")
-        guard keysSessionHelloParams.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in SessionHelloParams")
-        }
+        let obj = try strictObject(value, "SessionHelloParams", keysSessionHelloParams)
         return SessionHelloParams(
             protocol: try asInt(try require("protocol", in: obj, owner: "SessionHelloParams"), "SessionHelloParams.protocol"),
             sdk: try decodeSdkInfo(try require("sdk", in: obj, owner: "SessionHelloParams")),
@@ -1068,10 +1038,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysSessionKeyboardParams: Set<String> = ["screen", "frame"]
     internal static func decodeSessionKeyboardParams(_ value: JsonValue) throws -> SessionKeyboardParams {
-        let obj = try asObject(value, "SessionKeyboardParams")
-        guard keysSessionKeyboardParams.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in SessionKeyboardParams")
-        }
+        let obj = try strictObject(value, "SessionKeyboardParams", keysSessionKeyboardParams)
         return SessionKeyboardParams(
             screen: try decodeScreenInfo(try require("screen", in: obj, owner: "SessionKeyboardParams")),
             frame: try optional("frame", in: obj) { raw in try decodeRect(raw) }
@@ -1088,10 +1055,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysSessionWelcomeParams: Set<String> = ["protocol", "daemonVersion", "sessionId"]
     internal static func decodeSessionWelcomeParams(_ value: JsonValue) throws -> SessionWelcomeParams {
-        let obj = try asObject(value, "SessionWelcomeParams")
-        guard keysSessionWelcomeParams.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in SessionWelcomeParams")
-        }
+        let obj = try strictObject(value, "SessionWelcomeParams", keysSessionWelcomeParams)
         return SessionWelcomeParams(
             protocol: try asInt(try require("protocol", in: obj, owner: "SessionWelcomeParams"), "SessionWelcomeParams.protocol"),
             daemonVersion: try asString(try require("daemonVersion", in: obj, owner: "SessionWelcomeParams"), "SessionWelcomeParams.daemonVersion"),
@@ -1109,10 +1073,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysSessionRejectParams: Set<String> = ["code", "message", "expectedProtocol"]
     internal static func decodeSessionRejectParams(_ value: JsonValue) throws -> SessionRejectParams {
-        let obj = try asObject(value, "SessionRejectParams")
-        guard keysSessionRejectParams.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in SessionRejectParams")
-        }
+        let obj = try strictObject(value, "SessionRejectParams", keysSessionRejectParams)
         return SessionRejectParams(
             code: try decodeErrorCode(try require("code", in: obj, owner: "SessionRejectParams")),
             message: try asString(try require("message", in: obj, owner: "SessionRejectParams"), "SessionRejectParams.message"),
@@ -1128,10 +1089,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysPingParams: Set<String> = ["ts"]
     internal static func decodePingParams(_ value: JsonValue) throws -> PingParams {
-        let obj = try asObject(value, "PingParams")
-        guard keysPingParams.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in PingParams")
-        }
+        let obj = try strictObject(value, "PingParams", keysPingParams)
         return PingParams(
             ts: try asInt64(try require("ts", in: obj, owner: "PingParams"), "PingParams.ts")
         )
@@ -1145,10 +1103,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysPongParams: Set<String> = ["ts"]
     internal static func decodePongParams(_ value: JsonValue) throws -> PongParams {
-        let obj = try asObject(value, "PongParams")
-        guard keysPongParams.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in PongParams")
-        }
+        let obj = try strictObject(value, "PongParams", keysPongParams)
         return PongParams(
             ts: try asInt64(try require("ts", in: obj, owner: "PongParams"), "PongParams.ts")
         )
@@ -1172,14 +1127,8 @@ internal enum GeneratedWireCodec {
 
     private static let keysEvalUnbound: Set<String> = ["kind"]
     internal static func decodeEvalUnbound(_ value: JsonValue) throws -> EvalUnbound {
-        let obj = try asObject(value, "EvalUnbound")
-        guard keysEvalUnbound.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in EvalUnbound")
-        }
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "EvalUnbound"), "EvalUnbound.kind")
-        guard decoded_kind == "unbound" else {
-            throw ProtocolDecodeError("Expected EvalUnbound.kind == 'unbound', got '\(decoded_kind)'")
-        }
+        let obj = try strictObject(value, "EvalUnbound", keysEvalUnbound)
+        try requireLiteral(obj, "EvalUnbound", "kind", "unbound")
         return EvalUnbound()
     }
 
@@ -1192,14 +1141,8 @@ internal enum GeneratedWireCodec {
 
     private static let keysEvalNode: Set<String> = ["kind", "localId"]
     internal static func decodeEvalNode(_ value: JsonValue) throws -> EvalNode {
-        let obj = try asObject(value, "EvalNode")
-        guard keysEvalNode.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in EvalNode")
-        }
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "EvalNode"), "EvalNode.kind")
-        guard decoded_kind == "node" else {
-            throw ProtocolDecodeError("Expected EvalNode.kind == 'node', got '\(decoded_kind)'")
-        }
+        let obj = try strictObject(value, "EvalNode", keysEvalNode)
+        try requireLiteral(obj, "EvalNode", "kind", "node")
         return EvalNode(
             localId: try asInt(try require("localId", in: obj, owner: "EvalNode"), "EvalNode.localId")
         )
@@ -1214,14 +1157,8 @@ internal enum GeneratedWireCodec {
 
     private static let keysEvalObject: Set<String> = ["kind", "handle"]
     internal static func decodeEvalObject(_ value: JsonValue) throws -> EvalObject {
-        let obj = try asObject(value, "EvalObject")
-        guard keysEvalObject.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in EvalObject")
-        }
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "EvalObject"), "EvalObject.kind")
-        guard decoded_kind == "object" else {
-            throw ProtocolDecodeError("Expected EvalObject.kind == 'object', got '\(decoded_kind)'")
-        }
+        let obj = try strictObject(value, "EvalObject", keysEvalObject)
+        try requireLiteral(obj, "EvalObject", "kind", "object")
         return EvalObject(
             handle: try asString(try require("handle", in: obj, owner: "EvalObject"), "EvalObject.handle")
         )
@@ -1263,10 +1200,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysAndroidEvalParams: Set<String> = ["dex", "target", "thread"]
     internal static func decodeAndroidEvalParams(_ value: JsonValue) throws -> AndroidEvalParams {
-        let obj = try asObject(value, "AndroidEvalParams")
-        guard keysAndroidEvalParams.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in AndroidEvalParams")
-        }
+        let obj = try strictObject(value, "AndroidEvalParams", keysAndroidEvalParams)
         return AndroidEvalParams(
             dex: try asArray(try require("dex", in: obj, owner: "AndroidEvalParams"), "AndroidEvalParams.dex").map { item in try asString(item, "AndroidEvalParams.dex[]") },
             target: try decodeEvalTarget(try require("target", in: obj, owner: "AndroidEvalParams")),
@@ -1282,10 +1216,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysIosEvalResolveParams: Set<String> = ["target"]
     internal static func decodeIosEvalResolveParams(_ value: JsonValue) throws -> IosEvalResolveParams {
-        let obj = try asObject(value, "IosEvalResolveParams")
-        guard keysIosEvalResolveParams.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in IosEvalResolveParams")
-        }
+        let obj = try strictObject(value, "IosEvalResolveParams", keysIosEvalResolveParams)
         return IosEvalResolveParams(
             target: try decodeEvalTarget(try require("target", in: obj, owner: "IosEvalResolveParams"))
         )
@@ -1302,10 +1233,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysIosEvalResolveResult: Set<String> = ["session", "bridgeModule", "pinId", "address"]
     internal static func decodeIosEvalResolveResult(_ value: JsonValue) throws -> IosEvalResolveResult {
-        let obj = try asObject(value, "IosEvalResolveResult")
-        guard keysIosEvalResolveResult.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in IosEvalResolveResult")
-        }
+        let obj = try strictObject(value, "IosEvalResolveResult", keysIosEvalResolveResult)
         return IosEvalResolveResult(
             session: try asInt(try require("session", in: obj, owner: "IosEvalResolveResult"), "IosEvalResolveResult.session"),
             bridgeModule: try asString(try require("bridgeModule", in: obj, owner: "IosEvalResolveResult"), "IosEvalResolveResult.bridgeModule"),
@@ -1322,10 +1250,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysIosEvalExecuteParams: Set<String> = ["pinId"]
     internal static func decodeIosEvalExecuteParams(_ value: JsonValue) throws -> IosEvalExecuteParams {
-        let obj = try asObject(value, "IosEvalExecuteParams")
-        guard keysIosEvalExecuteParams.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in IosEvalExecuteParams")
-        }
+        let obj = try strictObject(value, "IosEvalExecuteParams", keysIosEvalExecuteParams)
         return IosEvalExecuteParams(
             pinId: try asString(try require("pinId", in: obj, owner: "IosEvalExecuteParams"), "IosEvalExecuteParams.pinId")
         )
@@ -1340,10 +1265,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysFlutterEvalResolveRpcParams: Set<String> = ["target", "pinTtlMs"]
     internal static func decodeFlutterEvalResolveRpcParams(_ value: JsonValue) throws -> FlutterEvalResolveRpcParams {
-        let obj = try asObject(value, "FlutterEvalResolveRpcParams")
-        guard keysFlutterEvalResolveRpcParams.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in FlutterEvalResolveRpcParams")
-        }
+        let obj = try strictObject(value, "FlutterEvalResolveRpcParams", keysFlutterEvalResolveRpcParams)
         return FlutterEvalResolveRpcParams(
             target: try decodeEvalTarget(try require("target", in: obj, owner: "FlutterEvalResolveRpcParams")),
             pinTtlMs: try optional("pinTtlMs", in: obj) { raw in try asInt(raw, "FlutterEvalResolveRpcParams.pinTtlMs") }
@@ -1358,10 +1280,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysEvalReleaseParams: Set<String> = ["pinId"]
     internal static func decodeEvalReleaseParams(_ value: JsonValue) throws -> EvalReleaseParams {
-        let obj = try asObject(value, "EvalReleaseParams")
-        guard keysEvalReleaseParams.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in EvalReleaseParams")
-        }
+        let obj = try strictObject(value, "EvalReleaseParams", keysEvalReleaseParams)
         return EvalReleaseParams(
             pinId: try asString(try require("pinId", in: obj, owner: "EvalReleaseParams"), "EvalReleaseParams.pinId")
         )
@@ -1375,10 +1294,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysEvalReleaseResult: Set<String> = ["released"]
     internal static func decodeEvalReleaseResult(_ value: JsonValue) throws -> EvalReleaseResult {
-        let obj = try asObject(value, "EvalReleaseResult")
-        guard keysEvalReleaseResult.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in EvalReleaseResult")
-        }
+        let obj = try strictObject(value, "EvalReleaseResult", keysEvalReleaseResult)
         return EvalReleaseResult(
             released: try asBool(try require("released", in: obj, owner: "EvalReleaseResult"), "EvalReleaseResult.released")
         )
@@ -1394,10 +1310,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysFlutterEvalResolveParams: Set<String> = ["target", "session", "pinTtlMs"]
     internal static func decodeFlutterEvalResolveParams(_ value: JsonValue) throws -> FlutterEvalResolveParams {
-        let obj = try asObject(value, "FlutterEvalResolveParams")
-        guard keysFlutterEvalResolveParams.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in FlutterEvalResolveParams")
-        }
+        let obj = try strictObject(value, "FlutterEvalResolveParams", keysFlutterEvalResolveParams)
         return FlutterEvalResolveParams(
             target: try decodeEvalTarget(try require("target", in: obj, owner: "FlutterEvalResolveParams")),
             session: try asInt(try require("session", in: obj, owner: "FlutterEvalResolveParams"), "FlutterEvalResolveParams.session"),
@@ -1415,10 +1328,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysFlutterEvalResolveResult: Set<String> = ["vmServiceUri", "isolateId", "pinId"]
     internal static func decodeFlutterEvalResolveResult(_ value: JsonValue) throws -> FlutterEvalResolveResult {
-        let obj = try asObject(value, "FlutterEvalResolveResult")
-        guard keysFlutterEvalResolveResult.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in FlutterEvalResolveResult")
-        }
+        let obj = try strictObject(value, "FlutterEvalResolveResult", keysFlutterEvalResolveResult)
         return FlutterEvalResolveResult(
             vmServiceUri: try asString(try require("vmServiceUri", in: obj, owner: "FlutterEvalResolveResult"), "FlutterEvalResolveResult.vmServiceUri"),
             isolateId: try asString(try require("isolateId", in: obj, owner: "FlutterEvalResolveResult"), "FlutterEvalResolveResult.isolateId"),
@@ -1434,10 +1344,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysFlutterEvalCloseParams: Set<String> = ["session"]
     internal static func decodeFlutterEvalCloseParams(_ value: JsonValue) throws -> FlutterEvalCloseParams {
-        let obj = try asObject(value, "FlutterEvalCloseParams")
-        guard keysFlutterEvalCloseParams.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in FlutterEvalCloseParams")
-        }
+        let obj = try strictObject(value, "FlutterEvalCloseParams", keysFlutterEvalCloseParams)
         return FlutterEvalCloseParams(
             session: try asInt(try require("session", in: obj, owner: "FlutterEvalCloseParams"), "FlutterEvalCloseParams.session")
         )
@@ -1460,10 +1367,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysEvalHandle: Set<String> = ["handle", "type"]
     internal static func decodeEvalHandle(_ value: JsonValue) throws -> EvalHandle {
-        let obj = try asObject(value, "EvalHandle")
-        guard keysEvalHandle.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in EvalHandle")
-        }
+        let obj = try strictObject(value, "EvalHandle", keysEvalHandle)
         return EvalHandle(
             handle: try asString(try require("handle", in: obj, owner: "EvalHandle"), "EvalHandle.handle"),
             type: try asString(try require("type", in: obj, owner: "EvalHandle"), "EvalHandle.type")
@@ -1487,10 +1391,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysEvalValueSummary: Set<String> = ["type", "description"]
     internal static func decodeEvalValueSummary(_ value: JsonValue) throws -> EvalValueSummary {
-        let obj = try asObject(value, "EvalValueSummary")
-        guard keysEvalValueSummary.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in EvalValueSummary")
-        }
+        let obj = try strictObject(value, "EvalValueSummary", keysEvalValueSummary)
         return EvalValueSummary(
             type: try asString(try require("type", in: obj, owner: "EvalValueSummary"), "EvalValueSummary.type"),
             description: try asString(try require("description", in: obj, owner: "EvalValueSummary"), "EvalValueSummary.description")
@@ -1519,10 +1420,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysEvalValue: Set<String> = ["value", "handles"]
     internal static func decodeEvalValue(_ value: JsonValue) throws -> EvalValue {
-        let obj = try asObject(value, "EvalValue")
-        guard keysEvalValue.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in EvalValue")
-        }
+        let obj = try strictObject(value, "EvalValue", keysEvalValue)
         return EvalValue(
             value: try decodeEvalData(try require("value", in: obj, owner: "EvalValue")),
             handles: try asArray(try require("handles", in: obj, owner: "EvalValue"), "EvalValue.handles").map { item in try asString(item, "EvalValue.handles[]") }
@@ -1547,10 +1445,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysEvalErrorData: Set<String> = ["execution"]
     internal static func decodeEvalErrorData(_ value: JsonValue) throws -> EvalErrorData {
-        let obj = try asObject(value, "EvalErrorData")
-        guard keysEvalErrorData.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in EvalErrorData")
-        }
+        let obj = try strictObject(value, "EvalErrorData", keysEvalErrorData)
         return EvalErrorData(
             execution: try decodeEvalExecution(try require("execution", in: obj, owner: "EvalErrorData"))
         )
@@ -1569,10 +1464,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysComposeCallSite: Set<String> = ["file", "packageHash", "line", "offset", "length", "call"]
     internal static func decodeComposeCallSite(_ value: JsonValue) throws -> ComposeCallSite {
-        let obj = try asObject(value, "ComposeCallSite")
-        guard keysComposeCallSite.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in ComposeCallSite")
-        }
+        let obj = try strictObject(value, "ComposeCallSite", keysComposeCallSite)
         return ComposeCallSite(
             file: try asString(try require("file", in: obj, owner: "ComposeCallSite"), "ComposeCallSite.file"),
             packageHash: try asInt(try require("packageHash", in: obj, owner: "ComposeCallSite"), "ComposeCallSite.packageHash"),
@@ -1596,10 +1488,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysFlutterCallSite: Set<String> = ["file", "line", "column", "call", "local", "depth"]
     internal static func decodeFlutterCallSite(_ value: JsonValue) throws -> FlutterCallSite {
-        let obj = try asObject(value, "FlutterCallSite")
-        guard keysFlutterCallSite.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in FlutterCallSite")
-        }
+        let obj = try strictObject(value, "FlutterCallSite", keysFlutterCallSite)
         return FlutterCallSite(
             file: try asString(try require("file", in: obj, owner: "FlutterCallSite"), "FlutterCallSite.file"),
             line: try asInt(try require("line", in: obj, owner: "FlutterCallSite"), "FlutterCallSite.line"),
@@ -1621,10 +1510,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysFlutterElementTable: Set<String> = ["isolateId", "viewId", "byNode", "retained"]
     internal static func decodeFlutterElementTable(_ value: JsonValue) throws -> FlutterElementTable {
-        let obj = try asObject(value, "FlutterElementTable")
-        guard keysFlutterElementTable.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in FlutterElementTable")
-        }
+        let obj = try strictObject(value, "FlutterElementTable", keysFlutterElementTable)
         return FlutterElementTable(
             isolateId: try asString(try require("isolateId", in: obj, owner: "FlutterElementTable"), "FlutterElementTable.isolateId"),
             viewId: try asInt(try require("viewId", in: obj, owner: "FlutterElementTable"), "FlutterElementTable.viewId"),
@@ -1645,10 +1531,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysFlutterSourceSite: Set<String> = ["fileIndex", "line", "column", "call", "local"]
     internal static func decodeFlutterSourceSite(_ value: JsonValue) throws -> FlutterSourceSite {
-        let obj = try asObject(value, "FlutterSourceSite")
-        guard keysFlutterSourceSite.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in FlutterSourceSite")
-        }
+        let obj = try strictObject(value, "FlutterSourceSite", keysFlutterSourceSite)
         return FlutterSourceSite(
             fileIndex: try asInt(try require("fileIndex", in: obj, owner: "FlutterSourceSite"), "FlutterSourceSite.fileIndex"),
             line: try asInt(try require("line", in: obj, owner: "FlutterSourceSite"), "FlutterSourceSite.line"),
@@ -1668,10 +1551,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysFlutterSourceTable: Set<String> = ["files", "sites", "byNode"]
     internal static func decodeFlutterSourceTable(_ value: JsonValue) throws -> FlutterSourceTable {
-        let obj = try asObject(value, "FlutterSourceTable")
-        guard keysFlutterSourceTable.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in FlutterSourceTable")
-        }
+        let obj = try strictObject(value, "FlutterSourceTable", keysFlutterSourceTable)
         return FlutterSourceTable(
             files: try asArray(try require("files", in: obj, owner: "FlutterSourceTable"), "FlutterSourceTable.files").map { item in try asString(item, "FlutterSourceTable.files[]") },
             sites: try asArray(try require("sites", in: obj, owner: "FlutterSourceTable"), "FlutterSourceTable.sites").map { item in try decodeFlutterSourceSite(item) },
@@ -1690,10 +1570,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysSwiftUICallSite: Set<String> = ["file", "line", "column", "call"]
     internal static func decodeSwiftUICallSite(_ value: JsonValue) throws -> SwiftUICallSite {
-        let obj = try asObject(value, "SwiftUICallSite")
-        guard keysSwiftUICallSite.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in SwiftUICallSite")
-        }
+        let obj = try strictObject(value, "SwiftUICallSite", keysSwiftUICallSite)
         return SwiftUICallSite(
             file: try asString(try require("file", in: obj, owner: "SwiftUICallSite"), "SwiftUICallSite.file"),
             line: try asInt(try require("line", in: obj, owner: "SwiftUICallSite"), "SwiftUICallSite.line"),
@@ -1710,10 +1587,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysUiLocateParams: Set<String> = ["localId"]
     internal static func decodeUiLocateParams(_ value: JsonValue) throws -> UiLocateParams {
-        let obj = try asObject(value, "UiLocateParams")
-        guard keysUiLocateParams.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in UiLocateParams")
-        }
+        let obj = try strictObject(value, "UiLocateParams", keysUiLocateParams)
         return UiLocateParams(
             localId: try asInt(try require("localId", in: obj, owner: "UiLocateParams"), "UiLocateParams.localId")
         )
@@ -1739,18 +1613,9 @@ internal enum GeneratedWireCodec {
 
     private static let keysComposeLocation: Set<String> = ["kind", "resolution", "calls"]
     internal static func decodeComposeLocation(_ value: JsonValue) throws -> ComposeLocation {
-        let obj = try asObject(value, "ComposeLocation")
-        guard keysComposeLocation.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in ComposeLocation")
-        }
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "ComposeLocation"), "ComposeLocation.kind")
-        guard decoded_kind == "compose" else {
-            throw ProtocolDecodeError("Expected ComposeLocation.kind == 'compose', got '\(decoded_kind)'")
-        }
-        let decoded_resolution = try asString(try require("resolution", in: obj, owner: "ComposeLocation"), "ComposeLocation.resolution")
-        guard decoded_resolution == "live" else {
-            throw ProtocolDecodeError("Expected ComposeLocation.resolution == 'live', got '\(decoded_resolution)'")
-        }
+        let obj = try strictObject(value, "ComposeLocation", keysComposeLocation)
+        try requireLiteral(obj, "ComposeLocation", "kind", "compose")
+        try requireLiteral(obj, "ComposeLocation", "resolution", "live")
         return ComposeLocation(
             calls: try asArray(try require("calls", in: obj, owner: "ComposeLocation"), "ComposeLocation.calls").map { item in try decodeComposeCallSite(item) }
         )
@@ -1768,18 +1633,9 @@ internal enum GeneratedWireCodec {
 
     private static let keysXmlLocation: Set<String> = ["kind", "resolution", "resource", "apkPath", "candidateLine"]
     internal static func decodeXmlLocation(_ value: JsonValue) throws -> XmlLocation {
-        let obj = try asObject(value, "XmlLocation")
-        guard keysXmlLocation.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in XmlLocation")
-        }
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "XmlLocation"), "XmlLocation.kind")
-        guard decoded_kind == "xml" else {
-            throw ProtocolDecodeError("Expected XmlLocation.kind == 'xml', got '\(decoded_kind)'")
-        }
-        let decoded_resolution = try asString(try require("resolution", in: obj, owner: "XmlLocation"), "XmlLocation.resolution")
-        guard decoded_resolution == "live" else {
-            throw ProtocolDecodeError("Expected XmlLocation.resolution == 'live', got '\(decoded_resolution)'")
-        }
+        let obj = try strictObject(value, "XmlLocation", keysXmlLocation)
+        try requireLiteral(obj, "XmlLocation", "kind", "xml")
+        try requireLiteral(obj, "XmlLocation", "resolution", "live")
         return XmlLocation(
             resource: try asString(try require("resource", in: obj, owner: "XmlLocation"), "XmlLocation.resource"),
             apkPath: try optional("apkPath", in: obj) { raw in try asString(raw, "XmlLocation.apkPath") },
@@ -1801,18 +1657,9 @@ internal enum GeneratedWireCodec {
 
     private static let keysXmlSourceLocation: Set<String> = ["kind", "resolution", "resource", "origin", "owner", "sourcePath", "line"]
     internal static func decodeXmlSourceLocation(_ value: JsonValue) throws -> XmlSourceLocation {
-        let obj = try asObject(value, "XmlSourceLocation")
-        guard keysXmlSourceLocation.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in XmlSourceLocation")
-        }
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "XmlSourceLocation"), "XmlSourceLocation.kind")
-        guard decoded_kind == "xmlSource" else {
-            throw ProtocolDecodeError("Expected XmlSourceLocation.kind == 'xmlSource', got '\(decoded_kind)'")
-        }
-        let decoded_resolution = try asString(try require("resolution", in: obj, owner: "XmlSourceLocation"), "XmlSourceLocation.resolution")
-        guard decoded_resolution == "live" else {
-            throw ProtocolDecodeError("Expected XmlSourceLocation.resolution == 'live', got '\(decoded_resolution)'")
-        }
+        let obj = try strictObject(value, "XmlSourceLocation", keysXmlSourceLocation)
+        try requireLiteral(obj, "XmlSourceLocation", "kind", "xmlSource")
+        try requireLiteral(obj, "XmlSourceLocation", "resolution", "live")
         return XmlSourceLocation(
             resource: try asString(try require("resource", in: obj, owner: "XmlSourceLocation"), "XmlSourceLocation.resource"),
             origin: try decodeXmlSourceOrigin(try require("origin", in: obj, owner: "XmlSourceLocation")),
@@ -1832,18 +1679,9 @@ internal enum GeneratedWireCodec {
 
     private static let keysSwiftUILocation: Set<String> = ["kind", "resolution", "calls"]
     internal static func decodeSwiftUILocation(_ value: JsonValue) throws -> SwiftUILocation {
-        let obj = try asObject(value, "SwiftUILocation")
-        guard keysSwiftUILocation.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in SwiftUILocation")
-        }
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "SwiftUILocation"), "SwiftUILocation.kind")
-        guard decoded_kind == "swiftUI" else {
-            throw ProtocolDecodeError("Expected SwiftUILocation.kind == 'swiftUI', got '\(decoded_kind)'")
-        }
-        let decoded_resolution = try asString(try require("resolution", in: obj, owner: "SwiftUILocation"), "SwiftUILocation.resolution")
-        guard decoded_resolution == "snapshot" else {
-            throw ProtocolDecodeError("Expected SwiftUILocation.resolution == 'snapshot', got '\(decoded_resolution)'")
-        }
+        let obj = try strictObject(value, "SwiftUILocation", keysSwiftUILocation)
+        try requireLiteral(obj, "SwiftUILocation", "kind", "swiftUI")
+        try requireLiteral(obj, "SwiftUILocation", "resolution", "snapshot")
         return SwiftUILocation(
             calls: try asArray(try require("calls", in: obj, owner: "SwiftUILocation"), "SwiftUILocation.calls").map { item in try decodeSwiftUICallSite(item) }
         )
@@ -1859,18 +1697,9 @@ internal enum GeneratedWireCodec {
 
     private static let keysFlutterLocation: Set<String> = ["kind", "resolution", "calls"]
     internal static func decodeFlutterLocation(_ value: JsonValue) throws -> FlutterLocation {
-        let obj = try asObject(value, "FlutterLocation")
-        guard keysFlutterLocation.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in FlutterLocation")
-        }
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "FlutterLocation"), "FlutterLocation.kind")
-        guard decoded_kind == "flutter" else {
-            throw ProtocolDecodeError("Expected FlutterLocation.kind == 'flutter', got '\(decoded_kind)'")
-        }
-        let decoded_resolution = try asString(try require("resolution", in: obj, owner: "FlutterLocation"), "FlutterLocation.resolution")
-        guard decoded_resolution == "snapshot" else {
-            throw ProtocolDecodeError("Expected FlutterLocation.resolution == 'snapshot', got '\(decoded_resolution)'")
-        }
+        let obj = try strictObject(value, "FlutterLocation", keysFlutterLocation)
+        try requireLiteral(obj, "FlutterLocation", "kind", "flutter")
+        try requireLiteral(obj, "FlutterLocation", "resolution", "snapshot")
         return FlutterLocation(
             calls: try asArray(try require("calls", in: obj, owner: "FlutterLocation"), "FlutterLocation.calls").map { item in try decodeFlutterCallSite(item) }
         )
@@ -1888,18 +1717,9 @@ internal enum GeneratedWireCodec {
 
     private static let keysInterfaceBuilderLocation: Set<String> = ["kind", "resolution", "sourcePath", "line", "objectId"]
     internal static func decodeInterfaceBuilderLocation(_ value: JsonValue) throws -> InterfaceBuilderLocation {
-        let obj = try asObject(value, "InterfaceBuilderLocation")
-        guard keysInterfaceBuilderLocation.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in InterfaceBuilderLocation")
-        }
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "InterfaceBuilderLocation"), "InterfaceBuilderLocation.kind")
-        guard decoded_kind == "interfaceBuilder" else {
-            throw ProtocolDecodeError("Expected InterfaceBuilderLocation.kind == 'interfaceBuilder', got '\(decoded_kind)'")
-        }
-        let decoded_resolution = try asString(try require("resolution", in: obj, owner: "InterfaceBuilderLocation"), "InterfaceBuilderLocation.resolution")
-        guard decoded_resolution == "live" else {
-            throw ProtocolDecodeError("Expected InterfaceBuilderLocation.resolution == 'live', got '\(decoded_resolution)'")
-        }
+        let obj = try strictObject(value, "InterfaceBuilderLocation", keysInterfaceBuilderLocation)
+        try requireLiteral(obj, "InterfaceBuilderLocation", "kind", "interfaceBuilder")
+        try requireLiteral(obj, "InterfaceBuilderLocation", "resolution", "live")
         return InterfaceBuilderLocation(
             sourcePath: try asString(try require("sourcePath", in: obj, owner: "InterfaceBuilderLocation"), "InterfaceBuilderLocation.sourcePath"),
             line: try asInt(try require("line", in: obj, owner: "InterfaceBuilderLocation"), "InterfaceBuilderLocation.line"),
@@ -1916,14 +1736,8 @@ internal enum GeneratedWireCodec {
 
     private static let keysLocationUnavailable: Set<String> = ["kind", "reason"]
     internal static func decodeLocationUnavailable(_ value: JsonValue) throws -> LocationUnavailable {
-        let obj = try asObject(value, "LocationUnavailable")
-        guard keysLocationUnavailable.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in LocationUnavailable")
-        }
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "LocationUnavailable"), "LocationUnavailable.kind")
-        guard decoded_kind == "unavailable" else {
-            throw ProtocolDecodeError("Expected LocationUnavailable.kind == 'unavailable', got '\(decoded_kind)'")
-        }
+        let obj = try strictObject(value, "LocationUnavailable", keysLocationUnavailable)
+        try requireLiteral(obj, "LocationUnavailable", "kind", "unavailable")
         return LocationUnavailable(
             reason: try asString(try require("reason", in: obj, owner: "LocationUnavailable"), "LocationUnavailable.reason")
         )
@@ -1939,18 +1753,9 @@ internal enum GeneratedWireCodec {
 
     private static let keysUIKitCreationStack: Set<String> = ["kind", "resolution", "addresses"]
     internal static func decodeUIKitCreationStack(_ value: JsonValue) throws -> UIKitCreationStack {
-        let obj = try asObject(value, "UIKitCreationStack")
-        guard keysUIKitCreationStack.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in UIKitCreationStack")
-        }
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "UIKitCreationStack"), "UIKitCreationStack.kind")
-        guard decoded_kind == "uiKitStack" else {
-            throw ProtocolDecodeError("Expected UIKitCreationStack.kind == 'uiKitStack', got '\(decoded_kind)'")
-        }
-        let decoded_resolution = try asString(try require("resolution", in: obj, owner: "UIKitCreationStack"), "UIKitCreationStack.resolution")
-        guard decoded_resolution == "live" else {
-            throw ProtocolDecodeError("Expected UIKitCreationStack.resolution == 'live', got '\(decoded_resolution)'")
-        }
+        let obj = try strictObject(value, "UIKitCreationStack", keysUIKitCreationStack)
+        try requireLiteral(obj, "UIKitCreationStack", "kind", "uiKitStack")
+        try requireLiteral(obj, "UIKitCreationStack", "resolution", "live")
         return UIKitCreationStack(
             addresses: try asArray(try require("addresses", in: obj, owner: "UIKitCreationStack"), "UIKitCreationStack.addresses").map { item in try asString(item, "UIKitCreationStack.addresses[]") }
         )
@@ -2059,10 +1864,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysLongClickActionParams: Set<String> = ["minimumDurationMs"]
     internal static func decodeLongClickActionParams(_ value: JsonValue) throws -> LongClickActionParams {
-        let obj = try asObject(value, "LongClickActionParams")
-        guard keysLongClickActionParams.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in LongClickActionParams")
-        }
+        let obj = try strictObject(value, "LongClickActionParams", keysLongClickActionParams)
         return LongClickActionParams(
             minimumDurationMs: try optional("minimumDurationMs", in: obj) { raw in try asDouble(raw, "LongClickActionParams.minimumDurationMs") }
         )
@@ -2093,10 +1895,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysDragActionParams: Set<String> = ["axis", "minimumDistance"]
     internal static func decodeDragActionParams(_ value: JsonValue) throws -> DragActionParams {
-        let obj = try asObject(value, "DragActionParams")
-        guard keysDragActionParams.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in DragActionParams")
-        }
+        let obj = try strictObject(value, "DragActionParams", keysDragActionParams)
         return DragActionParams(
             axis: try optional("axis", in: obj) { raw in try decodeDragAxis(raw) },
             minimumDistance: try optional("minimumDistance", in: obj) { raw in try asDouble(raw, "DragActionParams.minimumDistance") }
@@ -2128,10 +1927,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysLongPressDragActionParams: Set<String> = ["minimumDurationMs", "minimumDistance"]
     internal static func decodeLongPressDragActionParams(_ value: JsonValue) throws -> LongPressDragActionParams {
-        let obj = try asObject(value, "LongPressDragActionParams")
-        guard keysLongPressDragActionParams.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in LongPressDragActionParams")
-        }
+        let obj = try strictObject(value, "LongPressDragActionParams", keysLongPressDragActionParams)
         return LongPressDragActionParams(
             minimumDurationMs: try optional("minimumDurationMs", in: obj) { raw in try asDouble(raw, "LongPressDragActionParams.minimumDurationMs") },
             minimumDistance: try optional("minimumDistance", in: obj) { raw in try asDouble(raw, "LongPressDragActionParams.minimumDistance") }
@@ -2155,10 +1951,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysSwipeActionParams: Set<String> = ["direction"]
     internal static func decodeSwipeActionParams(_ value: JsonValue) throws -> SwipeActionParams {
-        let obj = try asObject(value, "SwipeActionParams")
-        guard keysSwipeActionParams.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in SwipeActionParams")
-        }
+        let obj = try strictObject(value, "SwipeActionParams", keysSwipeActionParams)
         return SwipeActionParams(
             direction: try optional("direction", in: obj) { raw in try decodeSwipeDirection(raw) }
         )
@@ -2203,10 +1996,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysActionParams: Set<String> = ["longClick", "drag", "longPressDrag", "swipe"]
     internal static func decodeActionParams(_ value: JsonValue) throws -> ActionParams {
-        let obj = try asObject(value, "ActionParams")
-        guard keysActionParams.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in ActionParams")
-        }
+        let obj = try strictObject(value, "ActionParams", keysActionParams)
         return ActionParams(
             longClick: try optional("longClick", in: obj) { raw in try decodeLongClickActionParams(raw) },
             drag: try optional("drag", in: obj) { raw in try decodeDragActionParams(raw) },
@@ -2249,10 +2039,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysNodeState: Set<String> = ["enabled", "checked", "selected", "focused", "scrollable"]
     internal static func decodeNodeState(_ value: JsonValue) throws -> NodeState {
-        let obj = try asObject(value, "NodeState")
-        guard keysNodeState.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in NodeState")
-        }
+        let obj = try strictObject(value, "NodeState", keysNodeState)
         return NodeState(
             enabled: try asBool(try require("enabled", in: obj, owner: "NodeState"), "NodeState.enabled"),
             checked: try optional("checked", in: obj) { raw in try asBool(raw, "NodeState.checked") },
@@ -2275,14 +2062,8 @@ internal enum GeneratedWireCodec {
 
     private static let keysNodeVisibilityHidden: Set<String> = ["kind"]
     internal static func decodeNodeVisibilityHidden(_ value: JsonValue) throws -> NodeVisibilityHidden {
-        let obj = try asObject(value, "NodeVisibilityHidden")
-        guard keysNodeVisibilityHidden.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in NodeVisibilityHidden")
-        }
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "NodeVisibilityHidden"), "NodeVisibilityHidden.kind")
-        guard decoded_kind == "hidden" else {
-            throw ProtocolDecodeError("Expected NodeVisibilityHidden.kind == 'hidden', got '\(decoded_kind)'")
-        }
+        let obj = try strictObject(value, "NodeVisibilityHidden", keysNodeVisibilityHidden)
+        try requireLiteral(obj, "NodeVisibilityHidden", "kind", "hidden")
         return NodeVisibilityHidden()
     }
 
@@ -2304,14 +2085,8 @@ internal enum GeneratedWireCodec {
 
     private static let keysNodeVisibilityOffscreen: Set<String> = ["kind", "direction"]
     internal static func decodeNodeVisibilityOffscreen(_ value: JsonValue) throws -> NodeVisibilityOffscreen {
-        let obj = try asObject(value, "NodeVisibilityOffscreen")
-        guard keysNodeVisibilityOffscreen.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in NodeVisibilityOffscreen")
-        }
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "NodeVisibilityOffscreen"), "NodeVisibilityOffscreen.kind")
-        guard decoded_kind == "offscreen" else {
-            throw ProtocolDecodeError("Expected NodeVisibilityOffscreen.kind == 'offscreen', got '\(decoded_kind)'")
-        }
+        let obj = try strictObject(value, "NodeVisibilityOffscreen", keysNodeVisibilityOffscreen)
+        try requireLiteral(obj, "NodeVisibilityOffscreen", "kind", "offscreen")
         return NodeVisibilityOffscreen(
             direction: try optional("direction", in: obj) { raw in try decodeOffscreenDirection(raw) }
         )
@@ -2341,14 +2116,8 @@ internal enum GeneratedWireCodec {
 
     private static let keysNodeVisibilityBlocked: Set<String> = ["kind", "byId", "byName", "inferred"]
     internal static func decodeNodeVisibilityBlocked(_ value: JsonValue) throws -> NodeVisibilityBlocked {
-        let obj = try asObject(value, "NodeVisibilityBlocked")
-        guard keysNodeVisibilityBlocked.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in NodeVisibilityBlocked")
-        }
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "NodeVisibilityBlocked"), "NodeVisibilityBlocked.kind")
-        guard decoded_kind == "blocked" else {
-            throw ProtocolDecodeError("Expected NodeVisibilityBlocked.kind == 'blocked', got '\(decoded_kind)'")
-        }
+        let obj = try strictObject(value, "NodeVisibilityBlocked", keysNodeVisibilityBlocked)
+        try requireLiteral(obj, "NodeVisibilityBlocked", "kind", "blocked")
         return NodeVisibilityBlocked(
             byId: try asInt(try require("byId", in: obj, owner: "NodeVisibilityBlocked"), "NodeVisibilityBlocked.byId"),
             byName: try asString(try require("byName", in: obj, owner: "NodeVisibilityBlocked"), "NodeVisibilityBlocked.byName"),
@@ -2414,10 +2183,7 @@ internal enum GeneratedWireCodec {
 
     internal static func decodeHitPathM(_ value: JsonValue) throws -> HitPathM {
         let obj = try asObject(value, "HitPathM")
-        let decoded_verb = try asString(try require("verb", in: obj, owner: "HitPathM"), "HitPathM.verb")
-        guard decoded_verb == "M" else {
-            throw ProtocolDecodeError("Expected HitPathM.verb == 'M', got '\(decoded_verb)'")
-        }
+        try requireLiteral(obj, "HitPathM", "verb", "M")
         return HitPathM(
             coords: try asArray(try require("coords", in: obj, owner: "HitPathM"), "HitPathM.coords").map { item in try asDouble(item, "HitPathM.coords[]") }
         )
@@ -2444,10 +2210,7 @@ internal enum GeneratedWireCodec {
 
     internal static func decodeHitPathL(_ value: JsonValue) throws -> HitPathL {
         let obj = try asObject(value, "HitPathL")
-        let decoded_verb = try asString(try require("verb", in: obj, owner: "HitPathL"), "HitPathL.verb")
-        guard decoded_verb == "L" else {
-            throw ProtocolDecodeError("Expected HitPathL.verb == 'L', got '\(decoded_verb)'")
-        }
+        try requireLiteral(obj, "HitPathL", "verb", "L")
         return HitPathL(
             coords: try asArray(try require("coords", in: obj, owner: "HitPathL"), "HitPathL.coords").map { item in try asDouble(item, "HitPathL.coords[]") }
         )
@@ -2474,10 +2237,7 @@ internal enum GeneratedWireCodec {
 
     internal static func decodeHitPathQ(_ value: JsonValue) throws -> HitPathQ {
         let obj = try asObject(value, "HitPathQ")
-        let decoded_verb = try asString(try require("verb", in: obj, owner: "HitPathQ"), "HitPathQ.verb")
-        guard decoded_verb == "Q" else {
-            throw ProtocolDecodeError("Expected HitPathQ.verb == 'Q', got '\(decoded_verb)'")
-        }
+        try requireLiteral(obj, "HitPathQ", "verb", "Q")
         return HitPathQ(
             coords: try asArray(try require("coords", in: obj, owner: "HitPathQ"), "HitPathQ.coords").map { item in try asDouble(item, "HitPathQ.coords[]") }
         )
@@ -2504,10 +2264,7 @@ internal enum GeneratedWireCodec {
 
     internal static func decodeHitPathC(_ value: JsonValue) throws -> HitPathC {
         let obj = try asObject(value, "HitPathC")
-        let decoded_verb = try asString(try require("verb", in: obj, owner: "HitPathC"), "HitPathC.verb")
-        guard decoded_verb == "C" else {
-            throw ProtocolDecodeError("Expected HitPathC.verb == 'C', got '\(decoded_verb)'")
-        }
+        try requireLiteral(obj, "HitPathC", "verb", "C")
         return HitPathC(
             coords: try asArray(try require("coords", in: obj, owner: "HitPathC"), "HitPathC.coords").map { item in try asDouble(item, "HitPathC.coords[]") }
         )
@@ -2534,10 +2291,7 @@ internal enum GeneratedWireCodec {
 
     internal static func decodeHitPathZ(_ value: JsonValue) throws -> HitPathZ {
         let obj = try asObject(value, "HitPathZ")
-        let decoded_verb = try asString(try require("verb", in: obj, owner: "HitPathZ"), "HitPathZ.verb")
-        guard decoded_verb == "Z" else {
-            throw ProtocolDecodeError("Expected HitPathZ.verb == 'Z', got '\(decoded_verb)'")
-        }
+        try requireLiteral(obj, "HitPathZ", "verb", "Z")
         return HitPathZ(
             coords: try asArray(try require("coords", in: obj, owner: "HitPathZ"), "HitPathZ.coords").map { item in try asDouble(item, "HitPathZ.coords[]") }
         )
@@ -2661,10 +2415,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysTouchGeometry: Set<String> = ["clip", "blockerIds", "clipsChildren"]
     internal static func decodeTouchGeometry(_ value: JsonValue) throws -> TouchGeometry {
-        let obj = try asObject(value, "TouchGeometry")
-        guard keysTouchGeometry.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in TouchGeometry")
-        }
+        let obj = try strictObject(value, "TouchGeometry", keysTouchGeometry)
         return TouchGeometry(
             clip: try optional("clip", in: obj) { raw in try decodeRect(raw) },
             blockerIds: try optional("blockerIds", in: obj) { raw in try asArray(raw, "TouchGeometry.blockerIds").map { item in try asInt(item, "TouchGeometry.blockerIds[]") } },
@@ -2689,10 +2440,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysTouchWindow: Set<String> = ["displayId", "touchable"]
     internal static func decodeTouchWindow(_ value: JsonValue) throws -> TouchWindow {
-        let obj = try asObject(value, "TouchWindow")
-        guard keysTouchWindow.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in TouchWindow")
-        }
+        let obj = try strictObject(value, "TouchWindow", keysTouchWindow)
         return TouchWindow(
             displayId: try asInt(try require("displayId", in: obj, owner: "TouchWindow"), "TouchWindow.displayId"),
             touchable: try asBool(try require("touchable", in: obj, owner: "TouchWindow"), "TouchWindow.touchable")
@@ -2738,10 +2486,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysFlutterNodeInfo: Set<String> = ["local", "platformViewId", "noBox", "clipRect"]
     internal static func decodeFlutterNodeInfo(_ value: JsonValue) throws -> FlutterNodeInfo {
-        let obj = try asObject(value, "FlutterNodeInfo")
-        guard keysFlutterNodeInfo.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in FlutterNodeInfo")
-        }
+        let obj = try strictObject(value, "FlutterNodeInfo", keysFlutterNodeInfo)
         return FlutterNodeInfo(
             local: try optional("local", in: obj) { raw in try asBool(raw, "FlutterNodeInfo.local") },
             platformViewId: try optional("platformViewId", in: obj) { raw in try asInt64(raw, "FlutterNodeInfo.platformViewId") },
@@ -2852,10 +2597,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysIosNodeInfo: Set<String> = ["windowLevel", "sceneId", "geometry", "enabledSource", "actionSource", "textSource", "mountCandidates", "mountSource", "stackIndex", "zIndex", "paintOrder", "allowsHitTesting", "placeholder"]
     internal static func decodeIosNodeInfo(_ value: JsonValue) throws -> IosNodeInfo {
-        let obj = try asObject(value, "IosNodeInfo")
-        guard keysIosNodeInfo.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in IosNodeInfo")
-        }
+        let obj = try strictObject(value, "IosNodeInfo", keysIosNodeInfo)
         return IosNodeInfo(
             windowLevel: try optional("windowLevel", in: obj) { raw in try asDouble(raw, "IosNodeInfo.windowLevel") },
             sceneId: try optional("sceneId", in: obj) { raw in try asString(raw, "IosNodeInfo.sceneId") },
@@ -2889,10 +2631,7 @@ internal enum GeneratedWireCodec {
 
     internal static func decodeGestureTap(_ value: JsonValue) throws -> GestureTap {
         let obj = try asObject(value, "GestureTap")
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "GestureTap"), "GestureTap.kind")
-        guard decoded_kind == "tap" else {
-            throw ProtocolDecodeError("Expected GestureTap.kind == 'tap', got '\(decoded_kind)'")
-        }
+        try requireLiteral(obj, "GestureTap", "kind", "tap")
         return GestureTap(
             count: try asInt(try require("count", in: obj, owner: "GestureTap"), "GestureTap.count")
         )
@@ -2917,10 +2656,7 @@ internal enum GeneratedWireCodec {
 
     internal static func decodeGestureLongPress(_ value: JsonValue) throws -> GestureLongPress {
         let obj = try asObject(value, "GestureLongPress")
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "GestureLongPress"), "GestureLongPress.kind")
-        guard decoded_kind == "longPress" else {
-            throw ProtocolDecodeError("Expected GestureLongPress.kind == 'longPress', got '\(decoded_kind)'")
-        }
+        try requireLiteral(obj, "GestureLongPress", "kind", "longPress")
         return GestureLongPress(
             seconds: try asDouble(try require("seconds", in: obj, owner: "GestureLongPress"), "GestureLongPress.seconds"),
             maximumDistance: try asDouble(try require("maximumDistance", in: obj, owner: "GestureLongPress"), "GestureLongPress.maximumDistance")
@@ -2943,10 +2679,7 @@ internal enum GeneratedWireCodec {
 
     internal static func decodeGestureDrag(_ value: JsonValue) throws -> GestureDrag {
         let obj = try asObject(value, "GestureDrag")
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "GestureDrag"), "GestureDrag.kind")
-        guard decoded_kind == "drag" else {
-            throw ProtocolDecodeError("Expected GestureDrag.kind == 'drag', got '\(decoded_kind)'")
-        }
+        try requireLiteral(obj, "GestureDrag", "kind", "drag")
         return GestureDrag(
             minimumDistance: try asDouble(try require("minimumDistance", in: obj, owner: "GestureDrag"), "GestureDrag.minimumDistance")
         )
@@ -2973,10 +2706,7 @@ internal enum GeneratedWireCodec {
 
     internal static func decodeGestureExclusive(_ value: JsonValue) throws -> GestureExclusive {
         let obj = try asObject(value, "GestureExclusive")
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "GestureExclusive"), "GestureExclusive.kind")
-        guard decoded_kind == "exclusive" else {
-            throw ProtocolDecodeError("Expected GestureExclusive.kind == 'exclusive', got '\(decoded_kind)'")
-        }
+        try requireLiteral(obj, "GestureExclusive", "kind", "exclusive")
         return GestureExclusive(
             children: try asArray(try require("children", in: obj, owner: "GestureExclusive"), "GestureExclusive.children").map { item in try decodeGestureTree(item) }
         )
@@ -3003,10 +2733,7 @@ internal enum GeneratedWireCodec {
 
     internal static func decodeGestureSequence(_ value: JsonValue) throws -> GestureSequence {
         let obj = try asObject(value, "GestureSequence")
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "GestureSequence"), "GestureSequence.kind")
-        guard decoded_kind == "sequence" else {
-            throw ProtocolDecodeError("Expected GestureSequence.kind == 'sequence', got '\(decoded_kind)'")
-        }
+        try requireLiteral(obj, "GestureSequence", "kind", "sequence")
         return GestureSequence(
             children: try asArray(try require("children", in: obj, owner: "GestureSequence"), "GestureSequence.children").map { item in try decodeGestureTree(item) }
         )
@@ -3033,10 +2760,7 @@ internal enum GeneratedWireCodec {
 
     internal static func decodeGestureSimultaneous(_ value: JsonValue) throws -> GestureSimultaneous {
         let obj = try asObject(value, "GestureSimultaneous")
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "GestureSimultaneous"), "GestureSimultaneous.kind")
-        guard decoded_kind == "simultaneous" else {
-            throw ProtocolDecodeError("Expected GestureSimultaneous.kind == 'simultaneous', got '\(decoded_kind)'")
-        }
+        try requireLiteral(obj, "GestureSimultaneous", "kind", "simultaneous")
         return GestureSimultaneous(
             children: try asArray(try require("children", in: obj, owner: "GestureSimultaneous"), "GestureSimultaneous.children").map { item in try decodeGestureTree(item) }
         )
@@ -3058,10 +2782,7 @@ internal enum GeneratedWireCodec {
 
     internal static func decodeGesturePinch(_ value: JsonValue) throws -> GesturePinch {
         let obj = try asObject(value, "GesturePinch")
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "GesturePinch"), "GesturePinch.kind")
-        guard decoded_kind == "pinch" else {
-            throw ProtocolDecodeError("Expected GesturePinch.kind == 'pinch', got '\(decoded_kind)'")
-        }
+        try requireLiteral(obj, "GesturePinch", "kind", "pinch")
         return GesturePinch(
             minimumScaleDelta: try asDouble(try require("minimumScaleDelta", in: obj, owner: "GesturePinch"), "GesturePinch.minimumScaleDelta")
         )
@@ -3083,10 +2804,7 @@ internal enum GeneratedWireCodec {
 
     internal static func decodeGestureRotate(_ value: JsonValue) throws -> GestureRotate {
         let obj = try asObject(value, "GestureRotate")
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "GestureRotate"), "GestureRotate.kind")
-        guard decoded_kind == "rotate" else {
-            throw ProtocolDecodeError("Expected GestureRotate.kind == 'rotate', got '\(decoded_kind)'")
-        }
+        try requireLiteral(obj, "GestureRotate", "kind", "rotate")
         return GestureRotate(
             minimumAngleDelta: try asDouble(try require("minimumAngleDelta", in: obj, owner: "GestureRotate"), "GestureRotate.minimumAngleDelta")
         )
@@ -3105,10 +2823,7 @@ internal enum GeneratedWireCodec {
 
     internal static func decodeGesturePhysicalButtonPress(_ value: JsonValue) throws -> GesturePhysicalButtonPress {
         let obj = try asObject(value, "GesturePhysicalButtonPress")
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "GesturePhysicalButtonPress"), "GesturePhysicalButtonPress.kind")
-        guard decoded_kind == "physicalButtonPress" else {
-            throw ProtocolDecodeError("Expected GesturePhysicalButtonPress.kind == 'physicalButtonPress', got '\(decoded_kind)'")
-        }
+        try requireLiteral(obj, "GesturePhysicalButtonPress", "kind", "physicalButtonPress")
         return GesturePhysicalButtonPress()
     }
 
@@ -3125,10 +2840,7 @@ internal enum GeneratedWireCodec {
 
     internal static func decodeGestureUnknown(_ value: JsonValue) throws -> GestureUnknown {
         let obj = try asObject(value, "GestureUnknown")
-        let decoded_kind = try asString(try require("kind", in: obj, owner: "GestureUnknown"), "GestureUnknown.kind")
-        guard decoded_kind == "unknown" else {
-            throw ProtocolDecodeError("Expected GestureUnknown.kind == 'unknown', got '\(decoded_kind)'")
-        }
+        try requireLiteral(obj, "GestureUnknown", "kind", "unknown")
         return GestureUnknown()
     }
 
@@ -3475,10 +3187,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysRawNode: Set<String> = ["id", "className", "simpleName", "role", "text", "label", "hint", "value", "testId", "bounds", "state", "visibility", "actions", "origin", "source", "ios", "flutter", "touch", "window", "occlusion", "hitPath", "gesture", "actionParams", "ext", "children"]
     internal static func decodeRawNode(_ value: JsonValue) throws -> RawNode {
-        let obj = try asObject(value, "RawNode")
-        guard keysRawNode.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in RawNode")
-        }
+        let obj = try strictObject(value, "RawNode", keysRawNode)
         return RawNode(
             id: try asInt(try require("id", in: obj, owner: "RawNode"), "RawNode.id"),
             className: try asString(try require("className", in: obj, owner: "RawNode"), "RawNode.className"),
@@ -3543,10 +3252,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysPageNode: Set<String> = ["id", "className", "simpleName", "rootId", "isContainer", "isPresented", "children"]
     internal static func decodePageNode(_ value: JsonValue) throws -> PageNode {
-        let obj = try asObject(value, "PageNode")
-        guard keysPageNode.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in PageNode")
-        }
+        let obj = try strictObject(value, "PageNode", keysPageNode)
         return PageNode(
             id: try asInt(try require("id", in: obj, owner: "PageNode"), "PageNode.id"),
             className: try asString(try require("className", in: obj, owner: "PageNode"), "PageNode.className"),
@@ -3568,10 +3274,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysUiGetTreeParams: Set<String> = ["includeHidden", "afterInput", "targetIds"]
     internal static func decodeUiGetTreeParams(_ value: JsonValue) throws -> UiGetTreeParams {
-        let obj = try asObject(value, "UiGetTreeParams")
-        guard keysUiGetTreeParams.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in UiGetTreeParams")
-        }
+        let obj = try strictObject(value, "UiGetTreeParams", keysUiGetTreeParams)
         return UiGetTreeParams(
             includeHidden: try optional("includeHidden", in: obj) { raw in try asBool(raw, "UiGetTreeParams.includeHidden") },
             afterInput: try optional("afterInput", in: obj) { raw in try asBool(raw, "UiGetTreeParams.afterInput") },
@@ -3615,10 +3318,7 @@ internal enum GeneratedWireCodec {
 
     private static let keysUiGetTreeResult: Set<String> = ["screen", "maxLocalId", "roots", "pages", "truncated"]
     internal static func decodeUiGetTreeResult(_ value: JsonValue) throws -> UiGetTreeResult {
-        let obj = try asObject(value, "UiGetTreeResult")
-        guard keysUiGetTreeResult.isSuperset(of: obj.keys) else {
-            throw ProtocolDecodeError("Unexpected field in UiGetTreeResult")
-        }
+        let obj = try strictObject(value, "UiGetTreeResult", keysUiGetTreeResult)
         return UiGetTreeResult(
             screen: try decodeScreenInfo(try require("screen", in: obj, owner: "UiGetTreeResult")),
             maxLocalId: try optional("maxLocalId", in: obj) { raw in try asInt(raw, "UiGetTreeResult.maxLocalId") },

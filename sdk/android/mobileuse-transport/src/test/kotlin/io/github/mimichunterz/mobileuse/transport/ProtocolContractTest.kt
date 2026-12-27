@@ -97,6 +97,23 @@ class ProtocolContractTest {
     }
 
     @Test
+    fun `strict variants check keys before reading the required literal`() {
+        val invalid = mapOf(
+            """{"kind":"node","unexpected":true}""" to "Unexpected field in EvalUnbound",
+            """{}""" to "Missing required field 'kind' in EvalUnbound",
+            """{"kind":null}""" to "Expected string for EvalUnbound.kind, got JsonNull",
+            """{"kind":"node"}""" to "Expected EvalUnbound.kind == 'unbound', got 'node'",
+        )
+        for ((source, reason) in invalid) {
+            val error = assertFailsWith<ProtocolDecodeException> {
+                GeneratedWireCodec.decodeEvalUnbound(JsonCodec.parse(source))
+            }
+            assertEquals(reason, error.message)
+        }
+        assertSame(EvalUnbound, GeneratedWireCodec.decodeEvalUnbound(JsonCodec.parse("""{"kind":"unbound"}""")))
+    }
+
+    @Test
     fun `HostExtensions only serializes inside ext and round trips cleanly`() {
         val ext = HostExtensions.build {
             put("id", "host-id")
