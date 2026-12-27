@@ -111,6 +111,12 @@ export function isDocumentation(path: string) {
   );
 }
 
+export function isAndroidTouchHelper(path: string) {
+  return /^packages\/mobileuse-daemon\/native\/(MobileUse(?:Drag|Gesture|Touch)|build-drag)/.test(
+    path,
+  );
+}
+
 function targets(path: string): SuiteId[] | "full" {
   const suite = byFile.get(path);
   if (suite) return [suite];
@@ -375,7 +381,7 @@ function targets(path: string): SuiteId[] | "full" {
         "ios/logs",
         "flutter/catalog",
       ];
-    if (/^(input\/adb-|native\/(MobileUse(?:Drag|Gesture|Touch)|build-drag))/.test(file))
+    if (file.startsWith("input/adb-") || isAndroidTouchHelper(path))
       return input.filter((id) => !id.startsWith("ios/"));
     if (/^(input\/simulator-|native\/(indigo|orientation))/.test(file))
       return input.filter((id) => !id.startsWith("android/"));
@@ -418,7 +424,7 @@ export function nativeSide(path: string) {
     /^src\/(logs\/android|input\/adb-|discovery\/adb-|eval\/(kotlin|android|toolchain))/.test(
       file,
     ) ||
-    /^native\/(MobileUse(?:Drag|Gesture|Touch)|build-drag)/.test(file)
+    isAndroidTouchHelper(path)
   )
     return "android";
   if (
