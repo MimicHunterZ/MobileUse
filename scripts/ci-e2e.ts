@@ -101,6 +101,10 @@ const session: SuiteId[] = [
   "flutter/catalog",
 ];
 
+export function isCodeMode(path: string) {
+  return /^packages\/cli\/src\/(code-mode\/|(commands|definitions)\/run\.ts$)/.test(path);
+}
+
 export function isDocumentation(path: string) {
   return /^((AGENTS|GLOSSARY|README|README\.zh-CN)\.md|docs\/.+\.md|(sdk\/(android|ios|flutter)|e2e(\/[^/]+)*)\/README\.md)$/.test(
     path,
@@ -353,7 +357,7 @@ function targets(path: string): SuiteId[] | "full" {
     if (/^(input\/simulator-|native\/(indigo|orientation))/.test(file))
       return input.filter((id) => !id.startsWith("android/"));
     if (/^(input\/|(commands|definitions)\/(input|gestures)\.|native\/)/.test(file)) return input;
-    if (/^(code-mode\/|(commands|definitions)\/run\.)/.test(file))
+    if (isCodeMode(path))
       return [
         "android/run",
         "android/run-snapshot",

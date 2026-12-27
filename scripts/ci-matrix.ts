@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { Demo, Platform } from "../e2e/shared/scenarios.ts";
 import type { Batch } from "../e2e/shared/selection.ts";
 import { type SuiteId, suitePlan } from "../e2e/suites.ts";
-import { nativeSide, planE2E } from "./ci-e2e.ts";
+import { isCodeMode, nativeSide, planE2E } from "./ci-e2e.ts";
 
 export const runtimes = {
   "18-5": "iPhone 16 Pro",
@@ -26,6 +26,11 @@ export interface DevicePlan {
 }
 
 const compact = "compact input diff and JSON share the last observed baseline";
+const scriptEval: Record<Demo, string> = {
+  android: "mobileuse run reports a Kotlin write still in flight when its worker exits",
+  ios: "mobileuse run binds Swift files to CLI references and reuses a script's object handle",
+  flutter: "mobileuse run records Dart writes and caught compile errors before an uncaught failure",
+};
 const baseline = ["package", "input", "reconnect", "locate", "identity"];
 const groups: Record<string, string> = {
   package: "input",
@@ -99,12 +104,16 @@ export function devicePlan(paths: string[]): DevicePlan {
     }
   }
 
-  // Native catalogs register the stable scene ID as the whole Vitest name.
-  // Any additional consumer that needs the full catalog wins over a sample.
-  function nativeBatches(platform: Platform, names: string[]) {
-    const reasons = affected.find((item) => item.id === `${platform}/catalog`)?.paths;
+  // An edit to Eval itself (including its tests) wins over the script smoke.
+  function scriptOnly(app: Demo) {
+    const reasons = affected.find((item) => item.id === `${app}/eval`)?.paths;
+    return !full && reasons?.every(isCodeMode);
+  }
+
+  function batchesFor(app: Demo, platform: Platform, names: string[]) {
+    const reasons = affected.find((item) => item.id === `${app}/catalog`)?.paths;
     let sample: string[] | undefined;
-    if (names.includes("catalog") && reasons?.length) {
+    if (app !== "flutter" && names.includes("catalog") && reasons?.length) {
       if (
         platform === "android" &&
         instrumentation &&
@@ -122,9 +131,13 @@ export function devicePlan(paths: string[]): DevicePlan {
       if (platform === "ios" && reasons.every((path) => path === "e2e/ios/PathCheck.swift"))
         sample = ["shapes"];
     }
-    const complete = sample ? names.filter((name) => name !== "catalog") : names;
-    const batches = complete.length ? [batch(platform, platform, complete)] : [];
-    if (sample) batches.push(batch(platform, platform, ["catalog"], sample));
+    const script = names.includes("eval") && scriptOnly(app);
+    const complete = names.filter(
+      (name) => !(sample && name === "catalog") && !(script && name === "eval"),
+    );
+    const batches = complete.length ? [batch(app, platform, complete)] : [];
+    if (sample) batches.push(batch(app, platform, ["catalog"], sample));
+    if (script) batches.push(batch(app, platform, ["eval"], [scriptEval[app]]));
     return batches;
   }
 
@@ -132,7 +145,12 @@ export function devicePlan(paths: string[]): DevicePlan {
     if (batches.length || testSdk) jobs.push({ id, runtime, batches, instrumentation: testSdk });
   }
   if (apk) push("android-apk", "offline", [batch("android", "android", ["locate-apk"])]);
-  push("android-device", "api-35", nativeBatches("android", [...native].sort()), instrumentation);
+  push(
+    "android-device",
+    "api-35",
+    batchesFor("android", "android", [...native].sort()),
+    instrumentation,
+  );
   if (release) push("flutter-apk", "offline", [batch("flutter", "android", ["release"])]);
   for (const runtime of Object.keys(runtimes) as Runtime[]) {
     const buckets = new Map<string, string[]>();
@@ -143,7 +161,7 @@ export function devicePlan(paths: string[]): DevicePlan {
     }
     for (const suite of [...ios].sort()) {
       if (runtime !== "26-0" && !both.has(suite)) continue;
-      add(groups[suite] ?? "native", suite);
+      add(suite === "eval" && scriptOnly("ios") ? "native" : (groups[suite] ?? "native"), suite);
     }
     // Reuse the locate runner for the session smoke instead of queuing a
     // sixth simulator behind the five already occupied Mac slots.
@@ -154,7 +172,7 @@ export function devicePlan(paths: string[]): DevicePlan {
     }
     for (const [group, names] of buckets) {
       const regular = names.filter((n) => n !== "reconnect");
-      const batches = nativeBatches("ios", regular);
+      const batches = batchesFor("ios", "ios", regular);
       if (full && runtime === "26-0" && group === "input" && !ios.has("swiftui-tap"))
         batches.push(batch("ios", "ios", ["swiftui-tap"], [compact]));
       // Reboot runs last and never shares the Vitest process with other suites.
@@ -163,7 +181,7 @@ export function devicePlan(paths: string[]): DevicePlan {
     }
   }
   if (flutter.size)
-    push("flutter-ios-26-0", "26-0", [batch("flutter", "ios", [...flutter].sort())]);
+    push("flutter-ios-26-0", "26-0", batchesFor("flutter", "ios", [...flutter].sort()));
   if (full) {
     for (const [id, host, reason] of [
       ["flutter/run-input", "flutter-android", "ARM64 Android"],

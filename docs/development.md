@@ -36,6 +36,7 @@ node scripts/ci-changes.ts --dry-run e2e/ios/logs.e2e.ts e2e/input.ts
 |---|---|
 | CLI 帮助、树文本格式或普通 TypeScript 单测 | 无需模拟器。Darwin 专有用例在 Mac 上运行 |
 | CLI Skill 源文、生成物 | 在 Mac 上打包并离线安装，校验入口和二进制 |
+| 仅改 CLI Code Mode 实现 | 跑脚本、日志和输入链路，Eval 只跑各宿主的 `mobileuse run` 用例。同时修改 Eval 实现或测试时，完整运行受影响的 Eval 套件 |
 | 仅 `e2e/ios/logs.e2e.ts` | iOS 26.0 的 logs，全文件收集 |
 | `packages/mobileuse-daemon/src/logs/ios.ts` | Darwin 主机、原生 iOS 与 Flutter iOS 日志 |
 | 仅 `e2e/android/locate-apk.e2e.ts` | Linux 构建并核对 APK，修改构建夹具还会跑设备 XML 定位 |

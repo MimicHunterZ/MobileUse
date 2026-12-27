@@ -293,6 +293,36 @@ test("samples only behind full Android instrumentation and lets a direct catalog
   expect(catalog("e2e/ios/PathCheck.swift", "e2e/ios/catalog.ts")?.only).toBeUndefined();
 });
 
+test("script-only edits cover each language while an Eval change takes priority per host", () => {
+  const script = "packages/cli/src/code-mode/execution.ts";
+  function evalBatches(...paths: string[]) {
+    return devicePlan([script, ...paths])
+      .jobs.flatMap((job) => job.batches)
+      .filter((b) => b.suites.includes("eval"));
+  }
+  const scoped = evalBatches("packages/cli/src/commands/run.ts");
+  expect(scoped.map((b) => b.app).sort()).toEqual(["android", "flutter", "ios"]);
+  for (const batch of scoped) {
+    expect(batch.suites).toEqual(["eval"]);
+    expect(batch.only).toEqual([expect.stringMatching(/^mobileuse run /)]);
+  }
+  expect(
+    macMatrix(devicePlan([script]))
+      .map((job) => job.id)
+      .sort(),
+  ).toEqual(["flutter-ios-26-0", "ios-26-0-logs", "ios-26-0-native"]);
+  const ios = evalBatches("e2e/ios/eval.e2e.ts");
+  expect(ios.filter((b) => !b.only).map((b) => b.app)).toEqual(["ios"]);
+  for (const path of ["packages/cli/src/commands/eval.ts", "e2e/shared/eval.ts", "VERSION"]) {
+    const complete = evalBatches(path);
+    expect(complete).toHaveLength(3);
+    expect(
+      complete.every((b) => !b.only),
+      path,
+    ).toBe(true);
+  }
+});
+
 test("a removed suite still requires an explicit coverage migration even if all smoke jobs pass", () => {
   const { gate, plan } = workflowPlan(["e2e/android/retired.e2e.ts", "e2e/ios/identity.e2e.ts"]);
   expect(plan.full).toBe(true);
