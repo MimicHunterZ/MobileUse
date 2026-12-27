@@ -66,11 +66,13 @@ internal class ProtocolDecodeException(message: String, cause: Throwable? = null
 internal object JsonCodec {
     fun parse(input: String): JsonValue = JsonParser(input).parse()
 
-    fun stringify(value: JsonValue): String {
-        val sb = StringBuilder()
-        DeepRecursiveFunction<JsonValue, Unit> { writeValue(it, sb) }(value)
-        return sb.toString()
+    fun encode(value: JsonValue): ByteArray {
+        val writer = JsonStreamWriter(256, null)
+        writer.jsonValue(value)
+        return writer.toByteArray()
     }
+
+    fun stringify(value: JsonValue): String = encode(value).decodeToString()
 
     fun asObject(value: JsonValue, label: String): JsonObject =
         value as? JsonObject ?: throw ProtocolDecodeException("Expected object for $label, got ${value::class.simpleName}")
@@ -110,59 +112,5 @@ internal object JsonCodec {
         val num = value as? JsonNumber
             ?: throw ProtocolDecodeException("Expected number for $label, got ${value::class.simpleName}")
         return num.toDouble()
-    }
-
-    private suspend fun DeepRecursiveScope<JsonValue, Unit>.writeValue(value: JsonValue, sb: StringBuilder) {
-        when (value) {
-            JsonNull -> sb.append("null")
-            is JsonBool -> sb.append(if (value.value) "true" else "false")
-            is JsonNumber -> sb.append(value.raw)
-            is JsonString -> writeString(value.value, sb)
-            is JsonArray -> {
-                sb.append('[')
-                value.items.forEachIndexed { i, item ->
-                    if (i > 0) sb.append(',')
-                    callRecursive(item)
-                }
-                sb.append(']')
-            }
-            is JsonObject -> {
-                sb.append('{')
-                var first = true
-                for ((k, v) in value.entries) {
-                    if (!first) sb.append(',')
-                    first = false
-                    writeString(k, sb)
-                    sb.append(':')
-                    callRecursive(v)
-                }
-                sb.append('}')
-            }
-        }
-    }
-
-    private fun writeString(text: String, sb: StringBuilder) {
-        sb.append('"')
-        for (i in text.indices) {
-            when (val ch = text[i]) {
-                '"' -> sb.append("\\\"")
-                '\\' -> sb.append("\\\\")
-                '\b' -> sb.append("\\b")
-                '\u000C' -> sb.append("\\f")
-                '\n' -> sb.append("\\n")
-                '\r' -> sb.append("\\r")
-                '\t' -> sb.append("\\t")
-                else -> {
-                    val unpaired = (ch.isHighSurrogate() && text.getOrNull(i + 1)?.isLowSurrogate() != true) ||
-                        (ch.isLowSurrogate() && text.getOrNull(i - 1)?.isHighSurrogate() != true)
-                    if (ch.code < 0x20 || unpaired) {
-                        sb.append("\\u").append(ch.code.toString(16).padStart(4, '0'))
-                    } else {
-                        sb.append(ch)
-                    }
-                }
-            }
-        }
-        sb.append('"')
     }
 }

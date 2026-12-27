@@ -52,6 +52,20 @@ class ProtocolContractTest {
     }
 
     @Test
+    fun `wire escapes lone surrogates while streamed strings keep UTF8 replacement behavior`() {
+        val key = "\uD800\uDC01\uD800"
+        val text = "测试\uDFFF\u0001\n\"\\🙂"
+        val message = RpcSuccessResponse("id", JsonObject(mapOf(key to JsonString(text))))
+        val bytes = GeneratedWireCodec.encodeMessage(message)
+        assertEquals("""{"id":"id","result":{"𐀁\ud800":"测试\udfff\u0001\n\"\\🙂"}}""", bytes.decodeToString())
+        assertEquals(message, GeneratedWireCodec.decodeMessage(bytes))
+
+        val writer = JsonStreamWriter(64, null)
+        writer.string(text)
+        assertEquals(""""测试?\u0001\n\"\\🙂"""", writer.toByteArray().decodeToString())
+    }
+
+    @Test
     fun `wire decoder rejects unexpected keys on strict RPC envelopes and params`() {
         assertFailsWith<ProtocolDecodeException> {
             GeneratedWireCodec.decodeMessage("""{"id":"1","method":"ui.getTree","extra":true}""".encodeToByteArray())

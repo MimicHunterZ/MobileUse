@@ -1,7 +1,5 @@
 package io.github.mimichunterz.mobileuse.transport
 
-import java.nio.charset.StandardCharsets
-
 internal class JsonStreamWriter internal constructor(
     initialCapacity: Int,
     private val checkCancelled: (() -> Unit)?,
@@ -73,7 +71,9 @@ internal class JsonStreamWriter internal constructor(
         raw(value.toString())
     }
 
-    internal fun string(value: String) {
+    internal fun string(value: String) = string(value, escapeUnpaired = false)
+
+    private fun string(value: String, escapeUnpaired: Boolean) {
         byte(0x22)
         val len = value.length
         var i = 0
@@ -103,9 +103,20 @@ internal class JsonStreamWriter internal constructor(
             } else {
                 val start = i
                 while (i < len && value[i].code >= 0x80) {
+                    if (escapeUnpaired && value[i].isSurrogate()) {
+                        if (value.codePointAt(i) <= 0xFFFF) break
+                        i++
+                    }
                     i++
                 }
-                val utf8 = value.substring(start, i).toByteArray(StandardCharsets.UTF_8)
+                // RPC preserves lone UTF-16 units. Tree streaming uses UTF-8 replacement.
+                if (start == i) {
+                    raw("\\u")
+                    raw(code.toString(16))
+                    i++
+                    continue
+                }
+                val utf8 = value.encodeToByteArray(start, i)
                 ensureCapacity(utf8.size)
                 System.arraycopy(utf8, 0, buffer, size, utf8.size)
                 size += utf8.size
@@ -114,37 +125,38 @@ internal class JsonStreamWriter internal constructor(
         byte(0x22)
     }
 
-    internal fun jsonValue(value: JsonValue) {
-        when (value) {
-            JsonNull -> raw("null")
-            is JsonBool -> bool(value.value)
-            is JsonNumber -> raw(value.raw)
-            is JsonString -> string(value.value)
-            is JsonArray -> {
-                byte(0x5B)
-                val items = value.items
-                for (i in items.indices) {
-                    if (i > 0) byte(0x2C)
-                    jsonValue(items[i])
+    internal fun jsonValue(root: JsonValue) {
+        DeepRecursiveFunction<JsonValue, Unit> { value ->
+            when (value) {
+                JsonNull -> raw("null")
+                is JsonBool -> bool(value.value)
+                is JsonNumber -> raw(value.raw)
+                is JsonString -> string(value.value, escapeUnpaired = true)
+                is JsonArray -> {
+                    byte(0x5B)
+                    value.items.forEachIndexed { index, item ->
+                        if (index > 0) byte(0x2C)
+                        callRecursive(item)
+                    }
+                    byte(0x5D)
                 }
-                byte(0x5D)
+                is JsonObject -> {
+                    byte(0x7B)
+                    var first = true
+                    for ((key, item) in value.entries) {
+                        if (!first) byte(0x2C)
+                        first = false
+                        string(key, escapeUnpaired = true)
+                        byte(0x3A)
+                        callRecursive(item)
+                    }
+                    byte(0x7D)
+                }
             }
-            is JsonObject -> jsonObject(value.entries)
-        }
+        }(root)
     }
 
-    internal fun jsonObject(entries: Map<String, JsonValue>) {
-        byte(0x7B)
-        var first = true
-        for ((k, v) in entries) {
-            if (!first) byte(0x2C)
-            first = false
-            string(k)
-            byte(0x3A)
-            jsonValue(v)
-        }
-        byte(0x7D)
-    }
+    internal fun jsonObject(entries: Map<String, JsonValue>) = jsonValue(JsonObject(entries))
 
     // Iterative traversal avoids exhausting the call stack on deeply nested UI trees.
     internal fun <Node> writeForest(
