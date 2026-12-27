@@ -312,6 +312,22 @@ it("supports --library cross-library access, obj_ handle chaining across short c
     data: { execution: "not_started" },
   });
 
+  const nested = mobileuse(
+    ...evalArgs,
+    ...bridgeLibrary,
+    `
+    final dynamic make = _MapEntries.new;
+    final dynamic it = <Object?, Object?>{}.entries.iterator;
+    final dynamic entry = make(it, false);
+    return <dynamic>[1, entry, 3];
+    `,
+  );
+  expect(nested.value).toEqual([
+    1,
+    { handle: expect.stringMatching(/^obj_[a-f0-9]{32}$/), type: "_MapEntries" },
+    3,
+  ]);
+
   const repoHandleRes = mobileuse(
     ...evalArgs,
     "--library",
