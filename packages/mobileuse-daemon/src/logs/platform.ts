@@ -19,11 +19,20 @@ export async function* readChunks(
   file: string,
   args: string[],
   signal: AbortSignal,
+  onUnexpectedExit?: (error: Error) => void,
 ): AsyncGenerator<Buffer> {
   signal.throwIfAborted();
   const child = spawn(file, args, { stdio: ["ignore", "pipe", "pipe"] });
   let detail = "";
   let started = false;
+  let stopping = false;
+  if (onUnexpectedExit)
+    child.once("exit", () => {
+      if (!stopping && !signal.aborted)
+        onUnexpectedExit(
+          new RpcProtocolError("DISCONNECTED", detail || `${file} log stream ended`),
+        );
+    });
   let timer: NodeJS.Timeout | undefined;
   child.once("error", (error) => {
     detail = error.message;
@@ -38,6 +47,7 @@ export async function* readChunks(
     timer = setTimeout(() => child.kill("SIGKILL"), 2000).unref();
   }
   function stop() {
+    stopping = true;
     if (child.exitCode !== null || child.signalCode !== null) return;
     // simctl installs signal forwarding after spawn. An early interrupt orphans the simulator process.
     if (file === "xcrun" && !started) {

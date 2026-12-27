@@ -1,4 +1,5 @@
 import { LogLevels, type LogRecord } from "@mimichunterz/mobileuse-protocol";
+import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { AndroidDevice } from "../discovery/device.ts";
 import { output, readChunks } from "./platform.ts";
 import type { LogQuery } from "./query.ts";
@@ -42,6 +43,40 @@ function identities(text: string) {
   return { apps, processes };
 }
 
+function assertStopped(app: string, { apps, processes }: ReturnType<typeof identities>) {
+  for (const [pid, { name, uid }] of processes) {
+    if (name === app || name.startsWith(`${app}:`) || apps.get(uid % 100000) === app) {
+      throw new RpcProtocolError("DEVICE_BUSY", "Application is already running", { app, pid });
+    }
+  }
+}
+
+async function launch(app: string, shell: string[], query: LogQuery) {
+  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  const intent = "-a android.intent.action.MAIN -c android.intent.category.LAUNCHER";
+  const check = await output(
+    "adb",
+    [
+      ...shell,
+      `cmd package resolve-activity --brief ${intent} -p ${quote(app)}\n${listProcesses}\n${listPackages}`,
+    ],
+    query.signal,
+  );
+  const component = check.split("\n").find((line) => line.startsWith(`${app}/`));
+  if (!component) throw new RpcProtocolError("NOT_FOUND", "No Android launcher activity", { app });
+  assertStopped(app, identities(check));
+  query.checkActive();
+  const result = await output(
+    "adb",
+    [...shell, `am start ${intent} -n ${quote(component)} 2>&1`],
+    query.signal,
+  );
+  if (/^Warning: Activity not started/m.test(result))
+    throw new RpcProtocolError("DEVICE_BUSY", "Android reused a running activity", { app });
+  if (/^Error|Exception occurred/m.test(result))
+    throw new RpcProtocolError("INTERNAL", result.trim(), { app });
+}
+
 function decode(header: Buffer, data: Buffer): LogRecord & { pid: number; uid: number } {
   const pid = header.readUInt32LE(4);
   const tid = header.readUInt32LE(8);
@@ -76,12 +111,18 @@ export async function androidLogs(device: AndroidDevice, query: LogQuery) {
     signal,
   );
   let snapshot = identities(info);
+  if (query.launch) assertStopped(query.launch, snapshot);
   const now = Number(info.split("\n", 1)[0]);
   if (params.sinceMs !== undefined && (!Number.isSafeInteger(now) || now <= 0))
     throw new Error("Missing Android clock");
   const since = params.sinceMs === undefined ? undefined : now - params.sinceMs;
   const command = params.follow ? "exec logcat -B -T 1" : "exec logcat -B -d";
-  const chunks = readChunks("adb", [...shell, command], signal);
+  const chunks = readChunks(
+    "adb",
+    [...shell, command],
+    signal,
+    params.follow ? query.abort : undefined,
+  );
   let first = params.follow;
   let tail = Buffer.alloc(0);
   for await (const chunk of chunks) {
@@ -101,6 +142,7 @@ export async function androidLogs(device: AndroidDevice, query: LogQuery) {
       if (first) {
         first = false;
         await query.ready();
+        if (query.launch) await launch(query.launch, shell, query);
       } else records.push(row);
       offset = end;
     }

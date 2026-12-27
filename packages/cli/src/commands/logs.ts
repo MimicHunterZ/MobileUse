@@ -10,6 +10,7 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { CommandArgs } from "../argv.ts";
+import { commands } from "../definitions/runtime.ts";
 
 export type LogConsumer = (payload: LogPayload, signal: AbortSignal) => Promise<boolean>;
 
@@ -18,11 +19,15 @@ export function parseLogs(
   startedAt: number,
 ): LogsParams {
   const { since, timeout: _timeout, ...filters } = values;
+  const launch = booleans.has("launch");
+  if (launch && (!booleans.has("follow") || filters.app?.length !== 1))
+    throw new RpcProtocolError("INVALID_ARGS", commands.logs.constraints[0]);
   const sinceMs = since?.reduce((max, value) => Math.max(max, parseDurationMs(value, "since")), 0);
   if (sinceMs !== undefined && !Number.isSafeInteger(sinceMs))
     throw new RpcProtocolError("INVALID_ARGS", "Invalid --since duration");
   const params = {
     ...filters,
+    ...(launch && { launch }),
     ...(booleans.has("follow") && { follow: true }),
     ...(sinceMs !== undefined && { sinceMs }),
     deadlineMs: startedAt + timeoutMs,
