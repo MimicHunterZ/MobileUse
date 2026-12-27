@@ -5,11 +5,6 @@ import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 
 const run = promisify(execFile);
 
-export function addOwner<K>(owners: Map<K, string | null>, key: K, app: string): void {
-  const previous = owners.get(key);
-  owners.set(key, previous === undefined || previous === app ? app : null);
-}
-
 export async function output(file: string, args: string[], signal: AbortSignal, input?: string) {
   signal.throwIfAborted();
   const task = run(file, args, { maxBuffer: Infinity });
