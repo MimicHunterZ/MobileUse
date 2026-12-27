@@ -1,0 +1,55 @@
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { checkSelection, exactPattern, readBatch, verifyResults } from "./selection.ts";
+
+const root = process.cwd();
+const file = "e2e/ios/session.e2e.ts";
+const other = "e2e/ios/identity.e2e.ts";
+const expected = [{ file, name: "session > query (1)" }];
+const plan = { app: "ios", platform: "ios", suites: ["session"], only: ["session > query (1)"] };
+
+test("plans have an exact host, file and test set", () => {
+  const batch = readBatch(plan, "ios", "ios");
+  const regex = new RegExp(exactPattern(plan.only));
+  expect(regex.test("session > query (1)")).toBe(true);
+  expect(regex.test("session > query (1) again")).toBe(false);
+  expect(regex.test("session > query 1")).toBe(false);
+  expect(() => readBatch(plan, "flutter", "ios")).toThrow(/host mismatch/);
+  expect(() => readBatch(plan, "ios", "android")).toThrow(/host mismatch/);
+  expect(() => readBatch({ ...plan, only: [] }, "ios", "ios")).toThrow();
+  expect(() => readBatch({ ...plan, suites: ["session", "identity"] }, "ios", "ios")).toThrow();
+  expect(() => readBatch({ ...plan, filter: "other" }, "ios", "ios")).toThrow();
+  checkSelection(expected, [file], batch.only);
+  expect(() => checkSelection([], [file])).toThrow(/No tests/);
+  expect(() => checkSelection(expected, [file, other])).toThrow(/suite/);
+  expect(() => checkSelection([...expected, ...expected], [file])).toThrow(/Duplicate/);
+  expect(() => checkSelection(expected, [file], [...plan.only, "missing"])).toThrow(/test/);
+});
+
+test("a pass in one file cannot hide a missing, skipped, duplicate or substituted assertion", () => {
+  const assertion = { title: "query (1)", ancestorTitles: ["session"], status: "passed" };
+  const suite = { name: join(root, file), status: "passed", assertionResults: [assertion] };
+  const result = { numPassedTests: 1, testResults: [suite] };
+  const verify = (data = result, filtered = false) => verifyResults(root, expected, data, filtered);
+  expect(verify()).toEqual(expected);
+  const skipped = { ...assertion, title: "other", status: "skipped" };
+  const extra = { ...result, testResults: [{ ...suite, assertionResults: [assertion, skipped] }] };
+  expect(() => verify(extra)).toThrow();
+  expect(verify(extra, true)).toEqual(expected);
+  for (const data of [
+    { ...result, testResults: [] },
+    { ...result, testResults: [suite, suite] },
+    { ...result, testResults: [{ ...suite, name: join(root, other) }] },
+    { ...result, testResults: [{ ...suite, status: "failed" }] },
+    {
+      ...result,
+      testResults: [{ ...suite, assertionResults: [{ ...assertion, title: "replacement" }] }],
+    },
+    {
+      numPassedTests: 0,
+      testResults: [{ ...suite, assertionResults: [{ ...assertion, status: "skipped" }] }],
+    },
+    { numPassedTests: 2, testResults: [{ ...suite, assertionResults: [assertion, assertion] }] },
+  ])
+    expect(() => verify(data, true)).toThrow();
+});

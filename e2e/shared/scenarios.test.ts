@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { expect, test } from "vitest";
 import { availableSuites } from "../suites.ts";
+import { collect } from "./selection.ts";
 
 const root = resolve(import.meta.dirname, "../..");
 
@@ -15,31 +16,16 @@ test.each(["android", "ios"] as const)(
       ),
     );
     // Collect dynamic test registrations without running the device hooks.
-    const tests: { file: string; name: string }[] = JSON.parse(
-      execFileSync(
-        "pnpm",
-        [
-          "exec",
-          "vitest",
-          "list",
-          "--no-staticParse",
-          "--config",
-          "e2e/vitest.config.ts",
-          ...files,
-          "--json",
-        ],
-        {
-          cwd: root,
-          encoding: "utf8",
-          env: {
-            ...process.env,
-            MOBILEUSE_E2E_CASE: undefined,
-            MOBILEUSE_E2E_PLATFORM: platform,
-            MOBILEUSE_E2E_DEVICE: "collection-only",
-          },
-        },
-      ),
-    );
+    const tests = collect(
+      root,
+      {
+        ...process.env,
+        MOBILEUSE_E2E_CASE: undefined,
+        MOBILEUSE_E2E_PLATFORM: platform,
+        MOBILEUSE_E2E_DEVICE: "collection-only",
+      },
+      files,
+    ).map(({ file, name }) => ({ file: join(root, file), name }));
     expect([...new Set(tests.map((t) => t.file))].sort()).toEqual(files.toSorted());
     for (const file of files) {
       const titles = tests.filter((t) => t.file === file).map((t) => t.name);
