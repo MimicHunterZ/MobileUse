@@ -1,7 +1,7 @@
 import type { RawNode } from "@mimichunterz/mobileuse-protocol";
 import type { DisplayNode } from "./tree-compression.ts";
 import { sameRect } from "./tree-units.ts";
-import { walkTree } from "./tree-walk.ts";
+import { visitTree, walkTree } from "./tree-walk.ts";
 
 interface Branch {
   representative: RawNode;
@@ -26,7 +26,7 @@ function signature({ representative, frontier }: Branch): string {
   ]);
 }
 
-function markSeparated(nodes: RawNode[], groups: Set<number>): void {
+function markSeparated(nodes: Branch[], groups: Set<number>): void {
   if (nodes.length < 2) return;
   // A positive-area rectangle cannot be separated from itself. Four extrema
   // suffice to find a non-overlapping peer without comparing all pairs.
@@ -34,13 +34,17 @@ function markSeparated(nodes: RawNode[], groups: Set<number>): void {
   let maxTop = -Infinity;
   let minRight = Infinity;
   let minBottom = Infinity;
-  for (const { bounds: b } of nodes) {
+  for (const {
+    representative: { bounds: b },
+  } of nodes) {
     maxLeft = Math.max(maxLeft, b.x);
     maxTop = Math.max(maxTop, b.y);
     minRight = Math.min(minRight, b.x + b.width);
     minBottom = Math.min(minBottom, b.y + b.height);
   }
-  for (const { id, bounds: b } of nodes) {
+  for (const {
+    representative: { id, bounds: b },
+  } of nodes) {
     if (
       b.x >= minRight ||
       b.y >= minBottom ||
@@ -58,14 +62,9 @@ function matchSiblings(branches: Branch[], groups: Set<number>): void {
       frontier.length > 1 && bounds.width > 0 && bounds.height > 0,
   );
   if (candidates.length < 2) return;
-  const buckets = new Map<string, RawNode[]>();
-  for (const candidate of candidates) {
-    const key = signature(candidate);
-    const peers = buckets.get(key);
-    if (peers) peers.push(candidate.representative);
-    else buckets.set(key, [candidate.representative]);
+  for (const peers of Map.groupBy(candidates, signature).values()) {
+    markSeparated(peers, groups);
   }
-  for (const peers of buckets.values()) markSeparated(peers, groups);
 }
 
 function lift(branch: Branch, parent: RawNode): void {
@@ -85,15 +84,18 @@ export function findRepeatedGroups(roots: DisplayNode[]): Set<number> {
     // Each of two candidates needs at least two independently kept descendants.
     if (display.children.length < 4) continue;
     const frontier = new Set(display.children.map((child) => child.node));
-    const pending: (() => void)[] = [];
-    function collect(node: RawNode, into: Branch[]) {
-      if (frontier.has(node)) {
-        into.push({ representative: node, frontier: [node], liftable: false });
-        return;
-      }
-      if (node.visibility?.kind === "hidden") return;
-      const children: Branch[] = [];
-      pending.push(() => {
+    const branches: Branch[] = [];
+    visitTree(
+      display.node.children ?? [],
+      branches,
+      (node, into) => {
+        if (frontier.has(node)) {
+          into.push({ representative: node, frontier: [node], liftable: false });
+          return;
+        }
+        return node.visibility?.kind === "hidden" ? undefined : [];
+      },
+      (node, children, into) => {
         if (!children.length) return;
         if (node.visibility?.kind === "offscreen") {
           for (const child of children) {
@@ -113,15 +115,8 @@ export function findRepeatedGroups(roots: DisplayNode[]): Set<number> {
           frontier: children.flatMap((child) => child.frontier),
           liftable: true,
         });
-      });
-      for (const child of node.children?.toReversed() ?? [])
-        pending.push(() => collect(child, children));
-    }
-    const branches: Branch[] = [];
-    for (const child of display.node.children ?? []) {
-      collect(child, branches);
-      for (let next = pending.pop(); next; next = pending.pop()) next();
-    }
+      },
+    );
     matchSiblings(branches, groups);
   }
   return groups;

@@ -24,11 +24,8 @@ function indexTree(raw: PixelTree) {
   const rows = new Map<number, Row>();
   function collect(nodes: (DisplayNode | PageNode)[]) {
     const path: Row[] = [];
-    const positions = new Map<Row | undefined, number>();
-    for (const { node, depth } of walkTree(nodes)) {
+    for (const { node, depth, index } of walkTree(nodes)) {
       const parent = path[depth - 1];
-      const index = positions.get(parent) ?? 0;
-      positions.set(parent, index + 1);
       const row: Row =
         "node" in node
           ? {

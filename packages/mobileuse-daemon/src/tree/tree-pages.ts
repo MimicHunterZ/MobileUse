@@ -1,6 +1,6 @@
 import { isPageContentNode, type PageNode } from "@mimichunterz/mobileuse-protocol";
 import type { DisplayNode } from "./tree-compression.ts";
-import { walkTree } from "./tree-walk.ts";
+import { visitTree } from "./tree-walk.ts";
 
 interface Interval {
   start: number;
@@ -10,31 +10,24 @@ interface Interval {
 
 function indexRoots(roots: DisplayNode[], anchors: Set<number>) {
   const intervals = new Map<number, Interval>();
-  const pending: { depth: number; range: Interval }[] = [];
   let position = 0;
   let content = 0;
-  function finish(depth: number) {
-    for (let last = pending.at(-1); last && last.depth >= depth; last = pending.at(-1)) {
-      pending.pop();
-      const { range } = last;
+  visitTree<DisplayNode, Interval | null>(
+    roots,
+    null,
+    ({ node }) => {
+      const range = anchors.has(node.id) ? { start: position, end: position, content } : null;
+      if (range) intervals.set(node.id, range);
+      position++;
+      if (isPageContentNode(node)) content++;
+      return range;
+    },
+    (_, range) => {
+      if (!range) return;
       range.end = position;
       range.content = content - range.content;
-    }
-  }
-  for (const {
-    node: { node },
-    depth,
-  } of walkTree(roots)) {
-    finish(depth);
-    if (anchors.has(node.id)) {
-      const range = { start: position, end: position, content };
-      pending.push({ depth, range });
-      intervals.set(node.id, range);
-    }
-    position++;
-    if (isPageContentNode(node)) content++;
-  }
-  finish(0);
+    },
+  );
   return intervals;
 }
 
@@ -62,35 +55,22 @@ export function summarizePages(
         outer.content === inner.content,
     );
   }
-  interface Frame {
-    node?: PageNode;
-    source: readonly PageNode[];
-    index: number;
-    out: PageNode[];
-  }
-  const stack: Frame[] = [{ source: pages, index: 0, out: [] }];
-  while (stack.length > 0) {
-    const top = stack.at(-1);
-    if (!top) break;
-    const next = top.source[top.index];
-    if (next) {
-      top.index++;
-      stack.push({ node: next, source: next.children ?? [], index: 0, out: [] });
-      continue;
-    }
-    stack.pop();
-    const parent = stack.at(-1);
-    if (!parent || !top.node) return top.out;
-    const { node, out: children } = top;
-    if (omit(node)) {
-      parent.out.push(...children);
-      continue;
-    }
-    if (node.rootId === undefined && node.children?.length && children.length === 0) continue;
-    const page: PageNode = { ...node };
-    if (children.length > 0) page.children = children;
-    else delete page.children;
-    parent.out.push(page);
-  }
-  return [];
+  const result: PageNode[] = [];
+  visitTree(
+    pages,
+    result,
+    () => [],
+    (node, children, parent) => {
+      if (omit(node)) {
+        for (const child of children) parent.push(child);
+        return;
+      }
+      if (node.rootId === undefined && node.children?.length && children.length === 0) return;
+      const page = { ...node };
+      if (children.length) page.children = children;
+      else delete page.children;
+      parent.push(page);
+    },
+  );
+  return result;
 }

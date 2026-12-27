@@ -2,7 +2,7 @@ import type { PageNode, RawNode } from "@mimichunterz/mobileuse-protocol";
 import { findRepeatedGroups } from "./tree-groups.ts";
 import { summarizePages } from "./tree-pages.ts";
 import type { PixelTree } from "./tree-units.ts";
-import { walkTree } from "./tree-walk.ts";
+import { visitTree, walkTree } from "./tree-walk.ts";
 
 export interface TreeCounters {
   folded: number;
@@ -30,16 +30,10 @@ function emptyCounters(): TreeCounters {
   };
 }
 
-function mergeCounters(target: TreeCounters, source: TreeCounters): void {
-  target.folded += source.folded;
-  target.hidden += source.hidden;
-  target.below += source.below;
-  target.above += source.above;
-  target.left += source.left;
-  target.right += source.right;
-  target.offscreen += source.offscreen;
-  target.deeper += source.deeper;
-  target.collapsedNodes += source.collapsedNodes;
+export const counterKeys = Object.keys(emptyCounters()) as readonly (keyof TreeCounters)[];
+
+export function counterName(key: keyof TreeCounters) {
+  return key === "collapsedNodes" ? "nodes" : key;
 }
 
 export interface DisplayNode {
@@ -47,24 +41,6 @@ export interface DisplayNode {
   counters: TreeCounters;
   collapsedBlocked: boolean;
   children: DisplayNode[];
-}
-
-function isStructuralNode(
-  node: RawNode,
-  isRoot: boolean,
-  parentOrigin: string | undefined,
-): boolean {
-  if (isRoot) return true;
-  if (node.state.scrollable) return true;
-  if (parentOrigin !== undefined && node.origin !== parentOrigin) return true;
-  const roleLower = node.role?.toLowerCase();
-  if (roleLower === "dialog" || roleLower === "tab" || roleLower === "tablist") {
-    return true;
-  }
-  if (/(Dialog|Popup|TabLayout|TabBar|WebView)/.test(node.simpleName)) {
-    return true;
-  }
-  return false;
 }
 
 function collectPageAnchorIds(pages?: readonly PageNode[]): Set<number> {
@@ -75,26 +51,29 @@ function collectPageAnchorIds(pages?: readonly PageNode[]): Set<number> {
   return into;
 }
 
-function shouldKeepNode(
-  node: RawNode,
-  isRoot: boolean,
-  parentOrigin: string | undefined,
-  anchorIds: ReadonlySet<number>,
-  parentDisabled: boolean,
-): boolean {
-  if (isRoot) return true;
-  if (anchorIds.has(node.id)) return true;
-  if (node.role === "group" || (!node.state.enabled && !parentDisabled)) return true;
-  if (node.actions.length > 0) return true;
-  if (node.state.checked !== undefined || node.state.selected || node.state.focused) return true;
-  if (node.text || node.value) return true;
-  const gesture = node.gesture;
-  if (gesture && gesture.tree.kind !== "physicalButtonPress") return true;
-  if (node.label !== undefined && node.label.length > 0) return true;
-  if (node.hint !== undefined && node.hint.length > 0) return true;
-  if (isStructuralNode(node, isRoot, parentOrigin)) return true;
-  if (node.visibility?.kind === "blocked") return true;
-  return false;
+const structuralRoles = new Set(["dialog", "tab", "tablist"]);
+
+function shouldKeepNode(node: RawNode, parent: Parent, anchors: ReadonlySet<number>) {
+  const { role, state, gesture } = node;
+  return Boolean(
+    anchors.has(node.id) ||
+      node.actions.length > 0 ||
+      state.checked !== undefined ||
+      state.selected ||
+      state.focused ||
+      state.scrollable ||
+      (!state.enabled && !parent.disabled) ||
+      node.text ||
+      node.value ||
+      node.label ||
+      node.hint ||
+      (gesture && gesture.tree.kind !== "physicalButtonPress") ||
+      node.visibility?.kind === "blocked" ||
+      (parent.origin !== undefined && node.origin !== parent.origin) ||
+      role === "group" ||
+      (role !== undefined && structuralRoles.has(role.toLowerCase())) ||
+      /(Dialog|Popup|TabLayout|TabBar|WebView)/.test(node.simpleName),
+  );
 }
 
 function countVisibleSubtreeNodes(
@@ -115,6 +94,7 @@ function countVisibleSubtreeNodes(
 }
 
 interface Parent {
+  liftStart?: number;
   origin?: string;
   scrollable: boolean;
   disabled: boolean;
@@ -135,7 +115,6 @@ function reduceTree(
     scrollable: false,
     disabled: false,
   };
-  const pending: (() => void)[] = [];
 
   let remaining = hiddenPages ? anchorIds.size : 0;
   const skippedChildren: RawNode[][] = [];
@@ -149,7 +128,7 @@ function reduceTree(
     if (skipped && remaining && node.children?.length) skippedChildren.push(node.children);
   }
 
-  function visit(node: RawNode, parent: Parent) {
+  function enter(node: RawNode, parent: Parent): Parent | undefined {
     const isRoot = parent === root;
     const explicit = isRoot && explicitRoot;
     const visibility = full || explicit ? undefined : node.visibility;
@@ -169,13 +148,9 @@ function reduceTree(
     if (visibility?.kind === "offscreen") {
       const key = parent.scrollable && visibility.direction ? visibility.direction : "offscreen";
       parent.counters[key]++;
-      const before = parent.children.length;
+      target.liftStart = parent.children.length;
       target.counters = emptyCounters();
-      // Offscreen descendants only contribute counters when some content is lifted.
-      pending.push(() => {
-        if (parent.children.length > before) mergeCounters(parent.counters, target.counters);
-      });
-    } else if (full || shouldKeepNode(node, isRoot, parent.origin, anchorIds, parent.disabled)) {
+    } else if (full || isRoot || shouldKeepNode(node, parent, anchorIds)) {
       const collapsedBlocked =
         visibility?.kind === "blocked" &&
         Boolean(node.children?.length) &&
@@ -195,13 +170,14 @@ function reduceTree(
     } else {
       parent.counters.folded++;
     }
-    for (const child of node.children?.toReversed() ?? []) pending.push(() => visit(child, target));
+    return target;
   }
 
-  for (const node of roots) {
-    visit(node, root);
-    for (let next = pending.pop(); next; next = pending.pop()) next();
-  }
+  // Offscreen descendants only contribute counters when some content is lifted.
+  visitTree(roots, root, enter, (_, state, parent) => {
+    if (state.liftStart === undefined || parent.children.length === state.liftStart) return;
+    for (const key of counterKeys) parent.counters[key] += state.counters[key];
+  });
   // Page ownership can cross a pruned UI branch. Only search it for unresolved roots.
   for (const children of skippedChildren) {
     if (!remaining) break;

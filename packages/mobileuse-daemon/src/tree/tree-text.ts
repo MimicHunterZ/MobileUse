@@ -1,7 +1,13 @@
 import type { RawNode } from "@mimichunterz/mobileuse-protocol";
 import { actionTokens } from "./tree-actions.ts";
 import { clipToken } from "./tree-clip.ts";
-import { buildDisplay, type DisplayNode, type TreeOptions } from "./tree-compression.ts";
+import {
+  buildDisplay,
+  counterKeys,
+  counterName,
+  type DisplayNode,
+  type TreeOptions,
+} from "./tree-compression.ts";
 import type { PixelTree } from "./tree-units.ts";
 import { walkTree } from "./tree-walk.ts";
 
@@ -83,19 +89,11 @@ export function appendCounters(
   counters: DisplayNode["counters"],
   previous: DisplayNode["counters"] | undefined,
 ) {
-  for (const key of [
-    "hidden",
-    "below",
-    "above",
-    "left",
-    "right",
-    "offscreen",
-    "deeper",
-    "collapsedNodes",
-  ] as const) {
+  for (const key of counterKeys) {
+    if (key === "folded") continue;
     const count = counters[key];
     if (count === (previous?.[key] ?? 0)) continue;
-    const name = key === "collapsedNodes" ? "nodes" : key;
+    const name = counterName(key);
     parts.push(count ? `+${count} ${name}` : `${name}=0`);
   }
 }

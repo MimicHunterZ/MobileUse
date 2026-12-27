@@ -84,27 +84,26 @@ export class RefSpace {
       additions.set(localId, ref);
       return ref;
     };
-    const mapNode = (node: RawNode): RawNode => {
+    const assignRefs = (node: RawNode) => {
       const globalId = register(node.id);
       if (node.flutter !== undefined || node.origin === "flutter") {
         flutterAdditions.add(globalId);
       }
-      const out: RawNode = { ...node, id: globalId };
+      node.id = globalId;
       if (node.visibility?.kind === "blocked") {
-        out.visibility = { ...node.visibility, byId: toGlobal(node.visibility.byId) };
+        node.visibility = { ...node.visibility, byId: toGlobal(node.visibility.byId) };
       }
       const { touch, occlusion } = node;
       if (touch?.blockerIds) {
-        out.touch = { ...touch, blockerIds: touch.blockerIds.map(toGlobal) };
+        node.touch = { ...touch, blockerIds: touch.blockerIds.map(toGlobal) };
       }
       if (occlusion) {
-        out.occlusion = {
+        node.occlusion = {
           ...occlusion,
           blockers: occlusion.blockers.map((b) => ({ ...b, byId: toGlobal(b.byId) })),
         };
       }
-      if (node.children?.length === 0) out.children = [];
-      return out;
+      if (node.children?.length === 0) node.children = [];
     };
     const mapPage = (page: PageNode): PageNode => {
       const out: PageNode = { ...page, id: register(page.id) };
@@ -113,8 +112,7 @@ export class RefSpace {
       return out;
     };
     const tree = {
-      ...raw,
-      roots: mapTree(raw.roots, mapNode),
+      ...normalizeTreeToPixels(raw, assignRefs),
       ...(raw.pages ? { pages: mapTree(raw.pages, mapPage) } : {}),
     };
     if (targetIds.some((id) => !numbered.has(id)))
@@ -122,9 +120,8 @@ export class RefSpace {
         "NOT_HITTABLE",
         "Target could not be confirmed in the current tree",
       );
-    const pixels = normalizeTreeToPixels(tree) as FrozenTree;
     return {
-      raw: pixels,
+      raw: tree as FrozenTree,
       commit: () => {
         if (first !== this.nextRef || session !== this.sessions.get(owner))
           throw new RpcProtocolError("STALE_REF", "Session changed during capture");

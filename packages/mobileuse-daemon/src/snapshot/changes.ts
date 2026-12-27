@@ -27,12 +27,9 @@ function checkReferences({ raw }: TreeSnapshot) {
 function rows({ raw }: TreeSnapshot) {
   const result = new Map<string, Fields>();
   function collect(roots: (RawNode | PageNode)[], kind: "node" | "page") {
-    const positions = new Map<number | undefined, number>();
-    for (const { node, parent } of walkTree(roots)) {
+    for (const { node, parent, index } of walkTree(roots)) {
       const { id, children: _, ...fields } = node;
       const ref = `@${id}`;
-      const index = positions.get(parent?.id) ?? 0;
-      positions.set(parent?.id, index + 1);
       result.set(ref, { kind, parent: parent ? `@${parent.id}` : null, index, ...fields });
     }
   }
