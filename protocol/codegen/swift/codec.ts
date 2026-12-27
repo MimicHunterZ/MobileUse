@@ -1,6 +1,5 @@
 import type {
   DiscriminatedUnionDef,
-  FieldPlan,
   FieldType,
   ObjectPlan,
   ShapeUnionPlan,
@@ -54,7 +53,6 @@ export function emitWireStringEnumCodec(def: StringEnumDef): string[] {
 }
 
 export function emitWireObjectCodec(def: ObjectPlan): string[] {
-  const fieldByName = new Map(def.fields.map((f) => [f.name, f]));
   const { nonLiteralFields } = def;
   const lines: string[] = [];
 
@@ -97,20 +95,14 @@ export function emitWireObjectCodec(def: ObjectPlan): string[] {
   }
 
   if (def.stream) {
-    lines.push(...emitWireStreamWrite(def.name, def.stream, fieldByName));
+    lines.push(...emitWireStreamWrite(def.name, def.stream));
   }
 
   lines.push("", ...emitSwiftTypeDecoder(def, WIRE_DECODER));
   return lines;
 }
 
-function emitWireWriteValue(
-  expr: string,
-  type: StreamValue,
-  fieldType: FieldType,
-  indent: string,
-  depth = 0,
-): string[] {
+function emitWireWriteValue(expr: string, type: StreamValue, indent: string, depth = 0): string[] {
   switch (type.kind) {
     case "string":
       return [`${indent}writer.string(${expr})`];
@@ -133,33 +125,23 @@ function emitWireWriteValue(
     case "stringEnum":
       return [`${indent}writer.string(${expr}.rawValue)`];
     case "object": {
-      if (fieldType.kind !== "ref") {
-        throw new Error(`Expected ref fieldType for streamable object, got ${fieldType.kind}`);
-      }
-      return [`${indent}try write${fieldType.name}(${expr}, to: &writer)`];
+      return [`${indent}try write${type.name}(${expr}, to: &writer)`];
     }
     case "forest": {
-      if (fieldType.kind !== "array" || fieldType.item.kind !== "ref") {
-        throw new Error("Expected array of ref for forest");
-      }
-      const itemName = fieldType.item.name;
       return [
         `${indent}try writer.writeForest(${expr}, children: \\.${swiftIdent(type.children)}, childrenPrefix: ${swiftRawStringLiteral(type.prefix)}) { writer, item in`,
-        `${indent}    try write${itemName}Header(item, to: &writer)`,
+        `${indent}    try write${type.name}Header(item, to: &writer)`,
         `${indent}}`,
       ];
     }
     case "array": {
-      if (fieldType.kind !== "array") {
-        throw new Error(`Expected array fieldType, got ${fieldType.kind}`);
-      }
       const idxVar = depth === 0 ? "i" : `i${depth}`;
       const itemVar = depth === 0 ? "item" : `item${depth}`;
       return [
         `${indent}writer.byte(0x5B)`,
         `${indent}for (${idxVar}, ${itemVar}) in ${expr}.enumerated() {`,
         `${indent}    if ${idxVar} > 0 { writer.byte(0x2C) }`,
-        ...emitWireWriteValue(itemVar, type.item, fieldType.item, `${indent}    `, depth + 1),
+        ...emitWireWriteValue(itemVar, type.item, `${indent}    `, depth + 1),
         `${indent}}`,
         `${indent}writer.byte(0x5D)`,
       ];
@@ -167,11 +149,7 @@ function emitWireWriteValue(
   }
 }
 
-function emitWireStreamWrite(
-  typeName: string,
-  plan: StreamPlan,
-  fieldByName: ReadonlyMap<string, FieldPlan>,
-): string[] {
+function emitWireStreamWrite(typeName: string, plan: StreamPlan): string[] {
   const fnName = plan.headerOnly ? `write${typeName}Header` : `write${typeName}`;
   const param = plan.fields.every((f) => f.value.kind === "literal") ? "_ _" : "_ value";
   const lines = [
@@ -191,12 +169,8 @@ function emitWireStreamWrite(
       lines.push(`${indent}writer.raw(${swiftRawStringLiteral(value.json)})`);
       continue;
     }
-    const fieldPlan = fieldByName.get(field.name);
-    if (!fieldPlan) throw new Error(`Missing field plan for ${typeName}.${field.name}`);
     lines.push(`${indent}writer.raw(${swiftRawStringLiteral(key)})`);
-    lines.push(
-      ...emitWireWriteValue(optional ? "fieldValue" : member, value, fieldPlan.type, indent),
-    );
+    lines.push(...emitWireWriteValue(optional ? "fieldValue" : member, value, indent));
     if (optional) lines.push("        }");
   }
   if (!plan.headerOnly) lines.push("        writer.byte(0x7D)");
