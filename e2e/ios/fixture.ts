@@ -6,6 +6,7 @@ import type { NodeState } from "@mimichunterz/mobileuse-protocol";
 import { parse } from "yaml";
 import { createMobileUse, type MobileUse } from "../shared/cli.ts";
 import { runDirectory } from "../shared/run.ts";
+import { measure } from "../shared/timing.ts";
 import { device, install, launch, output, sim, waitApp } from "./host.ts";
 export type Json = ReturnType<typeof JSON.parse>;
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -142,19 +143,27 @@ export async function run(
   mask?: number,
 ) {
   const { bundle } = install(device, host);
-  const pid = launch(device, bundle, args, mask);
   const mobileuse = createMobileUse();
+  let launched = false;
   try {
-    await waitApp(mobileuse, device, bundle, pid);
-    const s = session(mobileuse, pid, bundle, mobileuse("lock", "-d", device).lockId);
+    // Resolve the device and start the daemon before competing with a cold
+    // simulator launch. Do not repeat either operation on timeout.
+    const lock = measure(
+      runDirectory(),
+      "acquire device",
+      () => mobileuse("lock", "-d", device).lockId,
+    );
     try {
-      await verify(s);
+      const pid = launch(device, bundle, args, mask);
+      launched = true;
+      await waitApp(mobileuse, device, bundle, pid);
+      await verify(session(mobileuse, pid, bundle, lock));
     } finally {
-      mobileuse("unlock", "--lock", s.target.at(-1) as string);
+      mobileuse("unlock", "--lock", lock);
     }
   } finally {
     try {
-      sim("terminate", device, bundle);
+      if (launched) sim("terminate", device, bundle);
     } finally {
       mobileuse.close();
     }
