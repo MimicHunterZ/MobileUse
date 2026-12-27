@@ -37,7 +37,7 @@ CI 使用 `--plan FILE` 传递一个宿主的一组测试。例如把下列 JSON
 {"app":"ios","platform":"ios","suites":["swiftui-tap"],"only":["compact input diff and JSON share the last observed baseline"]}
 ```
 
-执行器在同一宿主环境中收集真实注册项，逐个比较 `expected.json` 与 `results.json` 的文件名、完整用例名和通过状态。主机、设备、运行系统或执行集合不匹配时，CI 不接受这份结果。
+执行器在同一宿主环境中收集真实注册项，逐个比较 `expected.json` 与 `results.json` 的文件名、完整用例名和通过状态。CI 摘要和 `coverage.json` 单列每套的通过、失败、跳过、缺失与重复数量。宿主、设备、运行系统或执行集合不匹配时，CI 拒绝这份结果。失败作业保留已生成的清单、计数和阶段耗时 7 天。
 
 三个平台共用 `catalog` 套件。运行 `pnpm e2e android --list`、`pnpm e2e ios --list` 或 `pnpm e2e flutter --platform ios --list` 可查看该平台支持的 `--case`，无需构建或连接设备。`pnpm review` 使用相同的选择方式。`--suite` 选择套件，`--test` 按 Vitest 测试名正则筛选。
 

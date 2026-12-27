@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { checkSelection, exactPattern, readBatch, verifyResults } from "./selection.ts";
+import { checkSelection, counts, exactPattern, readBatch, verifyResults } from "./selection.ts";
 
 const root = process.cwd();
 const file = "e2e/ios/session.e2e.ts";
@@ -52,4 +52,30 @@ test("a pass in one file cannot hide a missing, skipped, duplicate or substitute
     { numPassedTests: 2, testResults: [{ ...suite, assertionResults: [assertion, assertion] }] },
   ])
     expect(() => verify(data, true)).toThrow();
+});
+
+test("summaries distinguish missing or duplicated planned results from filtered-out tests", () => {
+  const ids = ["pass", "fail", "skip", "missing", "duplicate"].map((name) => ({ file, name }));
+  const assertion = (title: string, status: string) => ({ title, status, ancestorTitles: [] });
+  const results = {
+    numPassedTests: 3,
+    testResults: [
+      {
+        name: join(root, file),
+        status: "failed",
+        assertionResults: [
+          assertion("pass", "passed"),
+          assertion("fail", "failed"),
+          assertion("skip", "skipped"),
+          assertion("duplicate", "passed"),
+          assertion("duplicate", "passed"),
+          assertion("unselected", "skipped"),
+        ],
+      },
+    ],
+  };
+  expect(counts(root, ids, results)).toEqual([
+    { file, planned: 5, passed: 1, failed: 1, skipped: 1, missing: 1, duplicate: 1 },
+  ]);
+  expect(counts(root, ids)[0]?.missing).toBe(5);
 });

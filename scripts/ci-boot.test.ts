@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { watchBackBoard } from "./ci-boot.ts";
+import { recoverBackBoard, watchBackBoard } from "./ci-boot.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -44,4 +44,10 @@ it.each([
   else watch.line(progress);
   vi.advanceTimersByTime(150_000);
   expect(stalled).not.toHaveBeenCalled();
+});
+
+it("limits early BackBoard resets to the first two iOS 26.0 attempts", () => {
+  expect(["1", "2", "3"].map((n) => recoverBackBoard("26-0", n))).toEqual([true, true, false]);
+  for (const runtime of ["18-5", "26-1", undefined])
+    expect(recoverBackBoard(runtime, "1")).toBe(false);
 });

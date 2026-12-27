@@ -24,6 +24,11 @@ export function watchBackBoard(stalled: () => void) {
   return { line, stop };
 }
 
+// Preserve the full timeout for the last attempt and unmeasured runtimes.
+export function recoverBackBoard(runtime: string | undefined, attempt: string) {
+  return runtime === "26-0" && (attempt === "1" || attempt === "2");
+}
+
 if (import.meta.main) {
   const [udid, attempt] = process.argv.slice(2);
   assert(udid && attempt);
@@ -35,7 +40,12 @@ if (import.meta.main) {
   });
   const lines = createInterface({ input: child.stdout });
   const watcher = watchBackBoard(() => {
-    console.log(`[ci] boot ${attempt}: no BackBoard progress for 60 s`);
+    const { IOS_RUNTIME } = process.env;
+    const recover = recoverBackBoard(IOS_RUNTIME, attempt);
+    console.log(
+      `[ci] boot ${attempt}: no BackBoard progress for 60 s, ${recover ? "resetting" : "waiting"}`,
+    );
+    if (recover && child.exitCode === null && !child.killed) child.kill("SIGKILL");
   });
   lines.on("line", (text) => {
     console.log(text);

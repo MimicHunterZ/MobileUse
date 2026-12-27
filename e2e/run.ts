@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { locateToolchain } from "./android/build-locate.ts";
@@ -10,6 +17,7 @@ import { loadScenarios } from "./shared/scenarios.ts";
 import {
   checkSelection,
   collect,
+  counts,
   exactPattern,
   readBatch,
   verifyResults,
@@ -52,18 +60,23 @@ function output(command: string, ...args: string[]) {
   return execFileSync(command, args, { cwd: root, encoding: "utf8" }).trim();
 }
 
-function devices(platform: string): string[] {
+function devices(platform: string, target?: string): string[] {
   if (platform === "android") {
     return output("adb", "devices")
       .split("\n")
       .flatMap((line) => line.match(/^(\S+)\s+device$/)?.[1] ?? []);
   }
-  const { devices } = JSON.parse(output("xcrun", "simctl", "list", "devices", "booted", "--json"));
   const { MOBILEUSE_E2E_IOS_RUNTIME: runtime } = process.env;
+  if (runtime && target) {
+    // CI already resolved a unique UDID from the runtime-specific list. Validate
+    // that exact live simulator without traversing every installed runtime again.
+    const version = output("xcrun", "simctl", "getenv", target, "SIMULATOR_RUNTIME_VERSION");
+    assert.equal(version, runtime.replaceAll("-", "."), "Wrong simulator runtime");
+    return [target];
+  }
+  const { devices } = JSON.parse(output("xcrun", "simctl", "list", "devices", "booted", "--json"));
   return Object.entries<{ udid: string }[]>(devices)
-    .filter(([key]) =>
-      runtime ? key === `com.apple.CoreSimulator.SimRuntime.iOS-${runtime}` : key.includes(".iOS-"),
-    )
+    .filter(([key]) => key.includes(".iOS-"))
     .flatMap(([, items]) => items.map((item) => item.udid));
 }
 
@@ -145,12 +158,11 @@ async function main() {
   if (requiresPair) assert(second, "Specify --second-device UDID");
   if (isolation) assert(android, "Specify --android-device SERIAL for isolation");
   const dir = directory(app === "flutter" ? `flutter-${platform}` : app);
-  const online = offline ? [] : measure(dir, "devices", () => devices(platform));
-  const device = offline
-    ? undefined
-    : (values.device ??
-      runEnv.MOBILEUSE_E2E_DEVICE ??
-      (online.length === 1 ? online[0] : undefined));
+  const requested = values.device ?? runEnv.MOBILEUSE_E2E_DEVICE;
+  const online = offline
+    ? []
+    : measure(dir, "devices", () => devices(platform, second ? undefined : requested));
+  const device = offline ? undefined : (requested ?? (online.length === 1 ? online[0] : undefined));
   if (!offline)
     assert(
       device && online.includes(device),
@@ -234,12 +246,32 @@ async function main() {
     { cwd: root, env, stdio: "inherit" },
   );
   finished(result.status === 0);
+  const resultFile = join(dir, "results.json");
+  const results = existsSync(resultFile) ? JSON.parse(readFileSync(resultFile, "utf8")) : undefined;
+  const coverage = counts(root, expected, results);
+  writeFileSync(join(dir, "coverage.json"), JSON.stringify(coverage, null, 2));
+  const { GITHUB_STEP_SUMMARY: summary } = process.env;
+  if (batch && summary) {
+    const lines = [
+      `#### ${app} on ${platform}`,
+      "",
+      "| Suite | Planned | Passed | Failed | Skipped | Missing | Duplicate |",
+      "|---|---:|---:|---:|---:|---:|---:|",
+      ...coverage.map(
+        (row) =>
+          `| ${row.file} | ${row.planned} | ${row.passed} | ${row.failed} | ${row.skipped} | ${row.missing} | ${row.duplicate} |`,
+      ),
+      "",
+      "",
+    ];
+    appendFileSync(summary, lines.join("\n"));
+  }
   if (result.error) throw result.error;
   if (result.status !== 0) {
     process.exitCode = result.status ?? 1;
     return;
   }
-  const results = JSON.parse(readFileSync(join(dir, "results.json"), "utf8"));
+  assert(results, "Missing Vitest results");
   const passed = verifyResults(root, expected, results, Boolean(pattern));
   const { MOBILEUSE_E2E_RECEIPT: receipt } = process.env;
   if (receipt) {
