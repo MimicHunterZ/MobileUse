@@ -47,4 +47,6 @@ await mobileuse.logs({
 return messages
 ```
 
-筛选项可传单个值或数组。每条记录调用一次 `onRecord`，可返回 Promise。返回 `false` 提前结束。脚本自行选择保留哪些字段。实时监听时传入 `follow: true`，可传 `onReady` 回调，在此回调中执行要观察的操作。回调抛出的异常可通过 `try…catch` 捕获。调用超时后，已开始的回调可以继续执行，后续记录不再触发回调。
+筛选项可传单个值或数组。每条记录调用一次 `onRecord`，可返回 Promise。返回 `false` 提前结束。脚本自行选择保留哪些字段。回调抛出的异常可通过 `try…catch` 捕获。调用超时后，已开始的回调可以继续执行，后续记录不再触发回调。
+
+仅监听时传入 `follow: true`，可在 `onReady` 中执行要观察的操作。同时传入 `launch: true` 并提供 `onReady` 时，MobileUse 会等回调成功返回后再启动应用。回调返回 `false` 时，监听正常结束，应用不会启动。请勿在 `onReady` 中等待应用启动。可在 `onRecord` 中核对启动日志，或在并行任务中检查应用状态。

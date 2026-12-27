@@ -1,4 +1,5 @@
 import { setImmediate } from "node:timers/promises";
+import { isProxy } from "node:util/types";
 import {
   type EvalResult,
   type InputParams,
@@ -81,12 +82,15 @@ export class Execution {
       });
       return result.data as CommandData<P>;
     } catch (cause) {
-      // A failed handshake or disconnect can reject several calls with the same error.
-      const { code, message, data } = toProtocolError(cause);
+      const rpc = !isProxy(cause) && cause instanceof RpcProtocolError ? cause : undefined;
+      const code = rpc?.code ?? "INTERNAL";
+      const data = rpc?.data;
       // Error data is JSON and can be deeper than structuredClone supports.
       const details: typeof data = data && JSON.parse(stringifyJson(data, false));
       report({ command: path, status: "failed", code, ...(details && { data: details }) });
       if (callbackFailed) throw cause;
+      // A failed handshake or disconnect can reject several calls with the same error.
+      const { message } = toProtocolError(cause);
       const Failure = cause instanceof RpcRemoteError ? RpcRemoteError : RpcProtocolError;
       const error = new Failure(code, message, details, { cause });
       if (site.stack)
