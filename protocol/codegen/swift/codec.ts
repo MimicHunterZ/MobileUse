@@ -1,12 +1,4 @@
-import type {
-  DiscriminatedUnionDef,
-  FieldType,
-  ObjectPlan,
-  ShapeUnionPlan,
-  StreamPlan,
-  StreamValue,
-  StringEnumDef,
-} from "../plan.ts";
+import type { FieldType, ObjectPlan, PlanType, StreamPlan, StreamValue } from "../plan.ts";
 import { emitSwiftTypeDecoder, WIRE_DECODER } from "./decode.ts";
 import {
   swiftIdent,
@@ -44,15 +36,7 @@ function wireEncodeExpr(expr: string, type: FieldType, depth = 0): string {
   }
 }
 
-export function emitWireStringEnumCodec(def: StringEnumDef): string[] {
-  return [
-    `    internal static func encode${def.name}(_ value: ${def.name}) -> JsonValue { .string(value.rawValue) }`,
-    "",
-    ...emitSwiftTypeDecoder(def, WIRE_DECODER),
-  ];
-}
-
-export function emitWireObjectCodec(def: ObjectPlan): string[] {
+function emitObjectEncoder(def: ObjectPlan): string[] {
   const { nonLiteralFields } = def;
   const lines: string[] = [];
 
@@ -98,7 +82,6 @@ export function emitWireObjectCodec(def: ObjectPlan): string[] {
     lines.push(...emitWireStreamWrite(def.name, def.stream));
   }
 
-  lines.push("", ...emitSwiftTypeDecoder(def, WIRE_DECODER));
   return lines;
 }
 
@@ -172,23 +155,31 @@ function emitWireStreamWrite(typeName: string, plan: StreamPlan): string[] {
   return lines;
 }
 
-export function emitWireDiscriminatedUnionCodec(
-  def: DiscriminatedUnionDef,
-  isStreamable: boolean,
-): string[] {
+function emitWireEncoder(def: PlanType): string[] {
+  if (def.kind === "object") return emitObjectEncoder(def);
+  if (def.kind === "stringEnum")
+    return [
+      `    internal static func encode${def.name}(_ value: ${def.name}) -> JsonValue { .string(value.rawValue) }`,
+    ];
   const lines: string[] = [
     `    internal static func encode${def.name}(_ value: ${def.name}) -> JsonValue {`,
     "        switch value {",
   ];
   for (const v of def.variants) {
-    const caseName = toSwiftEnumCase(v.tagValue);
+    const caseName =
+      "tagValue" in v ? toSwiftEnumCase(v.tagValue) : toSwiftCaseFromMember(def.name, v.memberName);
     lines.push(
       `        case .${caseName}(let member):`,
       `            return encode${v.memberName}(member)`,
     );
   }
-  lines.push("        }", "    }", "", ...emitSwiftTypeDecoder(def, WIRE_DECODER));
-  if (isStreamable) {
+  lines.push("        }", "    }");
+  return lines;
+}
+
+export function emitWireCodec(def: PlanType, streamable: boolean): string[] {
+  const lines = [...emitWireEncoder(def), "", ...emitSwiftTypeDecoder(def, WIRE_DECODER)];
+  if (def.kind === "discriminatedUnion" && streamable) {
     lines.push(
       "",
       `    internal static func write${def.name}(_ value: ${def.name}, to writer: inout JsonStreamWriter) throws {`,
@@ -203,21 +194,5 @@ export function emitWireDiscriminatedUnionCodec(
     }
     lines.push("        }", "    }");
   }
-  return lines;
-}
-
-export function emitWireShapeUnionCodec(def: ShapeUnionPlan): string[] {
-  const lines: string[] = [
-    `    internal static func encode${def.name}(_ value: ${def.name}) -> JsonValue {`,
-    "        switch value {",
-  ];
-  for (const v of def.variants) {
-    const caseName = toSwiftCaseFromMember(def.name, v.memberName);
-    lines.push(
-      `        case .${caseName}(let member):`,
-      `            return encode${v.memberName}(member)`,
-    );
-  }
-  lines.push("        }", "    }", "", ...emitSwiftTypeDecoder(def, WIRE_DECODER));
   return lines;
 }

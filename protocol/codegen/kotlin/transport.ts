@@ -3,10 +3,7 @@ import { kotlinTemplates } from "../templates.ts";
 import {
   emitTransportEvalDataCodec,
   emitTransportHostExtensionsCodec,
-  emitWireDiscriminatedUnionCodec,
-  emitWireObjectCodec,
-  emitWireShapeUnionCodec,
-  emitWireStringEnumCodec,
+  emitWireCodec,
 } from "./codec.ts";
 import { emitKotlinDispatcher } from "./dispatcher.ts";
 import { computeSuperInterfaces, emitKotlinModelDef } from "./model.ts";
@@ -72,20 +69,7 @@ export function emitKotlinTransport(
   }
 
   for (const def of defs) {
-    switch (def.kind) {
-      case "stringEnum":
-        lines.push(...emitWireStringEnumCodec(def), "");
-        break;
-      case "object":
-        lines.push(...emitWireObjectCodec(def), "");
-        break;
-      case "discriminatedUnion":
-        lines.push(...emitWireDiscriminatedUnionCodec(def, streamable.has(def.name)), "");
-        break;
-      case "shapeUnion":
-        lines.push(...emitWireShapeUnionCodec(def), "");
-        break;
-    }
+    lines.push(...emitWireCodec(def, streamable.has(def.name)), "");
   }
 
   if (byName.has("RpcMessage")) {

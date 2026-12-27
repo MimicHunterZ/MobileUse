@@ -1,12 +1,10 @@
 import type {
-  DiscriminatedUnionDef,
   EvalDataPlan,
   FieldType,
   ObjectPlan,
-  ShapeUnionPlan,
+  PlanType,
   StreamPlan,
   StreamValue,
-  StringEnumDef,
 } from "../plan.ts";
 import { emitKotlinTypeDecoder, TRANSPORT_DECODE_TARGET } from "./decode.ts";
 import { kotlinIdent, kotlinStringLiteral } from "./types.ts";
@@ -155,15 +153,7 @@ export function emitTransportEvalDataCodec(plan: EvalDataPlan, streamable: boole
   return emitKotlinValueTreeCodec("EvalData", extraEncodeArms, extraWriteArms, streamable);
 }
 
-export function emitWireStringEnumCodec(def: StringEnumDef): string[] {
-  return [
-    `    internal fun encode${def.name}(value: ${def.name}): JsonValue = JsonString(value.wireValue)`,
-    "",
-    ...emitKotlinTypeDecoder(def, TRANSPORT_DECODE_TARGET),
-  ];
-}
-
-export function emitWireObjectCodec(def: ObjectPlan): string[] {
+function emitObjectEncoder(def: ObjectPlan): string[] {
   const { nonLiteralFields, literalFields } = def;
   const lines: string[] = [];
 
@@ -199,7 +189,6 @@ export function emitWireObjectCodec(def: ObjectPlan): string[] {
     lines.push(...emitStreamFn(def.name, def.stream));
   }
 
-  lines.push("", ...emitKotlinTypeDecoder(def, TRANSPORT_DECODE_TARGET));
   return lines;
 }
 
@@ -271,18 +260,26 @@ function emitStreamFn(typeName: string, plan: StreamPlan): string[] {
   return lines;
 }
 
-export function emitWireDiscriminatedUnionCodec(
-  def: DiscriminatedUnionDef,
-  isStreamable: boolean,
-): string[] {
-  const lines: string[] = [
+function emitWireEncoder(def: PlanType): string[] {
+  if (def.kind === "object") return emitObjectEncoder(def);
+  if (def.kind === "stringEnum")
+    return [
+      `    internal fun encode${def.name}(value: ${def.name}): JsonValue = JsonString(value.wireValue)`,
+    ];
+  return [
     `    internal fun encode${def.name}(value: ${def.name}): JsonObject = when (value) {`,
     ...def.variants.map((v) => `        is ${v.memberName} -> encode${v.memberName}(value)`),
     "    }",
+  ];
+}
+
+export function emitWireCodec(def: PlanType, streamable: boolean): string[] {
+  const lines = [
+    ...emitWireEncoder(def),
     "",
     ...emitKotlinTypeDecoder(def, TRANSPORT_DECODE_TARGET),
   ];
-  if (isStreamable) {
+  if (def.kind === "discriminatedUnion" && streamable) {
     lines.push(
       "",
       `    internal fun write${def.name}(value: ${def.name}, writer: JsonStreamWriter) {`,
@@ -295,14 +292,4 @@ export function emitWireDiscriminatedUnionCodec(
     );
   }
   return lines;
-}
-
-export function emitWireShapeUnionCodec(def: ShapeUnionPlan): string[] {
-  return [
-    `    internal fun encode${def.name}(value: ${def.name}): JsonObject = when (value) {`,
-    ...def.variants.map((v) => `        is ${v.memberName} -> encode${v.memberName}(value)`),
-    "    }",
-    "",
-    ...emitKotlinTypeDecoder(def, TRANSPORT_DECODE_TARGET),
-  ];
 }
