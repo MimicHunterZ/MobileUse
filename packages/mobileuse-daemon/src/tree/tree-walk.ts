@@ -1,11 +1,39 @@
 export function* walkTree<T extends { children?: T[] }>(roots: readonly T[]) {
-  const pending = roots
-    .map((node) => ({ node, parent: undefined as T | undefined, depth: 0 }))
-    .reverse();
-  for (let item = pending.pop(); item; item = pending.pop()) {
-    yield item;
-    for (const child of item.node.children?.toReversed() ?? []) {
-      pending.push({ node: child, parent: item.node, depth: item.depth + 1 });
+  const stack = [{ nodes: roots, index: 0, parent: undefined as T | undefined }];
+  for (let frame = stack.at(-1); frame; frame = stack.at(-1)) {
+    const index = frame.index++;
+    const node = frame.nodes[index];
+    if (!node) {
+      stack.pop();
+      continue;
+    }
+    yield { node, index, parent: frame.parent, depth: stack.length - 1 };
+    if (node.children?.length) stack.push({ nodes: node.children, index: 0, parent: node });
+  }
+}
+
+export function visitTree<T extends { children?: T[] }, State>(
+  roots: readonly T[],
+  initial: State,
+  enter: (node: T, parent: State) => State | undefined,
+  leave?: (node: T, state: State, parent: State) => void,
+) {
+  const stack = [{ nodes: roots, index: 0, state: initial, owner: undefined as T | undefined }];
+  for (let frame = stack.at(-1); frame; frame = stack.at(-1)) {
+    const node = frame.nodes[frame.index++];
+    if (!node) {
+      stack.pop();
+      const parent = stack.at(-1);
+      if (parent && frame.owner) leave?.(frame.owner, frame.state, parent.state);
+      continue;
+    }
+    const state = enter(node, frame.state);
+    // A pruned branch has no state and needs no matching leave call.
+    if (state === undefined) continue;
+    if (node.children?.length) {
+      stack.push({ nodes: node.children, index: 0, state, owner: node });
+    } else {
+      leave?.(node, state, frame.state);
     }
   }
 }
@@ -15,16 +43,12 @@ export function mapTree<T extends { children?: T[] }, U extends { children?: U[]
   transform: (node: T) => U,
 ): U[] {
   const result: U[] = [];
-  const path = [result];
-  for (const { node, depth } of walkTree(roots)) {
+  visitTree(roots, result, (node, siblings) => {
     const copy = transform(node);
-    const siblings = path[depth];
-    if (!siblings) throw new Error("Missing parent in tree traversal");
     siblings.push(copy);
-    if (node.children?.length) {
-      copy.children = [];
-      path[depth + 1] = copy.children;
-    }
-  }
+    if (!node.children?.length) return;
+    copy.children = [];
+    return copy.children;
+  });
   return result;
 }

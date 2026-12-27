@@ -97,6 +97,7 @@ function scaleNode(node: RawNode, scale: number): RawNode {
 }
 
 function scaleScreen(screen: ScreenInfo): PixelTree["screen"] {
+  if (screen.unit === "px") return screen as PixelTree["screen"];
   const scale = screen.scale;
   return {
     ...screen,
@@ -114,12 +115,19 @@ function scaleScreen(screen: ScreenInfo): PixelTree["screen"] {
   };
 }
 
-export function normalizeTreeToPixels(raw: UiGetTreeResult): PixelTree {
-  if (raw.screen.unit === "px") return raw as PixelTree;
-  const scale = raw.screen.scale;
+export function normalizeTreeToPixels(
+  raw: UiGetTreeResult,
+  rewrite?: (copy: RawNode) => void,
+): PixelTree {
+  const { screen } = raw;
+  if (screen.unit === "px" && !rewrite) return raw as PixelTree;
   return {
     ...raw,
-    screen: scaleScreen(raw.screen),
-    roots: mapTree(raw.roots, (node) => scaleNode(node, scale)),
+    screen: scaleScreen(screen),
+    roots: mapTree(raw.roots, (node) => {
+      const copy = screen.unit === "px" ? { ...node } : scaleNode(node, screen.scale);
+      rewrite?.(copy);
+      return copy;
+    }),
   };
 }
