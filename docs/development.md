@@ -32,6 +32,8 @@ mobileuse devices
 node scripts/ci-changes.ts --dry-run e2e/ios/logs.e2e.ts e2e/input.ts
 ```
 
+排查 Mac 耗时先看 `CI result` 的[时间表](../scripts/ci-timing.ts)。从本轮启动到作业创建且依赖完成为前置等待，之后到作业开始为排队和调度，再到作业结束为执行。表格按完成时间从晚到早排序，重跑只计本轮实际执行的任务。并行任务的执行时长相加得到 Mac 占用时间。判断 PR 等了多久要看整个工作流的起止时间。统计使用只读的 Actions 元数据，读取失败不影响测试判定。
+
 | 改动示例 | 工作区检查之外的验证 |
 |---|---|
 | CLI 帮助、树文本格式或普通 TypeScript 单测 | 无需模拟器。Darwin 专有用例在 Mac 上运行 |
