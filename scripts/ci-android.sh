@@ -38,5 +38,4 @@ done
 echo "Android ready after ${SECONDS}s"
 adb -s "$ANDROID_SERIAL" shell input keyevent KEYCODE_WAKEUP
 adb -s "$ANDROID_SERIAL" shell wm dismiss-keyguard
-sdk/android/gradlew -p sdk/android :demo-app:connectedDebugAndroidTest :mobileuse-sdk:connectedDebugAndroidTest
 "$@"

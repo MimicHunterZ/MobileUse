@@ -23,7 +23,10 @@ jobs:
       docs_only: ${{ steps.select.outputs.docs_only }}
       android: ${{ steps.select.outputs.android }}
       ios: ${{ steps.select.outputs.ios }}
-      simulators: ${{ steps.select.outputs.simulators }}
+      gate: ${{ steps.select.outputs.gate }}
+      mac: ${{ steps.select.outputs.mac }}
+      installed: ${{ steps.select.outputs.installed }}
+      apk: ${{ steps.select.outputs.apk }}
       dart: ${{ steps.select.outputs.dart }}
       flutter_android: ${{ steps.select.outputs.flutter_android }}
     steps:
@@ -63,8 +66,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v4
-        if: needs.changes.outputs.android == 'true'
       - uses: android-actions/setup-android@v3
         with:
           packages: "platforms;android-35 build-tools;35.0.0"
@@ -75,9 +76,53 @@ jobs:
           python3 -B scripts/release_test.py
           python3 -B e2e/distribution/evidence_test.py
           python3 -B sdk/ios/locate/prepare_test.py
-      - name: Verify packaged Android XML layouts and Manifest
-        if: needs.changes.outputs.android == 'true'
-        run: pnpm e2e android --suite locate-apk
+
+  apk:
+    name: Verify ${{ matrix.id }}
+    needs: changes
+    if: needs.changes.outputs.apk != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.apk) }}
+    env:
+      CI_JOB: ${{ matrix.id }}
+      CI_GATE: ${{ needs.changes.outputs.gate }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0"
+      - uses: subosito/flutter-action@v2
+        if: matrix.id == 'flutter-apk'
+        with: &flutter-toolchain
+          flutter-version: "3.47.6"
+          channel: stable
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/ci-device.ts
+      - &upload-proof
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-proof-${{ env.CI_JOB }}
+          path: artifacts/ci/${{ env.CI_JOB }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
 
   android:
     name: Android / Kotlin SDK
@@ -111,10 +156,12 @@ jobs:
   android-device:
     name: Android emulator / SDK and CLI
     needs: changes
-    if: needs.changes.outputs.android == 'true'
+    if: fromJSON(needs.changes.outputs.gate).required['android-device']
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     env:
+      CI_JOB: android-device
+      CI_GATE: ${{ needs.changes.outputs.gate }}
       ANDROID_IMAGE: system-images;android-35;google_apis;x86_64
     steps:
       - uses: actions/checkout@v4
@@ -134,8 +181,9 @@ jobs:
         with:
           packages: "platforms;android-35 build-tools;35.0.0 platform-tools emulator ${{ env.ANDROID_IMAGE }}"
       - run: pnpm install --frozen-lockfile
-      - name: Verify real Android providers and the script-to-CLI baseline
-        run: bash scripts/ci-android.sh pnpm e2e android --suite run
+      - name: Run selected Android checks
+        run: bash scripts/ci-android.sh node scripts/ci-device.ts
+      - *upload-proof
 
   ios:
     name: iOS / Swift SDK
@@ -159,10 +207,10 @@ jobs:
       - name: Verify single-module Swift compilation including the Flutter bridge
         run: flutter precache --ios && bash scripts/check-flutter-bridge.sh ios
 
-  npm:
-    name: Install CLI tarball
+  mac-host:
+    name: Darwin backends and CLI package
     needs: changes
-    if: needs.changes.outputs.simulators == 'true'
+    if: fromJSON(needs.changes.outputs.gate).required['mac-host']
     runs-on: macos-15
     timeout-minutes: 15
     env:
@@ -185,7 +233,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Test Indigo gesture release without a simulator
         run: bash scripts/test-indigo.sh
+      - name: Build CLI for host checks
+        if: needs.changes.outputs.installed == '[]'
+        run: pnpm run build
       - name: Build and check the release tarball
+        if: needs.changes.outputs.installed != '[]'
         run: |
           prefix=$(brew --prefix)
           if ! compgen -G "$prefix/opt/llvm*/bin/clang" >/dev/null; then brew install llvm; fi
@@ -199,6 +251,7 @@ jobs:
           packages/mobileuse-daemon/src/logs/platform.test.ts
           packages/mobileuse-daemon/src/input/doubletap.test.ts
       - uses: actions/upload-artifact@v4
+        if: needs.changes.outputs.installed != '[]'
         with:
           name: cli-tarball
           path: artifacts/npm/*.tgz
@@ -206,27 +259,27 @@ jobs:
           overwrite: true
           retention-days: 7
 
-  ios-input:
-    name: iOS Simulator / installed CLI and input (${{ matrix.label }})
-    needs: [changes, npm]
-    if: needs.changes.outputs.simulators == 'true'
+  simulator:
+    name: Simulator / ${{ matrix.id }}
+    needs: changes
+    if: needs.changes.outputs.mac != '[]'
     runs-on: macos-15
-    timeout-minutes: 30
-    # Keep each runtime on a fresh runner instead of switching simulators after the reboot tests.
-    strategy: &ios-simulators
+    timeout-minutes: 45
+    strategy:
       fail-fast: false
       matrix:
-        include:
-          - runtime: "18-5"
-            device: "iPhone 16 Pro"
-            label: "iOS 18.5"
-          - runtime: "26-0"
-            device: "iPhone 17 Pro"
-            label: "iOS 26.0"
-    env:
+        include: ${{ fromJSON(needs.changes.outputs.mac) }}
+    env: &simulator-env
       DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
-    steps:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      CI_JOB: ${{ matrix.id }}
+      CI_GATE: ${{ needs.changes.outputs.gate }}
+      IOS_RUNTIME: ${{ matrix.runtime }}
+      IOS_MODEL: ${{ matrix.device }}
+    steps: &simulator-steps
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -240,80 +293,39 @@ jobs:
         with:
           packages: "platforms;android-35 build-tools;35.0.0"
       - run: pnpm install --frozen-lockfile
+      - uses: subosito/flutter-action@v2
+        if: matrix.flutter
+        with: *flutter-toolchain
+      - name: Prepare pixel checks
+        if: matrix.pixels
+        run: command -v magick || brew install imagemagick
       - uses: actions/download-artifact@v4
+        if: matrix.tarball
         with:
           name: cli-tarball
           path: artifacts/npm
-      - name: Test installed CLI on ${{ matrix.label }}
+      - name: Run selected simulator checks
         run: |
-          xcodebuild -version
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' /Library/Developer/PrivateFrameworks/CoreSimulator.framework/Resources/Info.plist
-          devices=$(xcrun simctl list devices available --json)
-          udid=$(jq -er --arg runtime "com.apple.CoreSimulator.SimRuntime.iOS-${{ matrix.runtime }}" --arg name "${{ matrix.device }}" \
-            '.devices[$runtime][] | select(.name == $name) | .udid' <<<"$devices")
-          boot_device() {
-            local udid="$1"
-            for attempt in 1 2 3; do
-              if python3 -c 'import subprocess, sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=150, check=True)' "$udid"; then
-                return 0
-              fi
-              echo "Simulator $udid boot attempt $attempt failed or timed out; resetting..." >&2
-              xcrun simctl shutdown "$udid" || true
-              xcrun simctl erase "$udid" || true
-              killall -9 com.apple.CoreSimulator.CoreSimulatorService 2>/dev/null || true
-              sleep 5
-            done
-            return 1
-          }
-          boot_device "$udid"
-          export MOBILEUSE_E2E_TARBALL="$PWD/artifacts/npm/mimichunterz-mobileuse-$(cat VERSION).tgz"
-          pnpm e2e ios --suite package --suite input --device "$udid"
-          if [[ "${{ matrix.runtime }}" == "26-0" ]]; then
-            pnpm e2e ios --suite swiftui-tap --device "$udid" --test 'compact input diff'
+          if [[ "${{ matrix.tarball }}" == "true" ]]; then
+            export MOBILEUSE_E2E_TARBALL="$PWD/artifacts/npm/mimichunterz-mobileuse-$(cat VERSION).tgz"
+            test -f "$MOBILEUSE_E2E_TARBALL"
           fi
-          pnpm e2e ios --suite reconnect --device "$udid"
-          xcrun simctl shutdown "$udid" || true
+          bash scripts/ci-ios.sh
+      - *upload-proof
 
-  ios-locate:
-    name: iOS Simulator / locate (${{ matrix.label }})
-    needs: changes
-    if: needs.changes.outputs.simulators == 'true'
+  # Only installed-package jobs wait for the tarball.
+  installed:
+    name: Installed CLI / ${{ matrix.id }}
+    needs: [changes, mac-host]
+    if: needs.changes.outputs.installed != '[]'
     runs-on: macos-15
-    timeout-minutes: 15
-    strategy: *ios-simulators
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Test iOS locate on ${{ matrix.label }}
-        run: |
-          xcodebuild -version
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' /Library/Developer/PrivateFrameworks/CoreSimulator.framework/Resources/Info.plist
-          devices=$(xcrun simctl list devices available --json)
-          udid=$(jq -er --arg runtime "com.apple.CoreSimulator.SimRuntime.iOS-${{ matrix.runtime }}" --arg name "${{ matrix.device }}" \
-            '.devices[$runtime][] | select(.name == $name) | .udid' <<<"$devices")
-          boot_device() {
-            local id="$1"
-            for attempt in 1 2 3; do
-              if python3 -c 'import subprocess, sys; subprocess.run(["xcrun", "simctl", "bootstatus", sys.argv[1], "-b"], timeout=150, check=True)' "$id"; then
-                return 0
-              fi
-              echo "Simulator $id boot attempt $attempt failed or timed out; resetting..." >&2
-              xcrun simctl shutdown "$id" || true
-              xcrun simctl erase "$id" || true
-              killall -9 com.apple.CoreSimulator.CoreSimulatorService 2>/dev/null || true
-              sleep 5
-            done
-            return 1
-          }
-          boot_device "$udid"
-          pnpm e2e ios --suite locate --suite identity --device "$udid"
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.installed) }}
+    env: *simulator-env
+    steps: *simulator-steps
 
   flutter:
     name: Flutter ${{ matrix.flutter }} SDK & Android Bridge
@@ -324,9 +336,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        flutter: ["3.35.0", "3.47.6", "3.50.3"]
+        flutter: ${{ fromJSON(needs.changes.outputs.gate).versions }}
+    env:
+      CI_JOB: flutter-${{ matrix.flutter }}
+      CI_GATE: ${{ needs.changes.outputs.gate }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ matrix.flutter }}
@@ -358,14 +376,46 @@ jobs:
         if: matrix.flutter == '3.35.0'
         run: bash scripts/check-flutter-bridge.sh android-host
 
+      - run: node scripts/ci-device.ts
+      - *upload-proof
+
   result:
     name: CI result
     if: always()
-    needs: [changes, typescript, android, android-device, ios, npm, ios-input, ios-locate, flutter]
+    needs:
+      - changes
+      - typescript
+      - apk
+      - android
+      - android-device
+      - ios
+      - mac-host
+      - simulator
+      - installed
+      - flutter
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Verify job results
+      - name: Reject failed or cancelled checks
         run: |
           test "${{ needs.changes.result }}" = success
           test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        if: >-
+          needs.apk.result == 'success' || needs.android-device.result == 'success' ||
+          needs.simulator.result == 'success' || needs.installed.result == 'success' ||
+          needs.flutter.result == 'success'
+        with:
+          pattern: ci-proof-*
+          path: artifacts/proofs
+      - name: Verify required jobs, matrix members and test receipts
+        env:
+          CI_GATE: ${{ needs.changes.outputs.gate }}
+          CI_NEEDS: ${{ toJSON(needs) }}
+        run: node scripts/ci-evidence.ts

@@ -28,7 +28,9 @@ mobileuse devices
 
 [选择脚本](../scripts/ci-changes.ts) 合并所有变更文件涉及的检查，移动文件时同时考虑新旧路径。只改普通文档时，`Select checks` 在 Ubuntu 上校验版本、链接和索引。其他改动都执行 `pnpm run check`，再按依赖运行平台检查。例如 Compose 改动只加跑 Android，Android Core 改动还会验证 Flutter Android 桥接和最低版本宿主。CLI Skill 源文与生成文件随 CLI 检查。共享协议、`VERSION`、CI 配置、未识别路径及无法可靠比较的改动执行全量检查。
 
-`Select checks` 摘要同时列出现行 E2E 和[按套件推导的选择](../scripts/ci-e2e.ts)。后者只做对照，未改变实际作业。可用 `node scripts/ci-e2e.ts e2e/ios/logs.e2e.ts e2e/input.ts` 查看每个套件对应的变更路径。新增套件时同步登记[平台和设备要求](../e2e/suites.ts)。
+`Select checks` 同时列出原有检查、[按变更路径选中的套件](../scripts/ci-e2e.ts)和[最终设备矩阵](../scripts/ci-matrix.ts)。过渡期执行两者的并集。用 `node scripts/ci-changes.ts --dry-run e2e/ios/logs.e2e.ts e2e/input.ts` 比较并集与仅按影响范围执行的结果。新增套件时登记[平台和设备要求](../e2e/suites.ts)。
+
+APK 检查只构建产物。原生 Android 验收使用 GitHub 托管 Linux 上的一次性 API 35 x86_64 模拟器。iOS 的安装包检查与独立套件分开排队，只有前者等待正式 tarball。每个设备任务按[验收计划](../e2e/README.md#定向执行)运行，`CI result` 核对必跑作业、Flutter 工具链版本、实际通过的测试与提交。Flutter Android 需要 ARM64，双机及跨端隔离需要额外设备。受影响时，摘要单列这些待验项和命令。
 
 普通 PR 合入后不再触发 CI。`main` 上修改 `VERSION` 时，自动对[待发布提交](release.md#等待-ci-并正式发布)执行全量检查。需要手动跑全量时，在 Actions 选择 **CI → Run workflow**，或执行 `gh workflow run ci.yml --ref main`。这不会发布软件包。
 
