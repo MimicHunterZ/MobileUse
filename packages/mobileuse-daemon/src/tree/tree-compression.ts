@@ -76,25 +76,9 @@ function shouldKeepNode(node: RawNode, parent: Parent, anchors: ReadonlySet<numb
   );
 }
 
-function countVisibleSubtreeNodes(
-  node: RawNode,
-  recordPage: (node: RawNode, skipped: boolean) => void,
-): number {
-  let count = 0;
-  const pending = [...(node.children ?? [])];
-  for (const child of pending) {
-    const vis = child.visibility?.kind;
-    const skipped = vis === "hidden" || vis === "offscreen";
-    recordPage(child, skipped);
-    if (skipped) continue;
-    count++;
-    for (const next of child.children ?? []) pending.push(next);
-  }
-  return count;
-}
-
 interface Parent {
   liftStart?: number;
+  collapsedBlocked?: boolean;
   origin?: string;
   scrollable: boolean;
   disabled: boolean;
@@ -119,23 +103,30 @@ function reduceTree(
   let remaining = hiddenPages ? anchorIds.size : 0;
   const skippedChildren: RawNode[][] = [];
 
-  function recordPage(node: RawNode, skipped: boolean) {
+  function recordPage(node: RawNode) {
     if (!remaining) return;
     if (anchorIds.has(node.id)) {
       remaining--;
       if (node.visibility?.kind === "hidden") hiddenPages?.add(node.id);
     }
-    if (skipped && remaining && node.children?.length) skippedChildren.push(node.children);
   }
 
   function enter(node: RawNode, parent: Parent): Parent | undefined {
     const isRoot = parent === root;
     const explicit = isRoot && explicitRoot;
     const visibility = full || explicit ? undefined : node.visibility;
-    recordPage(node, visibility?.kind === "hidden");
-    if (visibility?.kind === "hidden") {
-      parent.counters.hidden++;
+    recordPage(node);
+    if (
+      visibility?.kind === "hidden" ||
+      (parent.collapsedBlocked && visibility?.kind === "offscreen")
+    ) {
+      if (!parent.collapsedBlocked) parent.counters.hidden++;
+      if (remaining && node.children?.length) skippedChildren.push(node.children);
       return;
+    }
+    if (parent.collapsedBlocked) {
+      parent.counters.collapsedNodes++;
+      return parent;
     }
 
     const target: Parent = {
@@ -163,10 +154,7 @@ function reduceTree(
         children: target.children,
         collapsedBlocked,
       });
-      if (collapsedBlocked) {
-        target.counters.collapsedNodes = countVisibleSubtreeNodes(node, recordPage);
-        return;
-      }
+      target.collapsedBlocked = collapsedBlocked;
     } else {
       parent.counters.folded++;
     }
@@ -182,7 +170,7 @@ function reduceTree(
   for (const children of skippedChildren) {
     if (!remaining) break;
     for (const { node } of walkTree(children)) {
-      recordPage(node, false);
+      recordPage(node);
       if (!remaining) break;
     }
   }
@@ -206,7 +194,7 @@ export interface TreeOptions {
 export function buildDisplay(raw: PixelTree, options: TreeOptions) {
   const full = Boolean(options.full);
   const explicitRoot = Boolean(options.explicitRoot);
-  const anchorIds = collectPageAnchorIds(raw.pages);
+  const anchorIds = collectPageAnchorIds(full ? undefined : raw.pages);
   const hiddenPages = new Set<number>();
   let result = reduceTree(
     raw.roots,
