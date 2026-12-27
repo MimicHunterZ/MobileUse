@@ -2,7 +2,10 @@
 set -euo pipefail
 
 # Use only the selected iPhone on the disposable runner.
-[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; then
+  echo "Requires a GitHub-hosted runner" >&2
+  exit 1
+fi
 : "${IOS_RUNTIME:?}" "${IOS_MODEL:?}"
 # Overlap the workspace build with Xcode and device discovery. Booting iOS
 # while compiling native helpers was much slower on the hosted Macs.

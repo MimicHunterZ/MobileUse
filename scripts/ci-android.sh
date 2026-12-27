@@ -2,7 +2,10 @@
 set -euo pipefail
 
 # Only the ephemeral GitHub runner should grant KVM access and create this AVD.
-[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted ]]; then
+  echo "Requires a GitHub-hosted runner" >&2
+  exit 1
+fi
 : "${ANDROID_HOME:?}" "${ANDROID_IMAGE:?}" "${RUNNER_TEMP:?}"
 test -c /dev/kvm
 if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
@@ -43,6 +46,14 @@ until [[ $(timeout 5 adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2
   sleep 2
 done
 echo "Android ready after ${SECONDS}s"
+# Google Messages' ANR dialog can take focus from the demo on this image.
+# Isolate only that preinstalled app and keep Android error dialogs visible.
+messaging=com.google.android.apps.messaging
+packages=$(adb -s "$ANDROID_SERIAL" shell pm list packages --user 0 "$messaging" | tr -d '\r')
+if grep -Fxq "package:$messaging" <<< "$packages"; then
+  adb -s "$ANDROID_SERIAL" shell pm disable-user --user 0 "$messaging"
+  adb -s "$ANDROID_SERIAL" shell pm list packages -d --user 0 "$messaging" | tr -d '\r' | grep -Fx "package:$messaging"
+fi
 # Instrumentation can spend several minutes on initial states without input.
 # Keep this disposable display interactive for the subsequent real CLI taps.
 adb -s "$ANDROID_SERIAL" shell svc power stayon true
