@@ -21,14 +21,14 @@ import {
 import { type Progress, type ScriptRequest, sendToRunner } from "./runner.ts";
 
 type Action = InputParams["action"];
-type GestureResult = Extract<InputResult, { point: unknown }>;
+type PointGestureResult = Extract<InputResult, { point: unknown }>;
 type InputData<A extends Action> = A extends "key"
   ? Extract<InputResult, { key: string }>
   : A extends "gesture"
     ? Extract<InputResult, { action: "gesture" }>
     : A extends "swipe" | "drag"
-      ? GestureResult & Required<Pick<GestureResult, "end">>
-      : GestureResult & { end?: never };
+      ? PointGestureResult & Required<Pick<PointGestureResult, "end">>
+      : PointGestureResult & { end?: never };
 type CommandData<P extends RemotePath> = P extends Action
   ? InputData<P>
   : Extract<CommandResult, { path: P }>["data"];
