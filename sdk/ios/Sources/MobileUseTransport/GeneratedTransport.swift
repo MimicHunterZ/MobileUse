@@ -335,57 +335,24 @@ internal enum GeneratedWireCodec {
     }
 
     internal static func writeExtValue(_ root: ExtValue, to writer: inout JsonStreamWriter) throws {
-        enum Step {
-            case value(ExtValue)
-            case byte(UInt8)
-            case objectKey(String)
-        }
-        var stack: [Step] = [.value(root)]
-        while let step = stack.popLast() {
-            switch step {
-            case .byte(let byte):
-                writer.byte(byte)
-            case .objectKey(let key):
-                writer.string(key)
-                writer.byte(0x3A)
-            case .value(let current):
-                switch current {
-                case .null:
-                    writer.raw("null")
-                case .bool(let value):
-                    writer.bool(value)
-                case .int(let value):
-                    writer.int64(value)
-                case .double(let value):
-                    try writer.double(value)
-                case .string(let value):
-                    writer.string(value)
-                case .array(let items):
-                    writer.byte(0x5B)
-                    if items.isEmpty {
-                        writer.byte(0x5D)
-                        continue
-                    }
-                    stack.append(.byte(0x5D))
-                    for index in stride(from: items.count - 1, through: 0, by: -1) {
-                        stack.append(.value(items[index]))
-                        if index > 0 { stack.append(.byte(0x2C)) }
-                    }
-                case .object(let dict):
-                    writer.byte(0x7B)
-                    if dict.isEmpty {
-                        writer.byte(0x7D)
-                        continue
-                    }
-                    stack.append(.byte(0x7D))
-                    let pairs = Array(dict)
-                    for index in stride(from: pairs.count - 1, through: 0, by: -1) {
-                        stack.append(.value(pairs[index].value))
-                        stack.append(.objectKey(pairs[index].key))
-                        if index > 0 { stack.append(.byte(0x2C)) }
-                    }
-                }
+        try writer.writeTree(root) { current, writer in
+            switch current {
+            case .null:
+                writer.raw("null")
+            case .bool(let value):
+                writer.bool(value)
+            case .int(let value):
+                writer.int64(value)
+            case .double(let value):
+                try writer.double(value)
+            case .string(let value):
+                writer.string(value)
+            case .array(let items):
+                return .array(items)
+            case .object(let fields):
+                return .object(fields)
             }
+            return nil
         }
     }
 
@@ -403,16 +370,7 @@ internal enum GeneratedWireCodec {
     }
 
     internal static func writeHostExtensions(_ value: HostExtensions, to writer: inout JsonStreamWriter) throws {
-        writer.byte(0x7B)
-        var first = true
-        for (key, entry) in value.entries {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.string(key)
-            writer.byte(0x3A)
-            try writeExtValue(entry, to: &writer)
-        }
-        writer.byte(0x7D)
+        try writeExtValue(.object(value.entries), to: &writer)
     }
 
     internal static func decodeEvalData(_ root: JsonValue) throws -> EvalData {
@@ -515,61 +473,28 @@ internal enum GeneratedWireCodec {
     }
 
     internal static func writeEvalData(_ root: EvalData, to writer: inout JsonStreamWriter) throws {
-        enum Step {
-            case value(EvalData)
-            case byte(UInt8)
-            case objectKey(String)
-        }
-        var stack: [Step] = [.value(root)]
-        while let step = stack.popLast() {
-            switch step {
-            case .byte(let byte):
-                writer.byte(byte)
-            case .objectKey(let key):
-                writer.string(key)
-                writer.byte(0x3A)
-            case .value(let current):
-                switch current {
-                case .null:
-                    writer.raw("null")
-                case .bool(let value):
-                    writer.bool(value)
-                case .int(let value):
-                    writer.int64(value)
-                case .double(let value):
-                    try writer.double(value)
-                case .string(let value):
-                    writer.string(value)
-                case .array(let items):
-                    writer.byte(0x5B)
-                    if items.isEmpty {
-                        writer.byte(0x5D)
-                        continue
-                    }
-                    stack.append(.byte(0x5D))
-                    for index in stride(from: items.count - 1, through: 0, by: -1) {
-                        stack.append(.value(items[index]))
-                        if index > 0 { stack.append(.byte(0x2C)) }
-                    }
-                case .object(let dict):
-                    writer.byte(0x7B)
-                    if dict.isEmpty {
-                        writer.byte(0x7D)
-                        continue
-                    }
-                    stack.append(.byte(0x7D))
-                    let pairs = Array(dict)
-                    for index in stride(from: pairs.count - 1, through: 0, by: -1) {
-                        stack.append(.value(pairs[index].value))
-                        stack.append(.objectKey(pairs[index].key))
-                        if index > 0 { stack.append(.byte(0x2C)) }
-                    }
-                case .handle(let value):
-                    try writeEvalHandle(value, to: &writer)
-                case .summary(let value):
-                    try writeEvalValueSummary(value, to: &writer)
-                }
+        try writer.writeTree(root) { current, writer in
+            switch current {
+            case .null:
+                writer.raw("null")
+            case .bool(let value):
+                writer.bool(value)
+            case .int(let value):
+                writer.int64(value)
+            case .double(let value):
+                try writer.double(value)
+            case .string(let value):
+                writer.string(value)
+            case .array(let items):
+                return .array(items)
+            case .object(let fields):
+                return .object(fields)
+            case .handle(let value):
+                try writeEvalHandle(value, to: &writer)
+            case .summary(let value):
+                try writeEvalValueSummary(value, to: &writer)
             }
+            return nil
         }
     }
 

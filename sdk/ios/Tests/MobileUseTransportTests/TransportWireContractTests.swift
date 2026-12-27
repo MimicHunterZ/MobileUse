@@ -199,6 +199,29 @@ import Testing
     }
 }
 
+@Test func alternatingArraysAndObjectsKeepAllDelimitersAndEscapedKeys() throws {
+    var value = JsonValue.double(-0.0)
+    var expected = "0"
+    for _ in 0..<300 {
+        value = .array([.string("中\n"), .object(["\"\\": value]), .object([:]), .array([])])
+        expected = #"["中\n",{"\"\\":\#(expected)},{},[]]"#
+    }
+    let bytes = Array(expected.utf8)
+    #expect(try GeneratedWireCodec.stringifyJson(value, capacity: 0) == Data(bytes))
+
+    let ext = try GeneratedWireCodec.decodeExtValue(value)
+    var extWriter = JsonStreamWriter(capacity: 0)
+    try GeneratedWireCodec.writeExtValue(ext, to: &extWriter)
+    #expect(extWriter.bytes == bytes)
+    #expect(try GeneratedWireCodec.stringifyJson(GeneratedWireCodec.encodeExtValue(ext), capacity: 0) == Data(bytes))
+
+    let eval = try GeneratedWireCodec.decodeEvalData(value)
+    var evalWriter = JsonStreamWriter(capacity: 0)
+    try GeneratedWireCodec.writeEvalData(eval, to: &evalWriter)
+    #expect(evalWriter.bytes == bytes)
+    #expect(try GeneratedWireCodec.stringifyJson(GeneratedWireCodec.encodeEvalData(eval), capacity: 0) == Data(bytes))
+}
+
 @Test func evalDataAndExtValueEncodeDeepNestingIteratively() throws {
     let finished = DispatchSemaphore(value: 0)
     nonisolated(unsafe) var evalPrefix = ""
