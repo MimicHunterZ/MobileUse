@@ -28,6 +28,8 @@ mobileuse devices
 
 [选择脚本](../scripts/ci-changes.ts) 合并所有变更文件涉及的检查，移动文件时同时考虑新旧路径。只改普通文档时，`Select checks` 在 Ubuntu 上校验版本、链接和索引。其他改动都执行 `pnpm run check`，再按依赖运行平台检查。例如 Compose 改动只加跑 Android，Android Core 改动还会验证 Flutter Android 桥接和最低版本宿主。CLI Skill 源文与生成文件随 CLI 检查。共享协议、`VERSION`、CI 配置、未识别路径及无法可靠比较的改动执行全量检查。
 
+`Select checks` 摘要同时列出现行 E2E 和[按套件推导的选择](../scripts/ci-e2e.ts)。后者只做对照，未改变实际作业。可用 `node scripts/ci-e2e.ts e2e/ios/logs.e2e.ts e2e/input.ts` 查看每个套件对应的变更路径。新增套件时同步登记[平台和设备要求](../e2e/suites.ts)。
+
 普通 PR 合入后不再触发 CI。`main` 上修改 `VERSION` 时，自动对[待发布提交](release.md#等待-ci-并正式发布)执行全量检查。需要手动跑全量时，在 Actions 选择 **CI → Run workflow**，或执行 `gh workflow run ci.yml --ref main`。这不会发布软件包。
 
 新增检查作业时，将其加入 `result.needs`，并按依赖更新[分流用例](../scripts/ci-changes.test.ts)。分支保护依赖固定的检查名称 `CI result`。

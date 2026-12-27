@@ -1,19 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { locateToolchain } from "./android/build-locate.ts";
 import { buildCli } from "./shared/build.ts";
 import { type RunEnvironment, runEnv } from "./shared/run.ts";
 import { loadScenarios } from "./shared/scenarios.ts";
+import { measure, startPhase } from "./shared/timing.ts";
+import { suitePlan } from "./suites.ts";
 
 const root = resolve(import.meta.dirname, "..");
 const [mode, ...args] = process.argv.slice(2);
@@ -25,7 +20,8 @@ const { positionals, values } = parseArgs({
     device: { type: "string" },
     "second-device": { type: "string" },
     "android-device": { type: "string" },
-    suite: { type: "string" },
+    suite: { type: "string", multiple: true },
+    "dry-run": { type: "boolean" },
     case: { type: "string" },
     test: { type: "string" },
     full: { type: "boolean" },
@@ -35,7 +31,7 @@ const { positionals, values } = parseArgs({
   },
 });
 const usage = `pnpm e2e <android|ios|flutter> [--platform android|ios] [--device ID]
-         [--list | --suite NAME | --case SCENE | --full] [--test PATTERN]
+         [--list | --suite NAME ... | --case SCENE | --full] [--test PATTERN] [--dry-run]
          [--second-device UDID] [--android-device SERIAL]
 pnpm review <android|ios|flutter> [--platform android|ios] [--device ID] [--list | --case SCENE]
 pnpm review --from path/to/review.html`;
@@ -109,41 +105,23 @@ async function main() {
       `Unknown ${app} scene: ${values.case}. Use --list to see available cases.`,
     );
   }
-  const suite = review || values.case !== undefined ? "catalog" : values.suite;
-  const allSuites = readdirSync(join(root, "e2e", app))
-    .filter(
-      (name) => name.endsWith(".e2e.ts") && !(platform === "ios" && name === "release.e2e.ts"),
-    )
-    .map((name) => name.slice(0, -".e2e.ts".length))
-    .sort();
-  const special = ["multi", "isolation", "package"];
-  const standalone = new Set([
-    ...special,
-    "startup",
-    "geometry",
-    "occlusion",
-    "pages",
-    "lifecycle",
-    "swipe",
-    "release",
-  ]);
-  if (app === "ios") standalone.add("locate");
-  const selected =
-    suite !== undefined
-      ? [suite]
-      : allSuites.filter((name) => name !== "locate-apk" && (values.full || !standalone.has(name)));
-  assert(
-    selected.length && selected.every((name) => allSuites.includes(name)),
-    `Available suites: ${allSuites.join(", ")}`,
+  const plan = suitePlan(
+    app,
+    platform,
+    review || values.case !== undefined ? ["catalog"] : values.suite,
+    values.full,
   );
-  const acceptsPair = selected.some((name) => special.includes(name));
-  const requiresPair = selected.some((name) => name === "multi" || name === "isolation");
-  const isolation = selected.includes("isolation");
+  const { selected, acceptsPair, requiresPair, isolation, offline } = plan;
   assert(
     !values["second-device"] || acceptsPair,
     "--second-device requires multi, package or isolation",
   );
   assert(!values["android-device"] || isolation, "--android-device requires isolation");
+  if (values["dry-run"]) {
+    assert(!review && !values.test, "--dry-run lists suites without running a test filter");
+    console.log(JSON.stringify({ ...plan, scene: values.case }));
+    return;
+  }
   const second = acceptsPair
     ? (values["second-device"] ?? runEnv.MOBILEUSE_E2E_SECOND_DEVICE)
     : undefined;
@@ -152,8 +130,8 @@ async function main() {
     : undefined;
   if (requiresPair) assert(second, "Specify --second-device UDID");
   if (isolation) assert(android, "Specify --android-device SERIAL for isolation");
-  const offline = selected.every((name) => name === "release" || name === "locate-apk");
-  const online = offline ? [] : devices(platform);
+  const dir = directory(app === "flutter" ? `flutter-${platform}` : app);
+  const online = offline ? [] : measure(dir, "devices", () => devices(platform));
   const device = offline
     ? undefined
     : (values.device ??
@@ -170,7 +148,6 @@ async function main() {
       "Expected a distinct booted second device",
     );
   if (android) assert(devices("android").includes(android), "Expected an online Android device");
-  const dir = directory(app === "flutter" ? `flutter-${platform}` : app);
   const report = review ? join(dir, "review.html") : undefined;
   const env = {
     ...process.env,
@@ -182,6 +159,7 @@ async function main() {
     MOBILEUSE_E2E_RUN_DIR: dir,
     MOBILEUSE_E2E_REVIEW: report,
   } satisfies RunEnvironment;
+  const { RUNNER_OS, DEVELOPER_DIR } = process.env;
   writeFileSync(
     join(dir, "run.json"),
     JSON.stringify(
@@ -197,6 +175,9 @@ async function main() {
           app === "android" && selected.some((name) => name === "locate" || name === "locate-apk")
             ? locateToolchain()
             : undefined,
+        runner: RUNNER_OS ?? process.platform,
+        arch: process.arch,
+        xcode: DEVELOPER_DIR,
         revision: output("git", "rev-parse", "HEAD"),
       },
       null,
@@ -206,7 +187,15 @@ async function main() {
   console.log(
     `Running ${app} ${device ? `on ${device}` : "offline"}: ${selected.join(", ")}\n${dir}`,
   );
-  buildCli(root);
+  const built = startPhase(dir, "cli");
+  try {
+    const state = buildCli(root);
+    built(true, state);
+  } catch (error) {
+    built(false);
+    throw error;
+  }
+  const finished = startPhase(dir, "vitest");
   const result = spawnSync(
     "pnpm",
     [
@@ -223,6 +212,7 @@ async function main() {
     ],
     { cwd: root, env, stdio: "inherit" },
   );
+  finished(result.status === 0);
   if (result.error) throw result.error;
   if (result.status !== 0) {
     process.exitCode = result.status ?? 1;

@@ -52,7 +52,8 @@ export function buildCli(root: string) {
       return existsSync(path) && statSync(path).mtimeMs <= statSync(stamp).mtimeMs;
     })
   )
-    return;
+    return "reused";
   execFileSync("pnpm", ["run", "build"], { cwd: root, stdio: "inherit" });
   writeFileSync(stamp, key);
+  return "built";
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { measure } from "./timing.ts";
 
 // The launcher sets every key, but an isolated worker may start without it.
 export type RunEnvironment = Record<
@@ -33,6 +34,6 @@ export function oncePerRun(key: string, prepare: () => void) {
   const marker = join(directory, key);
   if (existsSync(marker)) return;
   mkdirSync(directory, { recursive: true });
-  prepare();
+  measure(runDirectory(), key, prepare);
   writeFileSync(marker, "");
 }

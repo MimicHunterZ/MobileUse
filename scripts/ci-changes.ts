@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { comparison, isDocumentation } from "./ci-e2e.ts";
 
 const all = ["android", "ios", "simulators", "dart", "flutter_android"] as const;
 type Check = (typeof all)[number];
@@ -8,13 +9,7 @@ type Check = (typeof all)[number];
 // An empty list is reserved for documentation covered by version:check and docs.test.ts.
 function affected(path: string): readonly Check[] {
   const under = (...dirs: string[]) => dirs.some((dir) => path.startsWith(`${dir}/`));
-  if (
-    /^(AGENTS|GLOSSARY|README|README\.zh-CN)\.md$/.test(path) ||
-    (under("docs") && path.endsWith(".md")) ||
-    /^(sdk\/(android|ios|flutter)|e2e(\/[^/]+)*)\/README\.md$/.test(path)
-  ) {
-    return [];
-  }
+  if (isDocumentation(path)) return [];
 
   if (
     under(
@@ -99,7 +94,8 @@ function changedFiles(): string[] {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  const checks = selectChecks(changedFiles());
+  const paths = changedFiles();
+  const checks = selectChecks(paths);
   const outputs = Object.entries(checks)
     .map(([key, value]) => `${key}=${value}\n`)
     .join("");
@@ -113,6 +109,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
       : selected.length === all.length
         ? "Full CI"
         : "Incremental CI";
-    appendFileSync(summary, `**${scope}**\n`);
+    appendFileSync(summary, `**${scope}**\n${comparison(paths, checks)}`);
   }
 }

@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { MobileUse } from "../shared/cli.ts";
 
-import { oncePerRun, selectedDevice } from "../shared/run.ts";
+import { oncePerRun, runDirectory, selectedDevice } from "../shared/run.ts";
+import { startPhase } from "../shared/timing.ts";
 export const device = selectedDevice();
 const demoRoot = join(import.meta.dirname, "../../demos/ios");
 const BUILD = join(import.meta.dirname, ".build");
@@ -194,6 +195,23 @@ export async function waitApp(
   pid: number | null,
   foreground = true,
 ): Promise<AppEntry | undefined> {
+  const finished = startPhase(runDirectory(), pid === null ? "wait for exit" : "wait for app");
+  try {
+    const entry = await discoverApp(mobileuse, device, bundle, pid, foreground);
+    finished(true);
+    return entry;
+  } catch (error) {
+    finished(false);
+    throw error;
+  }
+}
+async function discoverApp(
+  mobileuse: MobileUse,
+  device: string,
+  bundle: string,
+  pid: number | null,
+  foreground: boolean,
+) {
   for (const deadline = Date.now() + 60000; ; ) {
     const result = mobileuse.raw("apps", "-d", device, "--timeout", "30s");
     let apps: AppEntry[] = [];

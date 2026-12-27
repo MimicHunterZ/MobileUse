@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createMobileUse, type MobileUse } from "../shared/cli.ts";
-import { runEnv } from "../shared/run.ts";
+import { runDirectory, runEnv } from "../shared/run.ts";
+import { startPhase } from "../shared/timing.ts";
 import { pair } from "./dual.ts";
 import {
   checkedDiff,
@@ -310,10 +311,12 @@ async function rotate(
 }
 async function reboot(device: string) {
   for (let attempt = 1; ; attempt++) {
+    const finish = startPhase(runDirectory(), `reboot-${attempt}`);
     const booted = spawnSync("xcrun", ["simctl", "bootstatus", device, "-b"], {
       timeout: 90_000,
       encoding: "utf8",
     });
+    finish(!booted.error && booted.status === 0);
     if (!booted.error && booted.status === 0) return;
     if (attempt >= 3) {
       throw booted.error ?? new Error(`simctl bootstatus failed: ${booted.stderr}`);
