@@ -1317,76 +1317,54 @@ describe("executeEval on iOS via lldb-dap", () => {
     }
   });
 
-  it("preserves pre-send APP_NOT_FOREGROUND and DEVICE_BUSY when finally cleanup crosses deadline", async () => {
-    const bgHarness = setupIosHarness({
-      onResolve: (app) => {
-        app.foreground = false;
-      },
-      onRelease: async () => {
-        await sleep(140);
-      },
-    });
-    const bgDap = createDapAdapterScript(bgHarness.dir);
-    onTestFinished(() => bgHarness.cleanup());
-
-    await expect(
-      executeEval(
-        bgHarness.locks,
-        bgHarness.registry,
-        bgHarness.link,
-        {
-          lock: bgHarness.lockId,
-          device: bgHarness.deviceId,
-          target: "obj_0123456789abcdef0123456789abcdef",
-          runtime: "native",
-          thread: "main",
-          code: "return self",
-          deadlineMs: Date.now() + 70,
+  it.each(["APP_NOT_FOREGROUND", "DEVICE_BUSY"] as const)(
+    "preserves pre-send %s when pin release crosses the deadline",
+    async (code) => {
+      // Adapter startup takes real time. Expire Eval only once the pre-send
+      // failure is known and the SDK receives the release request.
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      const timeoutMs = 70;
+      const harness = setupIosHarness({
+        onResolve: (app) => {
+          if (code === "APP_NOT_FOREGROUND") app.foreground = false;
         },
-        70,
-        new AbortController().signal,
-        { lldbDapPath: bgDap.scriptPath },
-      ),
-    ).rejects.toMatchObject({
-      code: "APP_NOT_FOREGROUND",
-      data: { execution: "not_started" },
-    });
-    expect(bgHarness.releasedPins).toEqual(["pin-1"]);
-
-    let busyDeadline = 0;
-    const busyHarness = setupIosHarness({
-      onRelease: async () => {
-        const waitMs = Math.max(0, busyDeadline - Date.now()) + 60;
-        await sleep(waitMs);
-      },
-    });
-    const busyDap = createDapAdapterScript(busyHarness.dir);
-    busyDap.setMode("busy");
-    onTestFinished(() => busyHarness.cleanup());
-
-    busyDeadline = Date.now() + 1500;
-    await expect(
-      executeEval(
-        busyHarness.locks,
-        busyHarness.registry,
-        busyHarness.link,
-        {
-          lock: busyHarness.lockId,
-          device: busyHarness.deviceId,
-          target: "obj_0123456789abcdef0123456789abcdef",
-          runtime: "native",
-          thread: "main",
-          code: "return self",
-          deadlineMs: busyDeadline,
+        onRelease: () => {
+          vi.advanceTimersByTime(timeoutMs + 1);
         },
-        1500,
-        new AbortController().signal,
-        { lldbDapPath: busyDap.scriptPath },
-      ),
-    ).rejects.toMatchObject({
-      code: "DEVICE_BUSY",
-      data: { execution: "not_started" },
-    });
-    expect(busyHarness.releasedPins).toEqual(["pin-1"]);
-  });
+      });
+      onTestFinished(() => harness.cleanup());
+      const dap = createDapAdapterScript(harness.dir);
+      if (code === "DEVICE_BUSY") dap.setMode("busy");
+
+      const deadlineMs = Date.now() + timeoutMs;
+      await expect(
+        executeEval(
+          harness.locks,
+          harness.registry,
+          harness.link,
+          {
+            lock: harness.lockId,
+            device: harness.deviceId,
+            target: "obj_0123456789abcdef0123456789abcdef",
+            runtime: "native",
+            thread: "main",
+            code: "return self",
+            deadlineMs,
+          },
+          timeoutMs,
+          new AbortController().signal,
+          { lldbDapPath: dap.scriptPath },
+        ),
+      ).rejects.toMatchObject({ code, data: { execution: "not_started" } });
+      expect(Date.now()).toBeGreaterThan(deadlineMs);
+      expect(harness.releasedPins).toEqual(["pin-1"]);
+      expect(harness.daemonRpc.isClosed).toBe(false);
+      const commands = dap.readLog().map((entry) => entry.command);
+      expect(commands.includes("attach")).toBe(code === "DEVICE_BUSY");
+      expect(commands).not.toContain("evaluate");
+    },
+  );
 });
