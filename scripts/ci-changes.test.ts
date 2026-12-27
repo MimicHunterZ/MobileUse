@@ -131,7 +131,9 @@ test("only PRs select checks from the complete diff, including both sides of mov
       : selected.length === full.length
         ? "Full CI"
         : "Incremental CI";
-    expect(readFileSync(summary, "utf8")).toContain(scope);
+    const report = readFileSync(summary, "utf8");
+    expect(report).toContain(scope);
+    expect(report).toContain("Proposed (report only)");
     return selected;
   }
 

@@ -14,7 +14,12 @@
 
 ## 定向执行
 
+[套件清单](suites.ts)同时供本地入口和 CI 分流使用。重复传入 `--suite` 可在同一轮运行多个套件。`--dry-run` 只输出所选套件和设备要求，不安装、不连接设备。
+
 ```sh
+pnpm e2e ios --suite logs --suite locate --dry-run
+pnpm e2e flutter --platform android --full --dry-run
+
 pnpm e2e android --case state/counter
 pnpm e2e android --suite touch --test 'Compose tap'
 pnpm e2e android --suite forwards
@@ -158,7 +163,7 @@ pnpm e2e flutter --platform ios --device "$UDID" --suite input --test drag
 
 ## 专项验收
 
-iOS 日常回归只安装一个原生 Demo，覆盖会话、控件、混排、布局、手势和目录场景。依赖独立启动方式、窗口配置或进程生命周期的套件单独执行。单机可选 `--suite startup`、`geometry`、`occlusion`、`pages`、`lifecycle` 或 `swipe`。其中 `swipe` 同时验证 SwiftUI 和传统 AppDelegate 的中断处理。Flutter Android 的 `release` 只检查构建产物，无需设备。
+iOS 日常回归使用原生 Demo 和独立的无 SDK 日志宿主，覆盖会话、控件、混排、布局、手势和目录场景。依赖独立启动方式、窗口配置或进程生命周期的套件单独执行。单机可选 `--suite startup`、`geometry`、`occlusion`、`pages`、`lifecycle` 或 `swipe`。其中 `swipe` 同时验证 SwiftUI 和传统 AppDelegate 的中断处理。Flutter Android 的 `release` 只检查构建产物，无需设备。
 
 ```sh
 pnpm e2e ios --suite multi --device "$IOS16_UDID" --second-device "$IOS26_UDID"
@@ -167,7 +172,7 @@ pnpm e2e ios --full --device "$IOS16_UDID" --second-device "$IOS26_UDID" --andro
 pnpm e2e flutter --platform android --suite release
 ```
 
-iOS 的 `multi` 和 `package` 需要两台已启动的 3 倍屏模拟器，测试会重启模拟器。`package` 从临时安装的 npm 包运行 CLI。`isolation` 另需一台已安装 Android 原生示例的设备。`--full` 在日常回归之外加入当前平台的这些专项套件。Compose 版本对照见[兼容性验证](../docs/research/ui-input.md#compose-与-androidview-引用点击验证)，Flutter 链接方式见[设备验收](#flutter-双端设备与发布验收)。
+iOS 的 `multi` 需要两台已启动的 3 倍屏模拟器，`package` 也可只用一台。两套都会重启所用模拟器。`package` 从临时安装的 npm 包运行 CLI。`isolation` 另需一台已安装 Android 原生示例的设备。`--full` 在日常回归之外加入当前平台的这些专项套件。Compose 版本对照见[兼容性验证](../docs/research/ui-input.md#compose-与-androidview-引用点击验证)，Flutter 链接方式见[设备验收](#flutter-双端设备与发布验收)。
 
 ## Flutter 双端设备与发布验收
 
@@ -205,4 +210,4 @@ pnpm review flutter --platform ios --device "$UDID"
 pnpm review --from "artifacts/$RUN/review.html"
 ```
 
-`pnpm review` 在对应场景的验收过程中采集截图、快照与交互证据。输出目录为 `artifacts/<run>/`，其中 `run.json` 记录代码版本、设备和执行参数，`results.json` 记录用例状态和错误。报告可离线打开，点击节点引用查看截图位置。只修改显示和格式时，用 `--from` 读取已有报告并在新目录生成副本，保留原始采集证据。历史实验引用的 HTML 见[当时的提交](https://github.com/MimicHunterZ/MobileUse/tree/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e)。
+`pnpm review` 在对应场景的验收过程中采集截图、快照与交互证据。输出目录为 `artifacts/<run>/`，其中 `run.json` 记录代码版本、设备和执行参数，`results.json` 记录用例状态和错误。`timings.jsonl` 逐行记录发现设备、构建、安装和测试阶段的耗时与状态。Vitest 总时间包含宿主准备和用例，不能把嵌套耗时相加。报告可离线打开，点击节点引用查看截图位置。只修改显示和格式时，用 `--from` 读取已有报告并在新目录生成副本，保留原始采集证据。历史实验引用的 HTML 见[当时的提交](https://github.com/MimicHunterZ/MobileUse/tree/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e)。
