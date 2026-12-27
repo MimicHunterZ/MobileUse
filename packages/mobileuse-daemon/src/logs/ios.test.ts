@@ -1,26 +1,27 @@
-import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { symlinkSync, unlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assert, expect, it, onTestFinished } from "vitest";
-import { imageOwners } from "./ios.ts";
+import { expect, it, onTestFinished } from "vitest";
+import { applicationSuffixes } from "./ios.ts";
 
 it.runIf(process.platform === "darwin")(
-  "only infers a previous installation from a complete set of unambiguous images",
+  "includes alternate executable paths for a shared Mach-O image in the history predicate",
   async () => {
-    const signal = new AbortController().signal;
-    const binary = "/bin/ls";
-    const image = execFileSync("xcrun", ["otool", "-l", binary], { encoding: "utf8" });
-    const uuid = /^\s+uuid ([\dA-F-]+)$/m.exec(image)?.[1];
-    assert(uuid);
-    const paths = new Map([[binary, "first"]]);
-    expect((await imageOwners(paths, signal)).get(uuid)).toBe("first");
-    const other = join(tmpdir(), randomUUID());
-    paths.set(other, "second");
-    expect((await imageOwners(paths, signal)).size).toBe(0);
-    symlinkSync(binary, other);
-    onTestFinished(() => unlinkSync(other));
-    expect((await imageOwners(paths, signal)).get(uuid)).toBeNull();
+    const root = mkdtempSync(join(tmpdir(), "mobileuse-ios-log-"));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const paths = new Map<string, string>();
+    for (const [app, binary] of [
+      ["One", "/bin/ls"],
+      ["Two", "/bin/ls"],
+      ["Other", "/bin/cat"],
+    ] as const) {
+      const directory = join(root, "Containers/Bundle/Application", `${app}.app`);
+      mkdirSync(directory, { recursive: true });
+      const path = join(directory, "Host");
+      symlinkSync(binary, path);
+      paths.set(path, app);
+    }
+    const candidates = await applicationSuffixes(paths, ["Two"], new AbortController().signal);
+    expect(candidates.sort()).toEqual(["/One.app/Host", "/Two.app/Host"]);
   },
 );

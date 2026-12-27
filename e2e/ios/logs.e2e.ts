@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it, onTestFinished } from "vitest";
 import { createMobileUse, type MobileUse } from "../shared/cli.ts";
@@ -31,7 +32,7 @@ function platform(pid: number) {
   );
 }
 
-it("maps a terminated no-SDK host by executable path and preserves its category and sender", async () => {
+it("identifies a terminated no-SDK host and preserves its category and sender", async () => {
   const pid = launch(device, app, []);
   await expect.poll(() => platform(pid), { timeout: 15000 }).toContain(`Console-${pid} error`);
   sim("terminate", device, app);
@@ -50,6 +51,54 @@ it("maps a terminated no-SDK host by executable path and preserves its category 
   });
   expect(platform(pid)).toContain(JSON.stringify(row?.message));
   expect(history(cli, "--app", "org.example.console", "--text", `Console-${pid}`)).toEqual([]);
+});
+
+it("separates historical identities when two bundles share the same executable", async () => {
+  const source = build("Console", "release").app;
+  const prefix = `${app}.${randomUUID().toLowerCase()}`;
+  const first = `${prefix}.a`;
+  const second = `${prefix}.b`;
+  const installed = new Set<string>();
+  onTestFinished(() => {
+    for (const id of installed) sim("uninstall", device, id);
+  });
+  function install(id: string, name: string) {
+    const copy = join(cli.home, id, name);
+    cpSync(source, copy, { recursive: true });
+    output("plutil", "-replace", "CFBundleIdentifier", "-string", id, join(copy, "Info.plist"));
+    output("codesign", "--force", "--sign", "-", copy);
+    sim("install", device, copy);
+    installed.add(id);
+  }
+  async function start(id: string) {
+    const pid = launch(device, id, []);
+    await expect.poll(() => platform(pid), { timeout: 15000 }).toContain(`Console-${pid} error`);
+    return pid;
+  }
+  const filters = (pid: number) => [
+    "--since",
+    "2m",
+    "--tag",
+    "Auth",
+    "--text",
+    `Console-${pid} error`,
+  ];
+  install(first, "Console.app");
+  const old = await start(first);
+  install(second, "Console.app");
+  sim("uninstall", device, first);
+  installed.delete(first);
+  expect(history(cli, "--app", second, ...filters(old))).toEqual([]);
+  expect(history(cli, "--pid", String(old), ...filters(old))).toMatchObject([
+    { app: first, pid: old },
+  ]);
+
+  install(first, "Renamed.app");
+  const a = await start(first);
+  const b = await start(second);
+  expect(history(cli, "--app", first, ...filters(a))).toMatchObject([{ app: first, pid: a }]);
+  expect(history(cli, "--app", first, ...filters(b))).toEqual([]);
+  expect(history(cli, "--app", second, ...filters(b))).toMatchObject([{ app: second, pid: b }]);
 });
 
 it("delivers the HOME background callback after readiness without replaying startup", async () => {

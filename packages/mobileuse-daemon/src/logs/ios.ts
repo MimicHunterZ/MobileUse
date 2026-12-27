@@ -3,7 +3,7 @@ import type { LogLevel, LogRecord } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { IosDevice } from "../discovery/device.ts";
 import { assertStopped, launchConsole } from "./ios-console.ts";
-import { addOwner, lineBatches, output, readChunks } from "./platform.ts";
+import { lineBatches, output, readChunks } from "./platform.ts";
 import type { LogQuery } from "./query.ts";
 
 const levels = new Map<string, LogLevel>([
@@ -16,6 +16,8 @@ const levels = new Map<string, LogLevel>([
 ]);
 
 const applicationDirectory = "/Containers/Bundle/Application/";
+const runningBoard =
+  "/System/Library/PrivateFrameworks/RunningBoardServices.framework/RunningBoardServices";
 
 function executableSuffix(path: string) {
   return `/${basename(dirname(path))}/${basename(path)}`;
@@ -29,45 +31,43 @@ async function installedApps(device: string, signal: AbortSignal) {
   for (const [app, { Path, CFBundleExecutable }] of Object.entries(apps)) {
     if (Path && CFBundleExecutable) paths.set(join(Path, CFBundleExecutable), app);
   }
-  const installed = new Map([...paths].filter(([path]) => path.includes(applicationDirectory)));
-  const suffixes = new Map([...installed].map(([path, app]) => [app, executableSuffix(path)]));
-  let images: Map<string, string | null> | undefined;
-  // log show can reuse an old path even across bundles with the same Mach-O UUID.
-  async function previousOwner(path: string, uuid: string) {
-    if (!installed.size) return;
-    images ??= await imageOwners(installed, signal);
-    const app = images.get(uuid.toUpperCase());
-    if (!app || suffixes.get(app) !== executableSuffix(path)) return;
-    return app;
-  }
-  return { paths, previousOwner };
+  return paths;
 }
 
-export async function imageOwners(paths: Map<string, string>, signal: AbortSignal) {
-  const ids = await output("xcrun", ["dwarfdump", "--uuid", ...paths.keys()], signal).catch(
-    (error) => {
-      signal.throwIfAborted();
-      // A reinstall can invalidate a candidate between listapps and dwarfdump.
-      if (error.code === 1 && [...paths.keys()].some((path) => error.stderr.includes(path)))
-        return "";
-      throw error;
-    },
+// log show can report the path of a different bundle built from the same Mach-O.
+export async function applicationSuffixes(
+  paths: Map<string, string>,
+  apps: string[],
+  signal: AbortSignal,
+) {
+  const selected = new Set(
+    [...paths].filter(([, app]) => apps.includes(app)).map(([path]) => path),
   );
-  const owners = new Map<string, string | null>();
-  const found = new Set<string>();
-  for (const line of ids.split("\n")) {
-    const [, uuid, path] = /^UUID: ([\dA-Fa-f-]+) \([^)]+\) (.+)$/.exec(line) ?? [];
-    if (!uuid || !path) continue;
-    const app = paths.get(path);
-    if (!app) continue;
-    found.add(path);
-    addOwner(owners, uuid.toUpperCase(), app);
+  const installed = [...paths.keys()].filter((path) => path.includes(applicationDirectory));
+  if ([...selected].some((path) => path.includes(applicationDirectory))) {
+    const ids = await output("xcrun", ["dwarfdump", "--uuid", ...installed], signal).catch(
+      (error) => {
+        signal.throwIfAborted();
+        if (error.code === 1 && installed.some((path) => error.stderr.includes(path)))
+          return error.stdout as string;
+        throw error;
+      },
+    );
+    const images = new Map<string, string[]>();
+    for (const line of ids.split("\n")) {
+      const [, uuid, path] = /^UUID: ([\dA-Fa-f-]+) \([^)]+\) (.+)$/.exec(line) ?? [];
+      if (!uuid || !path || !paths.has(path)) continue;
+      const group = images.get(uuid) ?? [];
+      group.push(path);
+      images.set(uuid, group);
+    }
+    for (const group of images.values()) {
+      if (!group.some((path) => selected.has(path))) continue;
+      for (const path of group) selected.add(path);
+    }
   }
-  if (found.size !== paths.size) owners.clear();
-  return owners;
+  return [...new Set([...selected].map(executableSuffix))];
 }
-
-type Bundles = Awaited<ReturnType<typeof installedApps>>;
 
 function decode(line: string) {
   if (!line || line.startsWith("Filtering the log data")) return;
@@ -79,6 +79,9 @@ function decode(line: string) {
     timestamp,
     processImagePath: path,
     processImageUUID: uuid,
+    bootUUID: boot,
+    machTimestamp: at,
+    formatString,
     senderImagePath: sender,
     messageType: nativeLevel,
     eventMessage: message,
@@ -88,7 +91,7 @@ function decode(line: string) {
   if (eventType !== "logEvent") return;
   if (typeof timestamp !== "string" || typeof message !== "string")
     throw new Error("Invalid iOS log event");
-  const image = typeof path === "string" && path;
+  const image = typeof path === "string" ? path : undefined;
   const level = typeof nativeLevel === "string" && levels.get(nativeLevel);
   const time = new Date(timestamp.replace(" ", "T")).toISOString();
   const fraction = /\.(\d+)/.exec(timestamp)?.[1];
@@ -106,7 +109,22 @@ function decode(line: string) {
     ...(typeof subsystem === "string" && { subsystem }),
     ...(typeof category === "string" && { category, tag: category }),
   };
-  return { record, image, uuid };
+  let identity: string | null | undefined;
+  if (
+    sender === runningBoard &&
+    subsystem === "com.apple.runningboard" &&
+    category === "connection"
+  ) {
+    if (formatString === "Initializing connection") identity = null;
+    if (formatString === "Identity resolved as %{public}@") {
+      const matched =
+        /^Identity resolved as (?:application<([\w.-]+)>|app<([\w.-]+)\(\(null\)\)>)$/.exec(
+          message,
+        );
+      identity = matched?.[1] ?? matched?.[2] ?? null;
+    }
+  }
+  return { record, image, uuid, boot, at, identity };
 }
 
 function events(lines: string[]) {
@@ -118,27 +136,51 @@ function events(lines: string[]) {
   return batch;
 }
 
-async function records(batch: ReturnType<typeof events>, bundles: Bundles) {
-  const rows: LogRecord[] = [];
-  for (const { record, image, uuid } of batch) {
-    rows.push(record);
-    if (!image) continue;
-    let app = bundles.paths.get(image);
-    if (!app && typeof uuid === "string" && image.includes(applicationDirectory))
-      app = await bundles.previousOwner(image, uuid);
+type Event = ReturnType<typeof events>[number];
+
+function historyOwners() {
+  const owners = new Map<number, { boot: string; uuid: string; at: number; app: string }>();
+  return ({ record: { pid }, boot, uuid, at, identity }: Event) => {
+    if (
+      !pid ||
+      typeof boot !== "string" ||
+      !boot ||
+      typeof uuid !== "string" ||
+      !uuid ||
+      typeof at !== "number"
+    )
+      return;
+    const previous = owners.get(pid);
+    if (previous?.boot === boot && previous.at > at) return;
+    if (identity) owners.set(pid, { boot, uuid, at, app: identity });
+    else if (identity === null || previous?.boot !== boot || previous.uuid !== uuid)
+      owners.delete(pid);
+    return owners.get(pid)?.app;
+  };
+}
+
+function records(
+  batch: Event[],
+  paths: Map<string, string>,
+  history: ReturnType<typeof historyOwners> | undefined,
+) {
+  return batch.map((event) => {
+    const { record, image } = event;
+    if (!image) return record;
+    const app = history && image.includes(applicationDirectory) ? history(event) : paths.get(image);
     if (app) record.app = app;
-  }
-  return rows;
+    return record;
+  });
 }
 
 async function follow(
   device: string,
-  bundles: Bundles,
+  paths: Map<string, string>,
   query: LogQuery,
   since: number | undefined,
 ) {
   const { signal, launch } = query;
-  const executable = launch && [...bundles.paths].find(([, app]) => app === launch)?.[0];
+  const executable = launch && [...paths].find(([, app]) => app === launch)?.[0];
   if (launch) {
     if (!executable)
       throw new RpcProtocolError("NOT_FOUND", "Simulator application not found", { app: launch });
@@ -184,11 +226,11 @@ async function follow(
       if (predicate === installed) {
         const count = checked.size;
         for (const { record, image, uuid } of batch) {
-          if (image && !bundles.paths.has(image)) checked.add(`${record.pid}\0${image}\0${uuid}`);
+          if (image && !paths.has(image)) checked.add(`${record.pid}\0${image}\0${uuid}`);
         }
-        if (checked.size !== count) bundles = await installedApps(device, signal);
+        if (checked.size !== count) paths = await installedApps(device, signal);
       }
-      await query.send(await records(batch, bundles), since);
+      await query.send(records(batch, paths, undefined), since);
     }
     throw new RpcProtocolError("DISCONNECTED", "Simulator log stream ended");
   }
@@ -205,28 +247,15 @@ async function follow(
   }
 }
 
-export async function iosLogs(device: IosDevice, query: LogQuery) {
-  const { params, signal } = query;
-  const since = params.sinceMs === undefined ? undefined : Date.now() - params.sinceMs;
-  const bundles = await installedApps(device.id, signal);
-  if (params.follow) return follow(device.id, bundles, query, since);
-  const clauses = ['type == "logEvent"'];
-  // On iOS 16, resolving the process name before a PID match scans the whole archive.
-  if (params.pid) clauses.push(`(${params.pid.map((pid) => `processID == ${pid}`).join(" OR ")})`);
-  else if (params.app || params.process) {
-    const suffixes = params.app
-      ? [...bundles.paths]
-          .filter(([, app]) => params.app?.includes(app))
-          .map(([path]) => executableSuffix(path))
-      : params.process;
-    if (!suffixes?.length) return;
-    const paths = suffixes.map((suffix) => `processImagePath ENDSWITH ${JSON.stringify(suffix)}`);
-    clauses.push(`(${paths.join(" OR ")})`);
-  }
+function byPid(pids: number[]) {
+  return `(${pids.map((pid) => `processID == ${pid}`).join(" OR ")})`;
+}
+
+async function* show(device: string, signal: AbortSignal, clauses: string[], window: string[]) {
   const args = [
     "simctl",
     "spawn",
-    device.id,
+    device,
     "log",
     "show",
     "--style",
@@ -234,10 +263,55 @@ export async function iosLogs(device: IosDevice, query: LogQuery) {
     "--info",
     "--debug",
     "--predicate",
-    clauses.join(" AND "),
+    ['type == "logEvent"', ...clauses].join(" AND "),
+    ...window,
   ];
-  if (since !== undefined && since > 0) args.push("--start", `@${Math.floor(since / 1000)}`);
-  for await (const lines of lineBatches(readChunks("xcrun", args, signal))) {
-    await query.send(await records(events(lines), bundles), since);
+  for await (const lines of lineBatches(readChunks("xcrun", args, signal))) yield events(lines);
+}
+
+export async function iosLogs(device: IosDevice, query: LogQuery) {
+  const { params, signal } = query;
+  const since = params.sinceMs === undefined ? undefined : Date.now() - params.sinceMs;
+  const paths = await installedApps(device.id, signal);
+  if (params.follow) return follow(device.id, paths, query, since);
+  const clauses = [];
+  // On iOS 16, resolving the process name before a PID match scans the whole archive.
+  if (params.pid) clauses.push(byPid(params.pid));
+  else if (params.process || params.app) {
+    const suffixes = params.app
+      ? await applicationSuffixes(paths, params.app, signal)
+      : params.process;
+    if (!suffixes?.length) return;
+    const predicates = suffixes.map(
+      (suffix) => `processImagePath ENDSWITH ${JSON.stringify(suffix)}`,
+    );
+    clauses.push(`(${predicates.join(" OR ")})`);
+  }
+  const start = since !== undefined && since > 0 ? `@${Math.floor(since / 1000)}` : undefined;
+  const history = historyOwners();
+  const checked = new Set<number>();
+  for await (const batch of show(device.id, signal, clauses, start ? ["--start", start] : [])) {
+    if (start) {
+      // A time window can begin after the app's RunningBoard handshake.
+      const missing = new Set<number>();
+      for (const { record, image, identity } of batch) {
+        const { pid } = record;
+        if (!pid || !image?.includes(applicationDirectory)) continue;
+        if (identity !== undefined) {
+          checked.add(pid);
+          missing.delete(pid);
+        } else if (!checked.has(pid) && query.matchesWithoutApp(record, since)) {
+          checked.add(pid);
+          missing.add(pid);
+        }
+      }
+      if (missing.size) {
+        const earlier = show(device.id, signal, [byPid([...missing])], ["--end", start]);
+        for await (const rows of earlier) {
+          for (const row of rows) history(row);
+        }
+      }
+    }
+    await query.send(records(batch, paths, history), since);
   }
 }

@@ -29,6 +29,7 @@ export interface LogQuery {
   checkActive(): void;
   abort(error: Error): void;
   ready(): Promise<void>;
+  matchesWithoutApp(row: LogRecord, since: number | undefined): boolean;
   send(records: LogRecord[], since: number | undefined): Promise<void>;
 }
 
@@ -36,10 +37,9 @@ function includes<T>(filter: T[] | undefined, value: T | undefined) {
   return !filter || (value !== undefined && filter.includes(value));
 }
 
-function matches(p: LogsParams, row: LogRecord, since: number | undefined) {
+function matchesWithoutApp(p: LogsParams, row: LogRecord, since: number | undefined) {
   const { level: severity } = row;
   return (
-    includes(p.app, row.app) &&
     includes(p.process, row.process) &&
     includes(p.pid, row.pid) &&
     includes(p.tid, row.tid) &&
@@ -137,9 +137,12 @@ export async function readLogs(
     },
     abort: (error) => end.abort(error),
     ready: () => deliver({ ready: true }),
+    matchesWithoutApp: (row, since) => matchesWithoutApp(params, row, since),
     async send(batch, since) {
       signal.throwIfAborted();
-      const records = batch.filter((row) => matches(params, row, since));
+      const records = batch.filter(
+        (row) => includes(params.app, row.app) && matchesWithoutApp(params, row, since),
+      );
       if (records.length) await deliver({ records });
     },
   };
