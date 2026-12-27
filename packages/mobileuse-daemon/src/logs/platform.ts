@@ -80,8 +80,8 @@ export async function* readChunks(
   }
 }
 
-export async function* lineBatches(chunks: AsyncIterable<Buffer>) {
-  const decoder = new TextDecoder();
+export async function* lineBatches(chunks: AsyncIterable<Buffer>, format: "console" | "ndjson") {
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: format === "console" });
   const pending: string[] = [];
   for await (const chunk of chunks) {
     const lines = decoder.decode(chunk, { stream: true }).split("\n");
