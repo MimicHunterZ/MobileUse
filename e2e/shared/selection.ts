@@ -96,6 +96,41 @@ export function checkSelection(expected: Registration[], files: string[], only?:
     );
 }
 
+export function counts(root: string, expected: Registration[], results?: Results) {
+  const statuses = new Map<string, string[]>();
+  for (const entry of results?.testResults ?? []) {
+    const file = relative(root, entry.name);
+    for (const row of entry.assertionResults) {
+      const name = [...row.ancestorTitles, row.title].join(" > ");
+      const key = JSON.stringify([file, name]);
+      const group = statuses.get(key) ?? [];
+      group.push(row.status);
+      statuses.set(key, group);
+    }
+  }
+  return [...new Set(expected.map((test) => test.file))].map((file) => {
+    const planned = expected.filter((t) => t.file === file);
+    const totals = {
+      file,
+      planned: planned.length,
+      passed: 0,
+      failed: 0,
+      skipped: 0,
+      missing: 0,
+      duplicate: 0,
+    };
+    for (const key of testKeys(planned)) {
+      const actual = statuses.get(key);
+      if (!actual) totals.missing++;
+      else if (actual.length > 1) totals.duplicate++;
+      else if (actual[0] === "passed") totals.passed++;
+      else if (actual[0] === "skipped" || actual[0] === "pending") totals.skipped++;
+      else totals.failed++;
+    }
+    return totals;
+  });
+}
+
 export function verifyResults(
   root: string,
   expected: Registration[],

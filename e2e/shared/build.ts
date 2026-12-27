@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, globSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 // A separate workspace build can replace dist while leaving the sources unchanged.
@@ -61,4 +61,14 @@ export function buildCli(root: string) {
   execFileSync("pnpm", ["run", "build"], { cwd: root, stdio: "inherit" });
   writeFileSync(stamp, key);
   return "built";
+}
+
+// CI prepares dist concurrently with boot. The normal launcher rechecks this
+// same stamp and output set before each batch.
+if (import.meta.main) {
+  const root = join(import.meta.dirname, "../..");
+  mkdirSync(join(root, "artifacts"), { recursive: true });
+  const started = performance.now();
+  const state = buildCli(root);
+  console.log(`[ci] CLI: ${Math.round(performance.now() - started)} ms (${state})`);
 }
