@@ -76,8 +76,10 @@ const input: SuiteId[] = [
   "flutter/input",
   "flutter/run-input",
 ];
+const smoke: SuiteId[] = ["android/run", "ios/package", "flutter/run-input"];
 const tree: SuiteId[] = [
   "android/snapshot",
+  "android/input",
   "android/run",
   "android/run-snapshot",
   "ios/session",
@@ -87,6 +89,7 @@ const tree: SuiteId[] = [
   "flutter/locate",
 ];
 const session: SuiteId[] = [
+  ...smoke,
   "android/forwards",
   "android/snapshot",
   "ios/session",
@@ -107,8 +110,8 @@ export function isDocumentation(path: string) {
 function targets(path: string): SuiteId[] | "full" {
   const suite = byFile.get(path);
   if (suite) return [suite];
-  if (path.endsWith(".e2e.ts")) return "full";
   if (Object.hasOwn(consumers, path)) return consumers[path] ?? [];
+  if (path.endsWith(".e2e.ts")) return "full";
   if (isDocumentation(path)) return [];
   if (
     /^(scripts\/ci-|protocol\/|packages\/protocol\/|packages\/rpc\/src\/(?!.*\.test\.ts$))/.test(
@@ -118,6 +121,9 @@ function targets(path: string): SuiteId[] | "full" {
     return "full";
   if (
     /^(packages|scripts|e2e)\/.*\.test\.ts$/.test(path) ||
+    /^packages\/cli\/src\/(argv|help|exit-codes|output|skill)\.ts$/.test(path) ||
+    /^packages\/cli\/native\/(build-log-pipe\.sh|log-pipe\.c)$/.test(path) ||
+    /^scripts\/skills\//.test(path) ||
     /^packages\/[^/]+\/test\//.test(path) ||
     /^sdk\/android\/[^/]+\/src\/(androidTest|test)\//.test(path) ||
     /^demos\/android\/src\/androidTest\//.test(path) ||
@@ -144,6 +150,7 @@ function targets(path: string): SuiteId[] | "full" {
     )
   )
     return [];
+  if (path === "scripts/npm-check.ts") return [];
   if (/^scripts\/npm-/.test(path)) return ["ios/package"];
   if (path.startsWith("demos/ios/")) {
     if (path.endsWith("/Controls.swift")) return ["ios/controls", "ios/catalog"];
@@ -183,11 +190,26 @@ function targets(path: string): SuiteId[] | "full" {
   if (path.startsWith("demos/android/src/logs/")) return ["android/logs"];
   if (path.startsWith("demos/android/"))
     return [...android.filter((id) => id !== "android/locate-apk"), "ios/isolation"];
-  if (path.endsWith("/widget_sources.dart"))
+  if (path === "sdk/flutter/mobileuse_flutter/lib/src/widget_sources.dart")
     return ["flutter/locate", "flutter/catalog", "flutter/input"];
-  if (path.endsWith("/eval_bridge.dart") || /^demos\/flutter\/eval_/.test(path))
+  if (
+    path === "sdk/flutter/mobileuse_flutter/lib/src/eval_bridge.dart" ||
+    /^demos\/flutter\/eval_/.test(path)
+  )
     return ["flutter/eval", "flutter/logs"];
   if (path.startsWith("sdk/flutter/ui_packages_test/")) return [];
+  if (
+    path === "demos/flutter/main.dart" ||
+    path === "sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart"
+  )
+    return [
+      "flutter/input",
+      "flutter/catalog",
+      "flutter/locate",
+      "flutter/run-input",
+      "flutter/eval",
+      "flutter/logs",
+    ];
   if (
     /^(demos\/flutter|sdk\/flutter)\//.test(path) ||
     path.startsWith("sdk/android/mobileuse-flutter/")
@@ -198,6 +220,22 @@ function targets(path: string): SuiteId[] | "full" {
     /\/Xml(LocationLookup|SourceTag)\.kt$/.test(path)
   )
     return ["android/locate-apk", "android/locate"];
+  if (/^sdk\/android\/.*\/(EvalEncoder|EvalModule)\.kt$/.test(path))
+    return ["android/eval", "flutter/eval", "flutter/logs"];
+  if (
+    /^sdk\/android\/.*\/(ViewProvider|PageCollector|UiModule|A11ySupport|WindowRoots)\.kt$/.test(
+      path,
+    )
+  )
+    return [
+      "android/catalog",
+      "android/touch",
+      "android/snapshot",
+      "android/locate",
+      "android/input",
+      "flutter/catalog",
+      "flutter/input",
+    ];
   if (path.startsWith("sdk/android/mobileuse-compose/"))
     return [
       "android/touch",
@@ -220,10 +258,16 @@ function targets(path: string): SuiteId[] | "full" {
       "ios/swiftui-tap",
       "flutter/catalog",
     ];
-  if (/^sdk\/ios\/Sources\/MobileUseUIKit\/(Occlusion|UIKitControl)\.swift$/.test(path))
+  if (
+    /^sdk\/ios\/Sources\/MobileUseUIKit\/(Occlusion|UIKitControl|UIKitSnapshot|AccessibilityElements)\.swift$/.test(
+      path,
+    )
+  )
     return [
       "ios/occlusion",
       "ios/controls",
+      "ios/mixed",
+      "ios/pages",
       "ios/geometry",
       "ios/input",
       "ios/swiftui-tap",
@@ -233,10 +277,49 @@ function targets(path: string): SuiteId[] | "full" {
     ];
   if (/^sdk\/ios\/Sources\/.*\/(MobileUseEvalBridge|EvalEncoder)\.swift$/.test(path))
     return ["ios/eval", "flutter/eval", "flutter/logs"];
-  if (path.startsWith("sdk/ios/") || path === "Package.swift" || path === "MobileUse.podspec")
-    return [...ios, ...flutter];
+  if (
+    /^sdk\/ios\/Sources\/MobileUseTransport\/(SimulatorServer|SimulatorSession)\.swift$/.test(path)
+  )
+    return [
+      "ios/session",
+      "ios/heartbeat",
+      "ios/lifecycle",
+      "ios/multi",
+      "ios/isolation",
+      "ios/reconnect",
+      "ios/eval",
+      "flutter/catalog",
+      "flutter/eval",
+    ];
+  if (
+    /^sdk\/ios\/Sources\/MobileUseRuntime\//.test(path) ||
+    path === "Package.swift" ||
+    path === "MobileUse.podspec"
+  )
+    return [
+      "ios/startup",
+      "ios/session",
+      "ios/locate",
+      "ios/package",
+      "ios/mixed",
+      "flutter/catalog",
+      "flutter/locate",
+    ];
+  if (path.startsWith("sdk/ios/")) return [...ios, ...flutter];
   if (/^packages\/(cli|mobileuse-daemon)\//.test(path)) {
     const file = path.replace(/^packages\/[^/]+\/(src\/)?/, "");
+    if (
+      /^(bin|index|execute|call-daemon|definitions\/(commands|environment|options|runtime|targets))\.ts$/.test(
+        file,
+      )
+    )
+      return smoke;
+    if (
+      /^(daemon-client|daemon-bin|commands\/(devices|locks|daemon)|snapshot\/ref-space)\.ts$/.test(
+        file,
+      )
+    )
+      return session;
     if (/^logs\/android/.test(file)) return ["android/logs", "flutter/logs"];
     if (/^logs\/ios/.test(file)) return ["ios/logs", "flutter/logs"];
     if (file === "native/console.c") return ["ios/logs", "flutter/logs", "ios/package"];
@@ -266,7 +349,7 @@ function targets(path: string): SuiteId[] | "full" {
         "flutter/catalog",
       ];
     if (/^(input\/adb-|native\/(MobileUseDrag|build-drag))/.test(file))
-      return [...input.filter((id) => !id.startsWith("ios/")), "ios/package"];
+      return input.filter((id) => !id.startsWith("ios/"));
     if (/^(input\/simulator-|native\/(indigo|orientation))/.test(file))
       return input.filter((id) => !id.startsWith("android/"));
     if (/^(input\/|(commands|definitions)\/(input|gestures)\.|native\/)/.test(file)) return input;
@@ -281,9 +364,9 @@ function targets(path: string): SuiteId[] | "full" {
       ];
     if (/^(session\/|discovery\/|lock-manager\.|server\.)/.test(file))
       return [...session, ...evalSuites, ...logs];
-    if (/^(snapshot\/ios-symbols|commands\/locate)\./.test(file))
-      return ["ios/locate", "android/locate", "flutter/locate"];
-    if (/^tree\/tree-(text|compression|units)\.ts$/.test(file)) return [];
+    if (file === "snapshot/ios-symbols.ts") return ["ios/locate"];
+    if (file === "commands/locate.ts") return ["ios/locate", "android/locate", "flutter/locate"];
+    if (/^tree\/tree-(text|compression|units|groups|actions)\.ts$/.test(file)) return [];
     if (/^(tree\/|snapshot\/|(commands|definitions)\/(tree|find)\.)/.test(file)) return tree;
   }
   return "full";
@@ -291,19 +374,46 @@ function targets(path: string): SuiteId[] | "full" {
 
 // Flutter is one suite directory but the native integrations are separate consumers.
 export function nativeSide(path: string) {
+  if (path.startsWith("sdk/android/") || path.startsWith("sdk/flutter/mobileuse_flutter/android/"))
+    return "android";
+  if (path.startsWith("sdk/ios/") || path.startsWith("sdk/flutter/mobileuse_flutter/ios/"))
+    return "ios";
+  if (/^demos\/flutter\/(build\.sh|MainActivity\.kt)$/.test(path)) return "android";
   if (
-    /^(sdk\/android\/|sdk\/flutter\/mobileuse_flutter\/android\/|demos\/flutter\/(build\.sh|MainActivity\.kt)|packages\/mobileuse-daemon\/(src\/(logs\/android|input\/adb-|discovery\/adb-|eval\/(kotlin|android|toolchain))|native\/(MobileUseDrag|build-drag)))/.test(
-      path,
-    )
+    /^demos\/flutter\/(build-ios\.sh|.*\.swift)$/.test(path) ||
+    ["Package.swift", "MobileUse.podspec", "e2e/flutter/ios-project.ts"].includes(path)
+  )
+    return "ios";
+  if (!path.startsWith("packages/mobileuse-daemon/")) return undefined;
+  const file = path.slice("packages/mobileuse-daemon/".length);
+  if (
+    /^src\/(logs\/android|input\/adb-|discovery\/adb-|eval\/(kotlin|android|toolchain))/.test(
+      file,
+    ) ||
+    /^native\/(MobileUseDrag|build-drag)/.test(file)
   )
     return "android";
   if (
-    /^(sdk\/ios\/|sdk\/flutter\/mobileuse_flutter\/ios\/|Package\.swift$|MobileUse\.podspec$|demos\/flutter\/(build-ios\.sh|.*\.swift$)|e2e\/flutter\/ios-project\.ts|packages\/mobileuse-daemon\/(src\/(logs\/ios|input\/simulator-|discovery\/simctl-|eval\/(ios|swift|lldb-dap)|snapshot\/ios-symbols)|native\/(console|indigo|orientation)))/.test(
-      path,
-    )
+    /^src\/(logs\/ios|input\/simulator-|discovery\/simctl-|eval\/(ios|swift|lldb-dap)|snapshot\/ios-symbols)/.test(
+      file,
+    ) ||
+    /^native\/(console|indigo|orientation)/.test(file)
   )
     return "ios";
   return undefined;
+}
+
+// Removing both a file and its registry entry must not silently remove a gate.
+// A move maps the old path to its successors in consumers. A retired check
+// needs an explicit empty mapping with its rationale in the reviewed change.
+export function unmappedSuites(paths: string[]) {
+  return paths.filter(
+    (path) =>
+      path.startsWith("e2e/") &&
+      path.endsWith(".e2e.ts") &&
+      !byFile.has(path) &&
+      !Object.hasOwn(consumers, path),
+  );
 }
 
 export function planE2E(paths: string[]) {
@@ -327,32 +437,6 @@ export function planE2E(paths: string[]) {
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([id, paths]) => ({ id, paths })),
   };
-}
-
-export function comparison(paths: string[], current: { android: boolean; simulators: boolean }) {
-  const plan = planE2E(paths);
-  const active = [
-    ...(current.android ? ["android/locate-apk"] : []),
-    ...(current.simulators
-      ? [
-          "ios/package",
-          "ios/input",
-          "ios/reconnect",
-          "ios/locate",
-          "ios/identity",
-          "ios/swiftui-tap (compact input diff)",
-        ]
-      : []),
-  ];
-  const proposed = [...(plan.full ? ["Full CI"] : []), ...plan.affected.map((entry) => entry.id)];
-  return [
-    "",
-    "#### E2E selection",
-    "",
-    `- Previous scope: ${active.join(", ") || "none"}`,
-    `- Impacted suites: ${proposed.join(", ") || "none"}`,
-    "",
-  ].join("\n");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {

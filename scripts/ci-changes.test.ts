@@ -6,7 +6,7 @@ import { expect, onTestFinished, test } from "vitest";
 import { parse } from "yaml";
 import { selectChecks } from "./ci-changes.ts";
 
-const full = ["android", "ios", "simulators", "dart", "flutter_android"];
+const full = ["android", "ios", "ios_bridge", "dart", "flutter_android", "darwin", "tarball"];
 
 function enabled(paths: string[]) {
   return Object.entries(selectChecks(paths))
@@ -35,29 +35,36 @@ test.each<[string, string[]]>([
   ["sdk/android/xml-locate-plugin/build.gradle", ["android"]],
   ["sdk/android/central/bundle.py", ["android"]],
   ["demos/android/build.gradle.kts", ["android"]],
-  ["e2e/android/locate-apk.e2e.ts", ["android"]],
+  ["e2e/android/locate-apk.e2e.ts", []],
   ["sdk/android/mobileuse-core/src/RpcRouter.kt", ["android", "flutter_android"]],
   ["sdk/android/settings.gradle.kts", ["android", "flutter_android"]],
   ["sdk/android/mobileuse-flutter/src/Bridge.kt", ["flutter_android"]],
   ["sdk/flutter/mobileuse_flutter/android/build.gradle.kts", ["flutter_android"]],
   ["sdk/flutter/mobileuse_flutter/lib/src/eval_bridge.dart", ["dart"]],
   ["sdk/flutter/ui_packages_test/test/snapshot_test.dart", ["dart"]],
-  ["sdk/flutter/mobileuse_flutter/ios/Native/MobileUse/MobileUse.swift", ["ios"]],
-  ["sdk/ios/Sources/MobileUseCore/NodeRegistry.swift", ["ios", "simulators"]],
+  ["sdk/flutter/mobileuse_flutter/ios/Native/MobileUse/MobileUse.swift", ["ios", "ios_bridge"]],
+  ["sdk/ios/Sources/MobileUseCore/NodeRegistry.swift", ["ios", "ios_bridge", "tarball"]],
   ["sdk/ios/Tests/MobileUseCoreTests/Case.swift", ["ios"]],
-  ["Package.swift", ["ios", "simulators"]],
-  ["e2e/ios/package.e2e.ts", ["simulators"]],
-  ["packages/cli/src/bin.ts", ["android", "simulators"]],
-  ["packages/mobileuse-daemon/src/server.ts", ["android", "simulators"]],
-  ["packages/cli/skill/SKILL.md", ["android", "simulators"]],
-  [".agents/skills/mobileuse/references/eval.md", ["android", "simulators"]],
+  ["Package.swift", ["ios", "ios_bridge", "tarball"]],
+  ["e2e/ios/package.e2e.ts", ["tarball"]],
+  ["packages/cli/src/bin.ts", ["tarball"]],
+  ["packages/mobileuse-daemon/src/server.ts", ["tarball"]],
+  ["packages/cli/skill/SKILL.md", ["tarball"]],
+  ["packages/cli/src/argv.ts", []],
+  ["packages/cli/src/log-pipe.test.ts", []],
+  ["packages/mobileuse-daemon/src/logs/ios.test.ts", ["darwin"]],
+  ["packages/mobileuse-daemon/src/input/doubletap.test.ts", ["darwin"]],
+  ["sdk/android/mobileuse-core/src/test/kotlin/Ids.kt", ["android"]],
+  ["sdk/ios/locate/prepare_test.py", []],
+  ["scripts/release_test.py", []],
+  [".agents/skills/mobileuse/references/eval.md", ["tarball"]],
 ])("selects affected checks for %s even alongside docs", (file, expected) => {
   expect(enabled(["README.md", file])).toEqual(expected);
 });
 
 test("mixed changes take the union, unknown and release inputs keep all checks", () => {
   const paths = ["sdk/android/mobileuse-core/src/File.kt", "sdk/ios/Sources/MobileUse/File.swift"];
-  expect(enabled(paths)).toEqual(["android", "ios", "simulators", "flutter_android"]);
+  expect(enabled(paths)).toEqual(["android", "ios", "ios_bridge", "flutter_android", "tarball"]);
   expect(enabled([])).toEqual(full);
   for (const file of [
     "VERSION",

@@ -35,8 +35,9 @@ const groups: Record<string, string> = {
   identity: "locate",
   eval: "eval",
   logs: "logs",
+  startup: "startup",
 };
-const dual = new Set([...baseline, "occlusion", "swipe", "geometry"]);
+const dual = new Set([...baseline, "occlusion", "swipe", "geometry", "startup"]);
 const flutterSides: Platform[] = ["android", "ios"];
 
 function batch(app: Demo, platform: Platform, suites: string[], only?: string[]): Batch {
@@ -44,12 +45,8 @@ function batch(app: Demo, platform: Platform, suites: string[], only?: string[])
   return { app, platform, suites, ...(only && { only }) };
 }
 
-// Keep the hosted release gate separate from the much larger manual device matrix.
-// During rollout the caller also supplies the previous CI flags for a union run.
-export function devicePlan(
-  paths: string[],
-  previous?: { android: boolean; simulators: boolean },
-): DevicePlan {
+// Full CI preserves the stable smoke matrix. Direct edits may select additional suites.
+export function devicePlan(paths: string[]): DevicePlan {
   const { full, affected } = planE2E(paths);
   const jobs: DeviceJob[] = [];
   const manual: DevicePlan["manual"] = [];
@@ -57,20 +54,18 @@ export function devicePlan(
   const native = new Set<string>();
   const flutter = new Set<string>();
   const both = new Set(dual);
-  let apk = full || !!previous?.android;
+  let apk = full;
   let release = false;
   const instrumentation =
     full ||
-    !!previous?.android ||
     paths.some((path) =>
       /^(demos\/android\/(?!src\/logs\/)|sdk\/android\/(mobileuse-(core|sdk|compose)\/src\/(main|androidTest)\/|settings\.gradle))/.test(
         path,
       ),
     );
-  const legacyIOS = full || !!previous?.simulators;
-  if (legacyIOS) for (const suite of baseline) ios.add(suite);
-  if (full || previous?.android) native.add("run");
   if (full) {
+    for (const suite of baseline) ios.add(suite);
+    native.add("run");
     flutter.add("run-input");
     ios.add("session");
   }
@@ -104,16 +99,40 @@ export function devicePlan(
     }
   }
 
+  // Native catalogs register the stable scene ID as the whole Vitest name.
+  // Any additional consumer that needs the full catalog wins over a sample.
+  function nativeBatches(platform: Platform, names: string[]) {
+    const reasons = affected.find((item) => item.id === `${platform}/catalog`)?.paths;
+    let sample: string[] | undefined;
+    if (names.includes("catalog") && reasons?.length) {
+      if (
+        platform === "android" &&
+        instrumentation &&
+        reasons.every((path) => /^sdk\/android\/mobileuse-(compose|sdk)\/src\/main\//.test(path))
+      ) {
+        // Initial markers are already checked by CatalogSnapshotTest. Keep real
+        // CLI evidence for nested toolkits and both interactive modal scenes.
+        sample = [
+          "interop/round-trip",
+          "interop/nested-hosts",
+          "windows/native-dialog",
+          "windows/compose-modal",
+        ];
+      }
+      if (platform === "ios" && reasons.every((path) => path === "e2e/ios/PathCheck.swift"))
+        sample = ["shapes"];
+    }
+    const complete = sample ? names.filter((name) => name !== "catalog") : names;
+    const batches = complete.length ? [batch(platform, platform, complete)] : [];
+    if (sample) batches.push(batch(platform, platform, ["catalog"], sample));
+    return batches;
+  }
+
   function push(id: string, runtime: DeviceJob["runtime"], batches: Batch[], testSdk = false) {
     if (batches.length || testSdk) jobs.push({ id, runtime, batches, instrumentation: testSdk });
   }
   if (apk) push("android-apk", "offline", [batch("android", "android", ["locate-apk"])]);
-  push(
-    "android-device",
-    "api-35",
-    native.size ? [batch("android", "android", [...native].sort())] : [],
-    instrumentation,
-  );
+  push("android-device", "api-35", nativeBatches("android", [...native].sort()), instrumentation);
   if (release) push("flutter-apk", "offline", [batch("flutter", "android", ["release"])]);
   for (const runtime of Object.keys(runtimes) as Runtime[]) {
     const buckets = new Map<string, string[]>();
@@ -135,8 +154,8 @@ export function devicePlan(
     }
     for (const [group, names] of buckets) {
       const regular = names.filter((n) => n !== "reconnect");
-      const batches = regular.length ? [batch("ios", "ios", regular)] : [];
-      if (legacyIOS && runtime === "26-0" && group === "input" && !ios.has("swiftui-tap"))
+      const batches = nativeBatches("ios", regular);
+      if (full && runtime === "26-0" && group === "input" && !ios.has("swiftui-tap"))
         batches.push(batch("ios", "ios", ["swiftui-tap"], [compact]));
       // Reboot runs last and never shares the Vitest process with other suites.
       if (names.includes("reconnect")) batches.push(batch("ios", "ios", ["reconnect"]));

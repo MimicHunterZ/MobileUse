@@ -120,16 +120,56 @@ test("direct, shared and platform-specific edits never request unrelated hosts",
   expect(macMatrix(devicePlan(["sdk/android/mobileuse-sdk/src/main/kotlin/X.kt"]))).toEqual([]);
 });
 
-test("transition adds new coverage to the previous gate", () => {
-  const paths = ["e2e/ios/logs.e2e.ts"];
-  const union = workflowPlan(paths).plan;
-  expect(union.jobs.map((j) => j.id)).toEqual(
-    expect.arrayContaining(["ios-18-5-locate", "ios-26-0-input", "ios-26-0-logs"]),
+test.each([
+  ["docs/cli.md", []],
+  ["packages/cli/src/help.ts", ["typescript"]],
+  ["packages/cli/src/output.ts", ["typescript"]],
+  ["packages/mobileuse-daemon/src/tree/tree-text.ts", ["typescript"]],
+  ["packages/cli/src/bin.test.ts", ["typescript"]],
+  ["packages/mobileuse-daemon/src/logs/platform.test.ts", ["typescript", "mac-host"]],
+  ["packages/cli/skill/SKILL.md", ["typescript", "mac-host"]],
+  ["e2e/ios/logs.e2e.ts", ["typescript", "simulator"]],
+  ["e2e/android/locate-apk.e2e.ts", ["typescript", "apk"]],
+  ["e2e/android/logs.e2e.ts", ["typescript", "android-device"]],
+  ["sdk/ios/Tests/MobileUseCoreTests/Case.swift", ["typescript", "ios"]],
+  ["sdk/flutter/mobileuse_flutter/test/catalog_test.dart", ["typescript", "flutter"]],
+  ["sdk/android/mobileuse-compose/src/test/kotlin/Foo.kt", ["typescript", "android"]],
+] as const)("requires only the affected jobs for %s", (path, jobs) => {
+  const { gate } = workflowPlan([path]);
+  expect(
+    Object.entries(gate.required)
+      .filter(([, enabled]) => enabled)
+      .map(([name]) => name)
+      .sort(),
+  ).toEqual(["changes", ...jobs].sort());
+});
+
+test("packaging the Skill stays offline, while a runtime change checks the installed CLI", () => {
+  const skill = workflowPlan([".agents/skills/mobileuse/SKILL.md"]);
+  expect(skill.checks.tarball).toBe(true);
+  expect(skill.plan.jobs).toEqual([]);
+  const runtime = workflowPlan(["packages/cli/src/bin.ts"]);
+  expect(runtime.installed.map((row) => row.runtime)).toEqual(["18-5", "26-0"]);
+  expect(runtime.gate.required["android-device"]).toBe(true);
+  expect(runtime.mac.map((row) => row.id)).toEqual(["flutter-ios-26-0"]);
+});
+
+test("iOS logging, Android input, symbolication and tree formatting keep distinct scope", () => {
+  const logs = workflowPlan(["e2e/ios/logs.e2e.ts"]);
+  expect(logs.mac.map((j) => j.id)).toEqual(["ios-26-0-logs"]);
+  expect(logs.installed).toEqual([]);
+  expect(workflowPlan(["packages/mobileuse-daemon/src/logs/ios.ts"]).checks.darwin).toBe(true);
+  expect(macMatrix(devicePlan(["packages/mobileuse-daemon/src/input/adb-input.ts"]))).toEqual([]);
+  expect(runs("packages/mobileuse-daemon/src/snapshot/ios-symbols.ts")).toEqual([
+    "18-5 ios/locate",
+    "26-0 ios/locate",
+  ]);
+  expect(
+    runs("packages/mobileuse-daemon/src/tree/tree-text.ts", "e2e/ios/identity.e2e.ts"),
+  ).toEqual(["18-5 ios/identity", "26-0 ios/identity"]);
+  expect(runs("packages/mobileuse-daemon/src/snapshot/snapshot-store.ts")).toContain(
+    "api-35 android/input",
   );
-  const targeted = workflowPlan(paths, false);
-  expect(targeted.mac.map((j) => j.id)).toEqual(["ios-26-0-logs"]);
-  expect(targeted.installed).toEqual([]);
-  expect(targeted.gate.required["mac-host"]).toBe(false);
 });
 
 function coverage(gate: Gate) {
@@ -233,4 +273,29 @@ test("the standalone gate checks downloaded artifacts before dependencies are in
   expect(run(gate, needs)).toContain(`Verified ${evidence.length} matrix results`);
   writeFileSync(join(root, "artifacts/proofs", "ci-proof-android-apk", "extra.json"), "{}");
   expect(() => run(gate, needs)).toThrow();
+});
+
+test("samples only behind full Android instrumentation and lets a direct catalog edit take priority", () => {
+  const source = "sdk/android/mobileuse-compose/src/main/kotlin/ComposeProvider.kt";
+  const catalog = (...paths: string[]) =>
+    devicePlan(paths)
+      .jobs.flatMap((job) => job.batches)
+      .find((b) => b.suites.includes("catalog"));
+  expect(devicePlan([source]).jobs[0]?.instrumentation).toBe(true);
+  expect(catalog(source)?.only).toEqual([
+    "interop/round-trip",
+    "interop/nested-hosts",
+    "windows/native-dialog",
+    "windows/compose-modal",
+  ]);
+  expect(catalog(source, "e2e/android/catalog.e2e.ts")?.only).toBeUndefined();
+  expect(catalog("e2e/ios/PathCheck.swift")?.only).toEqual(["shapes"]);
+  expect(catalog("e2e/ios/PathCheck.swift", "e2e/ios/catalog.ts")?.only).toBeUndefined();
+});
+
+test("a removed suite still requires an explicit coverage migration even if all smoke jobs pass", () => {
+  const { gate, plan } = workflowPlan(["e2e/android/retired.e2e.ts", "e2e/ios/identity.e2e.ts"]);
+  expect(plan.full).toBe(true);
+  const { needs, evidence } = coverage(gate);
+  expect(() => verifyCI(gate, needs, evidence, "sha")).toThrow(/migration/);
 });
