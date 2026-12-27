@@ -1,4 +1,4 @@
-#if DEMO || MIXED
+#if DEMO || MIXED || LOCATE || GEOMETRY || LEGACYGEOMETRY
 import SwiftUI
 
 func saveCallbacks(_ events: [String]) {

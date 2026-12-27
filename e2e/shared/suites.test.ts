@@ -39,12 +39,11 @@ test("default, full, offline and multi-device plans work before discovery", () =
   ]);
   expect(dry("ios", "--full")).toMatchObject({ requiresPair: true, isolation: true });
   expect(dry("ios", "--suite", "package")).toMatchObject({
-    acceptsPair: true,
     requiresPair: false,
   });
   expect(dry("ios", "--suite", "locate", "--suite", "logs").selected).toEqual(["locate", "logs"]);
   expect(dry("android", "--suite", "locate-apk").offline).toBe(true);
-  expect(dry("android", "--full").selected).not.toContain("locate-apk");
+  expect(dry("android", "--full").selected).toContain("locate-apk");
   expect(dry("flutter", "--platform", "android", "--suite", "release").offline).toBe(true);
   expect(dry("flutter", "--platform", "ios", "--full").selected).not.toContain("release");
   expect(() => suitePlan("flutter", "ios", ["release"])).toThrow(/Available suites/);

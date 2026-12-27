@@ -124,9 +124,51 @@ jobs:
       - name: Verify single-module Swift compilation including the Flutter bridge
         run: flutter precache --ios && bash scripts/check-flutter-bridge.sh ios
 
-  ios-input:
-    name: iOS Simulator / installed npm packages (${{ matrix.label }})
+  npm:
+    name: Install CLI tarball
     needs: changes
+    if: needs.changes.outputs.simulators == 'true'
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0"
+      - run: pnpm install --frozen-lockfile
+      - name: Test Indigo gesture release without a simulator
+        run: bash scripts/test-indigo.sh
+      - name: Build and check the release tarball
+        run: |
+          prefix=$(brew --prefix)
+          if ! compgen -G "$prefix/opt/llvm*/bin/clang" >/dev/null; then brew install llvm; fi
+          if ! command -v ld.lld && ! compgen -G "$prefix/opt/llvm*/bin/ld.lld" >/dev/null; then brew install lld; fi
+          export PATH="$prefix/opt/lld/bin:$PATH"
+          pnpm --filter @mimichunterz/mobileuse run pack:local
+          node scripts/npm-check.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-tarball
+          path: artifacts/npm/*.tgz
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  ios-input:
+    name: iOS Simulator / installed CLI and input (${{ matrix.label }})
+    needs: [changes, npm]
     if: needs.changes.outputs.simulators == 'true'
     runs-on: macos-15
     timeout-minutes: 30
@@ -154,13 +196,14 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v4
       - uses: android-actions/setup-android@v3
         with:
           packages: "platforms;android-35 build-tools;35.0.0"
       - run: pnpm install --frozen-lockfile
-      - name: Test Indigo gesture release without a simulator
-        run: bash scripts/test-indigo.sh
+      - uses: actions/download-artifact@v4
+        with:
+          name: cli-tarball
+          path: artifacts/npm
       - name: Test installed CLI on ${{ matrix.label }}
         run: |
           xcodebuild -version
@@ -183,10 +226,12 @@ jobs:
             return 1
           }
           boot_device "$udid"
-          pnpm e2e ios --suite package --device "$udid"
+          export MOBILEUSE_E2E_TARBALL="$PWD/artifacts/npm/mimichunterz-mobileuse-$(cat VERSION).tgz"
+          pnpm e2e ios --suite package --suite input --device "$udid"
           if [[ "${{ matrix.runtime }}" == "26-0" ]]; then
             pnpm e2e ios --suite swiftui-tap --device "$udid" --test 'compact input diff'
           fi
+          pnpm e2e ios --suite reconnect --device "$udid"
           xcrun simctl shutdown "$udid" || true
 
   ios-locate:
@@ -228,7 +273,7 @@ jobs:
             return 1
           }
           boot_device "$udid"
-          pnpm e2e ios --suite locate --device "$udid"
+          pnpm e2e ios --suite locate --suite identity --device "$udid"
 
   flutter:
     name: Flutter ${{ matrix.flutter }} SDK & Android Bridge
@@ -276,7 +321,7 @@ jobs:
   result:
     name: CI result
     if: always()
-    needs: [changes, typescript, android, ios, ios-input, ios-locate, flutter]
+    needs: [changes, typescript, android, ios, npm, ios-input, ios-locate, flutter]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

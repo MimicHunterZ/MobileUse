@@ -75,7 +75,7 @@ pnpm e2e flutter --platform ios --suite eval --device "$UDID"
 
 `pnpm e2e android --suite locate --device "$SERIAL"` 同时跑 XML、虚拟节点和 Compose 回归。加 `--test 'Android XML locate'` 时只装独立 XML 验收包，不会构建、安装或启动普通 Demo。XML 套件直接消费当前 Gradle 构建产生的 SDK AAR 与协议 JAR，不需要预装 APK、本地 Maven 发布或旧验收产物。设备端核对工程与 AAR 原始行、解锁再加锁后的引用和行号损坏后的回退。基线包和打标包都用 `mobileuse tap` 点击同一控件，从应用点击回调核对普通标签与带键标签。无有效标记时，API 24–28 返回不可用，API 29+ 返回 APK 候选。
 
-`pnpm e2e android --suite locate-apk` 无需设备，与上述套件共用 APK 检查。它对比打标前后的 Manifest 和全部布局，验证 Jetifier 转换、应用与生成布局的优先级、横屏和夜间资源、同名 AAR 布局、保留 ID 冲突、5 MiB 布局的增量重命名与删除，以及 Release 无标记。构建工具路径与 AGP 版本记录在 `run.json`。
+`pnpm e2e android --suite locate-apk` 无需设备，负责全部 APK 产物检查。单跑 `locate` 的 XML 用例仅准备 baseline 和 tagged 两份 Debug APK。同轮选择两套时只构建一次。它对比打标前后的 Manifest 和全部布局，验证 Jetifier 转换、应用与生成布局的优先级、横屏和夜间资源、同名 AAR 布局、保留 ID 冲突、5 MiB 布局的增量重命名与删除，以及 Release 无标记。构建工具路径与 AGP 版本记录在 `run.json`。
 
 默认以 Gradle 8.14 和 AGP 8.11.1 构建验收包。验证 AGP 9.4.0 时，指定本机 Gradle 9.6.0 可执行文件。两组均使用同一套 SDK 和 CLI 断言。
 
@@ -85,7 +85,7 @@ MOBILEUSE_E2E_GRADLE_9=/path/to/gradle-9.6.0/bin/gradle pnpm e2e android --suite
 
 ## iOS 源码定位
 
-`pnpm e2e ios --suite locate --device "$UDID"` 构建 Locate 和 LocateScene 两个独立宿主。需要 Python 3 和 Xcode 自带的 SwiftSyntax、ibtool、atos。[定位套件](ios/locate.e2e.ts)通过真实 CLI 验证 WindowGroup 内直接声明的控件、同名按钮、跨查询复用和替换后的引用失效、条件分支、列表重排与滚动、嵌套调用、Storyboard、重复实例化的 XIB、损坏和缺失的标记以及 UIKit 创建行。构建参数与用户接入见 [iOS SDK](../sdk/ios/README.md#源码定位)。
+`pnpm e2e ios --suite locate --device "$UDID"` 构建 Locate 和 LocateScene 两个独立宿主。需要 Python 3 和 Xcode 自带的 SwiftSyntax、ibtool、atos。[定位套件](ios/locate.e2e.ts)通过真实 CLI 验证 WindowGroup 内直接声明的控件、同名按钮、跨查询复用和替换后的引用失效、条件分支、列表重排与滚动、嵌套调用、Storyboard、重复实例化的 XIB、损坏和缺失的标记以及 UIKit 创建行。[身份套件](ios/identity.e2e.ts) 单独验证 SwiftUI 控件重建、旧号拒发和回调次数。可在同一轮用 `--suite locate --suite identity` 复用 Locate 宿主。构建参数与用户接入见 [iOS SDK](../sdk/ios/README.md#源码定位)。
 
 ## Flutter 源码定位
 
@@ -106,13 +106,13 @@ MOBILEUSE_FLUTTER_UI_PACKAGES=1 pnpm e2e flutter --platform ios --device "$UDID"
 
 ## 点击验收
 
-[iOS 坐标与引用点击验收](ios/tap.ts)需要两台已启动的 3 倍屏测试模拟器。脚本安装 Geometry 示例，通过控件回调验证部分遮挡、透明拦截、穿透、裁剪、变换、虚拟控件、键盘和模态窗口。另验证引用复用、超时恢复、旧引用失效、窗口偏移、旋转和进程隔离，随后分别重启这两台模拟器验证恢复。
+[iOS 坐标与引用点击验收](ios/input.e2e.ts)使用单台已启动的 3 倍屏测试模拟器。脚本安装 Geometry 示例，通过控件回调验证部分遮挡、透明拦截、穿透、裁剪、变换、虚拟控件、键盘和模态窗口。另验证引用复用、超时恢复、旧引用失效、窗口偏移、旋转和进程隔离，[重连套件](ios/reconnect.e2e.ts)单独关机和重启，核验断连、重新发现和再次输入。
 
 ```bash
-pnpm e2e ios --suite package --device "$IOS16_UDID" --second-device "$IOS26_UDID"
+pnpm e2e ios --suite input --device "$UDID"
 ```
 
-发布前应在 Apple Silicon Mac 上构建并打包。Linux 构建不生成 `mobileuse-indigo`。[安装验收](ios/package.e2e.ts)将四个 npm 包安装到独立临时目录，检查可执行权限和最低部署版本，用安装后的 `mobileuse` 和辅助程序运行上述测试。验证工作区构建时改用 `--suite multi`。
+发布前应在 Apple Silicon Mac 上构建并打包。Linux 构建不生成 `mobileuse-indigo`。[安装验收](ios/package.e2e.ts)复用[正式打包逻辑](../scripts/npm-pack.ts)，在工作区外离线安装单个 tgz。也可以通过 `MOBILEUSE_E2E_TARBALL` 指定当前提交的实际包。校验单包依赖、可执行权限与最低部署版本后，在受限 PATH 下经 CLI 和 Indigo 点击一次，用应用回调文件和界面状态核对。构建需具备[发布工具链](../docs/release.md#准备并提交版本)。
 
 [遮挡示例](../demos/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/demo/debug/TapAreaActivity.kt)分别验证分离区域和孔洞、透明导航层、加载遮罩、窗口切换、抽屉和搜索框、键盘弹出。用示例回调、原始触摸坐标与系统输入窗口记录判定结果。窗口切换场景用 Activity 按下记录和 Dialog、PopupWindow 的触摸记录确认点击由当时的上层窗口接收。测试键盘时临时开启硬件键盘连接下的软键盘显示，结束时恢复原设置。设备数据见[快照定位验证](../docs/research/ui-input.md#android-快照定位与选点验证)。
 
@@ -166,13 +166,15 @@ pnpm e2e flutter --platform ios --device "$UDID" --suite input --test drag
 iOS 日常回归使用原生 Demo 和独立的无 SDK 日志宿主，覆盖会话、控件、混排、布局、手势和目录场景。依赖独立启动方式、窗口配置或进程生命周期的套件单独执行。单机可选 `--suite startup`、`geometry`、`occlusion`、`pages`、`lifecycle` 或 `swipe`。其中 `swipe` 同时验证 SwiftUI 和传统 AppDelegate 的中断处理。Flutter Android 的 `release` 只检查构建产物，无需设备。
 
 ```sh
+pnpm e2e ios --suite input --device "$UDID"
+pnpm e2e ios --suite reconnect --device "$UDID"
 pnpm e2e ios --suite multi --device "$IOS16_UDID" --second-device "$IOS26_UDID"
-pnpm e2e ios --suite package --device "$IOS16_UDID" --second-device "$IOS26_UDID"
+pnpm e2e ios --suite package --device "$UDID"
 pnpm e2e ios --full --device "$IOS16_UDID" --second-device "$IOS26_UDID" --android-device "$SERIAL"
 pnpm e2e flutter --platform android --suite release
 ```
 
-iOS 的 `multi` 需要两台已启动的 3 倍屏模拟器，`package` 也可只用一台。两套都会重启所用模拟器。`package` 从临时安装的 npm 包运行 CLI。`isolation` 另需一台已安装 Android 原生示例的设备。`--full` 在日常回归之外加入当前平台的这些专项套件。Compose 版本对照见[兼容性验证](../docs/research/ui-input.md#compose-与-androidview-引用点击验证)，Flutter 链接方式见[设备验收](#flutter-双端设备与发布验收)。
+iOS 的 `multi` 需要两台已启动的 3 倍屏模拟器，会重启两台设备。`package` 只用一台，不重启。`isolation` 另需一台已安装 Android 原生示例的设备。`--full` 在日常回归之外加入当前平台的这些专项套件。Compose 版本对照见[兼容性验证](../docs/research/ui-input.md#compose-与-androidview-引用点击验证)，Flutter 链接方式见[设备验收](#flutter-双端设备与发布验收)。
 
 ## Flutter 双端设备与发布验收
 

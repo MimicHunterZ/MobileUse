@@ -11,6 +11,7 @@ export function buildCli(root: string) {
       "packages/*/{src,native}/**/*",
       "packages/*/{package.json,tsdown.config.ts,tsconfig.json}",
       "protocol/schema/**/*",
+      ".agents/skills/mobileuse/**/*",
       "pnpm-lock.yaml",
       "tsconfig.base.json",
     ],
@@ -40,6 +41,10 @@ export function buildCli(root: string) {
   if (process.platform === "darwin")
     outputs.push(
       "cli/dist/mobileuse-console",
+      "cli/dist/mobileuse-indigo",
+      "cli/dist/mobileuse-orientation",
+      "cli/dist/daemon-bin.mjs",
+      "cli/dist/skills/mobileuse/SKILL.md",
       "mobileuse-daemon/dist/mobileuse-console",
       "mobileuse-daemon/dist/mobileuse-indigo",
       "mobileuse-daemon/dist/mobileuse-orientation",

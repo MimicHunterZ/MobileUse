@@ -1,24 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
-import { createMobileUse, type MobileUse } from "../shared/cli.ts";
-import { runDirectory, runEnv } from "../shared/run.ts";
+import { createMobileUse, type MobileUse, ROOT } from "../shared/cli.ts";
+import { runDirectory } from "../shared/run.ts";
 import { startPhase } from "../shared/timing.ts";
 import { pair } from "./dual.ts";
-import {
-  checkedDiff,
-  dataFile,
-  helperPid,
-  type Json,
-  node,
-  ref,
-  type Session,
-  session,
-} from "./fixture.ts";
+import { checkedDiff, dataFile, helperPid, type Json, node, ref, type Session } from "./fixture.ts";
 import { install, launch, output, device as primaryDevice, sim, waitApp } from "./host.ts";
 
 async function transport(helper: string, device: string, portrait: Json) {
@@ -48,7 +39,7 @@ function reject(mobileuse: MobileUse, status: number, code: string, ...args: str
   assert.equal(error.code, code);
   assert.equal(error.data.delivery, "not_sent");
 }
-async function references(
+export async function references(
   device: string,
   { bundle, pid, mobileuse, query, target, tree, expand }: Session,
   legacy: boolean,
@@ -185,50 +176,42 @@ async function references(
   click("under", 100, 355);
   expected.push("modal");
   view = snapshot(expected);
-  return reference("item-A");
 }
 async function prepare(mobileuse: MobileUse, device: string, lock: string) {
-  for (const host of ["LegacyGeometry", "Geometry"]) {
-    const { bundle } = install(device, host);
-    const pid = launch(device, bundle, ["-referenceTaps", "YES"]);
-    let stale: string | undefined;
-    try {
-      await waitApp(mobileuse, device, bundle, pid);
-      stale = await references(
-        device,
-        session(mobileuse, pid, bundle, lock),
-        host === "LegacyGeometry",
-      );
-    } finally {
-      sim("terminate", device, bundle);
-    }
-    await waitApp(mobileuse, device, bundle, null);
-    if (!stale) continue;
-    const start = () =>
-      waitApp(mobileuse, device, bundle, launch(device, bundle, ["-recordTaps", "YES"]));
-    const entry = await start(),
-      target = ["--lock", lock, "--app", bundle];
-    assert.equal(mobileuse.error(3, "tap", stale, ...target).code, "STALE_REF");
-    function check(rotation: number | null, count: number) {
-      const view = mobileuse("tree", "--format", "json", "--full", ...target),
-        screen = view.screen;
-      assert(screen.scale === 3 && [0, 90].includes(screen.rotation) && screen.windowOrigin.x > 0);
-      if (rotation !== null) assert.equal(screen.rotation, rotation);
-      assert.deepEqual(
-        node(view, "offset").value?.split(/\s+/).filter(Boolean) ?? [],
-        Array(count).fill("100,190"),
-      );
-      return view;
-    }
-    function tap(...args: string[]) {
-      const { ui, ...result } = mobileuse("tap", "300,570", "--timeout", "30s", ...args);
-      assert.deepEqual(result, receipt(device, 300, 570));
-      if (args.includes("--app")) assert.equal(ui.kind, "diff");
-      else assert.equal(ui, undefined);
-    }
-    return { device, bundle, start, entry, target, check, tap };
+  const { bundle } = install(device, "Geometry");
+  const pid = launch(device, bundle, ["-referenceTaps", "YES"]);
+  const target = ["--lock", lock, "--app", bundle];
+  let stale: string;
+  try {
+    await waitApp(mobileuse, device, bundle, pid);
+    const tree = mobileuse("tree", "--format", "json", "--full", ...target);
+    stale = ref(node(tree, "item-A"));
+  } finally {
+    sim("terminate", device, bundle);
   }
-  assert.fail("Missing stale reference");
+  await waitApp(mobileuse, device, bundle, null);
+  const start = () =>
+    waitApp(mobileuse, device, bundle, launch(device, bundle, ["-recordTaps", "YES"]));
+  const entry = await start();
+  assert.equal(mobileuse.error(3, "tap", stale, ...target).code, "STALE_REF");
+  function check(rotation: number | null, count: number) {
+    const view = mobileuse("tree", "--format", "json", "--full", ...target),
+      screen = view.screen;
+    assert(screen.scale === 3 && [0, 90].includes(screen.rotation) && screen.windowOrigin.x > 0);
+    if (rotation !== null) assert.equal(screen.rotation, rotation);
+    assert.deepEqual(
+      node(view, "offset").value?.split(/\s+/).filter(Boolean) ?? [],
+      Array(count).fill("100,190"),
+    );
+    return view;
+  }
+  function tap(...args: string[]) {
+    const { ui, ...result } = mobileuse("tap", "300,570", "--timeout", "30s", ...args);
+    assert.deepEqual(result, receipt(device, 300, 570));
+    if (args.includes("--app")) assert.equal(ui.kind, "diff");
+    else assert.equal(ui, undefined);
+  }
+  return { device, bundle, start, entry, target, check, tap };
 }
 type Host = Awaited<ReturnType<typeof prepare>>;
 async function rotate(
@@ -325,28 +308,33 @@ async function reboot(device: string) {
     await sleep(5000);
   }
 }
-export async function tap(command: string[], helper: string) {
-  const mobileuse = createMobileUse({ command }),
+export async function verifyInput(mode: "rotation" | "reconnect" | "multi") {
+  const devices = mode === "multi" ? pair() : [primaryDevice];
+  const mobileuse = createMobileUse(),
     active = new Map<string, string>();
+  const helper = join(ROOT, "packages/cli/dist/mobileuse-indigo");
   try {
-    for (const name of ["node", "xcrun"])
-      symlinkSync(output("which", name), join(mobileuse.home, name));
-    mobileuse.env.PATH = mobileuse.home;
     async function host(device: string) {
       const lock = mobileuse("lock", "-d", device).lockId;
       active.set(device, lock);
       return prepare(mobileuse, device, lock);
     }
-    const devices = runEnv.MOBILEUSE_E2E_SECOND_DEVICE ? pair() : [primaryDevice];
     const hosts: Host[] = [];
     for (const id of devices) hosts.push(await host(id));
     const [first, second] = hosts;
     assert(first);
-    if (second) {
-      await rotate(mobileuse, helper, first, second, true);
-      await rotate(mobileuse, helper, second, first, false);
+    if (mode !== "reconnect") {
+      if (second) {
+        await rotate(mobileuse, helper, first, second, true);
+        await rotate(mobileuse, helper, second, first, false);
+      } else {
+        await rotate(mobileuse, helper, first);
+      }
+      if (mode === "rotation") return;
     } else {
-      await rotate(mobileuse, helper, first);
+      first.check(0, 0);
+      first.tap(...first.target);
+      first.check(0, 1);
     }
     for (const { device, target, start, check, tap } of hosts) {
       sim("shutdown", device);

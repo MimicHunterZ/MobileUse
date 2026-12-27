@@ -3,8 +3,8 @@ import type { Demo, Platform } from "./shared/scenarios.ts";
 
 // Imported by Select checks before pnpm install. Keep this free of device and workspace imports.
 interface Suite {
-  scope: "daily" | "full" | "explicit";
-  devices: "none" | "single" | "optionalPair" | "pair" | "pairAndAndroid";
+  scope: "daily" | "full";
+  devices: "none" | "single" | "pair" | "pairAndAndroid";
   platform?: Platform;
 }
 
@@ -18,8 +18,7 @@ export const suites = {
     forwards: daily,
     input: daily,
     locate: daily,
-    // locate currently registers the same APK assertions.
-    "locate-apk": { scope: "explicit", devices: "none" },
+    "locate-apk": { scope: "daily", devices: "none" },
     logs: daily,
     run: daily,
     "run-snapshot": daily,
@@ -31,6 +30,8 @@ export const suites = {
     controls: daily,
     eval: daily,
     geometry: full,
+    identity: full,
+    input: full,
     isolation: { scope: "full", devices: "pairAndAndroid" },
     layout: daily,
     lifecycle: full,
@@ -39,8 +40,9 @@ export const suites = {
     mixed: daily,
     multi: { scope: "full", devices: "pair" },
     occlusion: full,
-    package: { scope: "full", devices: "optionalPair" },
+    package: full,
     pages: full,
+    reconnect: full,
     session: daily,
     startup: full,
     "swiftui-tap": daily,
@@ -88,6 +90,5 @@ export function suitePlan(app: Demo, platform: Platform, requested?: string[], f
     offline: devices.size === 1 && devices.has("none"),
     isolation,
     requiresPair,
-    acceptsPair: requiresPair || devices.has("optionalPair"),
   };
 }

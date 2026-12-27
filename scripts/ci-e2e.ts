@@ -23,9 +23,8 @@ const consumers: Record<string, SuiteId[]> = {
   "e2e/shared/nodes.ts": [...android, ...flutter],
   "e2e/shared/scenarios.ts": ["android/catalog", "ios/catalog", "ios/swiftui-tap", ...flutter],
   "e2e/android/build-locate.ts": ["android/locate", "android/locate-apk"],
-  "e2e/android/packaged-xml.ts": ["android/locate", "android/locate-apk"],
-  "e2e/ios/tap.ts": ["ios/package", "ios/multi"],
-  "e2e/ios/dual.ts": ["ios/package", "ios/multi", "ios/isolation"],
+  "e2e/ios/tap.ts": ["ios/input", "ios/reconnect", "ios/multi"],
+  "e2e/ios/dual.ts": ["ios/multi", "ios/isolation", "ios/input", "ios/reconnect"],
   "e2e/ios/wire.ts": ["ios/mixed", "ios/lifecycle"],
   "e2e/ios/interactions.ts": ["ios/catalog", "ios/swiftui-tap"],
   "e2e/ios/catalog.ts": ["ios/catalog"],
@@ -39,9 +38,12 @@ const input: SuiteId[] = [
   "android/input",
   "android/touch",
   "ios/package",
+  "ios/input",
+  "ios/reconnect",
   "ios/swiftui-tap",
   "ios/swipe",
   "ios/occlusion",
+  "ios/identity",
   "flutter/input",
   "flutter/run-input",
 ];
@@ -83,8 +85,10 @@ function targets(path: string): SuiteId[] | "full" {
   if (path === "scripts/test-indigo.sh") return [];
   if (/^scripts\/npm-/.test(path)) return ["ios/package"];
   if (path.startsWith("demos/ios/")) {
+    if (path.endsWith("/IdentitySample.swift")) return ["ios/identity"];
     if (path.endsWith("/Console.swift")) return ["ios/logs"];
-    if (path.endsWith("/Geometry.swift")) return ["ios/geometry", "ios/package", "ios/multi"];
+    if (path.endsWith("/Geometry.swift"))
+      return ["ios/geometry", "ios/package", "ios/input", "ios/reconnect", "ios/multi"];
     return ios;
   }
   if (path.startsWith("demos/android/src/logs/")) return ["android/logs"];
@@ -165,7 +169,14 @@ export function comparison(paths: string[], current: { android: boolean; simulat
   const active = [
     ...(current.android ? ["android/locate-apk"] : []),
     ...(current.simulators
-      ? ["ios/package", "ios/locate", "ios/swiftui-tap (compact input diff)"]
+      ? [
+          "ios/package",
+          "ios/input",
+          "ios/reconnect",
+          "ios/locate",
+          "ios/identity",
+          "ios/swiftui-tap (compact input diff)",
+        ]
       : []),
   ];
   const proposed = [...(plan.full ? ["Full CI"] : []), ...plan.affected.map((entry) => entry.id)];

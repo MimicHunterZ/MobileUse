@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
-  accessSync,
-  constants,
   existsSync,
   mkdtempSync,
   readdirSync,
@@ -15,49 +13,26 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 
+import { installCli } from "./npm-install.ts";
+
 const root = resolve(import.meta.dirname, "..");
 const version = readFileSync(join(root, "VERSION"), "utf8").trim();
 const tarball = resolve(
   process.argv[2] ?? join(root, "artifacts/npm", `mimichunterz-mobileuse-${version}.tgz`),
 );
 const cwd = mkdtempSync(join(tmpdir(), "mobileuse-npm-"));
-const pkg = join(cwd, "node_modules/@mimichunterz/mobileuse");
-const bin = join(cwd, "node_modules/.bin/mobileuse");
+
 // Limit discovery to a fake adb and keep the daemon socket and Skill outside the user's home.
 const env = { HOME: cwd, MOBILEUSE_HOME: join(cwd, "home"), PATH: cwd };
-function mobileuse(...args: string[]) {
-  const result = JSON.parse(
-    execFileSync(bin, args, { cwd, env, encoding: "utf8", timeout: 15000 }),
-  );
-  assert(result.ok, JSON.stringify(result));
-  return result.data;
-}
 try {
-  writeFileSync(join(cwd, "package.json"), '{"private":true}');
-  execFileSync(
-    "npm",
-    ["install", "--offline", "--no-audit", "--no-fund", "--ignore-scripts", tarball],
-    { cwd },
-  );
-  const manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8"));
-  assert.equal(manifest.version, version);
-  assert(!JSON.stringify(manifest).includes("workspace:"));
-  assert.deepEqual(
-    Object.keys(JSON.parse(readFileSync(join(cwd, "package-lock.json"), "utf8")).packages),
-    ["", "node_modules/@mimichunterz/mobileuse"],
-  );
-  for (const name of [
-    "bin.mjs",
-    "daemon-bin.mjs",
-    "mobileuse-console",
-    "mobileuse-indigo",
-    "mobileuse-orientation",
-  ])
-    accessSync(join(pkg, "dist", name), constants.X_OK);
-  for (const name of ["adb-watch.mjs", "worker.mjs", "mobileuse-drag.jar", "index.d.mts"])
-    accessSync(join(pkg, "dist", name), constants.R_OK);
-  for (const arch of ["x64", "arm64", "ppc64", "s390x"])
-    accessSync(join(pkg, "dist", `mobileuse-log-pipe-${arch}.node`), constants.R_OK);
+  const { pkg, bin } = installCli(cwd, tarball, version);
+  function mobileuse(...args: string[]) {
+    const result = JSON.parse(
+      execFileSync(bin, args, { cwd, env, encoding: "utf8", timeout: 15000 }),
+    );
+    assert(result.ok, JSON.stringify(result));
+    return result.data;
+  }
   // Compile against the installed declaration with no workspace path aliases or ambient types.
   writeFileSync(
     join(cwd, "consumer.mts"),

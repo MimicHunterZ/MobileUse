@@ -45,6 +45,12 @@ test.each(["android", "ios"] as const)(
       const titles = tests.filter((t) => t.file === file).map((t) => t.name);
       expect(new Set(titles).size, file).toBe(titles.length);
     }
+    if (platform === "android") {
+      const android = tests.filter(
+        (t) => t.file.includes("/e2e/android/") && t.name.startsWith("Android XML locate >"),
+      );
+      expect(new Set(android.map((t) => t.name)).size).toBe(android.length);
+    }
     for (const app of apps) {
       const args = app === "flutter" ? [app, "--platform", platform] : [app];
       const output = execFileSync(process.execPath, ["e2e/run.ts", "test", ...args, "--list"], {

@@ -1,52 +1,67 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { accessSync, constants, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
-import { test } from "vitest";
-import { ROOT } from "../shared/cli.ts";
-import { output } from "./host.ts";
-import { tap } from "./tap.ts";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { beforeAll, expect, test } from "vitest";
+import { installCli } from "../../scripts/npm-install.ts";
+import { packBuiltCli } from "../../scripts/npm-pack.ts";
+import { createMobileUse, ROOT } from "../shared/cli.ts";
+import { runDirectory } from "../shared/run.ts";
+import { measure } from "../shared/timing.ts";
+import { dataFile, helperPid, node, ref } from "./fixture.ts";
+import { device, install, launch, output, sim, waitApp } from "./host.ts";
 
-test("packed CLI and bundled Indigo helpers", async () => {
+let bundle: string;
+beforeAll(() => {
+  bundle = install(device, "Geometry").bundle;
+});
+
+test("installed CLI starts its bundled daemon and dispatches one tap through Indigo", async () => {
+  const dir = runDirectory();
   const root = mkdtempSync("/tmp/mobileuse-pack-");
   try {
-    for (const name of ["protocol", "rpc", "mobileuse-daemon", "cli"])
-      execFileSync("pnpm", ["pack", "--pack-destination", root], {
-        cwd: join(ROOT, "packages", name),
-      });
-    execFileSync(
-      "npm",
-      [
-        "install",
-        "--ignore-scripts",
-        "--no-audit",
-        "--no-fund",
-        ...readdirSync(root)
-          .filter((f) => f.endsWith(".tgz"))
-          .map((f) => join(root, f)),
-      ],
-      { cwd: root },
-    );
-    const modules = join(root, "node_modules"),
-      cli = join(modules, ".bin/mobileuse"),
-      dist = join(modules, "@mimichunterz/mobileuse-daemon/dist"),
-      helper = join(dist, "mobileuse-indigo");
-    for (const file of [
-      cli,
-      helper,
-      join(dist, "mobileuse-console"),
-      join(dist, "mobileuse-orientation"),
-    ]) {
-      assert(statSync(file).isFile());
-      accessSync(file, constants.X_OK);
+    const { MOBILEUSE_E2E_TARBALL: provided } = process.env;
+    const tarball = provided
+      ? resolve(provided)
+      : measure(dir, "npm pack", () => packBuiltCli(dir));
+    const version = readFileSync(join(ROOT, "VERSION"), "utf8").trim();
+    const { bin } = measure(dir, "npm install", () => installCli(root, tarball, version));
+    const cli = createMobileUse({ command: [bin] });
+    try {
+      for (const name of ["node", "xcrun"])
+        symlinkSync(output("which", name), join(cli.home, name));
+      cli.env.PATH = cli.home;
+      const pid = launch(device, bundle, ["-referenceTaps", "YES", "-recordCallbacks", "YES"]);
+      try {
+        const file = dataFile(device, bundle, `callbacks-${pid}`);
+        rmSync(file, { force: true });
+        await waitApp(cli, device, bundle, pid);
+        const lock = cli("lock", "-d", device).lockId;
+        try {
+          const target = ["--app", bundle, "--lock", lock];
+          const tree = cli("tree", "--full", "--format", "json", ...target);
+          const key = ref(node(tree, "item-A"));
+          const result = cli("tap", key, ...target);
+          assert.equal(result.delivery, "sent");
+          assert.equal(result.via, "indigo");
+          assert.equal(result.target, key);
+          assert(helperPid(cli, device) > 0);
+          await expect
+            .poll(() => (existsSync(file) ? readFileSync(file, "utf8") : ""), { timeout: 3000 })
+            .toBe("item-A");
+          assert.equal(
+            node(cli("tree", "--full", "--format", "json", ...target), "offset").value,
+            "item-A",
+          );
+        } finally {
+          cli("unlock", "--lock", lock);
+        }
+      } finally {
+        sim("terminate", device, bundle);
+      }
+    } finally {
+      cli.close();
     }
-    assert.match(output("xcrun", "vtool", "-show-build", helper), /^\s*minos 15\.6$/m);
-    assert.match(
-      output("xcrun", "vtool", "-show-build", join(dist, "mobileuse-console")),
-      /^\s*minos 15\.6$/m,
-    );
-    await tap([cli], helper);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-}, 900000);
+});
