@@ -1,4 +1,5 @@
 import type { GenerationPlan, ProtocolConstants } from "../plan.ts";
+import { kotlinTemplates } from "../templates.ts";
 import {
   emitTransportEvalDataCodec,
   emitTransportHostExtensionsCodec,
@@ -62,6 +63,8 @@ export function emitKotlinTransport(
   }
 
   lines.push(
+    ...kotlinTemplates.jsonParser,
+    "",
     ...emitKotlinObjectChecks(TRANSPORT_DECODE_TARGET),
     "",
     "internal object GeneratedWireCodec {",

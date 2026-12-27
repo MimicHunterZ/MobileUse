@@ -33,6 +33,9 @@ export const kotlinTemplates = {
   get hostExtensions() {
     return templateLines("kotlin/HostExtensions.kt");
   },
+  get jsonParser() {
+    return templateLines("kotlin/JsonParser.kt");
+  },
   get flutterJsonParser() {
     return templateLines("kotlin/FlutterJsonParser.kt");
   },
