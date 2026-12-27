@@ -4,6 +4,7 @@ import io.github.mimichunterz.mobileuse.core.SessionObjects
 import io.github.mimichunterz.mobileuse.protocol.EvalData
 import io.github.mimichunterz.mobileuse.protocol.EvalHandle
 import io.github.mimichunterz.mobileuse.protocol.EvalValue
+import java.util.IdentityHashMap
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -49,6 +50,36 @@ class EvalEncoderTest {
         val result = encoder.encodeValue(listOf(reused, mapOf("nested" to reused), businessData))
         assertEquals(listOf(reusedId), result.handles)
         assertEquals(emptyList(), encoder.encodeValue(businessData).handles)
+    }
+
+    @Test
+    fun preservesDeepResultsSharedInstancesCyclesAndDistinctKeysWithIdenticalText() {
+        val objects = SessionObjects()
+        val shared = SampleObject()
+        val cycle = mutableListOf<Any>()
+        cycle.add(cycle)
+        val keys = IdentityHashMap<String, Int>()
+        for (i in 1..2) keys[String(charArrayOf('a'))] = i
+        var nested: Any = listOf(shared, shared, cycle, keys, "😀".toCharArray())
+        repeat(5000) { nested = listOf(nested) }
+
+        val encoded = EvalEncoder(objects) {}.encodeValue(nested)
+        var node = encoded.value
+        repeat(5000) { node = assertIs<EvalData.Array>(node).items.single() }
+        val leaf = assertIs<EvalData.Array>(node).items
+        assertEquals(listOf(objects.handle(shared), objects.handle(cycle)), encoded.handles)
+        assertEquals(objects.handle(shared), assertIs<EvalData.Handle>(leaf[0]).value.handle)
+        assertEquals(leaf[0], leaf[1])
+        val repeated = assertIs<EvalData.Array>(leaf[2]).items.single()
+        assertEquals(objects.handle(cycle), assertIs<EvalData.Handle>(repeated).value.handle)
+        val pairs = assertIs<EvalData.Array>(leaf[3]).items
+        assertEquals(2, pairs.size)
+        assertEquals(
+            (1L..2L).map { EvalData.Array(listOf(EvalData.String("a"), EvalData.Int(it))) }.toSet(),
+            pairs.toSet(),
+        )
+        val characters = assertIs<EvalData.Array>(leaf[4]).items
+        assertEquals("😀", characters.joinToString("") { assertIs<EvalData.String>(it).value })
     }
 
     @Test

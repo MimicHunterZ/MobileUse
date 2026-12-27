@@ -19,54 +19,12 @@ import {
 
 setupDemo();
 
-const markers: Record<string, string[]> = {
-  "structure/native": ["input_user", "记住登录"],
-  "structure/compose": ["compose-title", "compose-switch"],
-  "interop/compose-host": ["Compose 子按钮"],
-  "interop/native-text": ["AndroidView 内嵌原生文本"],
-  "interop/native-button": ["原生按钮"],
-  "interop/round-trip": ["View → Compose", "Compose → View"],
-  "interop/nested-hosts": ["内层 Compose"],
-  "interop/compose-hosts": ["挂载点 1", "挂载点 2"],
-  "interop/native-hosts": ["原生 0", "原生 1", "原生 2"],
-  "interop/siblings": ["同级原生节点", "同级 Compose 节点"],
-  "overlap/native-cover": ["原生遮挡层", "被原生层覆盖的 Compose 按钮"],
-  "overlap/compose-cover": ["Compose 覆盖层", "被遮挡的原生按钮"],
-  "interop/deep": ["深层混合节点"],
-  "state/conditional": ["切换节点"],
-  "state/counter": ["当前值：0", "递增"],
-  "state/controls": ["state-controls-checked", "state-controls-enabled"],
-  "semantics/native-state": ["禁用按钮", "已选中"],
-  "semantics/text-fields": ["正文与描述不同", "独立描述"],
-  "semantics/ids": ["save_profile", "back_btn"],
-  "semantics/virtual-chart": ["一季度", "二季度"],
-  "semantics/merged": ["子文本甲", "合并子文本"],
-  "scroll/native": ["原生列表项 30"],
-  "scroll/lazy": ["Compose 懒加载项 1"],
-  "scroll/mixed": ["滚动中的原生节点", "列表末尾原生节点"],
-  "geometry/clipping": ["部分裁剪的原生文本"],
-  "geometry/offscreen": ["向下离屏节点"],
-  "geometry/visibility": ["正常可见节点"],
-  "geometry/transforms": ["旋转缩放", "原生变换参考"],
-  "overlap/siblings": ["底层按钮", "上层文字"],
-  "windows/native-dialog": ["打开原生 Dialog"],
-  "windows/compose-modal": ["打开 Compose Popup", "打开 Compose Dialog"],
-  "windows/keyboard": ["windows-keyboard-focused-input"],
-  "lifecycle/recreation": ["重建 Activity"],
-  "lifecycle/navigation": ["打开第二个 Activity"],
-  "semantics/image-button": ["back_btn", "返回"],
-  "semantics/duplicate-label": ["帮助"],
-  "semantics/clickable-parent": ["登录"],
-  "semantics/special-text": ['价格: "¥99" #promo\n限时特惠 🚀'],
-  "structure/deep-layout": ["深层确认"],
-  "extensions/adapter": ["会员专属", "tag_vip"],
-  "extensions/provider": ["立即体验", "canvas_cta"],
-  "semantics/progress": ["音量"],
-  "semantics/editability": ["备用通知"],
-  "extensions/deep-tree": ["末级目录"],
-  "scroll/boundaries": ["横向内容"],
-  "overlap/blockers": ["透明监听器", "禁用遮罩"],
-};
+const markers: Record<string, string[]> = JSON.parse(
+  readFileSync(
+    new URL("../../demos/android/src/androidTest/assets/catalog.json", import.meta.url),
+    "utf8",
+  ),
+);
 const catalog = loadScenarios("android", "android").filter((item) => item.report);
 expect(catalog.map((item) => item.id).sort()).toEqual(Object.keys(markers).sort());
 const selected = runEnv.MOBILEUSE_E2E_CASE;
