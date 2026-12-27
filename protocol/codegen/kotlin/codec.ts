@@ -1,7 +1,6 @@
 import type {
   DiscriminatedUnionDef,
   EvalDataPlan,
-  FieldPlan,
   FieldType,
   ObjectPlan,
   ShapeUnionPlan,
@@ -190,7 +189,6 @@ export function emitWireStringEnumCodec(def: StringEnumDef): string[] {
 }
 
 export function emitWireObjectCodec(def: ObjectPlan): string[] {
-  const fieldByName = new Map(def.fields.map((f) => [f.name, f]));
   const { nonLiteralFields, literalFields } = def;
   const lines: string[] = [];
 
@@ -223,20 +221,14 @@ export function emitWireObjectCodec(def: ObjectPlan): string[] {
   }
 
   if (def.stream) {
-    lines.push(...emitStreamFn(def.name, def.stream, fieldByName));
+    lines.push(...emitStreamFn(def.name, def.stream));
   }
 
   lines.push("", ...emitKotlinTypeDecoder(def, TRANSPORT_DECODE_TARGET));
   return lines;
 }
 
-function emitWireWriteValue(
-  expr: string,
-  type: StreamValue,
-  fieldType: FieldType,
-  indent: string,
-  depth = 0,
-): string[] {
+function emitWireWriteValue(expr: string, type: StreamValue, indent: string, depth = 0): string[] {
   switch (type.kind) {
     case "string":
       return [`${indent}writer.string(${expr})`];
@@ -259,38 +251,22 @@ function emitWireWriteValue(
     case "stringEnum":
       return [`${indent}writer.string(${expr}.wireValue)`];
     case "object": {
-      if (fieldType.kind !== "ref") {
-        throw new Error(`Expected ref fieldType for streamable object, got ${fieldType.kind}`);
-      }
-      return [`${indent}write${fieldType.name}(${expr}, writer)`];
+      return [`${indent}write${type.name}(${expr}, writer)`];
     }
     case "forest": {
-      if (fieldType.kind !== "array" || fieldType.item.kind !== "ref") {
-        throw new Error("Expected array of ref for forest");
-      }
-      const itemName = fieldType.item.name;
       return [
         `${indent}writer.writeForest(${expr}, { it.${kotlinIdent(type.children)} }, ${kotlinStringLiteral(type.prefix)}) { w, item ->`,
-        `${indent}    write${itemName}Header(item, w)`,
+        `${indent}    write${type.name}Header(item, w)`,
         `${indent}}`,
       ];
     }
     case "array": {
-      if (fieldType.kind !== "array") {
-        throw new Error(`Expected array fieldType, got ${fieldType.kind}`);
-      }
       const idxVar = depth === 0 ? "i" : `i${depth}`;
       return [
         `${indent}writer.byte(0x5B)`,
         `${indent}for (${idxVar} in ${expr}.indices) {`,
         `${indent}    if (${idxVar} > 0) writer.byte(0x2C)`,
-        ...emitWireWriteValue(
-          `${expr}[${idxVar}]`,
-          type.item,
-          fieldType.item,
-          `${indent}    `,
-          depth + 1,
-        ),
+        ...emitWireWriteValue(`${expr}[${idxVar}]`, type.item, `${indent}    `, depth + 1),
         `${indent}}`,
         `${indent}writer.byte(0x5D)`,
       ];
@@ -298,11 +274,7 @@ function emitWireWriteValue(
   }
 }
 
-function emitStreamFn(
-  typeName: string,
-  plan: StreamPlan,
-  fieldByName: ReadonlyMap<string, FieldPlan>,
-): string[] {
+function emitStreamFn(typeName: string, plan: StreamPlan): string[] {
   const fnName = plan.headerOnly ? `write${typeName}Header` : `write${typeName}`;
   const unusedParam = plan.fields.every((f) => f.value.kind === "literal")
     ? '@Suppress("UNUSED_PARAMETER") '
@@ -329,12 +301,8 @@ function emitStreamFn(
       }
       continue;
     }
-    const fieldPlan = fieldByName.get(field.name);
-    if (!fieldPlan) throw new Error(`Missing field plan for ${typeName}.${field.name}`);
     lines.push(`${indent}writer.raw(${kotlinStringLiteral(key)})`);
-    lines.push(
-      ...emitWireWriteValue(optional ? "fieldValue" : member, value, fieldPlan.type, indent),
-    );
+    lines.push(...emitWireWriteValue(optional ? "fieldValue" : member, value, indent));
     if (optional) lines.push("        }");
   }
   if (!plan.headerOnly) lines.push("        writer.byte(0x7D)");

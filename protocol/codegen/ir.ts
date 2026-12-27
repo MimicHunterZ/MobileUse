@@ -54,6 +54,32 @@ export interface ShapeUnionDef {
 
 export type TypeDef = StringEnumDef | ObjectDef | DiscriminatedUnionDef | ShapeUnionDef;
 
+export function references(def: TypeDef): string[] {
+  if (def.kind === "stringEnum") return [];
+  if (def.kind !== "object") return def.variants.map((variant) => variant.memberName);
+  return def.fields.flatMap(({ type }) => {
+    while (type.kind === "array") type = type.item;
+    return type.kind === "ref" ? [type.name] : [];
+  });
+}
+
+export function reachableTypes(
+  byName: ReadonlyMap<string, TypeDef>,
+  roots: readonly string[],
+  dependencies: (def: TypeDef) => readonly string[],
+): Set<string> {
+  const reachable = new Set<string>();
+  const pending = [...roots];
+  for (let name = pending.pop(); name !== undefined; name = pending.pop()) {
+    if (reachable.has(name)) continue;
+    const def = byName.get(name);
+    if (!def) continue;
+    reachable.add(name);
+    for (const ref of dependencies(def)) pending.push(ref);
+  }
+  return reachable;
+}
+
 interface RawJsonSchema {
   $id?: string;
   $ref?: string;
@@ -149,16 +175,6 @@ function parseFieldType(
 
 export function buildIR(schemas: readonly TSchema[]): TypeDef[] {
   const defs: TypeDef[] = [];
-  const byName = new Map<string, RawJsonSchema>();
-
-  for (const raw of schemas) {
-    const s = raw as unknown as RawJsonSchema;
-    if (!s.$id) {
-      throw new Error(`Top-level schema missing $id: ${JSON.stringify(s)}`);
-    }
-    byName.set(s.$id, s);
-  }
-
   for (const raw of schemas) {
     const s = raw as unknown as RawJsonSchema;
     const name = s.$id;

@@ -1,4 +1,4 @@
-import type { FieldDef, FieldType, ObjectDef, TypeDef } from "./ir.ts";
+import { type FieldDef, type ObjectDef, reachableTypes, references, type TypeDef } from "./ir.ts";
 
 export const STREAM_ENCODE_ROOTS = ["UiGetTreeResult", "EvalValue"] as const;
 
@@ -6,14 +6,6 @@ export interface StreamContext {
   byName: Map<string, TypeDef>;
   streamable: Set<string>;
   recursiveFieldByObject: Map<string, FieldDef>;
-}
-
-function collectTypeRefs(type: FieldType, out: Set<string>): void {
-  if (type.kind === "ref") {
-    out.add(type.name);
-  } else if (type.kind === "array") {
-    collectTypeRefs(type.item, out);
-  }
 }
 
 function findSelfRecursiveFields(def: ObjectDef): FieldDef[] {
@@ -38,32 +30,17 @@ export function buildStreamContext(
       throw new Error(`Stream JSON encode root "${root}" not found in protocol schemas`);
     }
   }
-  const streamable = new Set<string>();
-  const stack = [...roots];
-
-  while (stack.length > 0) {
-    const name = stack.pop();
-    if (!name || streamable.has(name)) continue;
-    const def = byName.get(name);
-    if (!def) continue;
+  const streamable = reachableTypes(byName, roots, (def) => {
     if (def.kind === "shapeUnion") {
       throw new Error(
         `Stream JSON encoding does not support shapeUnion "${def.name}" reachable from [${roots.join(", ")}]`,
       );
     }
-    streamable.add(name);
-    if (def.kind === "object") {
-      const refs = new Set<string>();
-      for (const f of def.fields) collectTypeRefs(f.type, refs);
-      if (def.name === "EvalValue") {
-        if (byName.has("EvalHandle")) refs.add("EvalHandle");
-        if (byName.has("EvalValueSummary")) refs.add("EvalValueSummary");
-      }
-      for (const r of refs) stack.push(r);
-    } else if (def.kind === "discriminatedUnion") {
-      for (const v of def.variants) stack.push(v.memberName);
-    }
-  }
+    const refs = references(def);
+    if (def.kind === "object" && def.name === "EvalValue")
+      refs.push("EvalHandle", "EvalValueSummary");
+    return refs;
+  });
 
   const recursiveFieldByObject = new Map<string, FieldDef>();
   for (const def of defs) {
@@ -81,8 +58,7 @@ export function buildStreamContext(
         `Self-recursive field "${def.name}.${rec?.name}" must be an optional array for iterative streaming`,
       );
     }
-    const nonRecursiveFields = def.fields.filter((f) => f !== rec);
-    const firstNonRecursive = nonRecursiveFields[0];
+    const firstNonRecursive = def.fields.find((f) => f !== rec);
     if (!firstNonRecursive || !isFieldAlwaysPresent(firstNonRecursive)) {
       throw new Error(
         `Self-recursive streamable object "${def.name}" must start with an always-present non-recursive field`,

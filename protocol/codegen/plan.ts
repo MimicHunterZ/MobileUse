@@ -16,6 +16,7 @@ import type {
   StringEnumDef,
   TypeDef,
 } from "./ir.ts";
+import { reachableTypes, references } from "./ir.ts";
 import { buildStreamContext, isFieldAlwaysPresent, type StreamContext } from "./stream.ts";
 
 export type { SdkModuleSpec as RpcModuleInput } from "../schema/methods.ts";
@@ -66,9 +67,9 @@ export interface FieldPlan {
 export type StreamValue =
   | Exclude<FieldType, { kind: "ref" | "array" }>
   | { kind: "stringEnum" }
-  | { kind: "object" }
+  | { kind: "object"; name: string }
   | { kind: "array"; item: StreamValue }
-  | { kind: "forest"; children: string; prefix: string };
+  | { kind: "forest"; name: string; children: string; prefix: string };
 
 export interface StreamPlan {
   headerOnly: boolean;
@@ -180,46 +181,28 @@ export interface GenerationPlan {
 
 const RPC_ENVELOPE_ROOTS = ["RpcMessage", "RpcResponse", "RpcError"] as const;
 
-function collectTypeRefs(type: FieldType, out: Set<string>): void {
-  if (type.kind === "ref") {
-    out.add(type.name);
-  } else if (type.kind === "array") {
-    collectTypeRefs(type.item, out);
-  }
-}
-
 function hasRawJsonType(type: FieldType): boolean {
   if (type.kind === "jsonValue" || type.kind === "jsonObject") return true;
   if (type.kind === "array") return hasRawJsonType(type.item);
   return false;
 }
 
-function collectRpcEnvelopeTypes(byName: ReadonlyMap<string, PlanType>): Set<string> {
-  const result = new Set<string>();
-  const stack: string[] = [...RPC_ENVELOPE_ROOTS];
-  while (stack.length > 0) {
-    const name = stack.pop();
-    if (!name || result.has(name)) continue;
-    const def = byName.get(name);
-    if (!def) continue;
-    result.add(name);
-    if (def.kind === "shapeUnion") {
-      for (const variant of def.variants) stack.push(variant.memberName);
-    }
-  }
-  return result;
-}
-
 function planValue(type: FieldType, context: StreamContext): StreamValue {
   if (type.kind === "ref") {
     return context.byName.get(type.name)?.kind === "stringEnum"
       ? { kind: "stringEnum" }
-      : { kind: "object" };
+      : { kind: "object", name: type.name };
   }
   if (type.kind !== "array") return type;
   if (type.item.kind === "ref") {
     const child = context.recursiveFieldByObject.get(type.item.name);
-    if (child) return { kind: "forest", children: child.name, prefix: `,"${child.name}":[` };
+    if (child)
+      return {
+        kind: "forest",
+        name: type.item.name,
+        children: child.name,
+        prefix: `,"${child.name}":[`,
+      };
   }
   return { kind: "array", item: planValue(type.item, context) };
 }
@@ -319,33 +302,9 @@ function planRpcSuccessEnvelope(defs: readonly TypeDef[]): RpcSuccessEnvelopePla
   return { idField: idField.name, resultField: resultField.name };
 }
 
-function collectReachableTypes(
-  byName: ReadonlyMap<string, PlanType>,
-  seeds: readonly string[],
-): Set<string> {
-  const reachable = new Set<string>();
-  const stack = [...seeds];
-  while (stack.length > 0) {
-    const name = stack.pop();
-    if (!name || reachable.has(name)) continue;
-    const def = byName.get(name);
-    if (!def) continue;
-    reachable.add(name);
-    if (def.kind === "object") {
-      const refs = new Set<string>();
-      for (const f of def.fields) collectTypeRefs(f.type, refs);
-      for (const ref of refs) stack.push(ref);
-    } else if (def.kind === "discriminatedUnion" || def.kind === "shapeUnion") {
-      for (const v of def.variants) stack.push(v.memberName);
-    }
-  }
-  return reachable;
-}
-
 function planFlutterPayload(
   context: StreamContext,
   plannedTypes: readonly PlanType[],
-  plannedByName: ReadonlyMap<string, PlanType>,
 ): FlutterPayloadPlan | undefined {
   const snapshot = context.byName.get("FlutterSnapshot");
   if (!snapshot || !context.byName.has("RawNode")) return undefined;
@@ -359,26 +318,19 @@ function planFlutterPayload(
     if (!target || JSON.stringify(target.type) !== JSON.stringify(field.type))
       throw new Error(`Flutter field ${field.name} has no matching RawNode field`);
   }
-  const fields = snapshot.fields.map((field) => planField(snapshot.name, field));
-  const nodeFields = node.fields.map((field) => planField(node.name, field));
-  const seeds: string[] = [];
-  for (const field of [...fields, ...nodeFields]) {
-    if (field.name === "parentId") continue;
-    const refs = new Set<string>();
-    collectTypeRefs(field.type, refs);
-    for (const ref of refs) {
-      if (ref !== "FlutterSnapshotNode") seeds.push(ref);
-    }
-  }
-  const reachable = collectReachableTypes(plannedByName, seeds);
+  const reachable = reachableTypes(context.byName, [snapshot.name, node.name], (def) => {
+    if (def !== snapshot && def !== node) return references(def);
+    return references({ ...def, fields: def.fields.filter((field) => field.name !== "parentId") });
+  });
   return {
-    fields,
-    node: nodeFields,
+    fields: snapshot.fields.map((field) => planField(snapshot.name, field)),
+    node: node.fields.map((field) => planField(node.name, field)),
     types: plannedTypes.filter((t) => reachable.has(t.name)),
   };
 }
 
 function planFlutterEval(
+  context: StreamContext,
   plannedTypes: readonly PlanType[],
   plannedByName: ReadonlyMap<string, PlanType>,
 ): FlutterEvalPlan | undefined {
@@ -397,8 +349,8 @@ function planFlutterEval(
         throw new Error(`Flutter ${op.channelKey} references unknown schema "${name}"`);
     }
   }
-  const paramsReachable = collectReachableTypes(plannedByName, paramsRoots);
-  const resultReachable = collectReachableTypes(plannedByName, resultRoots);
+  const paramsReachable = reachableTypes(context.byName, paramsRoots, references);
+  const resultReachable = reachableTypes(context.byName, resultRoots, references);
   const params = plannedByName.get("FlutterEvalExtensionParams");
   const error = plannedByName.get("FlutterEvalExtensionError");
   if (Boolean(params) !== Boolean(error))
@@ -579,7 +531,9 @@ export function buildGenerationPlan(
       return def;
     });
   const plannedByName = new Map(types.map((t) => [t.name, t]));
-  const rpcEnvelopeTypes = collectRpcEnvelopeTypes(plannedByName);
+  const rpcEnvelopeTypes = reachableTypes(context.byName, RPC_ENVELOPE_ROOTS, (def) =>
+    def.kind === "shapeUnion" ? references(def) : [],
+  );
   for (const def of types) {
     if (def.kind !== "object" || rpcEnvelopeTypes.has(def.name)) continue;
     for (const field of def.fields) {
@@ -590,8 +544,8 @@ export function buildGenerationPlan(
       }
     }
   }
-  const flutterPayload = planFlutterPayload(context, types, plannedByName);
-  const flutterEval = planFlutterEval(types, plannedByName);
+  const flutterPayload = planFlutterPayload(context, types);
+  const flutterEval = planFlutterEval(context, types, plannedByName);
   const rpcModules = planPlatformRpcModules(context.byName, sdkModules, "android");
   const rpcServices = collectPlatformServices(rpcModules);
   const iosRpcModules = planPlatformRpcModules(context.byName, sdkModules, "ios");
