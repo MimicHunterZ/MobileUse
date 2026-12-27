@@ -2,10 +2,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createMobileUse, type MobileUse, ROOT } from "../shared/cli.ts";
-import { apk } from "./build-locate.ts";
+import { apk, buildLocate } from "./build-locate.ts";
 import { fullSnapshot, launch, mobileuseJson, openScene, setupDemo } from "./demo.ts";
 import { adb, device, flatten, forwardList, requireNode, startActivity } from "./device.ts";
-import { packagedXmlTests } from "./packaged-xml.ts";
 
 beforeAll(() => {
   const socket = `localabstract:mobileuse_e2e_${process.pid}`;
@@ -20,12 +19,12 @@ beforeAll(() => {
 
 describe("Android XML locate", () => {
   const app = "io.github.mimichunterz.mobileuse.e2e.locate";
-  packagedXmlTests();
   let cli: MobileUse;
   let installed: "baseline" | "tagged" | undefined;
   let api: number;
 
   beforeAll(() => {
+    buildLocate();
     const packages = adb(device, "shell", "pm", "list", "packages", app).split(/\r?\n/);
     expect(packages).not.toContain(`package:${app}`);
     api = Number(adb(device, "shell", "getprop", "ro.build.version.sdk").trim());

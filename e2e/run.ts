@@ -111,18 +111,15 @@ async function main() {
     review || values.case !== undefined ? ["catalog"] : values.suite,
     values.full,
   );
-  const { selected, acceptsPair, requiresPair, isolation, offline } = plan;
-  assert(
-    !values["second-device"] || acceptsPair,
-    "--second-device requires multi, package or isolation",
-  );
+  const { selected, requiresPair, isolation, offline } = plan;
+  assert(!values["second-device"] || requiresPair, "--second-device requires multi or isolation");
   assert(!values["android-device"] || isolation, "--android-device requires isolation");
   if (values["dry-run"]) {
     assert(!review && !values.test, "--dry-run lists suites without running a test filter");
     console.log(JSON.stringify({ ...plan, scene: values.case }));
     return;
   }
-  const second = acceptsPair
+  const second = requiresPair
     ? (values["second-device"] ?? runEnv.MOBILEUSE_E2E_SECOND_DEVICE)
     : undefined;
   const android = isolation

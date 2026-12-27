@@ -52,7 +52,7 @@ function prepare(work: string, app: string) {
   cpSync(join(sdk, "build/locate-sdk"), libs, { recursive: true });
 }
 
-function build() {
+function build(archives: boolean) {
   const work = join(locateDirectory(), "project");
   const app = join(work, "locate-fixture");
   prepare(work, app);
@@ -75,6 +75,10 @@ function build() {
     copyFileSync(join(app, "build/outputs/apk/debug/locate-fixture-debug.apk"), apk(name));
   }
   assemble("baseline", false, ":locate-fixture:writeLocateToolchain");
+  if (!archives) {
+    assemble("tagged", true);
+    return;
+  }
   const res = join(app, "src/main/res");
   const before = join(res, "layout/before_rename.xml");
   const after = join(res, "layout/after_rename.xml");
@@ -102,7 +106,13 @@ function build() {
 }
 
 export function buildLocate() {
-  oncePerRun("locate-built", build);
+  // Both suites share one build even if Vitest schedules the device tests first.
+  oncePerRun("locate-built", () => {
+    const { selected }: { selected: string[] } = JSON.parse(
+      readFileSync(join(runDirectory(), "run.json"), "utf8"),
+    );
+    build(selected.includes("locate-apk"));
+  });
   const sdkPath = readFileSync(
     join(locateDirectory(), "project/locate-fixture/build/e2e/android-sdk.txt"),
     "utf8",

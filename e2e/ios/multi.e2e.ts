@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "vitest";
-import { CLI, createMobileUse, ROOT } from "../shared/cli.ts";
+import { createMobileUse } from "../shared/cli.ts";
 import { closeApps, concurrent, pair } from "./dual.ts";
 import { checkedDiff, node, ref, session } from "./fixture.ts";
 import { install, launch, sim, waitApp } from "./host.ts";
-import { tap } from "./tap.ts";
+import { verifyInput } from "./tap.ts";
 
 test("key isolation and focus", async () => {
   const mobileuse = createMobileUse(),
@@ -107,7 +107,7 @@ test("key isolation and focus", async () => {
   }
 }, 600000);
 test(
-  "reference taps, rotation and reconnect",
-  () => tap([process.execPath, CLI], `${ROOT}/packages/mobileuse-daemon/dist/mobileuse-indigo`),
+  "rotation, input isolation and reconnect across two devices",
+  () => verifyInput("multi"),
   600000,
 );

@@ -127,6 +127,7 @@ final class GeometryScene: UIResponder, UIWindowSceneDelegate, UITableViewDataSo
             button.addAction(UIAction { [weak self] _ in
                 guard let self else { return }
                 callbacks.append(id)
+                if UserDefaults.standard.bool(forKey: "recordCallbacks") { saveCallbacks(callbacks) }
                 window?.accessibilityValue = callbacks.joined(separator: " ")
             }, for: .touchUpInside)
             parent.addSubview(button)
