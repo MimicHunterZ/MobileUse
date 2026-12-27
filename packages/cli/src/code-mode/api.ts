@@ -32,7 +32,11 @@ type LogOptions = {
   > extends (infer V)[]
     ? V | readonly V[]
     : LogsParams[K];
-} & { since?: string | readonly string[]; onRecord: (row: LogRecord) => unknown };
+} & {
+  since?: string | readonly string[];
+  onRecord: (row: LogRecord) => unknown;
+  onReady?: () => unknown;
+};
 type TreeOptions = Pick<TreeGetParams, "device" | "app" | "lock"> & { ref?: string };
 type EvalOptions = WithTimeout<Omit<EvalParams, "code" | "file" | "deadlineMs">> &
   ({ code: string; file?: never } | { file: string; code?: never });

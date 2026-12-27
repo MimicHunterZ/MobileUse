@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { createMobileUse, type MobileUse, ROOT } from "../shared/cli.ts";
-import { checkHistory, history } from "../shared/logs.ts";
+import { checkCleanup, checkHistory, history, listen } from "../shared/logs.ts";
 import { adb, device } from "./device.ts";
 
 const app = "io.github.mimichunterz.mobileuse.demo.logs";
@@ -90,4 +90,43 @@ it("keeps the startup failure in the crash buffer after process exit", async () 
     },
   ]);
   expect(failure).toContain(rows[0]?.message);
+});
+
+it("streams only new application callbacks while the same lock sends input", async () => {
+  shell(
+    "am",
+    "start",
+    "-W",
+    "-S",
+    "-n",
+    `${app}/io.github.mimichunterz.mobileuse.demo.LogActivity`,
+  );
+  const pid = Number(shell("pidof", app));
+  const token = `Console-${pid}`;
+  expect(native("Login:I")).toContain(`${token} info`);
+  const trial = listen(cli, "--app", app, "--tag", "Login", "--text", token, "--since", "1m");
+  await trial.ready();
+  expect(cli("tap", "240,540")).toMatchObject({ delivery: "sent" });
+  await expect
+    .poll(() => trial.records, { timeout: 5000 })
+    .toMatchObject([{ app, pid, tag: "Login", message: `${token} tap` }]);
+  expect(native("Login:I")).toContain(`${token} tap`);
+  trial.child.kill();
+  await trial.closed;
+  const code = `let value;await mobileuse.logs({app:"${app}",tag:"Login",follow:true,onReady:()=>mobileuse.input.tap({x:240,y:540}),onRecord(row){value=row.message;return false}});return value`;
+  expect(cli("run", code)).toBe(`${token} tap`);
+});
+
+it("reaps device logcat for busy or idle timeouts, cancellation, pipe closure and unlock", async () => {
+  await checkCleanup(
+    cli,
+    device,
+    () =>
+      shell("toybox", "ps", "-A", "-o", "PID,ARGS")
+        .split("\n")
+        .flatMap((line) => /^\s*(\d+)\s+(?:\S*\/)?logcat -B -T 1\s*$/.exec(line)?.[1] ?? []),
+    () => {
+      shell("log", "-t", "Traffic", "busy");
+    },
+  );
 });

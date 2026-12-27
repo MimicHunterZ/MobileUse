@@ -1,5 +1,6 @@
 import { basename, join } from "node:path";
 import type { LogLevel, LogRecord } from "@mimichunterz/mobileuse-protocol";
+import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { IosDevice } from "../discovery/device.ts";
 import { lineBatches, output, readChunks } from "./platform.ts";
 import type { LogQuery } from "./query.ts";
@@ -17,14 +18,39 @@ async function installedApps(device: string, signal: AbortSignal) {
   const plist = await output("xcrun", ["simctl", "listapps", device], signal);
   const json = await output("/usr/bin/plutil", ["-convert", "json", "-o", "-", "-"], signal, plist);
   const apps: Record<string, { Path?: string; CFBundleExecutable?: string }> = JSON.parse(json);
-  const bundles = new Map<string, string>();
+  const paths = new Map<string, string>();
   for (const [app, { Path, CFBundleExecutable }] of Object.entries(apps)) {
-    if (Path && CFBundleExecutable) bundles.set(join(Path, CFBundleExecutable), app);
+    if (Path && CFBundleExecutable) paths.set(join(Path, CFBundleExecutable), app);
   }
-  return bundles;
+  // log show can keep the previous installation path for an unchanged Mach-O image.
+  const images = new Map<string, string | null>();
+  const installed = [...paths.keys()].filter((path) =>
+    path.includes("/Containers/Bundle/Application/"),
+  );
+  if (installed.length) {
+    const ids = await output("xcrun", ["dwarfdump", "--uuid", ...installed], signal);
+    for (const line of ids.split("\n")) {
+      const [, uuid, path] = /^UUID: ([\dA-Fa-f-]+) \([^)]+\) (.+)$/.exec(line) ?? [];
+      if (!uuid || !path) continue;
+      const app = paths.get(path);
+      if (!app) continue;
+      const key = `${uuid.toUpperCase()}/${basename(path)}`;
+      const previous = images.get(key);
+      images.set(key, previous === undefined || previous === app ? app : null);
+    }
+  }
+  function identify(path: string, uuid: unknown) {
+    const exact = paths.get(path);
+    if (exact || typeof uuid !== "string" || !path.includes("/Containers/Bundle/Application/"))
+      return exact;
+    return images.get(`${uuid.toUpperCase()}/${basename(path)}`) ?? undefined;
+  }
+  return { paths, identify };
 }
 
-function decode(line: string, bundles: Map<string, string>): LogRecord | undefined {
+type Bundles = Awaited<ReturnType<typeof installedApps>>;
+
+function decode(line: string, bundles: Bundles): LogRecord | undefined {
   if (!line || line.startsWith("Filtering the log data")) return;
   const {
     eventType,
@@ -33,6 +59,7 @@ function decode(line: string, bundles: Map<string, string>): LogRecord | undefin
     userID: uid,
     timestamp,
     processImagePath: path,
+    processImageUUID: uuid,
     senderImagePath: sender,
     messageType: nativeLevel,
     eventMessage: message,
@@ -43,7 +70,7 @@ function decode(line: string, bundles: Map<string, string>): LogRecord | undefin
   if (typeof timestamp !== "string" || typeof message !== "string")
     throw new Error("Invalid iOS log event");
   const image = typeof path === "string" && path;
-  const app = image && bundles.get(image);
+  const app = image && bundles.identify(image, uuid);
   const level = typeof nativeLevel === "string" && levels.get(nativeLevel);
   const time = new Date(timestamp.replace(" ", "T")).toISOString();
   const fraction = /\.(\d+)/.exec(timestamp)?.[1];
@@ -64,15 +91,80 @@ function decode(line: string, bundles: Map<string, string>): LogRecord | undefin
   };
 }
 
+function events(lines: string[], bundles: Bundles) {
+  const records: LogRecord[] = [];
+  for (const line of lines) {
+    const record = decode(line, bundles);
+    if (record) records.push(record);
+  }
+  return records;
+}
+
+async function follow(
+  device: string,
+  bundles: Bundles,
+  query: LogQuery,
+  since: number | undefined,
+) {
+  const stop = new AbortController();
+  const signal = AbortSignal.any([query.signal, stop.signal]);
+  const installed = 'processImagePath CONTAINS "/Containers/Bundle/Application/"';
+  const sources = [installed, `NOT (${installed})`];
+  let opened = 0;
+  let observed = false;
+  let ready = false;
+  async function read(predicate: string) {
+    const args = [
+      "simctl",
+      "spawn",
+      device,
+      "log",
+      "stream",
+      "--style",
+      "ndjson",
+      "--level",
+      "debug",
+      "--predicate",
+      `type == "logEvent" AND ${predicate}`,
+    ];
+    let first = true;
+    for await (const lines of lineBatches(readChunks("xcrun", args, signal))) {
+      if (first) {
+        first = false;
+        opened++;
+      }
+      const records = events(lines, bundles);
+      if (!ready) {
+        observed ||= records.length > 0;
+        if (opened === sources.length && observed) {
+          ready = true;
+          await query.ready();
+        }
+        continue;
+      }
+      await query.send(records, since);
+    }
+    throw new RpcProtocolError("DISCONNECTED", "Simulator log stream ended");
+  }
+  const streams = sources.map(read);
+  try {
+    await Promise.all(streams);
+  } finally {
+    stop.abort();
+    await Promise.allSettled(streams);
+  }
+}
+
 export async function iosLogs(device: IosDevice, query: LogQuery) {
   const { params, signal } = query;
   const since = params.sinceMs === undefined ? undefined : Date.now() - params.sinceMs;
   const bundles = await installedApps(device.id, signal);
+  if (params.follow) return follow(device.id, bundles, query, since);
   const clauses = ['type == "logEvent"'];
   if (params.app) {
-    const paths = [...bundles]
+    const paths = [...bundles.paths]
       .filter(([, app]) => params.app?.includes(app))
-      .map(([path]) => `processImagePath == ${JSON.stringify(path)}`);
+      .map(([path]) => `process == ${JSON.stringify(basename(path))}`);
     if (!paths.length) return;
     clauses.push(`(${paths.join(" OR ")})`);
   }
@@ -92,11 +184,6 @@ export async function iosLogs(device: IosDevice, query: LogQuery) {
   ];
   if (since !== undefined && since > 0) args.push("--start", `@${Math.floor(since / 1000)}`);
   for await (const lines of lineBatches(readChunks("xcrun", args, signal))) {
-    const records: LogRecord[] = [];
-    for (const line of lines) {
-      const record = decode(line, bundles);
-      if (record) records.push(record);
-    }
-    await query.send(records, since);
+    await query.send(events(lines, bundles), since);
   }
 }

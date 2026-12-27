@@ -17,20 +17,21 @@ final class ConsoleApp: UIResponder, UIApplicationDelegate {
             .error("\(self.token, privacy: .public) error\nsecond line")
         let window = UIWindow(frame: UIScreen.main.bounds)
         let root = UIViewController()
-        let button = UIButton(type: .system)
-        button.frame = root.view.bounds
-        button.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        button.setTitle(token, for: .normal)
-        button.addTarget(self, action: #selector(tapped), for: .touchUpInside)
-        root.view.addSubview(button)
+        let label = UILabel()
+        label.frame = root.view.bounds
+        label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        label.textAlignment = .center
+        label.text = token
+        root.view.backgroundColor = .systemBackground
+        root.view.addSubview(label)
         window.rootViewController = root
         self.window = window
         window.makeKeyAndVisible()
         return true
     }
 
-    @objc private func tapped() {
-        login.notice("\(self.token, privacy: .public) tap")
+    func applicationDidEnterBackground(_ application: UIApplication) {
+        login.notice("\(self.token, privacy: .public) background")
     }
 }
 #endif

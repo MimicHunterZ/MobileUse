@@ -5,6 +5,7 @@ import { commandArgs, ParseArgvError, parseArgv } from "./argv.ts";
 import { runScript } from "./code-mode/runner.ts";
 import { parseDaemon } from "./commands/daemon.ts";
 import { inputText } from "./commands/input.ts";
+import { monitorLogPipe } from "./commands/logs.ts";
 import { parseRun } from "./commands/run.ts";
 import { connectExistingDaemon } from "./daemon-client.ts";
 import { commands } from "./definitions/runtime.ts";
@@ -91,6 +92,8 @@ export async function runCli(
       session.close();
     };
     if (args.path === "logs") process.stdout.on("error", stop);
+    const pipe =
+      args.path === "logs" && args.booleans.has("follow") ? monitorLogPipe(stop) : undefined;
     try {
       const result = await session.execute(args, startedAt);
       if (result.path === "logs") return { exitCode: 0, stdout: "" };
@@ -106,6 +109,7 @@ export async function runCli(
       if (pipeClosed) return { exitCode: 0, stdout: "" };
       return jsonFailure(commandName, toProtocolError(err), startedAt, pretty);
     } finally {
+      clearInterval(pipe);
       if (args.path === "logs") process.stdout.off("error", stop);
       session.close();
     }

@@ -14,11 +14,12 @@ const id = {
 
 export function logsCommand(protocol: LogsProtocol) {
   return {
-    summary: "按需读取 Android 和 iOS 模拟器保留的设备日志。",
+    summary: "查询或实时监听 Android 和 iOS 模拟器日志。",
     options: [
       deviceOption,
       lockOption,
       timeoutOption,
+      { name: "follow", kind: "flag", description: "监听新增记录，就绪通知写入 stderr" },
       {
         ...appOption,
         multiple: true,
@@ -67,7 +68,8 @@ export function logsCommand(protocol: LogsProtocol) {
     conditions: ["持有目标设备的锁。无需连接 SDK 或选定前台应用。"],
     constraints: [
       "筛选项可重复，同一字段取并集，不同字段取交集。未指定应用时查询设备范围。缺少对应字段的记录不匹配该筛选项。",
-      "只读取系统仍保留的历史，读完退出。--timeout 限制整次调用，超时前输出的记录仍可使用。",
+      "默认读取系统仍保留的历史，读完退出。--follow 只读取新增记录，配合 --since 也不回放历史。",
+      "--timeout 限制整次调用，收到消息不重置。到期返回 TIMEOUT（退出码 7），此前的记录仍可使用。",
     ],
     output: {
       format: "jsonl",

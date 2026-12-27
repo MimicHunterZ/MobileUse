@@ -42,7 +42,7 @@ function identities(text: string) {
   return { apps, processes };
 }
 
-function decode(header: Buffer, data: Buffer, snapshot: ReturnType<typeof identities>): LogRecord {
+function decode(header: Buffer, data: Buffer): LogRecord & { pid: number; uid: number } {
   const pid = header.readUInt32LE(4);
   const tid = header.readUInt32LE(8);
   const seconds = header.readUInt32LE(12);
@@ -53,17 +53,12 @@ function decode(header: Buffer, data: Buffer, snapshot: ReturnType<typeof identi
   if (end < 0 || ns >= 1_000_000_000) throw new Error("Invalid binary Logcat record");
   const priority = data.readUInt8(0) - 2;
   const level = LogLevels[priority];
-  const current = snapshot.processes.get(pid);
-  const process = current?.uid === uid ? current.name : undefined;
-  const app = snapshot.apps.get(uid % 100000);
   return {
     source: "logcat",
     timestamp: `${new Date(seconds * 1000).toISOString().slice(0, 19)}.${String(ns).padStart(9, "0")}Z`,
     pid,
     tid,
     uid,
-    ...(process && { process }),
-    ...(app && { app }),
     buffer: buffers.get(buffer) ?? String(buffer),
     nativeLevel: "VDIWEF"[priority] ?? String(priority + 2),
     ...(level && { level }),
@@ -80,33 +75,55 @@ export async function androidLogs(device: AndroidDevice, query: LogQuery) {
     [...shell, `${params.sinceMs ? readClock : ""}\n${listProcesses}\n${listPackages}`],
     signal,
   );
-  const snapshot = identities(info);
+  let snapshot = identities(info);
   const now = Number(info.split("\n", 1)[0]);
   if (params.sinceMs !== undefined && (!Number.isSafeInteger(now) || now <= 0))
     throw new Error("Missing Android clock");
   const since = params.sinceMs === undefined ? undefined : now - params.sinceMs;
-  const chunks = readChunks("adb", [...shell, "exec logcat -B -d"], signal);
+  const command = params.follow ? "exec logcat -B -T 1" : "exec logcat -B -d";
+  const chunks = readChunks("adb", [...shell, command], signal);
+  let first = params.follow;
   let tail = Buffer.alloc(0);
   for await (const chunk of chunks) {
     const bytes = tail.length ? Buffer.concat([tail, chunk]) : chunk;
     let offset = 0;
-    const records: LogRecord[] = [];
+    const records: ReturnType<typeof decode>[] = [];
     while (offset + 4 <= bytes.length) {
       const length = bytes.readUInt16LE(offset);
       const header = bytes.readUInt16LE(offset + 2);
       if (header < 28) throw new Error(`Unsupported Logcat header length ${header}`);
       const end = offset + header + length;
       if (end > bytes.length) break;
-      records.push(
-        decode(
-          bytes.subarray(offset, offset + header),
-          bytes.subarray(offset + header, end),
-          snapshot,
-        ),
+      const row = decode(
+        bytes.subarray(offset, offset + header),
+        bytes.subarray(offset + header, end),
       );
+      if (first) {
+        first = false;
+        await query.ready();
+      } else records.push(row);
       offset = end;
     }
     tail = Buffer.from(bytes.subarray(offset));
+    if (params.follow) {
+      const unknown = records.filter(
+        ({ pid, uid }) =>
+          snapshot.processes.get(pid)?.uid !== uid && (uid % 100000 >= 10000 || params.process),
+      );
+      if (unknown.length) {
+        const packages = unknown.some(({ uid }) => !snapshot.apps.has(uid % 100000));
+        const command = packages ? `${listProcesses}\n${listPackages}` : listProcesses;
+        const current = identities(await output("adb", [...shell, command], signal));
+        if (!packages) current.apps = snapshot.apps;
+        snapshot = current;
+      }
+    }
+    for (const row of records) {
+      const proc = snapshot.processes.get(row.pid);
+      if (proc?.uid === row.uid) row.process = proc.name;
+      const app = snapshot.apps.get(row.uid % 100000);
+      if (app) row.app = app;
+    }
     await query.send(records, since);
   }
   if (tail.length) throw new Error("Incomplete binary Logcat record");
