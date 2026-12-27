@@ -1,6 +1,7 @@
+import { spawnSync } from "node:child_process";
 import { checkSchema, type LogRecord, LogRecordSchema } from "@mimichunterz/mobileuse-protocol";
 import { expect, onTestFinished } from "vitest";
-import type { MobileUse } from "./cli.ts";
+import { CLI, type MobileUse } from "./cli.ts";
 
 export function parseLog(line: string): LogRecord {
   const row: unknown = JSON.parse(line);
@@ -44,6 +45,81 @@ export function checkHistory(cli: MobileUse, app: string, pid: number) {
   const script = `const list=[];await mobileuse.logs({app:${JSON.stringify(app)},tag:["Login","Auth"],pid:${pid},text:"${token}",since:"2m",level:"error",onRecord(row){list.push(row);return false}});return list`;
   expect(cli("run", script)).toEqual(rows);
   return row;
+}
+
+export function checkLogCallbacks(cli: MobileUse) {
+  const record = `await mobileuse.logs({
+    onRecord() {
+      throw new TypeError("record")
+    }
+  })`;
+  const ready = `await mobileuse.logs({
+    follow: true, onRecord() {},
+    async onReady() {
+      await Promise.resolve()
+      throw new RangeError("ready")
+    }
+  })`;
+  for (const [script, name, line] of [
+    [record, "TypeError", 3],
+    [ready, "RangeError", 5],
+  ] as const) {
+    expect(cli.error(1, "run", script)).toMatchObject({
+      code: "INTERNAL",
+      data: {
+        name,
+        source: "<inline>",
+        line,
+        stack: expect.stringContaining(`<inline>:${line}:`),
+        commands: [{ command: "logs", status: "failed", code: "INTERNAL" }],
+      },
+    });
+  }
+
+  for (const wait of [
+    "await gate.promise",
+    "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2100)",
+  ]) {
+    const script = `
+      const gate = Promise.withResolvers()
+      let calls = 0
+      try {
+        await mobileuse.logs({
+          timeout: "2s",
+          async onRecord() {
+            if (++calls === 1) ${wait}
+          }
+        })
+      } catch (error) {
+        gate.resolve()
+        await new Promise(resolve => setImmediate(resolve))
+        return { code: error.code, calls }
+      }`;
+    expect(cli("run", script), wait).toEqual({ code: "TIMEOUT", calls: 1 });
+  }
+}
+
+export function checkClosedLaunchPipe(cli: MobileUse, app: string) {
+  const result = spawnSync(
+    "bash",
+    [
+      "-o",
+      "pipefail",
+      "-c",
+      '"$@" | true',
+      "bash",
+      process.execPath,
+      CLI,
+      "logs",
+      "--app",
+      app,
+      "--launch",
+      "--follow",
+    ],
+    { env: cli.env, encoding: "utf8" },
+  );
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stderr).toBe("");
 }
 
 export function listen(cli: MobileUse, ...options: string[]) {

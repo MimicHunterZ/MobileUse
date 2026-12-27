@@ -86,9 +86,9 @@ export async function runCli(
     }
 
     const session = new CommandSession(connection);
-    let pipeClosed = false;
+    let pipeError: NodeJS.ErrnoException | undefined;
     const stop = (error: NodeJS.ErrnoException) => {
-      pipeClosed = error.code === "EPIPE";
+      pipeError = error;
       session.close();
     };
     const pipe = args.path === "logs" ? monitorLogPipe(stop) : undefined;
@@ -105,8 +105,8 @@ export async function runCli(
       }
       return success(result.data);
     } catch (err) {
-      if (pipeClosed) return { exitCode: 0, stdout: "" };
-      return jsonFailure(commandName, toProtocolError(err), startedAt, pretty);
+      if (pipeError?.code === "EPIPE") return { exitCode: 0, stdout: "" };
+      return jsonFailure(commandName, toProtocolError(pipeError ?? err), startedAt, pretty);
     } finally {
       clearInterval(pipe);
       if (args.path === "logs") process.stdout.off("error", stop);

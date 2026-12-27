@@ -10,7 +10,7 @@ import {
   RpcProtocolError,
 } from "@mimichunterz/mobileuse-rpc";
 
-import { bindLogConsumers, type LogConsumer } from "./commands/logs.ts";
+import { bindLogConsumers, type LogSubscription } from "./commands/logs.ts";
 
 export type CallDaemon = ReturnType<typeof bindDaemon>;
 
@@ -37,13 +37,13 @@ export function bindDaemon(rpc: RpcConnection) {
     params: DaemonParams<NoInfer<M>>,
     timeoutMs: number,
     onSent?: () => void,
-    consume?: LogConsumer,
+    logs?: LogSubscription,
   ): Promise<DaemonResult<M>> {
     const { requestId, response } = rpc.startRequest(method, params, {
       timeoutMs,
       ...(onSent && { onSent }),
     });
-    const unsubscribe = consume && subscribe(requestId, consume);
+    const unsubscribe = logs && subscribe(requestId, logs);
     const result = await response.finally(unsubscribe);
     if (!matchesDaemonResult(method, params, result)) {
       throw new RpcProtocolError(

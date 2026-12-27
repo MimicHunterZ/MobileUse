@@ -30,7 +30,7 @@ mobileuse logs --app com.example.shop --launch --follow --timeout 30s
 
 Android 在 Logcat 就绪后通过应用的启动入口打开目标。iOS 模拟器先启动统一日志监听，再为新进程绑定两个独立的终端。就绪表示监听通道可读，应用可能仍在启动。若已有进程，命令返回 `DEVICE_BUSY`，可去掉 `--launch` 监听后续输出。结束监听保留应用进程。查询启动崩溃时可按 `--tag AndroidRuntime` 查看堆栈。
 
-iOS 模拟器在同一条 JSONL 流里通过 `source` 区分 `oslog`、`stdout`、`stderr`。Swift `print` 和可用的 Dart 标准流按行返回。应用 stderr 也写入 JSONL，CLI 自身的就绪和错误信息单独写到 stderr。标准流通常没有线程、标签或日志级别，指定这些筛选项会排除标准流。可用 `--text` 跨来源查找。
+iOS 模拟器在同一条 JSONL 流里通过 `source` 区分 `oslog`、`stdout`、`stderr`。Swift `print` 和可用的 Dart 标准流按行返回。应用 stderr 也写入 JSONL，CLI 自身的就绪和错误信息单独写到 stderr。标准流通常没有线程、标签或日志级别，指定这些筛选项会排除标准流。可用 `--text` 跨来源查找。指定 `--since` 时仍可读取本次启动的标准流，`receivedAt` 仅表示开发机接收时间。
 
 从主屏幕或其他工具启动时，标准流沿用原有去向。普通查询或后开监听只能看到平台仍提供的记录。需要普通打印时，等应用退出后再使用 `--launch --follow` 复现。
 
@@ -45,4 +45,4 @@ await mobileuse.logs({
 return messages
 ```
 
-筛选项可传单个值或数组。每条记录调用一次 `onRecord`，可返回 Promise。返回 `false` 提前结束。脚本自行选择保留哪些字段。实时监听时传入 `follow: true`，可传 `onReady` 回调，在此回调中执行要观察的操作。
+筛选项可传单个值或数组。每条记录调用一次 `onRecord`，可返回 Promise。返回 `false` 提前结束。脚本自行选择保留哪些字段。实时监听时传入 `follow: true`，可传 `onReady` 回调，在此回调中执行要观察的操作。回调抛出的异常可通过 `try…catch` 捕获。调用超时后，已开始的回调可以继续执行，后续记录不再触发回调。

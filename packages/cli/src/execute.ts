@@ -96,7 +96,10 @@ export class CommandSession {
         if (remaining <= 0) throw new RpcProtocolError("TIMEOUT", "Logs timed out before request");
         return {
           path,
-          data: await call(DaemonMethod.LOGS, params, remaining, undefined, consume ?? writeLogs),
+          data: await call(DaemonMethod.LOGS, params, remaining, undefined, {
+            consume: consume ?? writeLogs,
+            deadlineMs: params.deadlineMs,
+          }),
         };
       }
       case "devices":

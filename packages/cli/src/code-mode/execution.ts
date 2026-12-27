@@ -59,14 +59,19 @@ export class Execution {
     const site = new Error();
     const done = Promise.withResolvers<void>();
     this.pending.add(done.promise);
+    let callbackFailed = false;
     try {
-      const { args, consume } = this.parse(path, operands, options);
+      const { args, logs } = this.parse(path, operands, options);
       const result = await this.session.execute(
         args,
         startedAt,
         (data) => report({ command: path, status: "pending", data }),
-        consume,
+        logs?.consume,
       );
+      if (logs?.failure) {
+        callbackFailed = true;
+        throw logs.failure.cause;
+      }
       report({
         command: path,
         status: "succeeded",
@@ -78,18 +83,14 @@ export class Execution {
     } catch (cause) {
       // A failed handshake or disconnect can reject several calls with the same error.
       const { code, message, data } = toProtocolError(cause);
-      const Failure = cause instanceof RpcRemoteError ? RpcRemoteError : RpcProtocolError;
       // Error data is JSON and can be deeper than structuredClone supports.
       const details: typeof data = data && JSON.parse(stringifyJson(data, false));
+      report({ command: path, status: "failed", code, ...(details && { data: details }) });
+      if (callbackFailed) throw cause;
+      const Failure = cause instanceof RpcRemoteError ? RpcRemoteError : RpcProtocolError;
       const error = new Failure(code, message, details, { cause });
       if (site.stack)
         error.stack = site.stack.replace(/^Error/, () => `${error.name}: ${error.message}`);
-      report({
-        command: path,
-        status: "failed",
-        code: error.code,
-        ...(error.data && { data: error.data }),
-      });
       throw error;
     } finally {
       this.pending.delete(done.promise);
@@ -106,7 +107,7 @@ export class Execution {
           ? scriptEvalArgs(flags, this.defaults)
           : scriptArgs(path, operands, logs?.filters ?? flags, this.defaults);
       if (args.path !== path) throw new Error("Unexpected command path");
-      return { args, consume: logs?.consume };
+      return { args, logs };
     } catch (cause) {
       throw beforeSendFailure(path, cause);
     }
