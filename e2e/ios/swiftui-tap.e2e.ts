@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
-import { test } from "vitest";
+import { beforeAll, test } from "vitest";
 import { loadScenarios } from "../shared/scenarios.ts";
 import {
   checkedDiff,
@@ -15,8 +15,12 @@ import {
   tagged,
   walk,
 } from "./fixture.ts";
-import { device, sim, waitApp } from "./host.ts";
+import { device, install, sim, waitApp } from "./host.ts";
 import { swiftuiClickTargets } from "./interactions.ts";
+
+beforeAll(() => {
+  install(device, "Demo");
+});
 
 test("compact input diff and JSON share the last observed baseline", () =>
   run("Demo", ["-scenario", "state"], ({ capture, mobileuse, query, target }) => {
