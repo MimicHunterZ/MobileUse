@@ -54,7 +54,7 @@ AAPT2 链接时附加 Debug overlay。宿主实际已有其他链接参数时传
 
 三端都在片段完成后编码一次返回值。排队、编译、目标复核、执行和等待完成共用同一个截止时间。[ADR 0023](../adr/0023-async-eval.md) 记录了原生挂起函数、Swift 闭包重载与 Dart 异步闭包的选择依据。
 
-**Android 原生。** 开发机用 [Kotlin 编译器和 D8](../../sdk/android/README.md#kotlin-片段编译) 编译片段。编译类路径只有 Android 平台 API 与 Kotlin 标准库，访问业务类型需反射，见 [ADR 0016](../adr/0016-android-eval-platform-classpath.md)。[EvalModule](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/EvalModule.kt) 在可调试进程内为每次执行创建独立的类加载器，父加载器来自应用。API 24–25 通过应用私有缓存加载 DEX；API 26 支持单个内存 DEX 缓冲区，多个内存 DEX 缓冲区需 API 27+。节点在主线程解析，切换到工作线程执行时，界面可能已变化。
+**Android 原生。** [ADR 0026](../adr/0026-android-kotlin-toolchain.md) 记录了待实施的 Kotlin 兼容基线和独立安装方案。当前开发机用 [Kotlin 编译器和 D8](../../sdk/android/README.md#kotlin-片段编译) 编译片段。编译类路径只有 Android 平台 API 与 Kotlin 标准库，访问业务类型需反射，见 [ADR 0016](../adr/0016-android-eval-platform-classpath.md)。[EvalModule](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/EvalModule.kt) 在可调试进程内为每次执行创建独立的类加载器，父加载器来自应用。API 24–25 通过应用私有缓存加载 DEX；API 26 支持单个内存 DEX 缓冲区，多个内存 DEX 缓冲区需 API 27+。节点在主线程解析，切换到工作线程执行时，界面可能已变化。
 
 [片段工厂](../../packages/mobileuse-daemon/src/eval/kotlin.ts)返回 `suspend () -> Any?`，SDK 在原请求协程内调用。主线程模式在复核节点后直接进入片段，挂起期间让出主线程。`callSuspend` 将当前 `Continuation` 作为反射调用的末尾参数，支持直接返回或挂起后恢复。请求取消会传给可取消的挂起点。
 
