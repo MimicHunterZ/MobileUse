@@ -133,6 +133,12 @@ it("evaluates on worker and main threads without snapshots, accesses internal/pr
   const { cli, bundle } = await startEvalSession();
   const targetFlags = ["-d", device, "-a", bundle];
 
+  // Read UIKit state on the main thread before evaluating the Foundation
+  // payload on the worker. LLDB suspends the other threads while evaluating.
+  expect(
+    cli(...evalArgs, ...targetFlags, "--thread", "main", "app.applicationState == .active"),
+  ).toEqual({ thread: "main", value: true });
+
   const file = join(cli.home, "query.swift");
   writeFileSync(
     file,
@@ -143,7 +149,6 @@ cycle.add(cycle)
 let dict: [AnyHashable: Any] = [1: "one"]
 return [
   "app": Bundle.main.bundleIdentifier as Any,
-  "activeState": app.applicationState == .active,
   "selfIsNil": self == nil,
   "worker": !Thread.isMainThread,
   "nsBool": NSNumber(value: true),
@@ -160,7 +165,6 @@ return [
   expect(workerOut.thread).toBe("worker");
   expect(workerOut.value).toMatchObject({
     app: bundle,
-    activeState: true,
     selfIsNil: true,
     worker: true,
     nsBool: true,
