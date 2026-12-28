@@ -35,6 +35,7 @@ import android.os.Build as String; import kotlin.coroutines.*
     .mockImplementationOnce((command, args: string[]) => {
       expect(command).toBe("java");
       expect(args).toContain("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler");
+      expect(args).toContain("-XXLanguage:-WrapContinuationForTailCallFunctions");
       const source = args.at(-2);
       const helper = args.at(-1);
       if (!source || !helper) throw new Error("Missing compiler source");

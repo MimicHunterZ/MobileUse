@@ -111,6 +111,9 @@ export async function compileKotlin(code: string, signal: AbortSignal) {
         "-no-jdk",
         "-no-stdlib",
         "-no-reflect",
+        // Kotlin 2.5 wraps suspend tail calls with TailCallAsyncStackTraceEntryKt.
+        // The snippet runs against the app's stdlib, which may lack this helper.
+        "-XXLanguage:-WrapContinuationForTailCallFunctions",
         "-jvm-target",
         "17",
         "-classpath",
