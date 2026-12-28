@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
-import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { createMobileUse, type MobileUse, ROOT } from "../shared/cli.ts";
 import {
   checkCleanup,
@@ -158,16 +158,23 @@ it("launches only after readiness and leaves both new and existing processes run
   expect(pidOf()).toBe("");
   const trial = listen(cli, ...start, "--tag", "Login", "--process", app, "--timeout", "30s");
   await trial.ready();
-  await expect.poll(pidOf, { timeout: 10000 }).toMatch(/^\d+$/);
-  const pid = Number(pidOf());
-  const messages = [`Console-${pid} info`, `Console-${pid} warning`];
-  await expect.poll(() => native("Login:I"), { timeout: 5000 }).toContain(messages[1]);
+  // During zygote specialization pidof can briefly lose a process it just
+  // reported. Keep the PID that also has both onCreate records in Logcat.
+  const { pid, messages } = await vi.waitUntil(
+    () => {
+      const pid = Number(pidOf());
+      if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+      const messages = [`Console-${pid} info`, `Console-${pid} warning`];
+      const log = native("Login:I");
+      return messages.every((message) => log.includes(message)) && { pid, messages };
+    },
+    { timeout: 10000 },
+  );
   await expect
     .poll(() => trial.records, { timeout: 5000 })
     .toEqual(
       messages.map((message) => expect.objectContaining({ pid, app, process: app, message })),
     );
-  for (const message of messages) expect(native("Login:I")).toContain(message);
   const busy = cli.raw("logs", ...start, "--follow");
   expect(busy).toMatchObject({ code: 4, stdout: "" });
   expect(JSON.parse(busy.stderr).error).toMatchObject({ code: "DEVICE_BUSY", data: { pid } });
