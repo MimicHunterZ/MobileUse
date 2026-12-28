@@ -27,18 +27,28 @@ it("attributes a shared UID only to a live PID with one package on API 24", () =
   expect(record(9999, 1000)).not.toHaveProperty("app");
 });
 
-it("resolves the first log while ps still shows the API 37 startup placeholder", () => {
-  const app = "io.github.mimichunterz.mobileuse.demo.logs";
-  const { identify } = parseIdentities(
-    ` 5833 10237 <pre-initialized>
+it.each(["<pre-initialized>", "zygote", "zygote64"])(
+  "resolves the first log while ps still shows %s for an app UID",
+  (placeholder) => {
+    const app = "io.github.mimichunterz.mobileuse.demo.logs";
+    const { identify } = parseIdentities(
+      ` 5833 10237 ${placeholder}
   *APP* UID 10237 ProcessRecord{d277f7f 5833:${app}/u0a237}
     packageList={${app}}
 package:${app} uid:10237`,
-    new Map(),
-  );
-  const row = { source: "logcat" as const, message: "", pid: 5833, uid: 10237 };
+      new Map(),
+    );
+    const row = { source: "logcat" as const, message: "", pid: 5833, uid: 10237 };
+    identify(row);
+    expect(row).toMatchObject({ process: app, app });
+  },
+);
+
+it("retains the process name of the real system zygote", () => {
+  const { identify } = parseIdentities(" 430 0 zygote64", new Map());
+  const row = { source: "logcat" as const, message: "", pid: 430, uid: 0 };
   identify(row);
-  expect(row).toMatchObject({ process: app, app });
+  expect(row).toMatchObject({ process: "zygote64" });
 });
 
 it("allows another package to use the launch target's process name", () => {

@@ -156,16 +156,18 @@ it("launches only after readiness and leaves both new and existing processes run
   expect(pidOf()).toBe("");
   checkClosedLaunchPipe(cli, app);
   expect(pidOf()).toBe("");
-  const trial = listen(cli, ...start, "--tag", "Login", "--process", app);
+  const trial = listen(cli, ...start, "--tag", "Login", "--process", app, "--timeout", "30s");
   await trial.ready();
-  await expect.poll(() => trial.records, { timeout: 5000 }).toHaveLength(2);
+  await expect.poll(pidOf, { timeout: 10000 }).toMatch(/^\d+$/);
   const pid = Number(pidOf());
-  expect(pid).toBeGreaterThan(0);
-  expect(trial.records.map((row) => row.message)).toEqual([
-    `Console-${pid} info`,
-    `Console-${pid} warning`,
-  ]);
-  for (const row of trial.records) expect(native("Login:I")).toContain(row.message);
+  const messages = [`Console-${pid} info`, `Console-${pid} warning`];
+  await expect.poll(() => native("Login:I"), { timeout: 5000 }).toContain(messages[1]);
+  await expect
+    .poll(() => trial.records, { timeout: 5000 })
+    .toEqual(
+      messages.map((message) => expect.objectContaining({ pid, app, process: app, message })),
+    );
+  for (const message of messages) expect(native("Login:I")).toContain(message);
   const busy = cli.raw("logs", ...start, "--follow");
   expect(busy).toMatchObject({ code: 4, stdout: "" });
   expect(JSON.parse(busy.stderr).error).toMatchObject({ code: "DEVICE_BUSY", data: { pid } });
