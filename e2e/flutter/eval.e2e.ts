@@ -20,7 +20,7 @@ import {
   target,
 } from "./fixture.ts";
 
-const evalArgs = ["eval", "--timeout", "30s", ...target];
+const evalArgs = ["eval", "--timeout", ios ? "90s" : "30s", ...target];
 const bridgeLibrary = ["--library", "mobileuse_flutter/src/eval_bridge.dart"];
 const evalScene: Scenario = {
   id: "eval",
@@ -36,6 +36,20 @@ function scenario(id: string): Scenario {
   const scene = catalog.find((entry) => entry.id === id);
   if (!scene) throw new Error(`Missing Flutter scenario: ${id}`);
   return scene;
+}
+
+function resumeSignal(pid: number) {
+  const signal = `resume-${pid}`;
+  // Locate the container before eval so releasing a blocked isolate never
+  // waits for simctl while the daemon is waiting for the pin release.
+  const file = ios
+    ? join(simctl("get_app_container", device, app, "data"), "tmp", signal)
+    : undefined;
+  function resume() {
+    if (file) writeFileSync(file, "");
+    else shell("run-as", app, "touch", `code_cache/${signal}`);
+  }
+  return { signal, resume };
 }
 
 async function waitForForeground(pid: number, foreground: boolean) {
@@ -217,7 +231,7 @@ it("awaits Dart expressions and statements, preserves UI changes and recovers fr
     });
   }
   expect(
-    mobileuse.error(7, "eval", "--timeout", "2s", ...target, "Completer<int>().future"),
+    mobileuse.error(7, "eval", "--timeout", "10s", ...target, "Completer<int>().future"),
   ).toMatchObject({
     code: "TIMEOUT",
     data: { execution: "unknown" },
@@ -239,7 +253,7 @@ it.each([
     const secondEngine = state === "second engine";
     const scene = await open(secondEngine ? scenario("dual") : evalScene);
     const panel = secondEngine ? scene.text("dual-B") : scene.tagged("eval-panel");
-    const signal = `resume-${scene.pid}`;
+    const { signal, resume } = resumeSignal(scene.pid);
     const child = mobileuse.start(
       ...evalArgs,
       "--library",
@@ -279,9 +293,7 @@ it.each([
       await pending.expectInterrupted(reason);
       if (state === "background") await bringToForeground(scene.pid);
       // A new eval would already reset the previous Dart session before the old body returns.
-      if (ios)
-        writeFileSync(join(simctl("get_app_container", device, app, "data"), "tmp", signal), "");
-      else shell("run-as", app, "touch", `code_cache/${signal}`);
+      resume();
       await expect.poll(read, { timeout: 5000 }).toContain("settled");
       expect(read()).toEqual(["started", "finished", "settled"]);
       const binding = secondEngine
@@ -425,23 +437,37 @@ it("supports --library cross-library access, obj_ handle chaining across short c
   });
   expect(mobileuse(...evalArgs, repoHandle, "self._secretCount").value).toBe(15);
 
-  // Budget for compilation and dispatch, then block the isolate beyond the deadline.
-  expect(
-    mobileuse.error(
-      7,
-      "eval",
-      "--timeout",
-      "2s",
-      ...target,
-      "--library",
-      "main.dart",
-      panelRef,
-      'record("eval-started"); sleep(const Duration(seconds: 3)); record("eval-finished");',
-    ),
-  ).toMatchObject({
-    code: "TIMEOUT",
-    data: { execution: "unknown" },
-  });
+  // Keep the isolate blocked until the CLI times out. A fixed sleep also
+  // counts compilation time against the deadline and can delay pin release
+  // long enough to close the SDK connection.
+  const { signal, resume } = resumeSignal(snap.pid);
+  const child = mobileuse.start(
+    "eval",
+    "--timeout",
+    "10s",
+    ...target,
+    "--library",
+    "main.dart",
+    panelRef,
+    `
+      final resume = File(Directory.systemTemp.path + '/${signal}');
+      if (resume.existsSync()) resume.deleteSync();
+      final clock = Stopwatch()..start();
+      record("eval-started");
+      while (!resume.existsSync() && clock.elapsed.inSeconds < 30) {
+        sleep(const Duration(milliseconds: 10));
+      }
+      resume.deleteSync();
+      record("eval-finished");
+    `,
+  );
+  const pending = await observeSuspendedEval(child, () => read().includes("eval-started"));
+  try {
+    await pending.expectInterrupted("TIMEOUT");
+    expect(child.exitCode).toBe(7);
+  } finally {
+    resume();
+  }
   await expect.poll(read, { timeout: 5000 }).toEqual(["eval-started", "eval-finished"]);
   expect(mobileuse(...evalArgs, panelRef, "self.mounted").value).toBe(true);
 
@@ -454,7 +480,7 @@ it("supports --library cross-library access, obj_ handle chaining across short c
     code: "STALE_REF",
     data: { execution: "not_started" },
   });
-}, 120000);
+}, 300_000);
 
 it("enforces native vs Flutter routing, cross-platform file suffixes, and disambiguates multiple Flutter engines", async () => {
   const hybridSnap = await open(scenario("hybrid"));
@@ -577,7 +603,7 @@ suspendCoroutine<Int> { reply ->
     thread: "main",
     value: dualFlutterNode.simpleName,
   });
-}, 120000);
+}, 300_000);
 
 function stripFlutterFromPath(pathEnv: string | undefined): string {
   const launcher = process.platform === "win32" ? "flutter.bat" : "flutter";
