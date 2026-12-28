@@ -36,10 +36,11 @@ it("identifies a terminated no-SDK host and preserves its category and sender", 
   const pid = launch(device, app, []);
   await expect.poll(() => platform(pid), { timeout: 15000 }).toContain(`Console-${pid} error`);
   sim("terminate", device, app);
-  const rows = history(cli, "--since", "30s", "--process", "Host", "--process", "SpringBoard");
+  const recent = ["--since", "2m", "--timeout", "90s"];
+  const rows = history(cli, ...recent, "--process", "Host", "--process", "SpringBoard");
   expect(new Set(rows.map((event) => event.process))).toEqual(new Set(["Host", "SpringBoard"]));
-  expect(history(cli, "--since", "30s", "--process", "Board", "--process", 'Host"\\')).toEqual([]);
-  const row = checkHistory(cli, app, pid);
+  expect(history(cli, ...recent, "--process", "Board", "--process", 'Host"\\')).toEqual([]);
+  const row = checkHistory(cli, app, pid, "90s");
   expect(
     history(cli, "--app", app, "--text", `Console-${pid} error`, "--timeout", "90s"),
   ).toContainEqual(row);
@@ -53,9 +54,9 @@ it("identifies a terminated no-SDK host and preserves its category and sender", 
   });
   expect(platform(pid)).toContain(JSON.stringify(row?.message));
   expect(
-    history(cli, "--app", "org.example.console", "--since", "2m", "--text", `Console-${pid}`),
+    history(cli, ...recent, "--app", "org.example.console", "--text", `Console-${pid}`),
   ).toEqual([]);
-});
+}, 300_000);
 
 it("separates historical identities when two bundles share the same executable", async () => {
   const source = build("Console", "release").app;

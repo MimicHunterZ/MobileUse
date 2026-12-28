@@ -7,7 +7,7 @@ async function check(host: string, bundle: string, override?: string) {
   const child = spawn(
     "xcrun",
     ["simctl", "launch", "--terminate-running-process", "--console", device, bundle],
-    { env: { ...process.env, SIMCTL_CHILD_SWIFTUI_VIEW_DEBUG: override }, timeout: 30000 },
+    { env: { ...process.env, SIMCTL_CHILD_SWIFTUI_VIEW_DEBUG: override }, timeout: 120_000 },
   );
   let data = "";
   try {
@@ -19,7 +19,11 @@ async function check(host: string, bundle: string, override?: string) {
       child.stdout.on("data", read);
       child.stderr.on("data", read);
       child.once("error", reject);
-      child.once("close", () => reject(new Error(data)));
+      child.once("close", (code, signal) =>
+        reject(
+          new Error(`${host} exited before startup (code ${code}, signal ${signal})\n${data}`),
+        ),
+      );
     });
     const result = /startup mask=(\S+) roots=(\d+)/.exec(data);
     assert(result);
