@@ -161,7 +161,11 @@ extension MobileUseUIKit {
         }
         let scenes = app.connectedScenes.compactMap { $0 as? UIWindowScene }
             .filter { $0.session.role == .windowApplication && $0.activationState == .foregroundActive }
-        let candidates = scenes.map { $0.windows.filter(isVisible) }.filter { !$0.isEmpty }
+        // An editing overlay can outlive the last application window. Keep
+        // it in the tree for occlusion, but it cannot qualify a scene alone.
+        let candidates = scenes.map { $0.windows.filter(isVisible) }.filter { windows in
+            windows.contains { NSStringFromClass(type(of: $0)) != "UITextEffectsWindow" }
+        }
         guard candidates.count <= 1 else {
             let ids = candidates.compactMap { $0.first?.windowScene?.session.persistentIdentifier }.sorted()
             throw CaptureError(.ambiguous, "Multiple foreground application scenes: \(ids.joined(separator: ", "))")
