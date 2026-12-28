@@ -133,10 +133,16 @@ it("evaluates on worker and main threads without snapshots, accesses internal/pr
   const { cli, bundle } = await startEvalSession();
   const targetFlags = ["-d", device, "-a", bundle];
 
-  // Read UIKit state on the main thread before evaluating the Foundation
-  // payload on the worker. LLDB suspends the other threads while evaluating.
+  // First run UIKit on the main actor after LLDB detaches. The following
+  // worker expression still exercises synchronous evaluation under LLDB.
   expect(
-    cli(...evalArgs, ...targetFlags, "--thread", "main", "app.applicationState == .active"),
+    cli(
+      ...evalArgs,
+      ...targetFlags,
+      "--thread",
+      "main",
+      "await Task.yield()\nreturn app.applicationState == .active",
+    ),
   ).toEqual({ thread: "main", value: true });
 
   const file = join(cli.home, "query.swift");
