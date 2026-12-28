@@ -76,10 +76,19 @@ final class PageScene: UIResponder, UIWindowSceneDelegate {
             alert.addAction(UIAlertAction(title: "OK", style: .default))
             tabs.present(alert, animated: false)
         case 3:
-            tabs.dismiss(animated: false) { self.tabs.selectedIndex = 1 }
+            tabs.dismiss(animated: false) {
+                self.tabs.selectedIndex = 1
+                let field = UITextField(frame: CGRect(x: 0, y: 0, width: 120, height: 40))
+                self.tabs.view.addSubview(field)
+                field.becomeFirstResponder()
+            }
         case 4:
             window?.isHidden = true
             for overlay in overlays { overlay.isHidden = true }
+            // UIKit can leave the editing overlay visible after the app hides its last window.
+            window?.windowScene?.windows.first {
+                NSStringFromClass(type(of: $0)) == "UITextEffectsWindow"
+            }?.isHidden = false
         case 5:
             window?.makeKeyAndVisible()
         case 6:
