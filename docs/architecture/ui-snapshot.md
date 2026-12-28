@@ -198,6 +198,10 @@ iOS 模拟器的采集结果省略窗口焦点。[会话](../../sdk/ios/Sources/
 
 [MobileUseRuntime](../../sdk/ios/Sources/MobileUseRuntime/MobileUseRuntime.m) 通过 ObjC `+load` 在应用入口前启用 SwiftUI 调试记录，宿主已有设置优先。[采集器](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIAttributeGraph.swift)在主线程持有宿主的 `ViewGraph` 和根子图，按子元素迭代顺序读取 AttributeGraph。每条记录的元类型、主值、附加属性和弱属性均取自同一树元素。无独立调试记录的元素只提升其子节点，顺序不变。动态值在本次读取内复制。缺少必要接口、根子图或解析所需的属性时，整次采集失败，保留上次有效绑定。
 
+[SwiftUIRuntimeReading](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIRuntime.swift) 约定元类型、环境和原生类型转换的读取方式。模拟器构建选择 `LiveSwiftUIRuntime`，主机回放构建选择 [RecordedSwiftUIRuntime](../../sdk/ios/Tests/GestureReplay/Runtime.swift)。两个实现各自保留原生元类型或样本内的类型身份。解析器使用本次观测的 iOS 版本。
+
+[SwiftUIGraphReading](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIAttributeGraph.swift) 按顺序提供根、子项、主值和附加属性。实时和回放共用一套遍历逻辑。遍历器先检查调试掩码和属性名，按需加载值，读完后代再复核弱属性。强制加载未请求的属性可能触发 AttributeGraph 断言。[采样探针](../../sdk/ios/Tests/GestureReplay/Probe.swift) 包装实时读取器，在解包前记录同一次加载的原值，未加载的键保留缺口。回放访问缺口时报告样本版本和路径，见[手势回放](../development.md#swiftui-手势回放)。
+
 [身份核对](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIIdentity.swift)使用实际输出记录的完整弱属性和精确元类型，保留泛型实参。动作归属到外层按钮时，按钮仍用自身记录的身份。[解析器](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIParser.swift)在每个宿主内记录已见的候选，遇到同键记录时给前后节点都标记冲突。仅当弱属性仍指向本次主属性且候选唯一时，才登记可复用编号。缺证据和同键冲突都保留完整节点，分别分配临时编号。引用的失效与恢复见[实时节点查询](live-node-queries.md#2-让手势读取当前几何)。
 
 采集器根据同一记录中的手势和动作识别按钮，优先将 `click` 归给单子节点链上带标识的节点，其次选择带布局的节点，最后使用动作节点本身。`state.enabled` 取自动作所在的环境。禁用按钮仍有 `click`，继承禁用状态的内部节点也会保留在压缩 YAML 中。

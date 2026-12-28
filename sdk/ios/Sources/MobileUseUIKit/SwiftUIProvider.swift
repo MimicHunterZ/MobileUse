@@ -34,7 +34,7 @@ public final class SwiftUIProvider: NodeProvider {
         guard let view = mount as? UIView, view is any SwiftUIDebugHost else { return nil }
         guard let reader = ctx.attachment(for: SnapshotReader.self) else { return nil }
         try Task.checkCancellation()
-        let graph = try SwiftUIAttributeGraph.shared.get()
+        let graph = try SwiftUIRuntime.graph(for: view)
         #if MOBILEUSE_PERFORMANCE
         let trace = reader.trace
         trace?.swiftuiHosts += 1
@@ -46,8 +46,8 @@ public final class SwiftUIProvider: NodeProvider {
             throw CaptureError(.unsupported, "SwiftUI debug records unavailable for mounted host")
         }
         #if MOBILEUSE_PERFORMANCE
-        let trees = try trace?.measure(\.swiftuiParseNs) { try SwiftUIParser.parse(records, trace: trace) }
-            ?? SwiftUIParser.parse(records, trace: nil)
+        let trees = try trace?.measure(\.swiftuiParseNs) { try SwiftUIParser.parse(records, iosMajor: graph.iosMajor, trace: trace) }
+            ?? SwiftUIParser.parse(records, iosMajor: graph.iosMajor, trace: nil)
         let mounts = SwiftUIMounts()
         if let trace {
             try trace.measure(\.swiftuiMountsNs) {
@@ -58,7 +58,7 @@ public final class SwiftUIProvider: NodeProvider {
             try mounts.associate(trees, in: view, pixel: 1 / reader.screen.scale)
         }
         #else
-        let trees = try SwiftUIParser.parse(records)
+        let trees = try SwiftUIParser.parse(records, iosMajor: graph.iosMajor)
         let mounts = SwiftUIMounts()
         try mounts.associate(trees, in: view, pixel: 1 / reader.screen.scale)
         #endif
@@ -696,7 +696,7 @@ enum SwiftUIReflection {
     }
 
     static func isCoordinateSpaceTagElement(_ element: Any) -> Bool {
-        let name = SwiftUIRuntime.name(element)
+        let name = SwiftUIRuntime.name(element, qualified: false)
         return name == "SizedSpaceElement" || name == "CoordinateSpaceElement"
     }
 

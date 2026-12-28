@@ -84,10 +84,10 @@ sequenceDiagram
 
 | 位置 | 实施时要保留的边界 |
 |---|---|
-| [SwiftUIAttributeGraph](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIAttributeGraph.swift) 的 `read`、`properties`、`load` | 从运行时获得类型、主值、附加值与有序子项。这里已有过滤、布局解包和弱属性复核。若要验证其中的规则，需在相应筛选或转换之前采样 |
+| [SwiftUIAttributeGraph](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIAttributeGraph.swift) 的 `SwiftUIGraphReading` 和 `load` | 从运行时获得类型、主值、附加值与有序子项。这里已有过滤、布局解包和弱属性复核。若要验证其中的规则，需在相应筛选或转换之前采样 |
 | [SwiftUIProvider](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIProvider.swift) 的 `graph.capture` 到 `SwiftUIParser.parse` | 先在此追踪真实读取。记录含 `Any.Type`、`Any` 和对象关系，不能将整个 `SwiftUIRecord` 当作可跨版本复原的 JSON |
 | [SwiftUIParser](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIParser.swift) 的 `extractFields`、`read` | 保存反射可见的原始字段和顺序。由共用代码选择 `gesture`、`action` 等字段、判断按钮归属、关联宿主与布局。禁止只录筛选后的 `NodeFields` |
-| [SwiftUIInteractions](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIInteractions.swift) 的 `gestureBinding`、`gestureTree`、`collect` | 记录实际类型名、`gestureMask.rawValue`、包装路径、组合子项及参数。用目标系统版本判断分支。手势优先级、手势树与动作列表由当前代码推导 |
+| [SwiftUIInteractions](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIInteractions.swift) 的 `gestureBinding`、`gestureTree` 与[动作推导](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIGestureRules.swift) | 记录实际类型名、`gestureMask.rawValue`、包装路径、组合子项及参数。用目标系统版本判断分支。手势优先级、手势树与动作列表由当前代码推导 |
 
 主机的 `#available` 不能代表样本中的 iOS。实时路径从平台获取版本，回放路径从样本获取版本，两者传给同一判断逻辑。[平台读取](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIRuntime.swift)在模拟器中使用真实类型转换。[主机测试](../../sdk/ios/Tests/GestureReplay/build.sh)编译同一套 Swift 源码，以测试侧的运行时读取替换平台依赖。[优先级与动作规则](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIGestureRules.swift)不依赖 UIKit。只跑 [SwiftPM](../../Package.swift) 主机测试不会执行完整回放。
 

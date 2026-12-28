@@ -8,13 +8,11 @@ final class Replay: UiService {
 
     init(_ sample: Observation) throws {
         guard sample.format == 1, sample.scenario == "gestures", sample.orientation == 1,
-              sample.windows.count == 1, sample.controllers.count == 1, sample.graphs.count == 1,
-              let version = Int(sample.version.prefix { $0 != "." }) else {
+              sample.windows.count == 1, sample.controllers.count == 1, sample.graphs.count == 1 else {
             throw CaptureError(.unsupported, "not a gestures portrait recording")
         }
-        SwiftUIRuntime.iosMajor = version
         UIScreen.main.scale = sample.scale
-        recording = Recording(sample)
+        recording = try Recording(sample)
         screen = ScreenInfo(width: Int(sample.screen.width), height: Int(sample.screen.height),
                             unit: .pt, scale: sample.scale, rotation: 0)
     }
@@ -93,6 +91,7 @@ struct Run {
         if !serving {
             checkRules()
             try checkReads(sample)
+            try checkGraph(sample)
             let registry = NodeRegistry()
             registry.beginSnapshot()
             let tree = try await service.getTree(.init(includeHidden: true), registry: registry)

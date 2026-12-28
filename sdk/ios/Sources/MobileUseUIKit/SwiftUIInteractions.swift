@@ -57,12 +57,12 @@ enum GesturePair {
 }
 
 @MainActor
-private func gestureTree(_ value: Any) -> GestureTree {
+private func gestureTree(_ value: Any, iosMajor: Int) -> GestureTree {
     let native = SwiftUIRuntime.gestureValue(value)
-    if #available(iOS 16, macOS 13, *), SwiftUIRuntime.iosMajor >= 16, let tap = native as? SpatialTapGesture {
+    if #available(iOS 16, macOS 13, *), iosMajor >= 16, let tap = native as? SpatialTapGesture {
         return .tap(.init(count: tap.count))
     }
-    if #available(iOS 17, macOS 14, *), SwiftUIRuntime.iosMajor >= 17 {
+    if #available(iOS 17, macOS 14, *), iosMajor >= 17 {
         if let pinch = native as? MagnifyGesture { return .pinch(.init(minimumScaleDelta: pinch.minimumScaleDelta)) }
         if let rotation = native as? RotateGesture { return .rotate(.init(minimumAngleDelta: rotation.minimumAngleDelta.radians)) }
     }
@@ -78,10 +78,13 @@ private func gestureTree(_ value: Any) -> GestureTree {
     case let drag as DragGesture:
         return .drag(.init(minimumDistance: drag.minimumDistance))
     case let group as GesturePair:
+        func children(_ first: Any, _ second: Any) -> [GestureTree] {
+            [gestureTree(first, iosMajor: iosMajor), gestureTree(second, iosMajor: iosMajor)]
+        }
         switch group {
-        case .exclusive(let a, let b): return .exclusive(.init(children: [gestureTree(a), gestureTree(b)]))
-        case .sequence(let a, let b): return .sequence(.init(children: [gestureTree(a), gestureTree(b)]))
-        case .simultaneous(let a, let b): return .simultaneous(.init(children: [gestureTree(a), gestureTree(b)]))
+        case .exclusive(let a, let b): return .exclusive(.init(children: children(a, b)))
+        case .sequence(let a, let b): return .sequence(.init(children: children(a, b)))
+        case .simultaneous(let a, let b): return .simultaneous(.init(children: children(a, b)))
         }
     default:
         guard let wrapped = SwiftUIReflection.field(value, "_body", "content"), SwiftUIRuntime.gesture(wrapped) != nil else {
@@ -90,15 +93,15 @@ private func gestureTree(_ value: Any) -> GestureTree {
             }
             return .unknown(.init())
         }
-        return gestureTree(wrapped)
+        return gestureTree(wrapped, iosMajor: iosMajor)
     }
 }
 
 @MainActor
-func gestureBinding(_ value: Any, gesture: Any) -> GestureBinding {
-    let name = SwiftUIRuntime.name(value)
-    let priority = gesturePriority(modifier: name, iosMajor: SwiftUIRuntime.iosMajor)
+func gestureBinding(_ value: Any, gesture: Any, iosMajor: Int) -> GestureBinding {
+    let name = SwiftUIRuntime.name(value, qualified: false)
+    let priority = gesturePriority(modifier: name, iosMajor: iosMajor)
     let mask = (SwiftUIReflection.field(value, "gestureMask") as? GestureMask)?.rawValue
-    return GestureBinding(priority: priority, mask: mask.map(Int64.init), tree: gestureTree(gesture))
+    return GestureBinding(priority: priority, mask: mask.map(Int64.init), tree: gestureTree(gesture, iosMajor: iosMajor))
 }
 #endif

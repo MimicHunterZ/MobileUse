@@ -42,24 +42,9 @@ def prepare(scratch):
     inject(ui / "AccessibilityElements.swift", "let key = ObjectIdentifier(object)",
            'Probe.shared.rejectVirtualElement()\n            let key = ObjectIdentifier(object)')
     inject(ui / "UIKitSnapshot.swift", "let first = windows[0]", "Probe.shared.windows(windows)\n        let first = windows[0]")
-    graph = ui / "SwiftUIAttributeGraph.swift"
-    for before, after in [
-        ("let graph = try graphObjects(host)", "Probe.shared.begin(host)\n        let graph = try graphObjects(host)"),
-        ("guard SwiftUIRecord.includes(flags: flags(element)", """Probe.shared.push(flags(element), id != nilAttribute, meta != 0)
-        defer { Probe.shared.pop() }
-        guard SwiftUIRecord.includes(flags: flags(element)"""),
-        ("let properties = try properties(element)", """Probe.shared.primary(value, type, weakAttribute)
-        let properties = try properties(element)"""),
-        ("let identity = resolve(weakAttribute) == id", """let matches = resolve(weakAttribute) == id
-        Probe.shared.resolved(matches)
-        let identity = matches"""),
-        ("try SwiftUIRecord.readProperty(name, mask: mask, into: &result) {", """Probe.shared.key(name)
-            try SwiftUIRecord.readProperty(name, mask: mask, into: &result) {"""),
-        ("try load(valueAttribute(item), valueMetadata(item))", """let raw = try load(valueAttribute(item), valueMetadata(item))
-                Probe.shared.property(name, raw)
-                return raw"""),
-    ]:
-        inject(graph, before, after)
+    inject(ui / "SwiftUIRuntime.swift",
+           "throws -> SwiftUIAttributeGraph {\n        try SwiftUIAttributeGraph.shared.get()",
+           "throws -> ObservedGraph {\n        ObservedGraph(base: try SwiftUIAttributeGraph.shared.get())")
     inject(sdk / "MobileUseTransport/TreeResponse.swift", "internal func encodeTreeResponse", "package func encodeTreeResponse")
     entry = sdk / "MobileUse/MobileUse.swift"
     inject(entry, "_ = KeyboardObserver.shared", """_ = KeyboardObserver.shared

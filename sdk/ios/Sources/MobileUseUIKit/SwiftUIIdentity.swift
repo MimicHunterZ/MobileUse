@@ -8,8 +8,7 @@ struct SwiftUIIdentity: NodeCandidate {
     let type: ObjectIdentifier
 
     @MainActor var isAlive: Bool {
-        guard case .success(let graph) = SwiftUIAttributeGraph.shared else { return false }
-        return graph.isAlive(weakAttribute)
+        SwiftUIRuntime.isAlive(weakAttribute)
     }
 }
 #endif

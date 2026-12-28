@@ -155,7 +155,7 @@ enum SwiftUIParser {
     private static func typeMeta(for type: SwiftUIRuntime.Metadata, value: Any) -> TypeMeta {
         let key = ObjectIdentifier(type)
         if let cached = typeCache[key] { return cached }
-        let described = SwiftUIRuntime.typeName(type)
+        let described = SwiftUIRuntime.typeName(type, qualified: false)
         let shortName = described.prefix { $0 != "<" }.description
         let isCustomNameCandidate = !shortName.hasPrefix("_") &&
             !SwiftUIRuntime.typeName(type, qualified: true).hasPrefix("SwiftUI.")
@@ -340,6 +340,7 @@ enum SwiftUIParser {
     }
 
     private struct ParseState {
+        let iosMajor: Int
         var candidates: [SwiftUIIdentity: ParsedSwiftUINode] = [:]
         var sawPosition = false
         var sawSize = false
@@ -350,14 +351,14 @@ enum SwiftUIParser {
     }
 
     #if MOBILEUSE_PERFORMANCE
-    static func parse(_ records: [SwiftUIRecord], trace: PerformanceTrace?) throws -> [ParsedSwiftUINode] {
-        var state = ParseState()
+    static func parse(_ records: [SwiftUIRecord], iosMajor: Int, trace: PerformanceTrace?) throws -> [ParsedSwiftUINode] {
+        var state = ParseState(iosMajor: iosMajor)
         defer { trace?.swiftuiRecords += state.recordCount }
         return try parse(records, state: &state)
     }
     #else
-    static func parse(_ records: [SwiftUIRecord]) throws -> [ParsedSwiftUINode] {
-        var state = ParseState()
+    static func parse(_ records: [SwiftUIRecord], iosMajor: Int) throws -> [ParsedSwiftUINode] {
+        var state = ParseState(iosMajor: iosMajor)
         return try parse(records, state: &state)
     }
     #endif
@@ -496,7 +497,7 @@ enum SwiftUIParser {
             owner.ios.enabledSource = "actionEnvironment"
             owner.ios.actionSource = "gesture+action"
         } else if let gesture {
-            node.gesture = gestureBinding(value, gesture: gesture)
+            node.gesture = gestureBinding(value, gesture: gesture, iosMajor: state.iosMajor)
         }
 
         let unary = children.count == 1

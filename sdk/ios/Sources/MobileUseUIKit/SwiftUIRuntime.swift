@@ -1,5 +1,45 @@
-#if DEBUG && os(iOS) && targetEnvironment(simulator)
+#if DEBUG && ((os(iOS) && targetEnvironment(simulator)) || MOBILEUSE_REPLAY)
+#if !MOBILEUSE_SINGLE_MODULE
+import MobileUseProtocol
+#endif
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
+
+protocol SwiftUIEnvironmentReading {
+    var isEnabled: Bool { get }
+    var mobileUseSource: SwiftUICallSite? { get }
+}
+
+// Live reads keep their native types. Only the host test knows the recording format.
+protocol SwiftUIRuntimeReading {
+    associatedtype Metadata
+    associatedtype Environment: SwiftUIEnvironmentReading
+    associatedtype Graph: SwiftUIGraphReading
+
+    @MainActor static func graph(for host: UIView) throws -> Graph
+    @MainActor static func isAlive(_ weakAttribute: UInt64) -> Bool
+    static func typeName(_ type: Metadata, qualified: Bool) -> String
+    static func name(_ value: Any, qualified: Bool) -> String
+    static func describedName(_ value: Any) -> String
+    static func typeKey(_ value: Any) -> ObjectIdentifier
+    static func isView(_ value: Any) -> Bool
+    static func isViewModifier(_ value: Any) -> Bool
+    static func isClass(_ value: Any) -> Bool
+    static func text(_ value: Any) -> Any?
+    static func isZStack(_ value: Any?) -> Bool
+    static func isRectangle(_ value: Any) -> Bool
+    static func wraps(_ type: Metadata, _ modifier: Metadata) -> Bool
+    static func gesture(_ value: Any) -> Any?
+    static func isAction(_ value: Any?) -> Bool
+    @MainActor static func gestureValue(_ value: Any) -> Any
+}
+
+#if MOBILEUSE_REPLAY
+typealias SwiftUIRuntime = RecordedSwiftUIRuntime
+#else
+typealias SwiftUIRuntime = LiveSwiftUIRuntime
 
 protocol ModifierWrapper {
     static var wrappedModifier: Any.Type { get }
@@ -25,18 +65,26 @@ extension SimultaneousGesture: GestureComponents {
     @MainActor fileprivate var components: GesturePair { .simultaneous(first, second) }
 }
 
-// The host test supplies the same operations over a recorded observation.
-// Keep type checks and native field access here, interpretation in the parser.
-enum SwiftUIRuntime {
+extension EnvironmentValues: SwiftUIEnvironmentReading {}
+
+enum LiveSwiftUIRuntime: SwiftUIRuntimeReading {
     typealias Metadata = Any.Type
     typealias Environment = EnvironmentValues
-    static let iosMajor = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
 
-    static func typeName(_ type: Metadata, qualified: Bool = false) -> String {
+    @MainActor static func graph(for host: UIView) throws -> SwiftUIAttributeGraph {
+        try SwiftUIAttributeGraph.shared.get()
+    }
+
+    @MainActor static func isAlive(_ weakAttribute: UInt64) -> Bool {
+        guard case .success(let graph) = SwiftUIAttributeGraph.shared else { return false }
+        return graph.isAlive(weakAttribute)
+    }
+
+    static func typeName(_ type: Metadata, qualified: Bool) -> String {
         _typeName(type, qualified: qualified)
     }
 
-    static func name(_ value: Any, qualified: Bool = false) -> String {
+    static func name(_ value: Any, qualified: Bool) -> String {
         _typeName(type(of: value), qualified: qualified)
     }
 
@@ -60,4 +108,5 @@ enum SwiftUIRuntime {
         return value
     }
 }
+#endif
 #endif

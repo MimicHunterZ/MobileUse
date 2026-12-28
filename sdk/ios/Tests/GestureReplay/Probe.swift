@@ -2,6 +2,57 @@
 import SwiftUI
 import UIKit
 
+// Observe the live reader before shared filtering and layout unwrapping.
+// Some property keys have no safely loadable value. Never force another load.
+@MainActor
+struct ObservedGraph: SwiftUIGraphReading {
+    typealias Key = SwiftUIAttributeGraph.Key
+    typealias Property = SwiftUIAttributeGraph.Property
+    let base: SwiftUIAttributeGraph
+    var mask: UInt32 { base.mask }
+    var iosMajor: Int { base.iosMajor }
+
+    private func observe(_ element: Element, _ visit: (Element) throws -> Void) throws {
+        Probe.shared.push(element.flags, element.hasAttribute, element.hasMetadata)
+        defer { Probe.shared.pop() }
+        try visit(element)
+    }
+
+    func forEachRoot(in host: UIView, _ visit: (Element) throws -> Void) throws {
+        Probe.shared.begin(host)
+        try base.forEachRoot(in: host) { try observe($0, visit) }
+    }
+
+    func forEachChild(of key: Key, _ visit: (Element) throws -> Void) throws {
+        try base.forEachChild(of: key) { try observe($0, visit) }
+    }
+
+    func primary(_ key: Key) throws -> SwiftUIPrimary {
+        let raw = try base.primary(key)
+        Probe.shared.primary(raw.value, raw.type, raw.weakAttribute)
+        return raw
+    }
+
+    func forEachProperty(of key: Key, _ visit: (String, Property) throws -> Void) throws {
+        try base.forEachProperty(of: key) { name, property in
+            Probe.shared.key(name)
+            try visit(name, property)
+        }
+    }
+
+    func loadProperty(_ property: Property) throws -> Any {
+        let value = try base.loadProperty(property)
+        Probe.shared.property(value)
+        return value
+    }
+
+    func resolves(_ weakAttribute: UInt64, to key: Key) -> Bool {
+        let result = base.resolves(weakAttribute, to: key)
+        Probe.shared.resolved(result)
+        return result
+    }
+}
+
 @MainActor
 package final class Probe {
     package static let shared = Probe()
@@ -134,9 +185,9 @@ package final class Probe {
         ))
     }
 
-    func property(_ name: String, _ value: Any) {
+    func property(_ value: Any) {
         let index = record(value)
-        sample.elements[parents.last!].properties.removeLast()
+        let name = sample.elements[parents.last!].properties.removeLast().name
         sample.elements[parents.last!].properties.append(.init(name: name, read: .value(index)))
     }
 

@@ -9,12 +9,22 @@ final class Recording {
     private var types: [String: SwiftUIRuntime.Metadata] = [:]
     private(set) var failure: CaptureError?
 
-    init(_ sample: Observation) { self.sample = sample }
+    let iosMajor: Int
 
-    func missing(_ path: String, _ reason: String) {
-        if failure == nil {
-            failure = CaptureError(.unsupported, "\(sample.scenario) iOS \(sample.version) frame 0 \(path): \(reason)")
+    init(_ sample: Observation) throws {
+        guard let version = Int(sample.version.prefix { $0 != "." }), version > 0 else {
+            throw CaptureError(.unsupported, "Invalid iOS version in \(sample.scenario)")
         }
+        self.sample = sample
+        iosMajor = version
+    }
+
+    @discardableResult
+    func missing(_ path: String, _ reason: String) -> CaptureError {
+        if let failure { return failure }
+        let error = CaptureError(.unsupported, "\(sample.scenario) iOS \(sample.version) frame 0 \(path): \(reason)")
+        failure = error
+        return error
     }
 
     func check() throws {
@@ -72,9 +82,7 @@ final class Recording {
         switch property.read {
         case .value(let index): return read(index, at: path)
         case .unavailable: throw CaptureError(.unsupported, "SwiftUI debug value unavailable")
-        case .unrecorded(let reason):
-            missing(path, reason)
-            return NSNull()
+        case .unrecorded(let reason): throw missing(path, reason)
         }
     }
 
@@ -121,28 +129,32 @@ final class Reflected: CustomReflectable {
     }
 }
 
-enum SwiftUIRuntime {
+enum RecordedSwiftUIRuntime: SwiftUIRuntimeReading {
     final class Metadata {
         let raw: Observation.Value
         init(_ raw: Observation.Value) { self.raw = raw }
     }
-    struct Environment {
+    struct Environment: SwiftUIEnvironmentReading {
         let isEnabled: Bool
         let mobileUseSource: SwiftUICallSite? = nil
     }
-    static func typeName(_ type: Metadata, qualified: Bool = false) -> String {
+    static func typeName(_ type: Metadata, qualified: Bool) -> String {
         qualified ? type.raw.qualified : type.raw.type
     }
 
-    @MainActor static var iosMajor = 0
+    @MainActor static func graph(for host: UIView) throws -> Recording { host.recording }
 
-    static func name(_ value: Any, qualified: Bool = false) -> String {
+    @MainActor static func isAlive(_ weakAttribute: UInt64) -> Bool {
+        preconditionFailure("single frame has no lifetime observation")
+    }
+
+    static func name(_ value: Any, qualified: Bool) -> String {
         if let view = value as? UIView { return view.raw.name }
         guard let box = value as? Reflected else { return _typeName(type(of: value), qualified: qualified) }
         return qualified ? box.entry.qualified : box.entry.type
     }
 
-    static func describedName(_ value: Any) -> String { name(value) }
+    static func describedName(_ value: Any) -> String { name(value, qualified: false) }
     static func typeKey(_ value: Any) -> ObjectIdentifier {
         if let box = value as? Reflected { return ObjectIdentifier(box.metadata) }
         return ObjectIdentifier(type(of: value))
@@ -188,40 +200,55 @@ enum SwiftUIRuntime {
     }
 }
 
-@MainActor
-final class SwiftUIAttributeGraph {
-    static let shared = Result<SwiftUIAttributeGraph, Error>.success(SwiftUIAttributeGraph())
-    func isAlive(_ weakAttribute: UInt64) -> Bool { fatalError("single frame has no lifetime observation") }
+extension Recording: SwiftUIGraphReading {
+    typealias Key = Int
+    typealias Property = (element: Int, item: Observation.Property)
+    var mask: UInt32 { sample.mask }
 
-    func capture(_ host: UIView) throws -> [SwiftUIRecord] {
-        let recording = host.recording
-        let sample = recording.sample
-        func records(_ id: Int) throws -> [SwiftUIRecord] {
-            let path = "elements[\(id)]"
-            guard sample.elements.indices.contains(id) else { throw CaptureError(.unsupported, path) }
-            let element = sample.elements[id]
-            guard SwiftUIRecord.includes(flags: element.flags, hasAttribute: element.hasAttribute,
-                                         hasMetadata: element.hasMetadata) else {
-                return try element.children.flatMap(records)
-            }
-            guard let valueID = element.value, sample.values.indices.contains(valueID),
-                  let weakID = element.weakID, let resolved = element.resolved else {
-                recording.missing(path, "incomplete attribute")
-                return []
-            }
-            let value = recording.read(valueID, at: path + ".value")
-            var properties: [_ViewDebug.Property: Any] = [:]
-            for property in element.properties {
-                try SwiftUIRecord.readProperty(property.name, mask: sample.mask, into: &properties) {
-                    try recording.property(property, at: path + "." + property.name)
-                }
-            }
-            let type = recording.metadata(sample.values[valueID])
-            let identity = resolved ? SwiftUIIdentity(weakAttribute: UInt64(weakID), type: ObjectIdentifier(type)) : nil
-            return [SwiftUIRecord(type: type, value: value, properties: properties,
-                                  identity: identity, children: try element.children.flatMap(records))]
+    private func entry(_ id: Int) throws -> Element {
+        guard sample.elements.indices.contains(id) else {
+            throw missing("elements[\(id)]", "element not recorded")
         }
-        guard let roots = sample.graphs[host.index] else { throw CaptureError(.unsupported, "missing host graph") }
-        return try roots.flatMap(records)
+        let raw = sample.elements[id]
+        return Element(key: id, flags: raw.flags, hasAttribute: raw.hasAttribute, hasMetadata: raw.hasMetadata)
+    }
+
+    func forEachRoot(in host: UIView, _ visit: (Element) throws -> Void) throws {
+        guard let roots = sample.graphs[host.index] else {
+            throw missing("graphs[\(host.index)]", "host graph not recorded")
+        }
+        for id in roots { try visit(entry(id)) }
+    }
+
+    func forEachChild(of key: Int, _ visit: (Element) throws -> Void) throws {
+        for child in sample.elements[key].children { try visit(entry(child)) }
+    }
+
+    func primary(_ key: Int) throws -> SwiftUIPrimary {
+        let element = sample.elements[key]
+        let path = "elements[\(key)]"
+        guard let index = element.value, sample.values.indices.contains(index),
+              let weakID = element.weakID, let weak = UInt64(exactly: weakID) else {
+            throw missing(path, "incomplete attribute")
+        }
+        return SwiftUIPrimary(type: metadata(sample.values[index]), value: read(index, at: path + ".value"),
+                              weakAttribute: weak)
+    }
+
+    func forEachProperty(of key: Int, _ visit: (String, Property) throws -> Void) throws {
+        for item in sample.elements[key].properties {
+            try visit(item.name, (key, item))
+        }
+    }
+
+    func loadProperty(_ handle: Property) throws -> Any {
+        try property(handle.item, at: "elements[\(handle.element)].\(handle.item.name)")
+    }
+
+    func resolves(_ weakAttribute: UInt64, to key: Int) throws -> Bool {
+        guard let resolved = sample.elements[key].resolved, sample.elements[key].weakID == Int(exactly: weakAttribute) else {
+            throw missing("elements[\(key)].resolved", "missing weak attribute check")
+        }
+        return resolved
     }
 }

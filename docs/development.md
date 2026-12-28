@@ -43,7 +43,7 @@ node sdk/ios/Tests/GestureReplay/check.mjs
 python3 sdk/ios/Tests/GestureReplay/capture.py "$UDID"
 ```
 
-[探针](../sdk/ios/Tests/GestureReplay/Probe.swift)在临时构建副本的 `SwiftUIAttributeGraph.read` 中读取主值，在 `readProperty` 之前登记属性名，加载后、解包前记录可安全读取的值。Swift 私有类型中的地址按样本局部编号替换。脚本把压缩后再读回的输入交给主机 SDK，与同次实时查询的完整响应逐字段比较，保留数组顺序。通过后只导出候选压缩包与清单到 `artifacts/gesture-replay/`，不会刷新入库样本或预期。人工核对原始输入、Demo 声明和版本后再替换对应文件，保留其他版本。清单的 `sha256` 覆盖解压后的 JSON 字节，`base` 是源码基线，`captureSourcesSHA256` 覆盖注入探针后的 SDK 与 Demo 源文件，计算方式见[采集脚本](../sdk/ios/Tests/GestureReplay/capture.py)。
+[探针](../sdk/ios/Tests/GestureReplay/Probe.swift)在临时构建副本中用 `ObservedGraph` 包装[实时读取器](architecture/ui-snapshot.md#swiftui)。它在筛选前记录元素和属性名，在原值加载后、解包前记录主值与附加值。Swift 私有类型中的地址按样本局部编号替换。脚本把压缩后再读回的输入交给主机 SDK，与同次实时查询的完整响应逐字段比较，保留数组顺序。通过后只导出候选压缩包与清单到 `artifacts/gesture-replay/`，不会刷新入库样本或预期。人工核对原始输入、Demo 声明和版本后再替换对应文件，保留其他版本。清单的 `sha256` 覆盖解压后的 JSON 字节，`base` 是源码基线，`captureSourcesSHA256` 覆盖注入探针后的 SDK 与 Demo 源文件，计算方式见[采集脚本](../sdk/ios/Tests/GestureReplay/capture.py)。
 
 ## CI 检查范围
 
