@@ -4,11 +4,25 @@
 
 [ADR 0025](../adr/0025-framework-sample-replay.md) 记录取舍。[系统架构](../architecture.md)与[开发指南](../development.md#ci-检查范围)描述现状。以下是迁移目标，不能据此直接删减现有验收。
 
-## 从哪里开始
+## 实施进度与下一步
 
-1. **清理旧 P1。** 旧试验从 SDK 的 `ui.getTree` 响应开始，跳过了 SDK 解析。已核对并撤销仅服务于该试验的测试、说明及三份 RPC 录制。已有通用单测保留。实验归档只供研究，不能从旧响应推造框架输入。
-2. **[SwiftUI 手势试点](#swiftui-手势试点)。** 已从三个版本的框架观测贯穿当前 SDK、真实 RPC、守护进程和 CLI。仅将独立的优先级与动作推导规则切到主机验证，真实采集和触摸仍走设备。
-3. **逐模块推广。** 每个模块独立完成采样、共用生产解析、回放、对照验证和 CI 分流。下一步见[推广顺序](#推广顺序)。不先建设全平台通用录制服务。
+**SwiftUI 手势已跑通单帧回放。下一步是 SwiftUI 文本与按钮，再推进布局和 UIKit 挂载。** 旧 P1 的测试、说明和三份 RPC 录制已撤销。历史 `ui.getTree` 响应已经过 SDK 处理，只供研究。保留原有协议与异常测试。
+
+| 范围 | 已验证的结果 | 仍需保留的边界 |
+|---|---|---|
+| 框架输入 | [三份独立样本](../../sdk/ios/Tests/GestureReplay/samples.json)分别来自 iOS 18.5、26.0.1、26.5。每份含 217 个 SwiftUI 节点、9 个手势绑定及相关宿主。整树节点数依次为 249、226、226 | 当前只覆盖 `gestures` 单窗口竖屏初始状态。仅用本地 Xcode 27.3 采集，CI 工具链需单独验证 |
+| 读取与解析 | [三个 Swift 协议](../architecture/ui-snapshot.md#swiftui)约束运行时、环境与调试图读取。实时、回放和探针共用图遍历，版本随观测传入。改造后原样本继续通过，三个版本的新观测也分别通过同源比对 | 其他平台各自定义读取接口。访问未录制信息必须失败。[读取测试](../../sdk/ios/Tests/GestureReplay/Checks.swift)覆盖空值、缺失、截断、平台错误、掩码、顺序和弱属性复核 |
+| 离线链路 | [主机测试](../../sdk/ios/Tests/GestureReplay/check.mjs)先查 SDK 点坐标结果，再对真实 CLI 输出核对像素、引用、顺序和手势。已在无在线设备时通过，并复现 [18.5 历史误判](#应当能证明什么) | 每个场景进程只接受一次全局 `ui.getTree`。跨帧身份、`find` 与差异基线尚未在这条链路验证 |
+| CI 分流 | 只改 [SwiftUIGestureRules.swift](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIGestureRules.swift) 时设备作业为 0。与运行时读取混改时仍选中 5 个设备作业。[分流测试](../../scripts/ci-matrix.test.ts)要求回放步骤独立成功 | 上述数字来自本地计划试算。保留私有 API、真实类型转换、判活和触摸验收。单帧回放不能证明 13 条触摸记录或自定义 `gesture` 输入执行正确 |
+
+### 下一步建议从 swiftui 场景开始
+
+1. 先按[开发指南](../development.md#swiftui-手势回放)重跑入库样本。再对照 [SwiftUISample](../../demos/ios/Sources/Host/SwiftUISample.swift) 与 [session.e2e.ts](../../e2e/ios/session.e2e.ts) 的 `swiftui` 函数拆分断言。这个单宿主页面同时包含独立的正文与无障碍标签、两个同名按钮和禁用状态，适合作为下一份完整场景。
+2. 从 [SwiftUIParser](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIParser.swift) 与 [SwiftUIReflection](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIProvider.swift) 中仍直接执行的 `as? Text`、本地化资源与格式化读取开始。先确认目标版本实际暴露的输入，再补读取接口与探针。禁止录入已解析的文字、按钮归属或动作。按场景核对样本清单，保留现有三份手势样本和缺口检查。
+3. 先验证完整树。核对 `heading` 的正文 `SwiftUI page`、标签 `Page heading`、两个 `Save` 的不同引用、仅禁用按钮带 `save` 标识以及子文本继承启用状态。若加入 `find` 和子树查询，先扩展[回放进程](../../sdk/ios/Tests/GestureReplay/Replay.swift)的有序观测和请求校验，不能把同一帧无限重复返回。端口占用、重连与旧进程引用失效继续由设备验证。
+4. 再按 [layout Demo](../../demos/ios/Sources/Host/SwiftUILayout.swift) 和[布局验收](../../e2e/ios/layout.e2e.ts)推进 `initial → scrolled → transformed`。现有[探针](../../sdk/ios/Tests/GestureReplay/Probe.swift)和[主机适配器](../../sdk/ios/Tests/GestureReplay/Host.swift)尚未覆盖该场景的原生控件、子控制器和宿主变换。先补原始观测，保留截图像素、真实滚动和挂载验收。
+
+每个新增场景都要完成[模块验收](#模块验收)才缩减设备作业。下一步的场景顺序是实施建议，其余平台见[推广顺序](#推广顺序)。
 
 ## 什么值得录制
 
@@ -97,7 +111,7 @@ sequenceDiagram
 
 从真实 CLI 入口调用 `mobileuse tree --full --format json --app "$BUNDLE" --lock "$LOCK"`，在标准输出的 `data.tree` 中按标识定位子树。分别核对 SDK 解析、Daemon 单位与引用转换、CLI 输出字段和子项顺序。只检查 `snapshotPath` 指向的文件无法证明 CLI 实际输出了字段。
 
-按 [Demo 声明](../../demos/ios/Sources/Host/Interactions.swift)写预期，复用[目录断言](../../e2e/ios/interactions.ts)。当前[目录场景](../../e2e/ios/catalog.ts)核对 13 条触摸记录，另有[按引用点击测试](../../e2e/ios/swiftui-tap.e2e.ts)。迁移时逐条区分结构与行为，不能用录制的旧回调代替真实操作。
+按 [Demo 声明](../../demos/ios/Sources/Host/Interactions.swift)写预期，复用[手势结构断言](../../e2e/ios/gestures.ts)。当前[设备交互](../../e2e/ios/interactions.ts)与[目录场景](../../e2e/ios/catalog.ts)核对 13 条触摸记录，另有[按引用点击测试](../../e2e/ios/swiftui-tap.e2e.ts)。迁移时逐条区分结构与行为，不能用录制的旧回调代替真实操作。
 
 | Demo 标识 | 离线断言示例 | 仍由设备证明 |
 |---|---|---|
