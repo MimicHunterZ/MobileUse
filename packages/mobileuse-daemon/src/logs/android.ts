@@ -40,8 +40,16 @@ export function parseIdentities(text: string, apps: Map<number, string | null>) 
   for (const line of text.split("\n")) {
     const ps = /^\s*(\d+)\s+(\d+)\s+(\S+)/.exec(line);
     if (ps?.[3]) {
-      if (ps[3] !== "<pre-initialized>")
-        processes.set(Number(ps[1]), { uid: Number(ps[2]), name: ps[3] });
+      const uid = Number(ps[2]);
+      const name = ps[3];
+      // A fork can already have its app UID while ps still reports the
+      // parent's name. Let ActivityManager identify it until ps catches up.
+      if (
+        name === "<pre-initialized>" ||
+        (appIdFromUid(uid) >= 10_000 && /^zygote(64)?$/.test(name))
+      )
+        continue;
+      processes.set(Number(ps[1]), { uid, name });
       continue;
     }
     const entry = processHeader.exec(line);
