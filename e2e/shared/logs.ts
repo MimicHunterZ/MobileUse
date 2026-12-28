@@ -18,9 +18,11 @@ export function history(cli: MobileUse, ...filters: string[]) {
   return stdout.trimEnd().split("\n").map(parseLog);
 }
 
-export function checkHistory(cli: MobileUse, app: string, pid: number) {
+export function checkHistory(cli: MobileUse, app: string, pid: number, timeout = "10s") {
   const token = `Console-${pid}`;
   const filters = [
+    "--timeout",
+    timeout,
     "--app",
     app,
     "--tag",
@@ -43,7 +45,7 @@ export function checkHistory(cli: MobileUse, app: string, pid: number) {
   ).toBeGreaterThan(1);
   expect(history(cli, ...filters, "--since", "1ms")).toEqual([]);
   const script = `const list=[];await mobileuse.logs({app:${JSON.stringify(app)},tag:["Login","Auth"],pid:${pid},text:"${token}",since:"2m",level:"error",onRecord(row){list.push(row);return false}});return list`;
-  expect(cli("run", script)).toEqual(rows);
+  expect(cli("run", "--timeout", timeout, script)).toEqual(rows);
   return row;
 }
 
