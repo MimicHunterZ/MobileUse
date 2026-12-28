@@ -2,16 +2,23 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
+import { beforeAll, expect, it, onTestFinished } from "vitest";
 import { createMobileUse, type MobileUse } from "../shared/cli.ts";
 import { observeSuspendedEval, relock } from "../shared/eval.ts";
 import { dataFile, one, ref, walk } from "./fixture.ts";
 import { device, install, launch, output, sim, waitApp } from "./host.ts";
 
-const evalArgs = ["eval", "--timeout", "30s"];
+// Each command attaches LLDB and compiles a new expression. A cold Swift
+// module cache on a hosted Mac can take longer than an entire local test.
+const evalTimeout = "90s";
+const evalArgs = ["eval", "--timeout", evalTimeout];
+let demoBundle: string;
+beforeAll(() => {
+  demoBundle = install(device, "Demo").bundle;
+});
 
 async function startEvalSession() {
-  const { bundle } = install(device, "Demo");
+  const bundle = demoBundle;
   const pid = launch(device, bundle, ["-scenario", "eval"]);
   const cli = createMobileUse();
   let closed = false;
@@ -99,19 +106,12 @@ async function attachExternalDebugger(pid: number) {
     columnsStartAt1: true,
   });
   const initialized = waitEvent("initialized");
-  const stopped = waitEvent("stopped");
+  // Keep the app running while the other debugger owns the process so the
+  // existing SDK connection can service heartbeats during the busy check.
   await Promise.all([
-    send("attach", { pid, stopOnEntry: true }),
+    send("attach", { pid, stopOnEntry: false }),
     initialized.then(() => send("configurationDone", {})),
-    stopped,
   ]);
-  const { threads } = await send("threads", {});
-  const first: unknown = Array.isArray(threads) ? threads[0] : undefined;
-  const firstThreadId =
-    first && typeof first === "object" && "id" in first && typeof first.id === "number"
-      ? first.id
-      : 1;
-  await send("continue", { threadId: firstThreadId });
 
   return async () => {
     await send("disconnect", { terminateDebuggee: false, suspendDebuggee: false }).catch(() => {});
@@ -221,7 +221,7 @@ return [
     thread: "main",
     value: [true, 5, inboxHandle],
   });
-});
+}, 360_000);
 
 it("awaits Swift methods on the main actor, preserves bindings, and runs async worker code", async () => {
   const { cli, bundle } = await startEvalSession();
@@ -259,7 +259,7 @@ return [before, after, app.applicationState == .active, first, second, inbox] as
   expect(cli(...evalArgs, "await Task.yield()\nreturn !Thread.isMainThread").value).toBe(true);
   expect(cli(...evalArgs, "nil").value).toBeNull();
   expect(cli(...evalArgs, '"await"').value).toBe("await");
-});
+}, 360_000);
 
 it("preserves async Swift nil, explicit Void returns, generic values, and multiple return paths", async () => {
   const { cli, bundle } = await startEvalSession();
@@ -280,7 +280,7 @@ return inbox.messages[1]`;
     type: "Host.EvalMessage",
     description: expect.stringContaining("Synced"),
   });
-});
+}, 360_000);
 
 it("reports async Swift errors after a write and leaves compile failures unexecuted", async () => {
   const { cli, bundle } = await startEvalSession();
@@ -303,7 +303,7 @@ throw RetryError()`;
   });
   expect(write.count()).toBe(1);
   expect(cli(...main, "EvalInbox.shared.currentRetries()").value).toBe(3);
-});
+}, 360_000);
 
 it("reports the original Swift error after task self-cancellation and accepts another eval", async () => {
   const { cli, bundle } = await startEvalSession();
@@ -314,7 +314,7 @@ await Task.yield()
 ${marker.write}
 withUnsafeCurrentTask { task in task?.cancel() }
 throw RetryAborted()`;
-  const result = cli.raw("eval", "--thread", "main", "--timeout", "15s", code);
+  const result = cli.raw(...evalArgs, "--thread", "main", code);
   expect(marker.count()).toBe(1);
   expect(JSON.parse(result.stdout).error).toMatchObject({
     code: "EVAL_FAILED",
@@ -323,7 +323,7 @@ throw RetryAborted()`;
   });
   expect(result.code).toBe(1);
   expect(cli(...evalArgs, "--thread", "main", "try await EvalInbox.shared.retry()").value).toBe(3);
-});
+}, 360_000);
 
 it.each(["TIMEOUT", "LOCK_REQUIRED", "DISCONNECTED"])(
   "cancels a suspended Swift task on %s and accepts another eval",
@@ -334,13 +334,13 @@ it.each(["TIMEOUT", "LOCK_REQUIRED", "DISCONNECTED"])(
     const cancelled = makeTrace(bundle);
     const code = `${started.write}
 do {
-  try await Task.sleep(nanoseconds: 60_000_000_000)
+  try await Task.sleep(nanoseconds: 180_000_000_000)
 } catch is CancellationError {
   ${cancelled.write}
 }`;
-    const timeout = reason === "TIMEOUT" ? "12s" : "30s";
+    const timeout = reason === "TIMEOUT" ? "60s" : evalTimeout;
     const child = cli.start("eval", "--thread", "main", "--timeout", timeout, code);
-    const pending = await observeSuspendedEval(child, () => started.count() === 1);
+    const pending = await observeSuspendedEval(child, () => started.count() === 1, 90_000);
     let next = cli;
     if (reason === "DISCONNECTED") {
       next = createMobileUse();
@@ -357,6 +357,7 @@ do {
       3,
     );
   },
+  360_000,
 );
 
 it("mutates a live UIView while keeping frozen snapshot files intact, preserves writes before thrown errors, and tracks detach/reattach", async () => {
@@ -427,7 +428,7 @@ if let view = root.retainedView {
   expect(cli("find", ...targetFlags, "Updated", "--exact").matches).toMatchObject([
     { ref: labelRef },
   ]);
-});
+}, 360_000);
 
 it("resolves UIViewController pages, UIAccessibilityElement nodes, and NodeAdapter children, rejects SwiftUI virtual nodes with UNSUPPORTED, and rejects collected objects with STALE_REF", async () => {
   const { cli, bundle } = await startEvalSession();
@@ -510,7 +511,7 @@ badge.tags.removeAll()`,
     data: { execution: "not_started" },
   });
   expect(staleTrace.count()).toBe(0);
-});
+}, 360_000);
 
 it("rejects compile errors, backgrounded apps, and concurrent debuggers without side effects, and recovers cleanly", async () => {
   const { cli, bundle, pid } = await startEvalSession();
@@ -570,7 +571,7 @@ it("rejects compile errors, backgrounded apps, and concurrent debuggers without 
   expect(cli(...evalArgs, ...targetFlags, labelRef, "(self as! UILabel).text").value).toBe(
     "Pending",
   );
-});
+}, 360_000);
 
 it("mobileuse run binds Swift files to CLI references and reuses a script's object handle", async () => {
   const { cli, bundle } = await startEvalSession();
@@ -584,7 +585,7 @@ it("mobileuse run binds Swift files to CLI references and reuses a script's obje
   const result = cli(
     "run",
     "--timeout",
-    "30s",
+    evalTimeout,
     `
     const inbox = await mobileuse.eval(${JSON.stringify({ target, file })})
     return await mobileuse.eval({
@@ -595,4 +596,4 @@ it("mobileuse run binds Swift files to CLI references and reuses a script's obje
   );
   expect(result).toEqual({ target: expect.stringMatching(/^obj_/), thread: "main", value: 2 });
   expect(cli("find", "Updated", "--exact").matches).toMatchObject([{ ref: target }]);
-}, 120000);
+}, 360_000);

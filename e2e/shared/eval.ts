@@ -5,6 +5,7 @@ import type { MobileUse } from "./cli.ts";
 export async function observeSuspendedEval(
   child: ReturnType<MobileUse["start"]>,
   started: () => boolean,
+  timeout = 30_000,
 ) {
   let stdout = "";
   let stderr = "";
@@ -22,7 +23,7 @@ export async function observeSuspendedEval(
   });
 
   const state = await vi.waitUntil(() => (started() ? "started" : exited() && "closed"), {
-    timeout: 30000,
+    timeout,
   });
   if (state === "closed") {
     await closed;
