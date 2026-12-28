@@ -1,9 +1,13 @@
-#if DEBUG && os(iOS) && targetEnvironment(simulator)
+#if DEBUG && ((os(iOS) && targetEnvironment(simulator)) || MOBILEUSE_REPLAY)
 #if !MOBILEUSE_SINGLE_MODULE
 import MobileUseCore
 import MobileUseProtocol
 #endif
+#if canImport(UIKit)
 import UIKit
+#else
+import Foundation
+#endif
 
 extension Rect {
     init(_ rect: CGRect) {
@@ -199,6 +203,7 @@ final class Occlusion {
         return roots.map { $0.mapSubtree(buildAnnotated) }
     }
 
+    #if canImport(UIKit)
     private func hasCustomHitTesting(_ view: UIView) -> Bool {
         let type: AnyClass = type(of: view)
         let framework = Bundle(for: UIView.self)
@@ -321,5 +326,11 @@ final class Occlusion {
         }
         return blockers
     }
+    #else
+    private func hits(_ target: Target, windows: [UIWindow], registry: NodeRegistry) throws -> [Blocker] {
+        try target.owner.requireUnobstructedWindow(windows, rect: target.rect)
+        return []
+    }
+    #endif
 }
 #endif

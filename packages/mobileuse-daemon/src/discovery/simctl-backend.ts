@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { addAbortListener } from "node:events";
 import { promisify } from "node:util";
+import { IOS_SIMULATOR_PORT_END, IOS_SIMULATOR_PORT_START } from "@mimichunterz/mobileuse-protocol";
 import { SimulatorInput } from "../input/simulator-input.ts";
 import type { IosDevice } from "./device.ts";
 import { SharedTasks } from "./shared-task.ts";
@@ -72,6 +73,11 @@ export function parseRunningApps(listing: string): RunningApps {
 
 export class SimctlBackend {
   readonly input = new SimulatorInput();
+
+  *ports(): Iterable<number> {
+    for (let port = IOS_SIMULATOR_PORT_START; port <= IOS_SIMULATOR_PORT_END; port++) yield port;
+  }
+
   private readonly runningApps = new SharedTasks<string, RunningApps>();
   private readonly shutdown = new AbortController();
   private readonly children = new Set<Promise<void>>();

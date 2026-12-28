@@ -79,7 +79,7 @@ export function verifyJob(job: DeviceJob, evidence: Evidence) {
 
 export function verifyCI(
   gate: Gate,
-  needs: Record<string, { result: string; outputs?: { bridge?: string } }>,
+  needs: Record<string, { result: string; outputs?: { bridge?: string; gestureReplay?: string } }>,
   evidence: Evidence[],
   revision: string,
 ) {
@@ -94,6 +94,13 @@ export function verifyCI(
       needs[job]?.result,
       required ? "success" : "skipped",
       `Unexpected job result: ${job}`,
+    );
+  }
+  if (gate.gestureReplay) {
+    assert.equal(
+      needs["mac-host"]?.outputs?.gestureReplay,
+      "success",
+      "Missing SwiftUI gesture replay",
     );
   }
   const bridgeOwners = evidence.filter((item) => item.iosBridge === true).map((item) => item.id);

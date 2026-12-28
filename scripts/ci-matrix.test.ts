@@ -169,7 +169,7 @@ test("direct, shared and platform-specific edits never request unrelated hosts",
 test.each([
   ["docs/cli.md", []],
   ["packages/cli/src/help.ts", ["typescript"]],
-  ["packages/cli/src/output.ts", ["typescript"]],
+  ["packages/cli/src/output.ts", ["typescript", "mac-host"]],
   ["packages/mobileuse-daemon/src/tree/tree-text.ts", ["typescript"]],
   ["packages/cli/src/bin.test.ts", ["typescript"]],
   ["packages/mobileuse-daemon/src/logs/platform.test.ts", ["typescript", "mac-host"]],
@@ -252,7 +252,10 @@ function coverage(gate: Gate, sdkBridge = gate.iosBridge === "ios") {
       name,
       {
         result: active ? "success" : "skipped",
-        outputs: { bridge: name === "ios" && sdkBridge ? "success" : "skipped" },
+        outputs: {
+          bridge: name === "ios" && sdkBridge ? "success" : "skipped",
+          gestureReplay: name === "mac-host" && gate.gestureReplay ? "success" : "skipped",
+        },
       },
     ]),
   );
@@ -448,4 +451,39 @@ test("a removed suite still requires an explicit coverage migration even if all 
   expect(plan.full).toBe(true);
   const { needs, evidence } = coverage(gate);
   expect(() => verifyCI(gate, needs, evidence, "sha")).toThrow(/migration/);
+});
+
+test("offline SwiftUI replay requires its own successful host step, independent of device results", () => {
+  const fixture = "sdk/ios/Tests/GestureReplay/gestures-18.5.json.gz";
+  const platform = "sdk/ios/Sources/MobileUseUIKit/SwiftUIRuntime.swift";
+  const rules = "sdk/ios/Sources/MobileUseUIKit/SwiftUIGestureRules.swift";
+  expect(runs(rules)).toEqual([]);
+  expect(runs(rules, platform)).toEqual(runs(platform));
+  expect(runs(rules, "unknown/location")).not.toEqual([]);
+  expect(runs(rules, "packages/mobileuse-daemon/native/indigo.m")).toContain("26-0 ios/input");
+  expect(runs(fixture)).toEqual([]);
+  expect(runs(fixture, platform)).toEqual(runs(platform));
+  expect(runs(platform)).toEqual(expect.arrayContaining(["18-5 ios/catalog", "26-0 ios/catalog"]));
+  for (const paths of [
+    [fixture],
+    [rules],
+    [rules, platform],
+    [fixture, platform],
+    ["e2e/ios/gestures.ts"],
+    ["packages/mobileuse-daemon/src/tree/tree-units.ts"],
+    ["unknown/location"],
+    [".github/workflows/ci.yml"],
+    ["VERSION"],
+    [],
+  ]) {
+    const { gate } = workflowPlan(paths);
+    expect(gate.gestureReplay, paths.join()).toBe(true);
+    expect(gate.required["mac-host"]).toBe(true);
+    const { needs, evidence } = coverage(gate);
+    verifyCI(gate, needs, evidence, "sha");
+    const host = needs["mac-host"];
+    if (!host) throw new Error("Missing mac-host");
+    host.outputs.gestureReplay = "skipped";
+    expect(() => verifyCI(gate, needs, evidence, "sha")).toThrow(/gesture replay/);
+  }
 });

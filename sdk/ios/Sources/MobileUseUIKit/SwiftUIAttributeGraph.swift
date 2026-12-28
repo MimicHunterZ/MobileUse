@@ -1,18 +1,55 @@
-#if DEBUG && os(iOS) && targetEnvironment(simulator)
+#if DEBUG && ((os(iOS) && targetEnvironment(simulator)) || MOBILEUSE_REPLAY)
 #if !MOBILEUSE_SINGLE_MODULE
 import MobileUseCore
 import MobileUseRuntime
 #endif
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#else
+import Foundation
+#endif
 
 struct SwiftUIRecord {
-    let type: Any.Type
+    let type: SwiftUIRuntime.Metadata
     let value: Any
     let properties: [_ViewDebug.Property: Any]
     let identity: SwiftUIIdentity?
     let children: [SwiftUIRecord]
+
+    static func includes(flags: UInt32, hasAttribute: Bool, hasMetadata: Bool) -> Bool {
+        flags & 1 == 0 && hasAttribute && hasMetadata
+    }
+
+    static func readProperty(
+        _ name: String, mask: UInt32, into result: inout [_ViewDebug.Property: Any], load: () throws -> Any
+    ) throws {
+        let property: _ViewDebug.Property
+        switch name {
+        case "position": property = .position
+        case "size": property = .size
+        case "transform": property = .transform
+        case "environment": property = .environment
+        case "phase": property = .phase
+        case "displayList": property = .displayList
+        case "layoutComputer": property = .layoutComputer
+        default: return
+        }
+        // The graph can expose properties that the host excluded from SwiftUI debug records.
+        guard mask & (1 << property.rawValue) != 0 else { return }
+        let value = try load()
+        if (property == .position && !(value is CGPoint)) || (property == .size && !(value is CGSize)) {
+            guard let wrapped = Mirror(reflecting: value).descendant("value") else {
+                throw CaptureError(.unsupported, "Unrecognized SwiftUI debug layout for \(name)")
+            }
+            result[property] = wrapped
+        } else {
+            result[property] = value
+        }
+    }
 }
+
+#if canImport(UIKit)
 
 @MainActor
 final class SwiftUIAttributeGraph {
@@ -133,7 +170,7 @@ final class SwiftUIAttributeGraph {
         try Task.checkCancellation()
         let id = attribute(element)
         let meta = metadata(element)
-        guard flags(element) & 1 == 0, id != nilAttribute, meta != 0 else {
+        guard SwiftUIRecord.includes(flags: flags(element), hasAttribute: id != nilAttribute, hasMetadata: meta != 0) else {
             try readChildren(element, into: &output)
             return
         }
@@ -164,27 +201,8 @@ final class SwiftUIAttributeGraph {
             guard let key = valueKey(item), let name = String(validatingCString: key) else {
                 throw CaptureError(.unsupported, "Invalid SwiftUI debug property key")
             }
-            let property: _ViewDebug.Property
-            switch name {
-            case "position": property = .position
-            case "size": property = .size
-            case "transform": property = .transform
-            case "environment": property = .environment
-            case "phase": property = .phase
-            case "displayList": property = .displayList
-            case "layoutComputer": property = .layoutComputer
-            default: continue
-            }
-            // The graph can expose properties that the host excluded from SwiftUI debug records.
-            guard includes(property) else { continue }
-            let value = try load(valueAttribute(item), valueMetadata(item))
-            if (property == .position && !(value is CGPoint)) || (property == .size && !(value is CGSize)) {
-                guard let wrapped = Mirror(reflecting: value).descendant("value") else {
-                    throw CaptureError(.unsupported, "Unrecognized SwiftUI debug layout for \(name)")
-                }
-                result[property] = wrapped
-            } else {
-                result[property] = value
+            try SwiftUIRecord.readProperty(name, mask: mask, into: &result) {
+                try load(valueAttribute(item), valueMetadata(item))
             }
         }
         return result
@@ -200,4 +218,5 @@ final class SwiftUIAttributeGraph {
         return _openExistential(unsafeBitCast(meta, to: Any.Type.self), do: copy)
     }
 }
+#endif
 #endif

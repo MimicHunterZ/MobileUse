@@ -1,10 +1,14 @@
-#if DEBUG && os(iOS) && targetEnvironment(simulator)
+#if DEBUG && ((os(iOS) && targetEnvironment(simulator)) || MOBILEUSE_REPLAY)
 #if !MOBILEUSE_SINGLE_MODULE
 import MobileUseCore
 import MobileUseProtocol
 #endif
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#else
+import Foundation
+#endif
 
 struct StackSlot {
     let storage: ObjectIdentifier?
@@ -293,7 +297,7 @@ final class SwiftUIMounts {
         var result: [Candidate] = []
         var stack: [UIView] = space.subviews.reversed()
         while let view = stack.popLast() {
-            let name = String(describing: type(of: view)).prefix { $0 != "<" }
+            let name = SwiftUIRuntime.describedName(view).prefix { $0 != "<" }
             if name == "PlatformViewHost" || name == "UIKitPlatformViewHost" {
                 result.append(Candidate(
                     root: view,

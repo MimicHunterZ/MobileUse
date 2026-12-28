@@ -4,8 +4,6 @@ import { createConnection } from "node:net";
 import {
   type AppProtocolMismatch,
   checkSchema,
-  IOS_SIMULATOR_PORT_END,
-  IOS_SIMULATOR_PORT_START,
   isSessionHelloParams,
   PROTOCOL_VERSION,
   SdkMethod,
@@ -287,7 +285,7 @@ export class AppLink {
   private async scanSimulators(simulators: SimctlBackend, signal: AbortSignal) {
     const mismatches: AppProtocolMismatch[] = [];
     const connections: Promise<void>[] = [];
-    for (let port = IOS_SIMULATOR_PORT_START; port <= IOS_SIMULATOR_PORT_END; port++) {
+    for (const port of simulators.ports()) {
       const key = `${SIMULATOR_HOST}:${port}`;
       if (this.registry.hasSocketKey(key)) continue;
       connections.push(

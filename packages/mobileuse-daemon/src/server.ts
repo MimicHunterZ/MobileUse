@@ -67,6 +67,7 @@ function isSocketAlive(socketPath: string): Promise<boolean> {
 export interface MobileUseDaemonServerOptions {
   paths?: MobileUsePaths;
   backend?: DeviceDiscoveryBackend;
+  simulators?: SimctlBackend;
   onStopRequested?: () => void;
 }
 
@@ -92,7 +93,8 @@ export class MobileUseDaemonServer {
     this.locks = new LockManager();
     const backend = options.backend ?? new AdbBackend("adb", this.paths.homeDir);
     const simulators =
-      !options.backend && process.platform === "darwin" ? new SimctlBackend() : undefined;
+      options.simulators ??
+      (!options.backend && process.platform === "darwin" ? new SimctlBackend() : undefined);
     this.appLink = new AppLink(backend, this.registry, {
       daemonVersion: MOBILEUSE_DAEMON_VERSION,
       ...(simulators && { simulators }),

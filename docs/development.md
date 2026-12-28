@@ -22,7 +22,32 @@ mobileuse devices
 
 `mobileuse` 会按需启动守护进程。Android 设备需能通过 `adb` 访问，iOS 模拟器需已启动。升级已有工作区时先看[版本与连接](../.agents/skills/mobileuse/SKILL.md#版本与连接)。
 
+## SwiftUI 手势回放
+
+在 macOS 的仓库根目录执行以下命令。第一步构建当前工作树的 CLI 与守护进程。第二步编译 Swift 回放程序并检查 [`gestures` 样本清单](../sdk/ios/Tests/GestureReplay/samples.json)，无需启动模拟器。
+
+```sh
+pnpm run build
+node sdk/ios/Tests/GestureReplay/check.mjs
+```
+
+每个版本单独启动进程。先用当前 SDK 在点坐标下检查节点，再用真实 CLI 的 `tree --full --format json` 检查像素坐标、引用和父子顺序。两个入口与设备目录复用[手势断言](../e2e/ios/gestures.ts)。[测试](../sdk/ios/Tests/GestureReplay/check.mjs)将设备发现限定在回放进程的临时端口，校验应用、锁与唯一一次查询。测试进程在退出时清理临时目录。
+
+当前录制来自本地 Xcode 27.3 下的 iOS 18.5、26.0.1 和 26.5。每个版本都在同一次查询上通过实时与回放比对。26.0.1 与 CI 的模拟器运行时版本相同，CI 的 Xcode 工具链另行验证。只要选中回放，`CI result` 就会核对 `mac-host` 中回放步骤的成功状态，设备作业不能替代它。
+
+**采样范围**限于单窗口竖屏 Demo 的初始状态。保留完整 SwiftUI 调试图、主值反射字段、附加属性、视图层级、图层、滚动容器、显示尺度与身份关系。[读取接口](../sdk/ios/Tests/GestureReplay/Runtime.swift)用样本内的对象编号恢复共享引用。闭包、指针、环境内部存储、未安全加载的属性及超出反射上限的子项标明缺口。读取缺口会使测试失败。这个适配器只支持该场景的原生宿主，无法证明 UIKit 命中、私有 API、弱引用判活或触摸回调。设备入口仍为 `pnpm e2e ios --device "$UDID" --case gestures`。
+
+**更新时**只用已启动的临时模拟器。以下命令会安装 Demo 并启动 `gestures`，可一次传多个 UDID。只在[更新条件](design/e2e-replay.md#录制入库与更新)满足时运行。
+
+```sh
+python3 sdk/ios/Tests/GestureReplay/capture.py "$UDID"
+```
+
+[探针](../sdk/ios/Tests/GestureReplay/Probe.swift)在临时构建副本的 `SwiftUIAttributeGraph.read` 中读取主值，在 `readProperty` 之前登记属性名，加载后、解包前记录可安全读取的值。Swift 私有类型中的地址按样本局部编号替换。脚本把压缩后再读回的输入交给主机 SDK，与同次实时查询的完整响应逐字段比较，保留数组顺序。通过后只导出候选压缩包与清单到 `artifacts/gesture-replay/`，不会刷新入库样本或预期。人工核对原始输入、Demo 声明和版本后再替换对应文件，保留其他版本。清单的 `sha256` 覆盖解压后的 JSON 字节，`base` 是源码基线，`captureSourcesSHA256` 覆盖注入探针后的 SDK 与 Demo 源文件，计算方式见[采集脚本](../sdk/ios/Tests/GestureReplay/capture.py)。
+
 ## CI 检查范围
+
+下文说明现行 CI。逐模块减少模拟器启动的目标、迁移条件与发布前验收见[框架原始样本与 E2E 回放设计](design/e2e-replay.md)。
 
 日常改动通过 PR 合入 `main`。[CI](../.github/workflows/ci.yml) 比较两个分支的共同祖先与 PR 最新提交。同一 PR 推送新提交时，取消上一轮检查。合入前需与最新 `main` 同步并通过 `CI result`。该检查汇总所有作业的结果。按范围跳过的平台不影响合入，任何作业失败或取消都会阻止合入。
 
@@ -47,7 +72,9 @@ iOS 矩阵按 CoreSimulator 的主版本和次版本选择唯一设备。实际�
 | `packages/mobileuse-daemon/src/logs/ios.ts` | Darwin 主机、原生 iOS 与 Flutter iOS 日志 |
 | 仅 `e2e/android/locate-apk.e2e.ts` | Linux 构建并核对 APK，修改构建夹具还会跑设备 XML 定位 |
 | Android Compose 采集 | JVM、Android 构建和模拟器。instrumentation 核对完整目录初态，CLI 对混排和弹窗做交互验收 |
-| iOS SDK 测试 | SwiftPM 测试。修改 SDK 源码时增加桥接编译和对应设备套件 |
+| iOS SDK 测试 | SwiftPM 测试。修改手势样本时还要在 Mac 上执行完整回放 |
+| 仅改 [SwiftUI 手势优先级与动作规则](../sdk/ios/Sources/MobileUseUIKit/SwiftUIGestureRules.swift) | SwiftPM、桥接编译和三个版本的主机回放，无设备作业 |
+| SwiftUI 反射、属性读取、原生类型转换与挂载 | 主机检查、回放和原有设备套件。混合改动取并集 |
 
 [路径规则](../scripts/ci-e2e.ts)决定受影响的套件，[设备矩阵](../scripts/ci-matrix.ts)决定宿主与系统版本。直接修改整套测试优先于场景抽样。新增套件时登记[平台和设备要求](../e2e/suites.ts)。移动或删除套件时，在路径规则的 `consumers` 中将旧路径指向接手的套件。确需撤销覆盖时显式登记空列表并写明原因。
 

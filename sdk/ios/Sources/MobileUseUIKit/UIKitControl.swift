@@ -1,8 +1,12 @@
-#if DEBUG && os(iOS) && targetEnvironment(simulator)
+#if DEBUG && ((os(iOS) && targetEnvironment(simulator)) || MOBILEUSE_REPLAY)
 #if !MOBILEUSE_SINGLE_MODULE
 import MobileUseProtocol
 #endif
+#if canImport(UIKit)
 import UIKit
+#else
+import Foundation
+#endif
 
 struct GestureActions {
     private(set) var kinds: [NodeActionKind] = []
@@ -62,6 +66,7 @@ struct GestureActions {
         slot = value
     }
 
+    #if canImport(UIKit)
     @MainActor
     mutating func collect(_ gesture: UIGestureRecognizer, in view: UIView) {
         guard gesture.isEnabled,
@@ -113,8 +118,18 @@ struct GestureActions {
         default: break
         }
     }
+    #endif
 }
 
+@MainActor
+func canScroll(_ scroll: UIScrollView) -> Bool {
+    guard scroll.isScrollEnabled else { return false }
+    let inset = scroll.adjustedContentInset
+    return scroll.contentSize.width + inset.left + inset.right > scroll.bounds.width ||
+        scroll.contentSize.height + inset.top + inset.bottom > scroll.bounds.height
+}
+
+#if canImport(UIKit)
 @MainActor
 struct UIKitControl {
     struct Context {
@@ -176,13 +191,7 @@ struct UIKitControl {
         if input, enabled, view?.isUserInteractionEnabled == true, editor?.isEditable != false {
             actions.append(.setText)
         }
-        if let scroll, scroll.isScrollEnabled {
-            let inset = scroll.adjustedContentInset
-            if scroll.contentSize.width + inset.left + inset.right > scroll.bounds.width ||
-                scroll.contentSize.height + inset.top + inset.bottom > scroll.bounds.height {
-                actions.append(.scroll)
-            }
-        }
+        if let scroll, canScroll(scroll) { actions.append(.scroll) }
         self.actions = actions
         context = Context(
             secure: secure, titleLabel: title == nil ? parent.titleLabel : button?.titleLabel,
@@ -190,4 +199,5 @@ struct UIKitControl {
         )
     }
 }
+#endif
 #endif

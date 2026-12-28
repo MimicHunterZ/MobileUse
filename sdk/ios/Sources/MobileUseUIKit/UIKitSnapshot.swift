@@ -1,11 +1,16 @@
-#if DEBUG && os(iOS) && targetEnvironment(simulator)
+#if DEBUG && ((os(iOS) && targetEnvironment(simulator)) || MOBILEUSE_REPLAY)
 #if !MOBILEUSE_SINGLE_MODULE
 import MobileUseCore
 import MobileUseProtocol
 #endif
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#else
+import Foundation
+#endif
 
+#if canImport(UIKit)
 public struct UIKitUiService: UiService {
     public init() {}
 
@@ -132,7 +137,11 @@ extension MobileUseUIKit {
         guard let reader = ctx.attachment(for: SnapshotReader.self) else { return }
         _ = reader.occlusion.register(node, owner: owner, rect: rect)
     }
+}
+#endif
 
+@MainActor
+extension MobileUseUIKit {
     public static func touchGeometry(clip: CGRect) -> TouchGeometry {
         TouchGeometry(clip: Rect(clip))
     }
@@ -149,7 +158,11 @@ extension MobileUseUIKit {
         else { direction = nil }
         return .offscreen(.init(direction: direction))
     }
+}
 
+#if canImport(UIKit)
+@MainActor
+extension MobileUseUIKit {
     public static func screenCoordinateSpace(in ctx: SnapshotContext) -> UICoordinateSpace {
         ctx.attachment(for: SnapshotReader.self)?.screen.coordinateSpace ?? UIScreen.main.coordinateSpace
     }
@@ -225,6 +238,8 @@ private final class InputFrame: NSObject {
         signal.continuation.finish()
     }
 }
+
+#endif
 
 @MainActor
 private final class AdapterChildHandle: NodeHandle {
@@ -318,6 +333,7 @@ final class SnapshotReader {
     }
     #endif
 
+    #if canImport(UIKit)
     func page(_ controller: UIViewController, presented: Bool) throws -> PageNode? {
         try Task.checkCancellation()
         guard controllers.insert(ObjectIdentifier(controller)).inserted else { return nil }
@@ -354,6 +370,8 @@ final class SnapshotReader {
             children: children.isEmpty ? nil : children
         )
     }
+
+    #endif
 
     func visit(
         _ object: NSObject,
@@ -582,8 +600,8 @@ final class SnapshotReader {
         }
         let node = RawNode(
             id: id,
-            className: NSStringFromClass(type(of: object)),
-            simpleName: simpleTypeName(type(of: object)),
+            className: nativeClassName(object),
+            simpleName: nativeSimpleName(object),
             role: role,
             text: text,
             label: label,
@@ -686,6 +704,11 @@ final class SnapshotReader {
         )
     }
 }
+
+#if canImport(UIKit)
+private func nativeClassName(_ object: NSObject) -> String { NSStringFromClass(type(of: object)) }
+private func nativeSimpleName(_ object: NSObject) -> String { simpleTypeName(type(of: object)) }
+#endif
 
 func simpleTypeName(_ type: Any.Type) -> String {
     String(describing: type).prefix { $0 != "<" }.description

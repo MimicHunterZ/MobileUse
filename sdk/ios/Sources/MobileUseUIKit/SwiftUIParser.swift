@@ -1,10 +1,14 @@
-#if DEBUG && os(iOS) && targetEnvironment(simulator)
+#if DEBUG && ((os(iOS) && targetEnvironment(simulator)) || MOBILEUSE_REPLAY)
 #if !MOBILEUSE_SINGLE_MODULE
 import MobileUseCore
 import MobileUseProtocol
 #endif
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#else
+import Foundation
+#endif
 
 @MainActor
 final class ParsedSwiftUINode {
@@ -55,7 +59,7 @@ final class ParsedSwiftUINode {
         name = meta.shortName
         storage = fields.storage.flatMap(SwiftUIReflection.storageKeyFromStorage)
         allowsHit = fields.allowsHitTesting as? Bool != false
-        shape = meta.isContentShapeModifier && !(value is _ContentShapeModifier<Rectangle>)
+        shape = meta.isContentShapeModifier && !SwiftUIRuntime.isRectangle(value)
             ? value as? any HitShapeModifier
             : nil
         mount = meta.mountKind(parent: parentMount)
@@ -63,7 +67,7 @@ final class ParsedSwiftUINode {
         testID = fields.storage.flatMap(SwiftUIReflection.identifierFromStorage)
 
         var parsedSlots: [StackSlot] = []
-        if fields.root is _ZStackLayout,
+        if SwiftUIRuntime.isZStack(fields.root),
            let content = fields.content,
            let tuple = SwiftUIReflection.field(content, "value") {
             let items = Mirror(reflecting: tuple)
@@ -77,7 +81,7 @@ final class ParsedSwiftUINode {
         var info = IosNodeInfo(enabledSource: inheritedEnvironment ? "inherited" : "environment")
         var parsedText: String?
         var parsedLabel: String?
-        if let textValue = value as? Text {
+        if let textValue = SwiftUIRuntime.text(value) {
             if let resolved = SwiftUIReflection.resolveText(textValue) {
                 parsedText = resolved.text
                 if let source = resolved.source {
@@ -115,14 +119,6 @@ final class ParsedSwiftUINode {
     }
 }
 
-private protocol ModifierWrapper {
-    static var wrappedModifier: Any.Type { get }
-}
-
-extension ModifiedContent: ModifierWrapper {
-    fileprivate static var wrappedModifier: Any.Type { Modifier.self }
-}
-
 @MainActor
 enum SwiftUIParser {
     fileprivate struct TypeMeta {
@@ -156,16 +152,16 @@ enum SwiftUIParser {
     private static var typeCache: [ObjectIdentifier: TypeMeta] = [:]
     private static var skippableStructTypes: Set<ObjectIdentifier> = []
 
-    private static func typeMeta(for type: Any.Type, value: Any) -> TypeMeta {
+    private static func typeMeta(for type: SwiftUIRuntime.Metadata, value: Any) -> TypeMeta {
         let key = ObjectIdentifier(type)
         if let cached = typeCache[key] { return cached }
-        let described = _typeName(type, qualified: false)
+        let described = SwiftUIRuntime.typeName(type)
         let shortName = described.prefix { $0 != "<" }.description
         let isCustomNameCandidate = !shortName.hasPrefix("_") &&
-            !_typeName(type, qualified: true).hasPrefix("SwiftUI.")
+            !SwiftUIRuntime.typeName(type, qualified: true).hasPrefix("SwiftUI.")
         let meta = TypeMeta(
             shortName: shortName,
-            isCustomView: isCustomNameCandidate && value is any View,
+            isCustomView: isCustomNameCandidate && SwiftUIRuntime.isView(value),
             isContentShapeModifier: shortName == "_ContentShapeModifier",
             mount: MountKind(describedName: described, parent: nil),
             mountInPlatform: MountKind(describedName: described, parent: .platform)
@@ -175,8 +171,8 @@ enum SwiftUIParser {
     }
 
     private static func extractFields(_ value: Any) -> NodeFields {
-        if value is Text { return NodeFields() }
-        let valueTypeKey = ObjectIdentifier(Swift.type(of: value))
+        if SwiftUIRuntime.text(value) != nil { return NodeFields() }
+        let valueTypeKey = SwiftUIRuntime.typeKey(value)
         if skippableStructTypes.contains(valueTypeKey) {
             return NodeFields()
         }
@@ -347,7 +343,7 @@ enum SwiftUIParser {
         var candidates: [SwiftUIIdentity: ParsedSwiftUINode] = [:]
         var sawPosition = false
         var sawSize = false
-        var firstPartialType: Any.Type?
+        var firstPartialType: SwiftUIRuntime.Metadata?
         #if MOBILEUSE_PERFORMANCE
         var recordCount = 0
         #endif
@@ -374,7 +370,7 @@ enum SwiftUIParser {
               root.properties[.position] is CGPoint,
               root.properties.keys.allSatisfy({ $0 == .position || $0 == .size || $0 == .transform }),
               roots.contains(where: { other in
-                  guard other.properties[.environment] is EnvironmentValues,
+                  guard other.properties[.environment] is SwiftUIRuntime.Environment,
                         other.properties[.position] is CGPoint,
                         let size = other.properties[.size] as? CGSize else { return false }
                   return size.width > 0 && size.height > 0
@@ -382,9 +378,8 @@ enum SwiftUIParser {
 
         var content = root
         while content.properties[.environment] == nil {
-            guard let wrapper = content.type as? any ModifierWrapper.Type,
-                  content.children.count == 1, let modifier = content.children.first,
-                  modifier.type == wrapper.wrappedModifier, modifier.value is any ViewModifier,
+            guard content.children.count == 1, let modifier = content.children.first,
+                  SwiftUIRuntime.wraps(content.type, modifier.type), SwiftUIRuntime.isViewModifier(modifier.value),
                   modifier.properties.isEmpty, !(modifier.value is any HitShapeModifier),
                   !extractFields(modifier.value).hasAny,
                   modifier.children.count == 1, let next = modifier.children.first,
@@ -440,7 +435,7 @@ enum SwiftUIParser {
         let children = record.children
         let type = record.type
         let value = record.value
-        let environment = data[.environment] as? EnvironmentValues
+        let environment = data[.environment] as? SwiftUIRuntime.Environment
         guard environment != nil || data[.environment] == nil else {
             throw CaptureError(.unsupported, "Unrecognized SwiftUI debug environment for \(type)")
         }
@@ -489,8 +484,8 @@ enum SwiftUIParser {
         let tagged = node.testID == nil ? identifierOwner : node
         let measured = frame == nil ? layoutOwner : node
         let currentCustomView = customViewName ?? (meta.isCustomView ? node.name : nil)
-        let gesture = fields.gesture as? any Gesture
-        let isButton = gesture != nil && fields.action is () -> Void
+        let gesture = fields.gesture.flatMap(SwiftUIRuntime.gesture)
+        let isButton = gesture != nil && SwiftUIRuntime.isAction(fields.action)
         if isButton {
             let owner = tagged ?? measured ?? node
             owner.source = source

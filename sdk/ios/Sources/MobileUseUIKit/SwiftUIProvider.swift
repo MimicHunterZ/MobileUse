@@ -1,15 +1,21 @@
-#if DEBUG && os(iOS) && targetEnvironment(simulator)
+#if DEBUG && ((os(iOS) && targetEnvironment(simulator)) || MOBILEUSE_REPLAY)
 #if !MOBILEUSE_SINGLE_MODULE
 import MobileUseCore
 import MobileUseProtocol
 #endif
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#else
+import Foundation
+#endif
 
 @MainActor
 protocol SwiftUIDebugHost {}
 
+#if canImport(UIKit)
 extension _UIHostingView: SwiftUIDebugHost {}
+#endif
 
 @MainActor
 public final class SwiftUIProvider: NodeProvider {
@@ -400,7 +406,7 @@ private final class LayoutSpace {
             guard !layer.isHidden, layer.opacity > 0 else { continue }
             if let child = layer.delegate as? UIView, child !== view,
                child is any SwiftUIDebugHost || child is UIScrollView { continue }
-            let drawing = layer.delegate.map { String(describing: type(of: $0)) == "CGDrawingView" }
+            let drawing = layer.delegate.map { SwiftUIRuntime.describedName($0) == "CGDrawingView" }
             if drawing == true || SwiftUIReflection.field(layer, "content") != nil {
                 frames.append(layer.convert(layer.bounds, to: view.layer))
             }
@@ -444,7 +450,7 @@ enum SwiftUIReflection {
         resolveText(text)?.text
     }
 
-    static func resolveText(_ text: Text) -> (text: String, source: String?)? {
+    static func resolveText(_ text: Any) -> (text: String, source: String?)? {
         guard let storage = field(text, "storage") else { return nil }
         for child in Mirror(reflecting: storage).children {
             switch child.label {
@@ -690,7 +696,7 @@ enum SwiftUIReflection {
     }
 
     static func isCoordinateSpaceTagElement(_ element: Any) -> Bool {
-        let name = _typeName(Swift.type(of: element), qualified: false)
+        let name = SwiftUIRuntime.name(element)
         return name == "SizedSpaceElement" || name == "CoordinateSpaceElement"
     }
 
@@ -700,7 +706,7 @@ enum SwiftUIReflection {
     }
 
     static func storageKeyFromStorage(_ storage: Any) -> ObjectIdentifier? {
-        guard Swift.type(of: storage) is AnyClass else { return nil }
+        guard SwiftUIRuntime.isClass(storage) else { return nil }
         return ObjectIdentifier(storage as AnyObject)
     }
 

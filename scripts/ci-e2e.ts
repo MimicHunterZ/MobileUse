@@ -30,6 +30,7 @@ const consumers: Record<string, SuiteId[]> = {
   "e2e/ios/tap.ts": ["ios/input", "ios/reconnect", "ios/multi"],
   "e2e/ios/dual.ts": ["ios/multi", "ios/isolation", "ios/input", "ios/reconnect"],
   "e2e/ios/wire.ts": ["ios/mixed", "ios/lifecycle"],
+  "e2e/ios/gestures.ts": ["ios/catalog", "ios/swiftui-tap"],
   "e2e/ios/interactions.ts": ["ios/catalog", "ios/swiftui-tap"],
   "e2e/ios/catalog.ts": ["ios/catalog"],
   "e2e/ios/PathCheck.swift": ["ios/catalog"],
@@ -260,6 +261,8 @@ function targets(path: string): SuiteId[] | "full" {
   if (path.startsWith("sdk/android/")) return [...android, ...flutter];
   if (/^sdk\/ios\/locate\/|\/SourceLocation\.swift$/.test(path))
     return ["ios/locate", "ios/identity"];
+  // Only priority and action projection are pure. Native gesture casts stay below.
+  if (path === "sdk/ios/Sources/MobileUseUIKit/SwiftUIGestureRules.swift") return [];
   if (/^sdk\/ios\/Sources\/MobileUseUIKit\/SwiftUI/.test(path))
     return [
       "ios/identity",
