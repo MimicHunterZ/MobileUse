@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, expect, it, onTestFinished } from "vitest";
+import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { createMobileUse, type MobileUse } from "../shared/cli.ts";
 import { checkCleanup, checkHistory, history, listen } from "../shared/logs.ts";
 import { build, device, launch, output, sim } from "./host.ts";
@@ -80,9 +80,13 @@ it("separates historical identities when two bundles share the same executable",
     await expect.poll(() => platform(pid), { timeout: 15000 }).toContain(`Console-${pid} error`);
     return pid;
   }
+  // Keep the original launch in scope through all installs and archive scans.
+  const started = Date.now();
   const filters = (pid: number) => [
+    "--timeout",
+    "90s",
     "--since",
-    "2m",
+    `${Date.now() - started + 30_000}ms`,
     "--tag",
     "Auth",
     "--text",
@@ -124,7 +128,7 @@ it("separates historical identities when two bundles share the same executable",
   installed.delete(second);
   expect(history(cli, "--app", first, ...filters(old))).toEqual(removed);
   expect(history(cli, "--app", first, ...filters(a))).toMatchObject([{ app: first, pid: a }]);
-});
+}, 300_000);
 
 it("delivers the HOME background callback after readiness without replaying startup", async () => {
   const pid = launch(device, app, []);
@@ -196,19 +200,24 @@ it("stops a history scan when the reader closes before any match", async () => {
 });
 
 it("honors the command deadline when a downstream reader does not drain stdout", async () => {
-  const child = cli.start("logs", "--timeout", "2s");
-  let received = false;
-  child.stdout.once("readable", () => {
-    received = child.stdout.readableLength > 0;
-  });
+  // A cold log show may spend several seconds opening the archive.
+  // Leave stdout paused and confirm it actually filled the reader's buffer.
+  const deadlineMs = 15_000;
+  const started = Date.now();
+  const child = cli.start("logs", "--timeout", `${deadlineMs}ms`);
+  child.stdout.on("readable", () => {});
   let errors = "";
   child.stderr.setEncoding("utf8").on("data", (chunk) => {
     errors += chunk;
   });
   try {
-    await expect.poll(() => child.exitCode, { timeout: 5000 }).toBe(7);
+    await expect
+      .poll(() => child.stdout.readableLength, { timeout: deadlineMs })
+      .toBeGreaterThanOrEqual(child.stdout.readableHighWaterMark);
+    await expect.poll(() => child.exitCode, { timeout: deadlineMs + 3000 }).toBe(7);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(deadlineMs);
+    expect(Date.now() - started).toBeLessThan(deadlineMs + 3000);
     expect(errors).toContain('"TIMEOUT"');
-    expect(received).toBe(true);
   } finally {
     child.stdout.destroy();
     child.kill();
@@ -252,11 +261,10 @@ it.each(["cancel", "unlock", "pipe", "timeout"])(
       "--text",
       "Console-",
       "--timeout",
-      mode === "timeout" ? "5s" : "20s",
+      mode === "timeout" ? "20s" : "45s",
     );
     await trial.ready();
-    await expect.poll(() => running(), { timeout: 5000 }).toBeTruthy();
-    const pid = running();
+    const pid = await vi.waitUntil(running, { timeout: 15000 });
     const token = `Console-${pid}`;
     const expected = [
       { source: "stdout", message: `${token} Swift 输出`, receivedAt: expect.any(String) },
@@ -264,7 +272,7 @@ it.each(["cancel", "unlock", "pipe", "timeout"])(
       { source: "oslog", message: `${token} notice`, tag: "Login", timestamp: expect.any(String) },
     ];
     await expect
-      .poll(() => trial.records, { timeout: 5000 })
+      .poll(() => trial.records, { timeout: 15000 })
       .toEqual(
         expect.arrayContaining(
           expected.map((row) => expect.objectContaining({ ...row, pid, app })),
