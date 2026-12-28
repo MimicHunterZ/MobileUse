@@ -250,7 +250,13 @@ testScene("dual", async (entry) => {
   for (const { host } of hosts) pointTap({ x: x + host.bounds.x, y: y + host.bounds.y });
   const restart = mobileuse("tap", ref(view.text("dual-A")), ...target);
   expect(restart.delivery).toBe("sent");
-  if (restart.ui.kind === "unavailable") expect(restart.ui.code).toBe("NOT_FOUND");
+  if (restart.ui.kind === "unavailable") {
+    // Engine B may be replaced while its snapshot is in flight, or C may
+    // already be attached but not yet have a snapshot channel.
+    if (restart.ui.code === "TIMEOUT")
+      expect(restart.ui.message).toBe("Flutter host changed during capture");
+    else expect(restart.ui.code).toBe("NOT_FOUND");
+  }
   await expect.poll(read).toContain("restarted");
   const a = requireNode(hosts[0]?.marker, "A");
   const b = requireNode(hosts[1]?.marker, "B");
