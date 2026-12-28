@@ -484,6 +484,8 @@ it("supports --library cross-library access, obj_ handle chaining across short c
 
 it("enforces native vs Flutter routing, cross-platform file suffixes, and disambiguates multiple Flutter engines", async () => {
   const hybridSnap = await open(scenario("hybrid"));
+  const swiftFile = join(mobileuse.home, "probe.swift");
+  writeFileSync(swiftFile, "await Task.yield()\nreturn Bundle.main.bundleIdentifier\n");
   const nativeNode = ios
     ? hybridSnap.tagged("native-host-banner")
     : hybridSnap.nodes.find((n) => n.origin === "view");
@@ -516,6 +518,9 @@ it("enforces native vs Flutter routing, cross-platform file suffixes, and disamb
   ).toMatchObject({ code: "INVALID_ARGS", data: { execution: "not_started" } });
 
   if (ios) {
+    // Start the cold debugger with the async file. Its body runs after
+    // detach, before we exercise synchronous reads in the suspended host.
+    expect(mobileuse(...evalArgs, "--file", swiftFile)).toEqual({ thread: "worker", value: app });
     expect(mobileuse(...evalArgs, nativeRef, "(self as? UILabel)?.text")).toEqual({
       target: nativeRef,
       thread: "main",
@@ -547,10 +552,8 @@ it("enforces native vs Flutter routing, cross-platform file suffixes, and disamb
   });
 
   const dartFile = join(mobileuse.home, "probe.dart");
-  const swiftFile = join(mobileuse.home, "probe.swift");
   const ktFile = join(mobileuse.home, "probe.kt");
   writeFileSync(dartFile, "await Future.value(1 + 2)\n");
-  writeFileSync(swiftFile, "await Task.yield()\nreturn Bundle.main.bundleIdentifier\n");
   writeFileSync(
     ktFile,
     `import kotlin.coroutines.*
@@ -561,7 +564,6 @@ suspendCoroutine<Int> { reply ->
 
   expect(mobileuse(...evalArgs, "--file", dartFile)).toEqual({ thread: "main", value: 3 });
   if (ios) {
-    expect(mobileuse(...evalArgs, "--file", swiftFile)).toEqual({ thread: "worker", value: app });
     expect(mobileuse.error(2, ...evalArgs, "--file", ktFile)).toMatchObject({
       code: "INVALID_ARGS",
       data: { execution: "not_started" },
