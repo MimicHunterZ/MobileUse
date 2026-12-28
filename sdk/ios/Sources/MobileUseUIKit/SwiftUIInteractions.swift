@@ -77,19 +77,19 @@ private protocol Composition {
 }
 
 extension ExclusiveGesture: Composition {
-    fileprivate var tree: GestureTree {
+    @MainActor fileprivate var tree: GestureTree {
         .exclusive(.init(children: [gestureTree(first), gestureTree(second)]))
     }
 }
 
 extension SequenceGesture: Composition {
-    fileprivate var tree: GestureTree {
+    @MainActor fileprivate var tree: GestureTree {
         .sequence(.init(children: [gestureTree(first), gestureTree(second)]))
     }
 }
 
 extension SimultaneousGesture: Composition {
-    fileprivate var tree: GestureTree {
+    @MainActor fileprivate var tree: GestureTree {
         .simultaneous(.init(children: [gestureTree(first), gestureTree(second)]))
     }
 }
@@ -133,8 +133,11 @@ func gestureBinding(_ value: Any, gesture: any Gesture) -> GestureBinding {
         priority = .high
     } else if name.hasSuffix(", SimultaneousGestureCombiner>") || name.hasPrefix("SimultaneousGestureModifier<") {
         priority = .simultaneous
-    } else if name.hasSuffix(", DefaultGestureCombiner>") ||
-                (name.hasPrefix("AddGestureModifier<") && SwiftUIReflection.field(value, "name") == nil) {
+    } else if name.hasSuffix(", DefaultGestureCombiner>") {
+        priority = .default
+    } else if #unavailable(iOS 26), name.hasPrefix("AddGestureModifier<") {
+        // Before the combiner type, the modifier itself identifies priority.
+        // iOS 18 also stores a gesture name, independent of priority.
         priority = .default
     } else {
         priority = .unknown
