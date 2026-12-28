@@ -22,27 +22,32 @@ beforeAll(() => {
   install(device, "Demo");
 });
 
-test("compact input diff and JSON share the last observed baseline", () =>
-  run("Demo", ["-scenario", "state"], ({ capture, mobileuse, query, target }) => {
-    const id = ref(one(capture(true).nodes.filter((n) => n.text === "切换节点")));
-    const result = mobileuse.raw("tap", id, ...target);
-    assert.equal(result.code, 0, result.stdout);
-    assert(result.stdout.startsWith(`tap ${id} sent\nsnapshotId: `), result.stdout);
-    const snapshotId = result.stdout.match(/^snapshotId: (.+)$/m)?.[1];
-    assert(snapshotId);
-    assert.match(result.stdout, /^diff:$/m);
-    assert.match(result.stdout, /当前值：1/);
-    const snapshotPath = result.stdout.match(/^snapshotPath: (.+)$/m)?.[1];
-    assert(snapshotPath);
-    const nodes = walk(saved({ snapshotId, snapshotPath }).tree);
-    assert(nodes.some((n) => n.text === "当前值：1"));
-    const next = query("key", "ENTER", "--format", "json");
-    assert.equal(next.ui.baseSnapshotId, snapshotId);
-    assert(walk(saved(next.ui).tree).some((n) => n.text === "当前值：1"));
-    const text = query("key", "ENTER", "--format", "text");
-    assert.match(text, /^key ENTER sent\nsnapshotId: /);
-    assert.match(text, /^diff:/m);
-  }));
+// The first simctl launch alone took 121 s on the hosted iOS 18.5 runner.
+test(
+  "compact input diff and JSON share the last observed baseline",
+  () =>
+    run("Demo", ["-scenario", "state"], ({ capture, mobileuse, query, target }) => {
+      const id = ref(one(capture(true).nodes.filter((n) => n.text === "切换节点")));
+      const result = mobileuse.raw("tap", id, ...target);
+      assert.equal(result.code, 0, result.stdout);
+      assert(result.stdout.startsWith(`tap ${id} sent\nsnapshotId: `), result.stdout);
+      const snapshotId = result.stdout.match(/^snapshotId: (.+)$/m)?.[1];
+      assert(snapshotId);
+      assert.match(result.stdout, /^diff:$/m);
+      assert.match(result.stdout, /当前值：1/);
+      const snapshotPath = result.stdout.match(/^snapshotPath: (.+)$/m)?.[1];
+      assert(snapshotPath);
+      const nodes = walk(saved({ snapshotId, snapshotPath }).tree);
+      assert(nodes.some((n) => n.text === "当前值：1"));
+      const next = query("key", "ENTER", "--format", "json");
+      assert.equal(next.ui.baseSnapshotId, snapshotId);
+      assert(walk(saved(next.ui).tree).some((n) => n.text === "当前值：1"));
+      const text = query("key", "ENTER", "--format", "text");
+      assert.match(text, /^key ENTER sent\nsnapshotId: /);
+      assert.match(text, /^diff:/m);
+    }),
+  300_000,
+);
 
 test("transform gestures", () =>
   run("Demo", ["-scenario", "transforms"], ({ capture }) => {
@@ -102,18 +107,21 @@ test.each(tapScenes.map((s) => s.id))("%s tap callbacks", (scene) =>
     async function tap(
       n: Item,
       expected: string | null | readonly string[],
-      dx?: number,
+      location?: number | { x: number; y: number },
       duration?: number,
     ) {
       let result: Json;
-      if (dx === undefined) {
+      if (location === undefined) {
         result = duration
           ? query("longpress", ref(n), "--duration", String(duration))
           : query("tap", ref(n));
         assert.equal(result.target, ref(n));
       } else {
         const { x, y, width, height } = n.bounds;
-        const point = { x: x + Math.round(dx * width), y: y + Math.floor(height / 2) };
+        const point =
+          typeof location === "number"
+            ? { x: x + Math.round(location * width), y: y + Math.floor(height / 2) }
+            : location;
         result = query("tap", `${point.x},${point.y}`);
         assert.deepEqual(result.point, point);
       }
@@ -136,7 +144,8 @@ test.each(tapScenes.map((s) => s.id))("%s tap callbacks", (scene) =>
       events.push(...actual.slice(events.length));
       return result.point;
     }
-    const legacy = sim("getenv", device, "SIMULATOR_RUNTIME_VERSION").startsWith("16.");
+    const runtime = sim("getenv", device, "SIMULATOR_RUNTIME_VERSION");
+    const legacy = runtime.startsWith("16.");
     if (scene === "overlay") await tap(tag("overlay-under"), "上层按钮");
     if (scene === "layers") {
       const shared = nodes.find((n) => n.ios?.geometry === "shared" && !n.touch);
@@ -229,12 +238,26 @@ test.each(tapScenes.map((s) => s.id))("%s tap callbacks", (scene) =>
         for (const key of ["inner", "outer", "star"])
           assert.equal(current(key).id, tag(key).id, key);
       }
-      const inner = await tap(tag("inner"), legacy ? "outer、inner" : "inner");
+      async function tapNested(key: "inner" | "star" | "outer") {
+        const node = tag(key);
+        if (legacy) return tap(node, key === "star" ? "outer" : "outer、inner");
+        const nested = key === "star" ? "star" : "inner";
+        if (!runtime.startsWith("18.")) return tap(node, nested);
+        // On iOS 18 the enclosing Button can win even at the center of
+        // its embedded host. Compare against a separate physical tap at
+        // the same point, with exactly one callback per gesture.
+        const point = await tap(node, [nested, "outer"]);
+        const receiver = events.at(-1);
+        assert(receiver);
+        await tap(node, receiver, point);
+        return point;
+      }
+      const inner = await tapNested("inner");
       assert(inside("inner", inner) && !inside("star", inner));
       verifyButtons();
-      assert(inside("star", await tap(tag("star"), legacy ? "outer" : "star")));
+      assert(inside("star", await tapNested("star")));
       verifyButtons();
-      const outer = await tap(tag("outer"), legacy ? "outer、inner" : "inner");
+      const outer = await tapNested("outer");
       assert(inside("outer", outer) && !inside("inner", outer) && !inside("star", outer));
     }
     await waitApp(mobileuse, device, bundle, pid);
