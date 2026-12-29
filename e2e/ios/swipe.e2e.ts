@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -20,7 +20,7 @@ import {
 } from "./fixture.ts";
 import { device } from "./host.ts";
 
-const run = shareDevice("Demo", "Lifecycle");
+const run = shareDevice("test", "Demo", "Lifecycle");
 
 function appTest(host: string, args: string[]) {
   return test.extend<{ session: Session; callbacks: string }>({
@@ -66,9 +66,7 @@ appTest("Demo", ["-scenario", "gestures"])(
   },
 );
 
-const { CI138_TRACE, IOS_RUNTIME } = process.env;
-const kinds = IOS_RUNTIME === "18-5" ? ["swipe", "gesture", "gestureAck"] : ["swipe", "gesture"];
-appTest("Lifecycle", []).for(kinds)(
+appTest("Lifecycle", []).for(["swipe", "gesture"])(
   "UIKit %s interruption, lock expiry and recovery",
   async (kind, { session, callbacks }) => {
     const { tree, mobileuse, pid, query, expand } = session;
@@ -93,10 +91,6 @@ appTest("Lifecycle", []).for(kinds)(
     view = tree();
     assert(node(view, "marker").bounds.y < marker.bounds.y);
     for (const action of ["cancel", "timeout", "unlock", "expiry", "disconnect"] as const) {
-      if (kind === "gestureAck") {
-        if (action !== "timeout") continue;
-        writeFileSync(`${CI138_TRACE}.delay`, "yes");
-      }
       const lock = (...args: string[]) => {
         session.lock = mobileuse("lock", "-d", device, ...args).lockId;
       };
@@ -145,7 +139,6 @@ appTest("Lifecycle", []).for(kinds)(
           baseline = checkedDiff(data, view);
         } else if (action !== "cancel") {
           const { error } = JSON.parse(body);
-          console.log("diagnostic", kind, action, body);
           assert.equal(
             error.code,
             { timeout: "TIMEOUT", unlock: "LOCK_REQUIRED", disconnect: "DISCONNECTED" }[action],
@@ -167,7 +160,6 @@ appTest("Lifecycle", []).for(kinds)(
       const events = existsSync(callbacks) ? readFileSync(callbacks, "utf8") : "";
       expected.push(next ? "on" : "off");
       const detail = `${kind} after ${action}: frame=${captured.state.checked} tree=${current.state.checked} callbacks=${events}`;
-      console.log("diagnostic", pid, detail, JSON.stringify(delta.changed[ref(toggle)]));
       assert.equal(events, expected.join("、"), detail);
       assert.equal(current.id, toggle.id, detail);
       assert.equal(current.state.checked, next, detail);

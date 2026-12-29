@@ -5,7 +5,7 @@ import { runDirectory } from "../shared/run.ts";
 import { measure } from "../shared/timing.ts";
 import { checkedDiff, type Item, one, ref, type Session, shareDevice } from "./fixture.ts";
 
-const run = shareDevice("LocateScene", "Locate");
+const run = shareDevice("suite", "LocateScene", "Locate");
 
 function locate(s: Session, item: Item, ...options: string[]) {
   const result = s.query("locate", ref(item), ...options);

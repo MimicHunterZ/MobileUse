@@ -16,7 +16,7 @@ import {
 } from "./fixture.ts";
 import { device } from "./host.ts";
 
-const run = shareDevice("Locate");
+const run = shareDevice("suite", "Locate");
 
 function frame(view: Json) {
   const nodes = walk(saved(view).tree);

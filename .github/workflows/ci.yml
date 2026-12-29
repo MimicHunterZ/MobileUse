@@ -1,5 +1,5 @@
 name: CI
-run-name: "AN - both iOS recovery suites, app callbacks and deadline while waiting on MOVE"
+run-name: "AO - isolated locks on iOS 18.5 and 26.0 with all original recovery checks"
 
 on:
   # push:
@@ -375,7 +375,6 @@ jobs:
           NODE_COMPILE_CACHE: *node-cache
           CI_IOS_BRIDGE: ${{ steps.bridge.outcome }}
           CI_LLDB: ${{ matrix.lldb }}
-          CI138_TRACE: ${{ runner.temp }}/ci138.jsonl
           CI_PREBUILD: ${{ matrix.prebuild }}
           MOBILEUSE_SKIP_FLUTTER_IOS_BUILD: ${{ steps.flutter-host.outcome == 'success' && '1' || '' }}
         run: |
@@ -384,10 +383,6 @@ jobs:
             test -f "$MOBILEUSE_E2E_TARBALL"
           fi
           bash scripts/ci-ios.sh
-      - name: Show input and subprocess activity
-        if: always()
-        run: |
-          if [[ -s "$RUNNER_TEMP/ci138.jsonl" ]]; then cat "$RUNNER_TEMP/ci138.jsonl"; fi
       - *upload-proof
       - *upload-diagnostics
 

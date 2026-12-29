@@ -15,12 +15,10 @@ prepare_workspace() {
   pnpm install --frozen-lockfile
   node e2e/shared/build.ts
   if [[ -n "$CI_PREBUILD" ]]; then
-    # Populate Node's compile cache before simulator startup. Tests use their own daemon.
+    # Warm the collector and CLI while native hosts build. Tests use their own daemon.
     node --input-type=module <<'NODE'
+import "vitest/node";
 import { createMobileUse } from "./e2e/shared/cli.ts";
-const start = Date.now();
-await import("vitest/node");
-console.log("[ci] Vitest import", Date.now()-start,"ms");
 const cli = createMobileUse();
 try {
   cli("locks");
