@@ -1,5 +1,5 @@
 name: CI
-run-name: "Trace F - Flutter iOS 26 - xcrun and swipe"
+run-name: "Trace G - host tool lookup and isolated Flutter horizontal gestures"
 
 on:
   # push:
@@ -47,8 +47,9 @@ jobs:
           node --input-type=module <<'NODE' | tee -a "$GITHUB_OUTPUT"
           import assert from 'node:assert/strict';
           import { workflowPlan } from './scripts/ci-changes.ts';
-          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/flutter/fixture.ts","packages/mobileuse-daemon/src/eval/check-snippets.ts","sdk/ios/Sources/MobileUseUIKit/GestureRules.swift"]);
-          gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
+          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/flutter/input.e2e.ts"]);
+          gate.required.typescript = false;
+          gate.jobs[0].batches[0].only = ["swipe 滑动", ...Array.from({length:12}, (_,i) => "CI138 horizontal " + (i + 1))];
           assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","simulator"]);
           for (const [key, value] of Object.entries({ ...checks, gate, mac, installed, apk })) console.log(key + '=' + JSON.stringify(value));
           NODE

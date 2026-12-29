@@ -31,12 +31,19 @@ wait "$prepare_pid"
 prepare_pid=""
 udid=$selected
 export MOBILEUSE_E2E_DEVICE="$udid"
+node scripts/ci138-host.ts preboot
 echo "[ci] simulator selected after ${selected_at}s, starting boot after ${SECONDS}s"
 for attempt in 1 2 3; do
   if node scripts/ci-boot.ts "$udid" "$attempt"; then
     echo "[ci] simulator and CLI ready after ${SECONDS}s"
-    node scripts/ci-device.ts
-    exit 0
+    stop="$RUNNER_TEMP/ci138-done"
+    node scripts/ci138-host.ts running "$stop" &
+    probe=$!
+    result=0
+    node scripts/ci-device.ts || result=$?
+    touch "$stop"
+    wait "$probe" || result=$?
+    exit "$result"
   fi
   if ((attempt == 3)); then exit 1; fi
   echo "Simulator $udid boot attempt $attempt failed or timed out" >&2

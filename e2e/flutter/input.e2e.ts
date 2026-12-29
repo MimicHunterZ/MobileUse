@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { RawNode } from "@mimichunterz/mobileuse-protocol";
-import { afterAll, expect } from "vitest";
+import { afterAll, expect, it } from "vitest";
 import { parseMobileUseJson } from "../shared/cli.ts";
 import {
   api,
@@ -18,6 +18,7 @@ import {
   refresh,
   requireNode,
   runScenes,
+  type Scenario,
   target,
   testScene,
   via,
@@ -294,7 +295,7 @@ testScene("dual", async (entry) => {
     expect(Math.abs(Number(entry[4]) * scale - y)).toBeLessThan(1);
   }
 });
-testScene("swipe", async (entry) => {
+async function horizontalSequence(entry: Scenario) {
   const view = await open(entry);
   const row = view.tagged("item-1");
   const id = ref(row);
@@ -310,6 +311,10 @@ testScene("swipe", async (entry) => {
   expect(checkDiff(reverse)).toMatchObject({ point: horizontal.end, end: point });
   const expected = ["tap 1", "long 1", "horizontal 1", "horizontal 1"];
   await received(expected);
+  return { view, row, id, point, expected };
+}
+testScene("swipe", async (entry) => {
+  const { view, row, id, point, expected } = await horizontalSequence(entry);
   const vertical = mobileuse("swipe", id, "up", ...target);
   expect(checkDiff(vertical)).toMatchObject({
     target: id,
@@ -766,3 +771,10 @@ function within(value: number, min: number, max: number) {
 }
 
 runScenes("input");
+for (let trial = 1; trial <= 12; trial++) {
+  it(`CI138 horizontal ${trial}`, async () => {
+    const entry = catalog.find((scene) => scene.id === "swipe");
+    if (!entry) throw new Error("No swipe scene");
+    await horizontalSequence(entry);
+  });
+}
