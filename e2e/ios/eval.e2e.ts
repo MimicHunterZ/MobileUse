@@ -52,7 +52,8 @@ function makeTrace() {
 }
 
 async function attachExternalDebugger(pid: number) {
-  const child = spawn(output("xcrun", "--find", "lldb-dap"), [], {
+  const { MOBILEUSE_LLDB_DAP } = process.env;
+  const child = spawn(MOBILEUSE_LLDB_DAP || output("xcrun", "--find", "lldb-dap"), [], {
     stdio: ["pipe", "pipe", "pipe"],
   });
   child.stdin.on("error", () => {});

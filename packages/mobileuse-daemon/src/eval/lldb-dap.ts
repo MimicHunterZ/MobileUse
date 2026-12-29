@@ -1,4 +1,5 @@
 import { type ChildProcessByStdio, execFile, spawn } from "node:child_process";
+import { isAbsolute } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { promisify } from "node:util";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
@@ -20,6 +21,12 @@ export async function resolveLldbDap(
   if (process.platform !== "darwin") {
     throw new RpcProtocolError("UNSUPPORTED", "iOS eval requires macOS with Xcode lldb-dap");
   }
+  const { MOBILEUSE_LLDB_DAP } = process.env;
+  if (MOBILEUSE_LLDB_DAP) {
+    if (!isAbsolute(MOBILEUSE_LLDB_DAP))
+      throw new RpcProtocolError("UNSUPPORTED", "MOBILEUSE_LLDB_DAP requires an absolute path");
+    return MOBILEUSE_LLDB_DAP;
+  }
   cachedLldbDap ??= execFileAsync("xcrun", ["--find", "lldb-dap"], {
     encoding: "utf8",
     timeout: 5000,
@@ -29,11 +36,14 @@ export async function resolveLldbDap(
       if (!resolved) throw new Error("Empty lldb-dap path");
       return resolved;
     })
-    .catch((err) => {
+    .catch((err: unknown) => {
       cachedLldbDap = undefined;
+      if (err instanceof Error && "killed" in err && err.killed) {
+        throw new RpcProtocolError("TIMEOUT", "xcrun --find lldb-dap timed out");
+      }
       throw new RpcProtocolError(
         "UNSUPPORTED",
-        `lldb-dap not found (${err instanceof Error ? err.message : String(err)})`,
+        `Failed to resolve lldb-dap (${err instanceof Error ? err.message : String(err)})`,
       );
     });
   const wait = pendingReply<string>(signal, undefined);

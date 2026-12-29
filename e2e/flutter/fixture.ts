@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { InputResult, RawNode } from "@mimichunterz/mobileuse-protocol";
@@ -32,18 +32,6 @@ beforeAll(() => {
 afterEach(async () => {
   if (!pid) return;
   if (ios) {
-    const path = appTempFile(`ci138-${pid}`);
-    const { CI138_TRACE: trace } = process.env;
-    if (trace && existsSync(path)) {
-      const events = readFileSync(path, "utf8")
-        .trimEnd()
-        .split("\n")
-        .map((s) => JSON.parse(s));
-      appendFileSync(
-        trace,
-        `${JSON.stringify({ source: "flutter", pid, events, received: read() })}\n`,
-      );
-    }
     simctl("terminate", device, app);
     await expect
       .poll(() => mobileuse("apps", "-d", device).apps, { timeout: 30000, interval: 200 })
@@ -100,7 +88,6 @@ export async function launch(entry: Scenario) {
   }
   // PIDs can be reused across launches. Only this process's callbacks count.
   file = appTempFile(`taps-${pid}`);
-  if (ios && scene === "swipe") writeFileSync(appTempFile(`ci138-${pid}`), "");
   if (ios) writeFileSync(file, "");
   else shell("run-as", app, "truncate", "-s", "0", file);
   await expect

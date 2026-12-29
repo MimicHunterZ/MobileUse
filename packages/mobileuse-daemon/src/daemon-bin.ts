@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import "./ci138.ts";
 import { MobileUseDaemonServer } from "./server.ts";
 
 process.title = "mobileuse-daemon";
