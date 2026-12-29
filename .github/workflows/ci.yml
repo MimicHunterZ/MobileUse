@@ -1,5 +1,5 @@
 name: CI
-run-name: "D - Flutter test-only change - three SDKs"
+run-name: "B3 - Swift imports 349b4ab7 - final plan"
 
 on:
   # push:
@@ -47,8 +47,8 @@ jobs:
           node --input-type=module <<'NODE' | tee -a "$GITHUB_OUTPUT"
           import assert from 'node:assert/strict';
           import { workflowPlan } from './scripts/ci-changes.ts';
-          const { checks, gate, mac, installed, apk } = workflowPlan(["sdk/flutter/mobileuse_flutter/test/mobileuse_flutter_test.dart"]);
-          assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","flutter","typescript"]);
+          const { checks, gate, mac, installed, apk } = workflowPlan(["packages/mobileuse-daemon/src/eval/swift-parser.ts"]);
+          assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","mac-host","typescript"]);
           for (const [key, value] of Object.entries({ ...checks, gate, mac, installed, apk })) console.log(key + '=' + JSON.stringify(value));
           NODE
       - uses: pnpm/action-setup@v4
@@ -248,8 +248,7 @@ jobs:
     outputs:
       swiftSnippet: ${{ steps.swiftSnippet.outcome }}
       dartSnippet: ${{ steps.dartSnippet.outcome }}
-    # if: fromJSON(needs.changes.outputs.gate).required['mac-host']
-    if: ${{ false }}
+    if: fromJSON(needs.changes.outputs.gate).required['mac-host']
     runs-on: macos-15
     timeout-minutes: 45
     env:
@@ -288,14 +287,14 @@ jobs:
           node scripts/npm-android.ts
       - name: Compile Swift Eval snippets
         id: swiftSnippet
-        if: fromJSON(needs.changes.outputs.gate).swiftSnippet
+        if: fromJSON(needs.changes.outputs.gate).swiftSnippet == 'mac-host'
         run: node packages/mobileuse-daemon/src/eval/check-snippets.ts swift
       - uses: subosito/flutter-action@v2
-        if: fromJSON(needs.changes.outputs.gate).dartSnippet
+        if: fromJSON(needs.changes.outputs.gate).dartSnippet == 'mac-host'
         with: *flutter-toolchain
       - name: Compile Dart Eval snippets
         id: dartSnippet
-        if: fromJSON(needs.changes.outputs.gate).dartSnippet
+        if: fromJSON(needs.changes.outputs.gate).dartSnippet == 'mac-host'
         run: node packages/mobileuse-daemon/src/eval/check-snippets.ts dart
       - name: Test Darwin log and input backends
         if: needs.changes.outputs.darwin == 'true'
@@ -406,7 +405,8 @@ jobs:
   flutter-aar:
     name: Build Android SDK and Flutter bridge once for all hosts
     needs: changes
-    if: fromJSON(needs.changes.outputs.gate).required['flutter-aar']
+    # if: fromJSON(needs.changes.outputs.gate).required['flutter-aar']
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -434,9 +434,8 @@ jobs:
   flutter:
     name: Flutter ${{ matrix.flutter }} SDK & Android Bridge
     needs: [changes, flutter-aar]
-    if: >-
-      !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.gate).required.flutter &&
-      (needs.flutter-aar.result == 'success' || !fromJSON(needs.changes.outputs.gate).required['flutter-aar'])
+    # if: !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.gate).required.flutter && (needs.flutter-aar.result == 'success' || !fromJSON(needs.changes.outputs.gate).required['flutter-aar'])
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:

@@ -306,7 +306,10 @@ function coverage(gate: Gate, sdkBridge = gate.iosBridge === "ios") {
         result: active ? "success" : "skipped",
         outputs: {
           bridge: name === "ios" && sdkBridge ? "success" : "skipped",
-          ...(name === "mac-host" && { swiftSnippet: "success", dartSnippet: "success" }),
+          ...(name === "mac-host" && {
+            swiftSnippet: gate.swiftSnippet === name ? "success" : "skipped",
+            dartSnippet: gate.dartSnippet === name ? "success" : "skipped",
+          }),
         },
       },
     ]),
@@ -318,6 +321,8 @@ function coverage(gate: Gate, sdkBridge = gate.iosBridge === "ios") {
       runtime: job.runtime,
       instrumentation: job.instrumentation,
       ...(gate.iosBridge === job.id && { iosBridge: true }),
+      ...(gate.swiftSnippet === job.id && { swiftSnippet: true }),
+      ...(gate.dartSnippet === job.id && { dartSnippet: true }),
       ...(job.runtime !== "offline" && { device: "target" }),
       runs: job.batches.map((b) => {
         const rows = b.suites.flatMap((name) =>
@@ -663,6 +668,25 @@ test.each(["swift", "dart"])(
     expect(runs(wrapper).length).toBeGreaterThan(0);
   },
 );
+
+test("reuses the selected Flutter host for Eval compilation and rejects missing or duplicate receipts", () => {
+  const dir = "packages/mobileuse-daemon/src/eval";
+  const { gate } = workflowPlan([`${dir}/swift.ts`, `${dir}/dart.ts`]);
+  expect(gate.required["mac-host"]).toBe(false);
+  expect(gate.dartSnippet).toBe("flutter-ios-26-0");
+  expect(gate.swiftSnippet).toBe("flutter-ios-26-0");
+  const { needs, evidence } = coverage(gate);
+  verifyCI(gate, needs, evidence, "sha");
+  for (const step of ["swiftSnippet", "dartSnippet"]) {
+    const missing = evidence.map((entry) => ({ ...entry, [step]: false }));
+    expect(() => verifyCI(gate, needs, missing, "sha")).toThrow(step);
+    const duplicate = {
+      ...needs,
+      "mac-host": { result: "skipped", outputs: { [step]: "success" } },
+    };
+    expect(() => verifyCI(gate, duplicate, evidence, "sha")).toThrow(step);
+  }
+});
 
 test("script-only edits cover each language while an Eval change takes priority per host", () => {
   const script = "packages/cli/src/code-mode/execution.ts";

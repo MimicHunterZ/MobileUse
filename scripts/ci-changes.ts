@@ -147,12 +147,18 @@ export function workflowPlan(paths: string[]) {
     paths.some((path) =>
       /^packages\/mobileuse-daemon\/src\/eval\/(check-snippets|comments)\.ts$/.test(path),
     );
+  const flutterMac = mac.find((row) => row.flutter)?.id;
+  const compileOn = flutterMac ?? "mac-host";
   const swiftSnippet =
     both ||
-    paths.some((path) => /^packages\/mobileuse-daemon\/src\/eval\/swift(-parser)?\.ts$/.test(path));
+    paths.some((path) => /^packages\/mobileuse-daemon\/src\/eval\/swift(-parser)?\.ts$/.test(path))
+      ? compileOn
+      : null;
   const dartSnippet =
     both ||
-    paths.some((path) => /^packages\/mobileuse-daemon\/src\/eval\/dart(-parser)?\.ts$/.test(path));
+    paths.some((path) => /^packages\/mobileuse-daemon\/src\/eval\/dart(-parser)?\.ts$/.test(path))
+      ? compileOn
+      : null;
   const required = {
     changes: true,
     typescript: !checks.docs_only,
@@ -160,7 +166,8 @@ export function workflowPlan(paths: string[]) {
     ios: checks.ios,
     "flutter-aar": flutterAar,
     flutter,
-    "mac-host": checks.darwin || checks.tarball || swiftSnippet || dartSnippet,
+    "mac-host":
+      checks.darwin || checks.tarball || swiftSnippet === "mac-host" || dartSnippet === "mac-host",
     "android-device": android,
     apk: apk.length > 0,
     simulator: mac.length > 0,
@@ -173,7 +180,7 @@ export function workflowPlan(paths: string[]) {
     jobs: plan.jobs,
     // Reuse the Flutter SDK already installed for iOS E2E whenever possible.
     // A Swift-only change must still compile the bridge without booting iOS.
-    iosBridge: checks.ios_bridge ? (mac.find((row) => row.flutter)?.id ?? "ios") : null,
+    iosBridge: checks.ios_bridge ? (flutterMac ?? "ios") : null,
     versions: required.flutter ? flutterVersions : [],
     unmapped: unmappedSuites(paths).length,
   };
@@ -188,8 +195,12 @@ function report(paths: string[], workflow: ReturnType<typeof workflowPlan>) {
   const lines = [
     `**${scope}**`,
     "",
-    ...(workflow.gate.swiftSnippet ? ["Swift Eval compilation on `mac-host`", ""] : []),
-    ...(workflow.gate.dartSnippet ? ["Dart Eval compilation on `mac-host`", ""] : []),
+    ...(workflow.gate.swiftSnippet
+      ? [`Swift Eval compilation on \`${workflow.gate.swiftSnippet}\``, ""]
+      : []),
+    ...(workflow.gate.dartSnippet
+      ? [`Dart Eval compilation on \`${workflow.gate.dartSnippet}\``, ""]
+      : []),
     ...(workflow.gate.iosBridge
       ? [`Swift bridge compilation: \`${workflow.gate.iosBridge}\``, ""]
       : []),

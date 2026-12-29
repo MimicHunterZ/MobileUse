@@ -39,6 +39,8 @@ CI 使用 `--plan FILE` 传递一个宿主的一组测试。例如把下列 JSON
 
 执行器在同一宿主环境中收集真实注册项，逐个比较 `expected.json` 与 `results.json` 的文件名、完整用例名和通过状态。CI 摘要和 `coverage.json` 单列每套的通过、失败、跳过、缺失与重复数量。宿主、设备、运行系统或执行集合不匹配时，CI 拒绝这份结果。失败作业保留已生成的清单、计数和阶段耗时 7 天。
 
+调整[日常检查范围](../docs/development.md#ci-检查范围)时，对照原用例的输入、预期和独立观测。主机用例直接调用生产代码。例如 [SwiftUI 规则](../sdk/ios/Tests/MobileUseUIKitTests/SwiftUIRulesTests.swift)使用系统修饰器的类型名，[日志测试](../packages/mobileuse-daemon/test/fixtures/)读取系统原始记录。样本应保留系统版本和来源。平台采集、实际触摸、回调、调试器和断连仍由对应宿主验证。新增跨运行时用例时，同步核对[定向名单](../scripts/ci-matrix.ts)和[分流测试](../scripts/ci-matrix.test.ts)。
+
 三个平台共用 `catalog` 套件。运行 `pnpm e2e android --list`、`pnpm e2e ios --list` 或 `pnpm e2e flutter --platform ios --list` 可查看该平台支持的 `--case`，无需构建或连接设备。`pnpm review` 使用相同的选择方式。`--suite` 选择套件，`--test` 按 Vitest 测试名正则筛选。
 
 | Demo | 场景清单 | 界面入口 | 报告用例 |
