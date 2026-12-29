@@ -1,5 +1,12 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+
+export function readTimings(directory: string): unknown[] {
+  return readFileSync(join(directory, "timings.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+}
 
 // Workers are isolated, with fileParallelism disabled. Append as phases finish so a later
 // failure cannot discard earlier measurements. Nested phases are not additive.

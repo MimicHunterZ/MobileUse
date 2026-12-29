@@ -24,6 +24,7 @@ export interface Evidence {
   runtime: string;
   device?: string;
   runs: Receipt[];
+  buildTimings?: unknown[];
   instrumentation: boolean;
   iosBridge?: boolean;
   swiftSnippet?: boolean;

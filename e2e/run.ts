@@ -24,7 +24,7 @@ import {
   verifyResults,
   vitestArgs,
 } from "./shared/selection.ts";
-import { measure, startPhase } from "./shared/timing.ts";
+import { measure, readTimings, startPhase } from "./shared/timing.ts";
 import { suitePlan } from "./suites.ts";
 
 const root = resolve(import.meta.dirname, "..");
@@ -286,10 +286,7 @@ async function main() {
   const { MOBILEUSE_E2E_RECEIPT: receipt } = process.env;
   if (receipt) {
     assert(batch, "CI receipts require a plan");
-    const timings = readFileSync(join(dir, "timings.jsonl"), "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
+    const timings = readTimings(dir);
     writeFileSync(
       receipt,
       JSON.stringify({ app, platform, device, iosVersion, expected, passed, timings }),
