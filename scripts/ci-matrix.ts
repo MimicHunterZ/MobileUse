@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import type { Demo, Platform } from "../e2e/shared/scenarios.ts";
 import type { Batch } from "../e2e/shared/selection.ts";
 import { type SuiteId, suitePlan } from "../e2e/suites.ts";
-import { isCodeMode, isDartEval, isSwiftEval, nativeSide, planE2E } from "./ci-e2e.ts";
+import {
+  inputCommand,
+  isCodeMode,
+  isDartEval,
+  isSwiftEval,
+  nativeSide,
+  planE2E,
+} from "./ci-e2e.ts";
 
 export const runtimes = {
   "18-5": "iPhone 16 Pro",
@@ -87,6 +94,14 @@ export function devicePlan(paths: string[]): DevicePlan {
   // A direct edit or another consumer that needs the whole suite wins.
   const subsets = new Map<string, string[]>();
   for (const { id, paths: reasons } of affected) {
+    const command = inputCommand(reasons[0] ?? "");
+    if (!full && command && reasons.every((path) => inputCommand(path) === command)) {
+      if (id === "ios/catalog") subsets.set(id, ["gestures"]);
+      if (id === "ios/swiftui-tap")
+        subsets.set(id, ["gesture releases staggered fingers before the next SwiftUI pinch"]);
+      if (id === "flutter/input")
+        subsets.set(id, [command === "doubletap" ? "doubletap 双击" : "gesture 多指手势"]);
+    }
     const scripts = scriptTests[id];
     if (!full && scripts && reasons.every(isCodeMode)) subsets.set(id, scripts);
     if (!full && reasons.every(isSwiftEval)) {

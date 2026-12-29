@@ -1,5 +1,5 @@
 name: CI
-run-name: "N - Flutter iOS all 51 with initialized Apple simctl"
+run-name: "O - Native double tap, multi-touch and interruption batches only"
 
 on:
   # push:
@@ -47,8 +47,8 @@ jobs:
           node --input-type=module <<'NODE' | tee -a "$GITHUB_OUTPUT"
           import assert from 'node:assert/strict';
           import { workflowPlan } from './scripts/ci-changes.ts';
-          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/flutter/fixture.ts","packages/mobileuse-daemon/src/eval/check-snippets.ts","sdk/ios/Sources/MobileUseUIKit/GestureRules.swift"]);
-          gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
+          const { checks, gate, mac, installed, apk } = workflowPlan(["packages/mobileuse-daemon/src/input/doubletap.ts","packages/mobileuse-daemon/src/input/track-progress.ts"]);
+          gate.jobs = gate.jobs.filter(j => j.id.startsWith('ios-')); mac.splice(0, mac.length, ...mac.filter(j => j.id.startsWith('ios-'))); gate.required['mac-host'] = gate.required['android-device'] = checks.tarball = checks.darwin = false; gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
           assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","simulator"]);
           for (const [key, value] of Object.entries({ ...checks, gate, mac, installed, apk })) console.log(key + '=' + JSON.stringify(value));
           NODE

@@ -123,6 +123,17 @@ export function isInputPlanning(path: string) {
   );
 }
 
+export function inputCommand(path: string) {
+  if (path === "packages/mobileuse-daemon/src/input/doubletap.ts") return "doubletap";
+  if (
+    /^packages\/mobileuse-daemon\/(src\/input\/track-progress\.ts|native\/(indigo-gesture\.m|MobileUseGesture\.java))$/.test(
+      path,
+    )
+  )
+    return "gesture";
+  return undefined;
+}
+
 export function isSwiftEval(path: string) {
   return (
     /^packages\/mobileuse-daemon\/src\/eval\/(ios|swift|lldb-dap)\.ts$/.test(path) ||
@@ -444,6 +455,21 @@ function targets(path: string): SuiteId[] | "full" {
         "ios/logs",
         "flutter/catalog",
       ];
+    const command = inputCommand(path);
+    if (command === "doubletap")
+      return [
+        "android/input",
+        "ios/catalog",
+        "flutter/input",
+        "flutter/locate",
+        "flutter/run-input",
+      ];
+    if (command === "gesture") {
+      const side = nativeSide(path);
+      if (side === "android") return ["android/input", "flutter/input"];
+      const hosts: SuiteId[] = ["ios/swipe", "ios/swiftui-tap", "flutter/input"];
+      return side === "ios" ? hosts : ["android/input", ...hosts];
+    }
     if (file.startsWith("input/adb-") || isAndroidTouchHelper(path))
       return input.filter((id) => !id.startsWith("ios/"));
     if (/^(input\/simulator-|native\/(indigo|orientation))/.test(file))
