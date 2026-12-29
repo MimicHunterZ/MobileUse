@@ -234,24 +234,28 @@ async function main() {
   // A local free-form filter across the default set may select only one file.
   checkSelection(expected, values.test && !values.suite ? [] : files, batch?.only);
   writeFileSync(join(dir, "expected.json"), JSON.stringify(expected, null, 2));
-  const finished = startPhase(dir, "vitest");
-  const result = spawnSync(
-    "pnpm",
-    [
-      "exec",
-      "vitest",
-      "run",
-      "--config",
-      "e2e/vitest.config.ts",
-      "--reporter=default",
-      "--reporter=json",
-      `--outputFile.json=${join(dir, "results.json")}`,
-      "--allowOnly=false",
-      ...filters,
-    ],
-    { cwd: root, env, stdio: "inherit" },
-  );
-  finished(result.status === 0);
+  const { withKotlin } = await import("./shared/kotlin.ts");
+  const result = withKotlin(dir, platform, expected, () => {
+    const finished = startPhase(dir, "vitest");
+    const result = spawnSync(
+      "pnpm",
+      [
+        "exec",
+        "vitest",
+        "run",
+        "--config",
+        "e2e/vitest.config.ts",
+        "--reporter=default",
+        "--reporter=json",
+        `--outputFile.json=${join(dir, "results.json")}`,
+        "--allowOnly=false",
+        ...filters,
+      ],
+      { cwd: root, env, stdio: "inherit" },
+    );
+    finished(result.status === 0);
+    return result;
+  });
   const resultFile = join(dir, "results.json");
   const results = existsSync(resultFile) ? JSON.parse(readFileSync(resultFile, "utf8")) : undefined;
   const coverage = counts(root, expected, results);

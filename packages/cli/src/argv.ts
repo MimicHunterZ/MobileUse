@@ -6,6 +6,8 @@ import { commands } from "./definitions/runtime.ts";
 import { commandOptions, type Usage, type ValueType } from "./definitions/types.ts";
 
 type Path = keyof typeof commands;
+type CommandGroup<P = Path> = P extends `${infer Group} ${string}` ? Group : never;
+
 type Spec = (typeof commands)[Path];
 type Token =
   | (typeof queryOptions)[number]
@@ -20,7 +22,7 @@ interface ParsedFlags {
 }
 
 export interface ParsedArgs {
-  readonly path: Path | "daemon" | "skill" | undefined;
+  readonly path: Path | CommandGroup | undefined;
   readonly positionals: readonly string[];
   readonly flags: ParsedFlags;
 }
@@ -74,10 +76,14 @@ interface CommandShape {
 }
 
 const shapes = new Map<Path, CommandShape>();
+const groups = new Map<string, string[]>();
 for (const path of Object.keys(commands) as Path[]) {
   const spec = commands[path];
+  const words = path.split(" ");
+  const [group, subcommand] = words;
+  if (group && subcommand) groups.set(group, [...(groups.get(group) ?? []), subcommand]);
   shapes.set(path, {
-    words: path.split(" "),
+    words,
     maxArgs: Math.max(...spec.usages.map((usage) => usage.args.length)),
     options: commandOptions(spec),
     usages: spec.usages.map(({ args, options }) => ({
@@ -85,6 +91,14 @@ for (const path of Object.keys(commands) as Path[]) {
       options: [...spec.options, ...options],
     })),
   });
+}
+
+function isCommandGroup(path: string): path is CommandGroup {
+  return groups.has(path);
+}
+
+function commandShape(path: ParsedArgs["path"]) {
+  return path && !isCommandGroup(path) ? shapes.get(path) : undefined;
 }
 
 const tokens = new Map<string, Token>();
@@ -99,8 +113,8 @@ function commandPath(positionals: readonly string[]) {
   for (const [path, shape] of shapes) {
     if (shape.words.every((word, index) => positionals[index] === word)) return path;
   }
-  if (positionals.length === 1 && (positionals[0] === "daemon" || positionals[0] === "skill"))
-    return positionals[0];
+  const [first] = positionals;
+  if (positionals.length === 1 && first && isCommandGroup(first)) return first;
   return undefined;
 }
 
@@ -170,10 +184,8 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
   if (!path && positionals[0] !== undefined) {
     const command = positionals[0];
     const subcommand = positionals[1];
-    const choices = [...shapes.values()]
-      .filter(({ words }) => words[0] === command && words.length === 2)
-      .map(({ words }) => words[1]);
-    if (subcommand !== undefined && choices.length > 0) {
+    const choices = groups.get(command);
+    if (subcommand !== undefined && choices) {
       throw new ParseArgvError(
         `Unknown ${command} subcommand "${subcommand}": expected ${choices.join(" or ")}`,
         subcommand ? `${command} ${subcommand}` : command,
@@ -181,7 +193,7 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
     }
     throw new ParseArgvError(`Unknown command: ${command}`, command);
   }
-  const shape = path && path !== "daemon" && path !== "skill" ? shapes.get(path) : undefined;
+  const shape = commandShape(path);
   const allowed = [...queryOptions, ...(shape?.options ?? [prettyOption])];
   for (const [key, name] of repeated) {
     if (!allowed.some((option) => option.name === key && "multiple" in option && option.multiple))
@@ -254,8 +266,12 @@ export function commandArgs(
   env: Record<string, string | undefined>,
 ): CommandArgs {
   const { path, flags } = args;
-  const shape = path && path !== "daemon" && path !== "skill" ? shapes.get(path) : undefined;
-  if (!shape) throw new RpcProtocolError("INVALID_ARGS", "Expected a command path");
+  const shape = commandShape(path);
+  if (!shape)
+    throw new RpcProtocolError(
+      "INVALID_ARGS",
+      path ? `Expected a ${path} subcommand` : "Expected a command path",
+    );
   const usage = matchUsage(shape, args.positionals.slice(shape.words.length));
   if (!usage) throw new RpcProtocolError("INVALID_ARGS", `Invalid arguments for ${path}`);
   const { options, operands } = usage;

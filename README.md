@@ -76,6 +76,8 @@ Release your device lock and report actual results and unverified items.
 
 ### Inspect the live UI
 
+For [Kotlin evaluation](sdk/android/README.md#kotlin-片段编译), check `mobileuse --version`. Starting with protocol 2, run `mobileuse setup android` before acquiring a device lock. Setup may download files from Maven Central and does not renew the lock.
+
 Select the device and the connected app, then acquire a device lock.
 
 ```bash
@@ -185,6 +187,8 @@ unset MOBILEUSE_LOCK
 | **UIKit** | iOS 15+ simulator | SwiftPM or Git CocoaPods | Creation stacks, Storyboard/XIB |
 | **SwiftUI** | iOS 16+ simulator | SwiftPM or Git CocoaPods | Debug source markers |
 | **Flutter** | Flutter 3.35+, Dart 3.9+; Android API 24+ / iOS 16+ simulator | Pinned Git dev dependency | Widget creation locations |
+
+Kotlin projects on Android, including Flutter Android hosts, require Kotlin 2.0.0 or later. Java-only apps do not need the Kotlin plugin.
 
 Android supports both physical devices and emulators through ADB. iOS debugging and input are simulator-only and require a compatible macOS/Xcode environment. iOS native evaluation uses LLDB-DAP, and an existing debugger attachment must be detached before evaluation.
 

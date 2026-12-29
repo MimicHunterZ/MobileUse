@@ -13,6 +13,7 @@ const android = under("android"),
   flutter = under("flutter");
 const logs: SuiteId[] = ["android/logs", "ios/logs", "flutter/logs"];
 const evalSuites: SuiteId[] = ["android/eval", "ios/eval", "flutter/eval"];
+const androidEval: SuiteId[] = ["android/eval", "flutter/eval", "flutter/logs"];
 
 // Unlike a platform flag, a shared fixture can have consumers in different hosts.
 // Include non-import dependencies (scripts, templates and compiler inputs) explicitly.
@@ -20,6 +21,7 @@ const consumers: Record<string, SuiteId[]> = {
   "e2e/input.ts": ["android/input", "ios/lifecycle"],
   "e2e/shared/logs.ts": logs,
   "e2e/shared/eval.ts": evalSuites,
+  "e2e/shared/kotlin.ts": androidEval,
   "e2e/shared/nodes.ts": [...android, ...flutter],
   "e2e/shared/scenarios.ts": ["android/catalog", "ios/catalog", "ios/swiftui-tap", ...flutter],
   "e2e/android/demo.ts": android.filter(
@@ -111,6 +113,19 @@ export function isDocumentation(path: string) {
   );
 }
 
+export function isKotlinToolchain(path: string) {
+  return /^packages\/mobileuse-daemon\/src\/eval\/(kotlin-jars|setup-android|toolchain)\.ts$/.test(
+    path,
+  );
+}
+
+function isAndroidEval(path: string) {
+  return (
+    isKotlinToolchain(path) ||
+    /^packages\/mobileuse-daemon\/src\/eval\/(android|kotlin)\.ts$/.test(path)
+  );
+}
+
 export function isAndroidTouchHelper(path: string) {
   return /^packages\/mobileuse-daemon\/native\/(MobileUse(?:Drag|Gesture|Touch)|build-drag)/.test(
     path,
@@ -154,14 +169,14 @@ function targets(path: string): SuiteId[] | "full" {
   if (path.startsWith("e2e/ios/")) return ios;
   if (path.startsWith("e2e/flutter/")) return flutter;
   if (path.startsWith("e2e/compose/")) return ["android/touch"];
-  if (path === "scripts/test-indigo.sh") return [];
+  if (path === "scripts/test-indigo.sh" || path === "scripts/CheckKotlinRuntime.java") return [];
   if (
     /^(e2e\/android-performance(\.test)?\.mjs|sdk\/android\/(central\/|maven-test\/|check-maven\.py))/.test(
       path,
     )
   )
     return [];
-  if (path === "scripts/npm-check.ts") return [];
+  if (path === "scripts/npm-check.ts" || path === "scripts/npm-android.ts") return [];
   if (/^scripts\/npm-/.test(path)) return ["ios/package"];
   if (path.startsWith("demos/ios/")) {
     if (path.endsWith("/Controls.swift")) return ["ios/controls", "ios/catalog"];
@@ -233,8 +248,7 @@ function targets(path: string): SuiteId[] | "full" {
     /\/Xml(LocationLookup|SourceTag)\.kt$/.test(path)
   )
     return ["android/locate-apk", "android/locate"];
-  if (/^sdk\/android\/.*\/(EvalEncoder|EvalModule)\.kt$/.test(path))
-    return ["android/eval", "flutter/eval", "flutter/logs"];
+  if (/^sdk\/android\/.*\/(EvalEncoder|EvalModule)\.kt$/.test(path)) return androidEval;
   if (
     /^sdk\/android\/.*\/(ViewProvider|PageCollector|UiModule|A11ySupport|WindowRoots)\.kt$/.test(
       path,
@@ -357,8 +371,7 @@ function targets(path: string): SuiteId[] | "full" {
     if (/^logs\/ios/.test(file)) return ["ios/logs", "flutter/logs"];
     if (file === "native/console.c") return ["ios/logs", "flutter/logs", "ios/package"];
     if (/^(logs\/|(commands|definitions)\/logs\.|log-pipe)/.test(file)) return logs;
-    if (/^eval\/(android|kotlin|toolchain)\./.test(file))
-      return ["android/eval", "flutter/eval", "flutter/logs"];
+    if (isAndroidEval(path)) return androidEval;
     if (/^eval\/(ios|swift|lldb-dap)\./.test(file))
       return ["ios/eval", "flutter/eval", "flutter/logs"];
     if (/^eval\/(dart|flutter)/.test(file)) return ["flutter/eval", "flutter/input"];
@@ -408,6 +421,7 @@ function targets(path: string): SuiteId[] | "full" {
 
 // Flutter is one suite directory but the native integrations are separate consumers.
 export function nativeSide(path: string) {
+  if (path === "e2e/shared/kotlin.ts") return "android";
   if (path.startsWith("sdk/android/") || path.startsWith("sdk/flutter/mobileuse_flutter/android/"))
     return "android";
   if (path.startsWith("sdk/ios/") || path.startsWith("sdk/flutter/mobileuse_flutter/ios/"))
@@ -421,9 +435,8 @@ export function nativeSide(path: string) {
   if (!path.startsWith("packages/mobileuse-daemon/")) return undefined;
   const file = path.slice("packages/mobileuse-daemon/".length);
   if (
-    /^src\/(logs\/android|input\/adb-|discovery\/adb-|eval\/(kotlin|android|toolchain))/.test(
-      file,
-    ) ||
+    /^src\/(logs\/android|input\/adb-|discovery\/adb-)/.test(file) ||
+    isAndroidEval(path) ||
     isAndroidTouchHelper(path)
   )
     return "android";

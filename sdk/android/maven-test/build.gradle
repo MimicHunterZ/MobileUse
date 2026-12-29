@@ -1,7 +1,7 @@
 plugins {
     id 'com.android.application' version '8.11.1' apply false
-    id 'org.jetbrains.kotlin.android' version '2.1.20' apply false
-    id 'org.jetbrains.kotlin.plugin.compose' version '2.1.20' apply false
+    id 'org.jetbrains.kotlin.android' apply false
+    id 'org.jetbrains.kotlin.plugin.compose' apply false
 }
 
 subprojects {
@@ -19,22 +19,33 @@ subprojects {
             targetSdk 35
         }
     }
-    dependencies {
+    if (!project.hasProperty('withoutSdk')) dependencies {
         debugImplementation "io.github.mimichunterz:mobileuse-sdk:$sdkVersion"
     }
     tasks.register('checkGraphs') {
         doLast {
-            assert configurations.releaseCompileClasspath.resolvedConfiguration.resolvedArtifacts.every {
-                it.moduleVersion.id.group != 'io.github.mimichunterz'
-            }
-            ['debug', 'release'].each { type ->
-                def artifacts = configurations["${type}RuntimeClasspath"].resolvedConfiguration.resolvedArtifacts
-                def found = artifacts.findAll { it.moduleVersion.id.group == 'io.github.mimichunterz' }
-                def expected = type == 'debug' ? ['sdk', 'core', 'transport', 'protocol'] : []
-                if (type == 'debug' && project.name == 'compose') expected.add('compose')
+            ['debugCompileClasspath', 'debugRuntimeClasspath', 'releaseCompileClasspath', 'releaseRuntimeClasspath'].each { name ->
+                def modules = configurations[name].resolvedConfiguration.resolvedArtifacts.collect { it.moduleVersion.id }
+                def found = modules.findAll { it?.group == 'io.github.mimichunterz' }
+                def integrated = name.startsWith('debug') && !project.hasProperty('withoutSdk')
+                def expected = integrated ? ['sdk', 'core', 'protocol'] : []
+                if (integrated && name == 'debugRuntimeClasspath') expected.add('transport')
+                if (integrated && project.name == 'compose') expected.add('compose')
                 assert found.collect { it.name }.sort() == expected.collect { "mobileuse-$it".toString() }.sort()
-                assert found.every { it.moduleVersion.id.version == sdkVersion }
-                println "${project.name} $type MobileUse: ${found*.name}"
+                assert found.every { it.version == sdkVersion }
+                def stdlib = modules.findAll { it?.group == 'org.jetbrains.kotlin' && it.name == 'kotlin-stdlib' }
+                assert stdlib.size() == (project.name == 'view' && !integrated ? 0 : 1)
+                def version = stdlib ? stdlib.first().version : 'none'
+                if (project.name == 'view' && integrated) assert version == '2.0.0'
+                println "${project.name} $name kotlin-stdlib $version MobileUse: ${found*.name}"
+                if (project.hasProperty('baseline') && project.name != 'view') {
+                    def file = new File(baseline, "${project.name}-$name")
+                    if (!project.hasProperty('withoutSdk')) {
+                        assert version == file.text
+                    } else {
+                        file.text = version
+                    }
+                }
             }
         }
     }

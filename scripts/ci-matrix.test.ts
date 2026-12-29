@@ -145,6 +145,19 @@ test("direct, shared and platform-specific edits never request unrelated hosts",
     "26-0 ios/logs",
   ]);
   expect(runs("packages/mobileuse-daemon/src/logs/android.ts")).toEqual(["api-35 android/logs"]);
+  for (const path of [
+    "e2e/shared/kotlin.ts",
+    ...["kotlin", "toolchain", "kotlin-jars", "setup-android"].map(
+      (file) => `packages/mobileuse-daemon/src/eval/${file}.ts`,
+    ),
+  ]) {
+    expect(runs(path)).toEqual(["api-35 android/eval"]);
+    expect(
+      devicePlan([path])
+        .manual.map((item) => item.id)
+        .sort(),
+    ).toEqual(["flutter/eval", "flutter/logs"]);
+  }
   expect(runs("packages/mobileuse-daemon/src/logs/android.ts", "e2e/flutter/logs.e2e.ts")).toEqual([
     "26-0 flutter/logs",
     "api-35 android/logs",

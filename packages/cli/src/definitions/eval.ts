@@ -60,6 +60,7 @@ export function evalCommand(protocol: EvalProtocol) {
       },
     ],
     conditions: [
+      "Android 原生求值需先在相同的 MOBILEUSE_HOME 下执行 mobileuse setup android。",
       "持有设备锁，选定唯一的已连接 Debug 应用。Android 允许后台求值。iOS 模拟器需在 macOS 上运行，原生与 Flutter 求值都要求应用在前台。",
     ],
     constraints: [

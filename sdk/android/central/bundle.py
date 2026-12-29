@@ -19,6 +19,7 @@ After VALIDATED and explicit release approval, use the returned deployment ID:
 import argparse
 import hashlib
 import io
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -29,6 +30,7 @@ import xml_locate
 
 GROUP = "io.github.mimichunterz"
 VERSION = (Path(__file__).resolve().parents[3] / "VERSION").read_text().strip()
+STDLIB = "2.0.0"
 DEPS = {
     "sdk": {"core": "compile", "transport": "runtime"},
     "core": {"protocol": "compile"},
@@ -41,6 +43,48 @@ DEPS = {
 def artifacts(repo):
     yield from sdk_artifacts(repo)
     yield from xml_locate.artifacts(repo, VERSION)
+
+
+def check_metadata(jar):
+    # These five modules are Kotlin-only, including nested and synthetic classes.
+    with ZipFile(jar) as archive:
+        classes = [name.removesuffix(".class").replace("/", ".") for name in archive.namelist() if name.endswith(".class")]
+    if not classes:
+        raise ValueError(f"{jar}: no Kotlin classes")
+    output = subprocess.check_output(["javap", "-v", "-classpath", jar, *classes], text=True)
+    metadata = [line.strip() for line in output.splitlines() if line.strip().startswith("mv=[")]
+    if len(metadata) != len(classes):
+        raise ValueError(f"{jar}: found {len(metadata)} Kotlin metadata versions for {len(classes)} classes")
+    for name, version in zip(classes, metadata):
+        if version != "mv=[2,0,0]":
+            raise ValueError(f"{jar}: {name} has unexpected Kotlin metadata {version}")
+    return len(classes)
+
+
+def check_kotlin(base, kind, pom):
+    kotlin = "org.jetbrains.kotlin"
+    deps = [(d.findtext("version"), d.findtext("scope"))
+            for d in pom.findall("dependencies/dependency")
+            if d.findtext("groupId") == kotlin and d.findtext("artifactId") == "kotlin-stdlib"]
+    if deps != [(STDLIB, "compile")]:
+        raise ValueError(f"{base}: unexpected POM stdlib {deps}")
+    variants = json.loads(Path(f"{base}.module").read_text())["variants"]
+    for usage in ("java-api", "java-runtime"):
+        variant, = (v for v in variants if v["attributes"].get("org.gradle.usage") == usage
+                    and v["attributes"].get("org.gradle.category") == "library")
+        versions = [d["version"] for d in variant["dependencies"]
+                    if d["group"] == kotlin and d["module"] == "kotlin-stdlib"]
+        if versions != [{"requires": STDLIB}]:
+            raise ValueError(f"{base}: unexpected {usage} stdlib {versions}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        jar = Path(f"{base}.{kind}")
+        if kind == "aar":
+            with ZipFile(jar) as aar:
+                jar = Path(tmp) / f"{base.name}.jar"
+                jar.write_bytes(aar.read("classes.jar"))
+        count = check_metadata(jar)
+    print(f"{base.name}: Kotlin metadata 2.0.0 ({count} classes) and stdlib {STDLIB} (POM, java-api, java-runtime)")
 
 
 def sdk_artifacts(repo):
@@ -64,6 +108,7 @@ def sdk_artifacts(repo):
                   for d in pom.findall("dependencies/dependency") if d.findtext("groupId") == GROUP}
         if actual != {f"mobileuse-{k}": (v, VERSION) for k, v in edges.items()}:
             raise ValueError(f"{name}: incorrect dependencies {actual}")
+        check_kotlin(base, kind, pom)
         for suffix in (f".{kind}", ".module", ".pom", "-sources.jar", "-javadoc.jar"):
             path = Path(f"{base}{suffix}")
             if suffix.endswith(("jar", "aar")):

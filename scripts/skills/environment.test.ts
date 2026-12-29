@@ -81,6 +81,10 @@ test("lock references cover acquisition, inspection and release", () => {
 test("environment commands reject invalid arguments without starting mobileuse-daemon", () => {
   const { run } = install();
   for (const args of [
+    ["setup"],
+    ["setup", "ios"],
+    ["setup", "android", "extra"],
+    ["setup", "android", "--device", "A"],
     ["daemon", "status", "--full"],
     ["daemon", "stop", "extra"],
     ["devices", "--pretty", "--pretty"],

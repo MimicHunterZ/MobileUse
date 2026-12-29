@@ -1,6 +1,9 @@
-import { getDaemonMetadata, type MobileUsePaths } from "@mimichunterz/mobileuse-daemon/client";
+import {
+  getDaemonMetadata,
+  type MobileUsePaths,
+  setupAndroid,
+} from "@mimichunterz/mobileuse-daemon/client";
 import { DaemonMethod, type JsonValue } from "@mimichunterz/mobileuse-protocol";
-import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import {
   commandArgs,
   diagnosticTimeoutMs,
@@ -59,11 +62,9 @@ export async function runCli(
       return jsonSuccess("help", { commands: helpCommands }, startedAt, pretty);
     }
 
-    if (parsed.path === "daemon" || parsed.path === "skill")
-      throw new RpcProtocolError("INVALID_ARGS", `Expected a ${parsed.path} subcommand`);
-
     const args = commandArgs(parsed, env);
     const success = (data: JsonValue) => jsonSuccess(args.path, data, startedAt, pretty);
+    if (args.path === "setup android") return success(await setupAndroid(options.paths));
     if (args.path === "skill install") return success(installSkill(args.values.dir));
     if (args.path === "daemon status" || args.path === "daemon stop") {
       const method =

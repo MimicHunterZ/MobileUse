@@ -56,6 +56,8 @@ def run(mobileuse, device, apk, flutter=False):
     def adb(*args):
         return subprocess.check_output(["adb", "-s", device, *args], text=True, timeout=180).strip()
 
+    if not flutter:
+        mobileuse("setup", "android")
     assert device.startswith("emulator-")
     app = "dev.mobileuse.snapshot_demo" if flutter else "fixture.viewhost"
     assert f"package:{app}" not in adb("shell", "pm", "list", "packages").splitlines()

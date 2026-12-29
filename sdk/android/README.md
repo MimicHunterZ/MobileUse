@@ -6,7 +6,10 @@
 
 ### 环境与版本
 
-- 保留工程现有的 Gradle、AGP、Kotlin、minSdk、版本目录和构建变体；不为接入擅自升级工具链或提高最低系统版本。
+本页的 Kotlin 基线和 `setup android` 从协议 2 起生效。用 `mobileuse --version` 核对协议。使用开发构建时，请从同一提交构建 CLI 和 SDK。
+
+- Kotlin 宿主要求 Kotlin 2.0.0+。使用独立 Kotlin Gradle Plugin（KGP）的 1.x 工程需先升级到 2.0.0 或宿主依赖要求的更高版本。AGP 内置 Kotlin 的工程沿用内置方式。纯 Java 工程无需应用 Kotlin 插件，Debug 依赖会提供标准库。
+- Kotlin 下限与设备系统版本相互独立。保留原有 `minSdk`（最低 24）、版本目录和构建变体。MobileUse 不改写宿主工程。
 - 准备可通过 ADB 连接的 Android 设备或模拟器。SDK、Compose 扩展和 XML 插件使用同一发布版本。
 
 ### View
@@ -40,6 +43,17 @@ android {
 
 构建并运行 Debug 变体，确认前台应用可被发现，能够读取真实业务控件；启用源码定位时，核对返回位置与实际源文件。
 
+### 核对 Kotlin 依赖
+
+接入前后在同一变体分别检查编译和运行依赖。将 `:app` 和变体名替换为实际值。
+
+```sh
+./gradlew :app:dependencyInsight --configuration debugCompileClasspath --dependency org.jetbrains.kotlin:kotlin-stdlib
+./gradlew :app:dependencyInsight --configuration debugRuntimeClasspath --dependency org.jetbrains.kotlin:kotlin-stdlib
+```
+
+以最终解析出的版本为准。SDK 构建使用 KGP 2.1.20，对外的 Kotlin 语言和 API 为 2.0，声明 stdlib 2.0.0。已有 2.0.0 及以上标准库的宿主应保持原版本，无需强制对齐编译器。此基线从包含 [#133](https://github.com/MimicHunterZ/MobileUse/issues/133) 的构建生效，旧发布物的依赖差异见 [ADR 0026](../../docs/adr/0026-android-kotlin-toolchain.md)。
+
 ### Release 隔离
 
 构建宿主 Release 变体，核对实际 Release runtime classpath、合并 Manifest 和 APK。Release 中不应包含 MobileUse 调试 SDK、初始化器、Provider 服务声明或调试实现。如果启用了 XML 定位插件，还须确认 APK 内没有 `MOBILEUSE_XML_2|` 源码标记（包括 UTF-16LE 编码）。允许其他业务依赖使用 AndroidX Startup；不应删除宿主原本需要的初始化器。
@@ -64,15 +78,14 @@ id("io.github.mimichunterz.mobileuse.xml-locate") version "0.1.2"
 
 ## Kotlin 片段编译
 
-Kotlin 运行态求值不需要额外的宿主依赖、构建插件或导出的类文件。修改业务代码后按原流程构建和安装应用即可。
+升级时请先用原 CLI [停止旧守护进程](../../.agents/skills/mobileuse/references/daemon-stop.md)，同步更新 CLI 和 SDK 并重新构建 Debug 应用。首次使用 Kotlin 求值或升级 CLI 后，在申请设备锁前执行 [setup android](../../.agents/skills/mobileuse/references/setup-android.md)。无需连接设备。准备好 `PATH` 中的 JDK（建议 17+，含 `java`、`jar`）、Android SDK Platform 和 Build Tools。非标准 SDK 目录请先设置 `ANDROID_HOME`。
 
-开发机需要可在 `PATH` 中执行的 `java`、Kotlin 编译器及 Android SDK。`mobileuse-daemon` 使用启动时的环境查找工具，编译过程不访问宿主工程，也不下载依赖。
+```sh
+mobileuse setup android
+# 连接 Debug 应用、选定目标并取得设备锁后
+mobileuse eval --runtime native '42'
+```
 
-| 工具 | 查找方式 |
-|---|---|
-| Kotlin 编译器和标准库 | 指定 `KOTLIN_HOME` 时使用该安装目录。否则先从 `PATH` 中的 `kotlinc` 定位，再查找默认安装位置的 Android Studio 内置编译器 |
-| Android 平台与 D8 | 使用 `ANDROID_HOME`、`ANDROID_SDK_ROOT` 或系统默认 SDK 目录。分别选择本机已安装且包含目标 JAR 的最高数字版本 |
+工具链安装在 `$MOBILEUSE_HOME/toolchains/kotlin/2.0.21`，主目录默认是 `~/.mobileuse`。安装优先复制本机内容匹配的 JAR，全部缺失时需从 Maven Central 下载约 64 MiB。求值本身离线运行，不读取宿主工程，也无需在 App 中添加第二份标准库。缺件或校验失败时返回 `COMPILE_ERROR`、`not_started`，在同一主目录重新安装即可。
 
-非标准安装路径可在启动守护进程前设置 `KOTLIN_HOME` 和 `ANDROID_HOME`。`KOTLIN_HOME` 下应包含 `lib/kotlin-compiler.jar` 和 `lib/kotlin-stdlib.jar`。工具缺失时返回 `COMPILE_ERROR`，用户代码尚未执行。
-
-片段运行时使用设备的 Android API 和应用包含的 Kotlin 标准库。调用较新 API 前需核对运行环境。
+片段只可见 Kotlin 2.0 API、stdlib 2.0.0 和开发机选定的 Android 平台。访问业务类需反射。实际执行使用设备上的 Android API 和 App 的标准库。D8 的 `--min-api 24` 不会补齐高版本 Framework 类，调用前可先读 `android.os.Build.VERSION.SDK_INT`。失败后按 [eval 回执](../../.agents/skills/mobileuse/references/eval.md#失败与取消)核对副作用，再决定是否换用其他方法。

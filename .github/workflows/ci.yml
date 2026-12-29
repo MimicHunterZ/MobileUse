@@ -144,7 +144,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -165,8 +165,9 @@ jobs:
           :mobileuse-sdk:testDebugUnitTest
           :mobileuse-core:assembleDebug :mobileuse-transport:assembleDebug :mobileuse-sdk:assembleDebug :demo-app:assembleDebug
           :mobileuse-sdk:assembleDebugAndroidTest :demo-app:assembleDebugAndroidTest
-      - name: Test XML source markers
-        run: sdk/android/gradlew -p sdk/android/xml-locate-plugin test
+      # stageCentral also runs the XML source marker tests.
+      - name: Check Kotlin metadata, before/after classpaths and consumer APKs
+        run: python3 -B sdk/android/check-maven.py --max-workers=3
 
   android-device:
     name: Android emulator / SDK and CLI
@@ -231,7 +232,7 @@ jobs:
     needs: changes
     if: fromJSON(needs.changes.outputs.gate).required['mac-host']
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 45
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
       HOMEBREW_NO_AUTO_UPDATE: "1"
@@ -265,6 +266,7 @@ jobs:
           export PATH="$prefix/opt/lld/bin:$PATH"
           pnpm --filter @mimichunterz/mobileuse run pack:local
           node scripts/npm-check.ts
+          node scripts/npm-android.ts
       - name: Test Darwin log and input backends
         if: needs.changes.outputs.darwin == 'true'
         run: >-
@@ -409,9 +411,14 @@ jobs:
         if: needs.changes.outputs.flutter_android == 'true'
         run: bash scripts/check-flutter-bridge.sh android
       # The generated plugin registrant also calls the Dart entry point.
-      - name: Build a Flutter host with the minimum Kotlin Gradle plugin
-        if: matrix.flutter == '3.35.0'
-        run: bash scripts/check-flutter-bridge.sh android-host
+      - name: Compare Flutter host classpaths before and after Android integration
+        if: needs.changes.outputs.flutter_android == 'true' || matrix.flutter == '3.35.0'
+        run: |
+          case "${{ matrix.flutter }}" in
+            3.35.0) bash scripts/check-flutter-bridge.sh android-host ;;
+            3.50.3) bash scripts/check-flutter-bridge.sh android-host-builtin ;;
+            *) bash scripts/check-flutter-bridge.sh android-host-current ;;
+          esac
 
       - run: node scripts/ci-device.ts
       - *upload-proof

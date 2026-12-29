@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { skipNestedBlockComment } from "./comments.ts";
-import { androidToolchain } from "./toolchain.ts";
+import { androidPlatformIssue, androidToolchain } from "./toolchain.ts";
 
 function bodyStart(code: string): number {
   const header = /\s+|\/\/[^\r\n]*|\/\*|import(?=\s|\/\*)/y;
@@ -29,6 +29,8 @@ function bodyStart(code: string): number {
 }
 
 const snippetPackage = "io.github.mimichunterz.mobileuse.eval";
+const factorySignature =
+  "fun create(app: android.app.Application, self: kotlin.Any?): suspend () -> kotlin.Any? {";
 
 // Snippet imports and aliases must not change the types used by the helpers.
 const suspendHelpers = `package ${snippetPackage}
@@ -60,7 +62,7 @@ function wrapSnippet(code: string): string {
     throw new RpcProtocolError("INVALID_ARGS", "Expected a Kotlin snippet");
   return `package ${snippetPackage}
 ${code.slice(0, first)}
-fun create(app: android.app.Application, self: kotlin.Any?): suspend () -> kotlin.Any? {
+${factorySignature}
     suspend fun execute(): kotlin.Any? {
         val result = kotlin.run {
 ${code.slice(first)}
@@ -71,7 +73,10 @@ ${code.slice(first)}
 }`;
 }
 
-async function java(args: string[], signal: AbortSignal) {
+const javaStartupError =
+  /UnsupportedClassVersionError:|Unable to locate a Java Runtime|Could not create the Java Virtual Machine/;
+
+async function java(args: string[], signal: AbortSignal, android: string) {
   signal.throwIfAborted();
   const output: Buffer[] = [];
   let failure: Error | undefined;
@@ -87,17 +92,24 @@ async function java(args: string[], signal: AbortSignal) {
   });
   signal.throwIfAborted();
   if (status !== 0 || failure) {
-    throw new RpcProtocolError(
-      "COMPILE_ERROR",
-      Buffer.concat(output).toString().trim() || failure?.message || `Java exited with ${status}`,
-    );
+    const reason =
+      Buffer.concat(output).toString().trim() || failure?.message || `Java exited with ${status}`;
+    // K2 echoes user code. A broken platform can also produce a diagnostic on our factory.
+    const sourceError = /Snippet\.kt:\d+:\d+: error:/.test(reason);
+    let hint = "";
+    if (failure || (!sourceError && javaStartupError.test(reason)))
+      hint = "Check java on PATH (use JDK 17+).";
+    else if (args.includes("com.android.tools.r8.D8")) hint = "Check Android SDK Build Tools (D8).";
+    else if (!sourceError || reason.includes(factorySignature))
+      hint = await androidPlatformIssue(android, signal);
+    throw new RpcProtocolError("COMPILE_ERROR", hint ? `${hint}\n${reason}` : reason);
   }
 }
 
-export async function compileKotlin(code: string, signal: AbortSignal) {
+export async function compileKotlin(code: string, signal: AbortSignal, home?: string) {
   const dir = await mkdtemp(join(tmpdir(), "mobileuse-eval-"));
   try {
-    const { compiler, stdlib, android, d8 } = await androidToolchain();
+    const { compiler, stdlib, android, d8 } = await androidToolchain(signal, home);
     const source = join(dir, "Snippet.kt");
     const helpers = join(dir, "SuspendHelpers.kt");
     const jar = join(dir, "snippet.jar");
@@ -111,9 +123,10 @@ export async function compileKotlin(code: string, signal: AbortSignal) {
         "-no-jdk",
         "-no-stdlib",
         "-no-reflect",
-        // Kotlin 2.5 wraps suspend tail calls with TailCallAsyncStackTraceEntryKt.
-        // The snippet runs against the app's stdlib, which may lack this helper.
-        "-XXLanguage:-WrapContinuationForTailCallFunctions",
+        "-language-version",
+        "2.0",
+        "-api-version",
+        "2.0",
         "-jvm-target",
         "17",
         "-classpath",
@@ -124,6 +137,7 @@ export async function compileKotlin(code: string, signal: AbortSignal) {
         helpers,
       ],
       signal,
+      android,
     );
     await java(
       [
@@ -141,6 +155,7 @@ export async function compileKotlin(code: string, signal: AbortSignal) {
         jar,
       ],
       signal,
+      android,
     );
     const files = (await readdir(dir)).filter((name) => name.endsWith(".dex")).sort();
     const dex = await Promise.all(files.map((file) => readFile(join(dir, file), "base64")));

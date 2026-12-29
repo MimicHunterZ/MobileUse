@@ -6,6 +6,7 @@
 |---|---|
 | 宿主 SDK 接入 | [Android](../sdk/android/README.md) · [iOS](../sdk/ios/README.md) · [Flutter](../sdk/flutter/README.md) |
 | 安装或更新手册 | [skill install](../.agents/skills/mobileuse/references/skill-install.md) |
+| 安装或修复 Kotlin 求值工具链 | [setup android](../.agents/skills/mobileuse/references/setup-android.md) |
 | 选择设备和应用 | [devices](../.agents/skills/mobileuse/references/devices.md)、[apps](../.agents/skills/mobileuse/references/apps.md)、[全局参数与环境变量](../.agents/skills/mobileuse/SKILL.md#全局参数与环境变量) |
 | 管理设备锁 | [lock](../.agents/skills/mobileuse/references/lock.md)、[locks](../.agents/skills/mobileuse/references/locks.md)、[unlock](../.agents/skills/mobileuse/references/unlock.md) |
 | 查询设备日志 | [logs](../.agents/skills/mobileuse/references/logs.md) |

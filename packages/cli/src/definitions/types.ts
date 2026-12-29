@@ -40,7 +40,7 @@ export interface CommandSpec {
   conditions: readonly string[];
   output:
     | { format: "jsonl"; result: "logs"; fields: Readonly<Record<string, string>> }
-    | { format: "dynamic"; result: "run" | "skill install"; description: string }
+    | { format: "dynamic"; result: "run" | "skill install" | "setup android"; description: string }
     | {
         format: "tree";
         result: "tree";

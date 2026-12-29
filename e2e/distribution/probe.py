@@ -25,6 +25,8 @@ def installed(work, evidence, tarball, checks, flutter_root=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith("MOBILEUSE_")}
     if flutter_root:
         env["FLUTTER_ROOT"] = str(flutter_root)
+    # Keep npm and the daemon isolated, while allowing setup to copy verified JARs.
+    env.setdefault("GRADLE_USER_HOME", str(Path.home() / ".gradle"))
     env.update(HOME=str(home), MOBILEUSE_HOME=str(home / "daemon"))
     (work / "package.json").write_text('{"private":true}')
 
@@ -44,7 +46,7 @@ def installed(work, evidence, tarball, checks, flutter_root=None):
 
     def mobileuse(*args):
         result = subprocess.run([exe, *args], cwd=work, env=env, text=True, stdout=subprocess.PIPE,
-                                timeout=100)
+                                timeout=1800 if args[:2] == ("setup", "android") else 100)
         print(*args, result.returncode, result.stdout.strip(), flush=True)
         result.check_returncode()
         response = json.loads(result.stdout)
