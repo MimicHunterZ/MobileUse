@@ -2,9 +2,12 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { IOS_EVAL_WORKER_THREAD_NAME } from "@mimichunterz/mobileuse-protocol";
 import { beforeAll, expect, it, onTestFinished } from "vitest";
 import { createMobileUse, type MobileUse } from "../shared/cli.ts";
 import { observeSuspendedEval, relock } from "../shared/eval.ts";
+import { runDirectory } from "../shared/run.ts";
+import { measure } from "../shared/timing.ts";
 import { dataFile, one, ref, walk } from "./fixture.ts";
 import { device, install, launch, output, sim, waitApp } from "./host.ts";
 
@@ -19,19 +22,18 @@ beforeAll(() => {
 
 async function startEvalSession() {
   const bundle = demoBundle;
-  const pid = launch(device, bundle, ["-scenario", "eval"]);
   const cli = createMobileUse();
-  let closed = false;
+  let pid: number | undefined;
   onTestFinished(() => {
-    if (closed) return;
-    closed = true;
     try {
-      sim("terminate", device, bundle);
+      if (pid) sim("terminate", device, bundle);
     } catch {}
     cli.close();
   });
-  const lockId = cli("lock", "-d", device).lockId;
+  // Keep device discovery out of the first simulator launch, as in fixture.run.
+  const lockId = measure(runDirectory(), "acquire device", () => cli("lock", "-d", device).lockId);
   cli.env.MOBILEUSE_LOCK = lockId;
+  pid = launch(device, bundle, ["-scenario", "eval"]);
   await waitApp(cli, device, bundle, pid);
   return { cli, bundle, pid, lockId };
 }
@@ -133,30 +135,20 @@ it("evaluates on worker and main threads without snapshots, accesses internal/pr
   const { cli, bundle } = await startEvalSession();
   const targetFlags = ["-d", device, "-a", bundle];
 
-  // First run UIKit on the main actor after LLDB detaches. The following
-  // worker expression still exercises synchronous evaluation under LLDB.
-  expect(
-    cli(
-      ...evalArgs,
-      ...targetFlags,
-      "--thread",
-      "main",
-      "await Task.yield()\nreturn app.applicationState == .active",
-    ),
-  ).toEqual({ thread: "main", value: true });
-
-  const file = join(cli.home, "query.swift");
-  writeFileSync(
-    file,
-    `/* Header /* nested */ */
-import /* Foundation */ Foundation
+  // Let the app run while Foundation bridges the heterogeneous result. The
+  // synchronous file below still has to execute on the dedicated LLDB worker.
+  const foundation = cli(
+    ...evalArgs,
+    ...targetFlags,
+    "--thread",
+    "main",
+    `await Task.yield()
 let cycle = NSMutableArray()
 cycle.add(cycle)
 let dict: [AnyHashable: Any] = [1: "one"]
 return [
+  "active": app.applicationState == .active,
   "app": Bundle.main.bundleIdentifier as Any,
-  "selfIsNil": self == nil,
-  "worker": !Thread.isMainThread,
   "nsBool": NSNumber(value: true),
   "nsOne": NSNumber(value: 1),
   "bigInt": Int64.max,
@@ -167,19 +159,30 @@ return [
 `,
   );
 
-  const workerOut = cli(...evalArgs, ...targetFlags, "--file", file);
-  expect(workerOut.thread).toBe("worker");
-  expect(workerOut.value).toMatchObject({
+  expect(foundation.thread).toBe("main");
+  expect(foundation.value).toMatchObject({
+    active: true,
     app: bundle,
-    selfIsNil: true,
-    worker: true,
     nsBool: true,
     nsOne: 1,
     bigInt: "9223372036854775807",
     nan: "NaN",
     pairs: [[1, "one"]],
   });
-  expect(workerOut.value.cycle[0].handle).toMatch(/^obj_[a-f0-9]{32}$/);
+  expect(foundation.value.cycle[0].handle).toMatch(/^obj_[a-f0-9]{32}$/);
+
+  const file = join(cli.home, "query.swift");
+  writeFileSync(
+    file,
+    `/* Header /* nested */ */
+import /* Foundation */ Foundation
+return [self == nil, !Thread.isMainThread, Thread.current.name as Any] as [Any]
+`,
+  );
+  expect(cli(...evalArgs, ...targetFlags, "--file", file)).toEqual({
+    thread: "worker",
+    value: [true, true, IOS_EVAL_WORKER_THREAD_NAME],
+  });
 
   const artifacts = join(cli.home, "artifacts");
   expect(existsSync(artifacts) ? readdirSync(artifacts) : []).toEqual([]);
