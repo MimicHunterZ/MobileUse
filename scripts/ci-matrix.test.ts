@@ -287,7 +287,10 @@ function coverage(gate: Gate, sdkBridge = gate.iosBridge === "ios") {
       name,
       {
         result: active ? "success" : "skipped",
-        outputs: { bridge: name === "ios" && sdkBridge ? "success" : "skipped" },
+        outputs: {
+          bridge: name === "ios" && sdkBridge ? "success" : "skipped",
+          ...(name === "mac-host" && { swiftSnippet: "success", dartSnippet: "success" }),
+        },
       },
     ]),
   );
@@ -475,6 +478,29 @@ test("selects the Flutter consumers of each Eval runtime, including the Dart con
   for (const file of ["VERSION", "e2e/flutter/logs.e2e.ts"])
     expect(flutter(dart, file)?.find((b) => b.suites.includes("logs"))?.only).toBeUndefined();
 });
+
+test.each(["swift", "dart"])(
+  "checks pure %s parsing on the host and requires compiler evidence",
+  (language) => {
+    const file = `packages/mobileuse-daemon/src/eval/${language}-parser.ts`;
+    const { gate } = workflowPlan([file]);
+    expect(gate.jobs).toEqual([]);
+    expect(gate.required["mac-host"]).toBe(true);
+    const { needs, evidence } = coverage(gate);
+    const key = `${language}Snippet`;
+    const missing = { ...needs, "mac-host": { result: "success", outputs: {} } };
+    expect(() => verifyCI(gate, missing, evidence, "sha")).toThrow(key);
+    verifyCI(
+      gate,
+      { ...needs, "mac-host": { result: "success", outputs: { [key]: "success" } } },
+      evidence,
+      "sha",
+    );
+    const wrapper = file.replace("-parser", "");
+    expect(runs(file, wrapper)).toEqual(runs(wrapper));
+    expect(runs(wrapper).length).toBeGreaterThan(0);
+  },
+);
 
 test("script-only edits cover each language while an Eval change takes priority per host", () => {
   const script = "packages/cli/src/code-mode/execution.ts";

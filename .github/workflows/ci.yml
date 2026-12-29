@@ -233,6 +233,9 @@ jobs:
   mac-host:
     name: Darwin backends and CLI package
     needs: changes
+    outputs:
+      swiftSnippet: ${{ steps.swiftSnippet.outcome }}
+      dartSnippet: ${{ steps.dartSnippet.outcome }}
     if: fromJSON(needs.changes.outputs.gate).required['mac-host']
     runs-on: macos-15
     timeout-minutes: 45
@@ -270,6 +273,17 @@ jobs:
           pnpm --filter @mimichunterz/mobileuse run pack:local
           node scripts/npm-check.ts
           node scripts/npm-android.ts
+      - name: Compile Swift Eval snippets
+        id: swiftSnippet
+        if: fromJSON(needs.changes.outputs.gate).swiftSnippet
+        run: node packages/mobileuse-daemon/src/eval/check-snippets.ts swift
+      - uses: subosito/flutter-action@v2
+        if: fromJSON(needs.changes.outputs.gate).dartSnippet
+        with: *flutter-toolchain
+      - name: Compile Dart Eval snippets
+        id: dartSnippet
+        if: fromJSON(needs.changes.outputs.gate).dartSnippet
+        run: node packages/mobileuse-daemon/src/eval/check-snippets.ts dart
       - name: Test Darwin log and input backends
         if: needs.changes.outputs.darwin == 'true'
         run: >-

@@ -163,7 +163,9 @@ function targets(path: string): SuiteId[] | "full" {
     /^packages\/cli\/src\/(argv|help|exit-codes|output|skill|(commands|definitions)\/eval)\.ts$/.test(
       path,
     ) ||
-    path === "packages/mobileuse-daemon/src/eval/comments.ts" ||
+    /^packages\/mobileuse-daemon\/src\/eval\/(comments|swift-parser|dart-parser|check-snippets)\.ts$/.test(
+      path,
+    ) ||
     /^packages\/cli\/native\/(build-log-pipe\.sh|log-pipe\.c)$/.test(path) ||
     /^scripts\/skills\//.test(path) ||
     /^packages\/[^/]+\/test\//.test(path) ||
@@ -391,7 +393,7 @@ function targets(path: string): SuiteId[] | "full" {
     if (isAndroidEval(path)) return androidEval;
     if (isSwiftEval(path)) return ["ios/eval", "flutter/eval", "flutter/logs"];
     if (isDartEval(path)) return ["flutter/eval", "flutter/input", "flutter/logs"];
-    if (/^(eval\/|(commands|definitions)\/eval\.)/.test(file)) return evalSuites;
+    if (file.startsWith("eval/")) return evalSuites;
     if (/^discovery\/adb-/.test(file))
       return [
         "android/forwards",

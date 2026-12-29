@@ -20,7 +20,8 @@ import { type ConnectedApp, Registry } from "../session/registry.ts";
 import { executeEval } from "./execute.ts";
 import { executeIosEval, isMobileUseSdkSource, selectTargetFrame } from "./ios.ts";
 import { LldbDapClient } from "./lldb-dap.ts";
-import { type FormatSwiftOptions, formatSwiftSnippet, parseSwiftSnippet } from "./swift.ts";
+import { type FormatSwiftOptions, formatSwiftSnippet } from "./swift.ts";
+import { parseSwiftSnippet } from "./swift-parser.ts";
 
 function wrapSwiftSnippet(code: string, options: FormatSwiftOptions): string {
   return formatSwiftSnippet(parseSwiftSnippet(code), options, undefined);
