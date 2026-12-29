@@ -121,8 +121,12 @@ HIDResult sendEvent(id client, void *message, dispatch_time_t deadline) {
         success = error == nil;
         dispatch_semaphore_signal(done);
     }];
-    if (dispatch_semaphore_wait(done, deadline) != 0) return HIDTimedOut;
+    if (dispatch_semaphore_wait(done, deadline) != 0) return HIDInterrupted;
     return success ? HIDAcknowledged : HIDFailed;
+}
+
+void reportRelease(HIDResult result) {
+    puts(result == HIDInterrupted ? "released" : "failed_released");
 }
 
 volatile sig_atomic_t stopping;
@@ -132,12 +136,12 @@ static void stopAfterRelease(int signum) {
 
 typedef enum { PressFailed, PressComplete, PressInterrupted } PressResult;
 
-static PressResult finishPress(id client, void *up, dispatch_time_t deadline, HIDResult pressed, BOOL complete) {
+static PressResult finishPress(id client, void *up, dispatch_time_t deadline, HIDResult lastEvent, BOOL complete) {
     dispatch_time_t cleanup = dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC);
     if (!up || sendEvent(client, up, MAX(deadline, cleanup)) != HIDAcknowledged) return PressFailed;
     signal(SIGTERM, SIG_DFL);
-    if (pressed != HIDAcknowledged) {
-        puts(pressed == HIDTimedOut ? "released" : "failed_released");
+    if (lastEvent != HIDAcknowledged) {
+        reportRelease(lastEvent);
         return PressFailed;
     }
     return complete && !stopping ? PressComplete : PressInterrupted;
@@ -187,11 +191,11 @@ static PressResult pressGesture(id client, TouchBuilder touch, NSDate *boot, Vie
     if (!down) return PressFailed;
     // A timed-out caller may terminate the helper between down and up.
     signal(SIGTERM, stopAfterRelease);
-    HIDResult pressed = sendEvent(client, down, deadline);
+    HIDResult lastEvent = sendEvent(client, down, deadline);
     BOOL complete = NO;
     BOOL moving = from.x != to.x || from.y != to.y;
-    if (moving && pressed == HIDAcknowledged) printf("contact %.17g %.17g %.17g\n", boot.timeIntervalSince1970, point.x, point.y);
-    BOOL ready = pressed == HIDAcknowledged && !stopping && (!timing.holdMs || waitForInterval(input, timing.holdMs, deadlineMs));
+    if (moving && lastEvent == HIDAcknowledged) printf("contact %.17g %.17g %.17g\n", boot.timeIntervalSince1970, point.x, point.y);
+    BOOL ready = lastEvent == HIDAcknowledged && !stopping && (!timing.holdMs || waitForInterval(input, timing.holdMs, deadlineMs));
     double start = NSProcessInfo.processInfo.systemUptime;
     while (ready && !stopping) {
         double budgetMs = deadlineMs - NSDate.date.timeIntervalSince1970 * 1000;
@@ -211,8 +215,8 @@ static PressResult pressGesture(id client, TouchBuilder touch, NSDate *boot, Vie
                               from.y + (to.y - from.y) * fraction);
         if (moving && (fraction < 1 || timing.drag)) {
             void *move = touch(&next, NULL, 0x32, NSEventTypeLeftMouseDragged, CGSizeMake(1, 1), 0);
-            pressed = move ? sendEvent(client, move, deadline) : HIDFailed;
-            if (pressed != HIDAcknowledged) break;
+            lastEvent = move ? sendEvent(client, move, deadline) : HIDFailed;
+            if (lastEvent != HIDAcknowledged) break;
             printf("contact %.17g %.17g %.17g\n", boot.timeIntervalSince1970, next.x, next.y);
         }
         point = next;
@@ -222,7 +226,7 @@ static PressResult pressGesture(id client, TouchBuilder touch, NSDate *boot, Vie
         }
     }
     void *up = touch(&point, NULL, 0x32, NSEventTypeLeftMouseUp, CGSizeMake(1, 1), 0);
-    return finishPress(client, up, deadline, pressed, complete);
+    return finishPress(client, up, deadline, lastEvent, complete);
 }
 
 static void reportPress(PressResult result, int index, int count) {

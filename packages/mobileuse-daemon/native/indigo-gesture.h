@@ -8,8 +8,9 @@ typedef struct { double width, height; unsigned rotation; } Viewport;
 
 extern volatile sig_atomic_t stopping;
 CGPoint normalizedPoint(Viewport screen, double x, double y);
-typedef enum { HIDAcknowledged, HIDTimedOut, HIDFailed } HIDResult;
+typedef enum { HIDAcknowledged, HIDInterrupted, HIDFailed } HIDResult;
 HIDResult sendEvent(id client, void *message, dispatch_time_t deadline);
+void reportRelease(HIDResult result);
 
 @interface IndigoGesture : NSObject
 + (instancetype)prepare:(const char *)plan touch:(TouchBuilder)touch;

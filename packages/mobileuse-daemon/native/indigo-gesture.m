@@ -128,7 +128,8 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
     NSArray<NSDictionary *> *_frames;
     NSMutableArray<GestureContact *> *_active;
     NSArray *_reported;
-    BOOL _extended, _started, _interrupted;
+    BOOL _extended, _started;
+    HIDResult _lastEvent;
     id _client;
     double _boot, _expires, _lastSend;
     dispatch_time_t _deadline;
@@ -185,15 +186,20 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
 - (BOOL)wait:(double)delay {
     struct pollfd input = { .fd = STDIN_FILENO, .events = POLLIN };
     double remaining = _expires - nowMs();
-    _interrupted = stopping || remaining <= 0 ||
+    BOOL interrupted = stopping || remaining <= 0 ||
         poll(&input, 1, (int)ceil(MIN(MAX(0, delay), remaining))) != 0 ||
         stopping || nowMs() >= _expires;
-    return !_interrupted;
+    if (interrupted) _lastEvent = HIDInterrupted;
+    return !interrupted;
 }
 
 - (BOOL)send:(NSUInteger)phase departing:(NSIndexSet *)up {
     void *message = touchMessage(_build, _active, _extended, phase, up);
-    if (!message || ![self wait:0]) {
+    if (!message) {
+        _lastEvent = HIDFailed;
+        return NO;
+    }
+    if (![self wait:0]) {
         free(message);
         return NO;
     }
@@ -207,11 +213,8 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
         }
         _started = YES;
     }
-    HIDResult result = sendEvent(_client, message, _deadline);
-    if (result != HIDAcknowledged) {
-        _interrupted = result == HIDTimedOut;
-        return NO;
-    }
+    _lastEvent = sendEvent(_client, message, _deadline);
+    if (_lastEvent != HIDAcknowledged) return NO;
     _lastSend = nowMs();
     if (up.count) {
         NSIndexSet *removed = [_active indexesOfObjectsPassingTest:^BOOL(GestureContact *contact, NSUInteger i, BOOL *stop) {
@@ -296,7 +299,7 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
         if (![self advanceFrom:previous to:time anchor:anchor up:up moveOnly:[frame[@"moveOnly"] boolValue]] ||
             ![self apply:frame[@"segments"] time:time screen:screen]) {
             if (!_started) {
-                if (_interrupted) puts("expired");
+                if (_lastEvent == HIDInterrupted) puts("expired");
                 else puts("unavailable Cannot construct gesture down");
                 return NO;
             }
@@ -305,7 +308,7 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
                 dispatch_time_t cleanup = dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC);
                 if (!releasePoints(_client, _build, _extended, _reported, MAX(_deadline, cleanup))) return NO;
             }
-            puts(_interrupted ? "released" : "failed_released");
+            reportRelease(_lastEvent);
             return NO;
         }
         anchor = _lastSend;
