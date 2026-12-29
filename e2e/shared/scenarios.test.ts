@@ -17,7 +17,7 @@ test.each(["android", "ios"] as const)(
       ),
     );
     // Collect dynamic test registrations without running the device hooks.
-    const tests = collect(
+    const registrations = collect(
       root,
       {
         ...process.env,
@@ -26,7 +26,8 @@ test.each(["android", "ios"] as const)(
         MOBILEUSE_E2E_DEVICE: "collection-only",
       },
       files,
-    ).map(({ file, name }) => ({ file: join(root, file), name }));
+    );
+    const tests = registrations.map(({ file, name }) => ({ file: join(root, file), name }));
     expect([...new Set(tests.map((t) => t.file))].sort()).toEqual(files.toSorted());
     for (const file of files) {
       const titles = tests.filter((t) => t.file === file).map((t) => t.name);
@@ -49,6 +50,13 @@ test.each(["android", "ios"] as const)(
       }
     }
     if (platform === "android") {
+      const tagged = registrations.filter((t) => t.tags.includes("android-kotlin"));
+      const native = registrations.filter((t) => t.file === "e2e/android/eval.e2e.ts");
+      expect(tagged.map((t) => t.file).sort()).toEqual([
+        ...native.map((t) => t.file),
+        "e2e/flutter/eval.e2e.ts",
+        "e2e/flutter/logs.e2e.ts",
+      ]);
       const android = tests.filter(
         (t) => t.file.includes("/e2e/android/") && t.name.startsWith("Android XML locate >"),
       );

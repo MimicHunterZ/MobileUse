@@ -22,6 +22,7 @@ import {
   readBatch,
   verifyIOSVersion,
   verifyResults,
+  vitestArgs,
 } from "./shared/selection.ts";
 import { measure, startPhase } from "./shared/timing.ts";
 import { suitePlan } from "./suites.ts";
@@ -230,12 +231,13 @@ async function main() {
   }
   const files = selected.map((name) => `e2e/${app}/${name}.e2e.ts`);
   const filters = [...files, ...(pattern ? ["-t", pattern] : [])];
-  const expected = measure(dir, "collect", () => collect(root, env, filters));
+  const tests = measure(dir, "collect", () => collect(root, env, filters));
+  const expected = tests.map(({ file, name }) => ({ file, name }));
   // A local free-form filter across the default set may select only one file.
   checkSelection(expected, values.test && !values.suite ? [] : files, batch?.only);
   writeFileSync(join(dir, "expected.json"), JSON.stringify(expected, null, 2));
   const { withKotlin } = await import("./shared/kotlin.ts");
-  const result = withKotlin(dir, platform, expected, () => {
+  const result = withKotlin(dir, platform, tests, () => {
     const finished = startPhase(dir, "vitest");
     const result = spawnSync(
       "pnpm",
@@ -243,12 +245,10 @@ async function main() {
         "exec",
         "vitest",
         "run",
-        "--config",
-        "e2e/vitest.config.ts",
+        ...vitestArgs,
         "--reporter=default",
         "--reporter=json",
         `--outputFile.json=${join(dir, "results.json")}`,
-        "--allowOnly=false",
         ...filters,
       ],
       { cwd: root, env, stdio: "inherit" },

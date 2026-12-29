@@ -45,6 +45,8 @@ Git 依赖应保留原 URL、固定 ref 和子目录 path。覆盖会影响整�
 
 若 `flutter pub get` 成功但 Gradle 报缺包，请核对 Git 标签、[发布状态](../../docs/release.md#跟踪和验证)和 Maven Central 的可访问性。标签可能先于 Maven 产物可见。若提示 `Expected MobileUse …, resolved …`，检查报错坐标的版本约束和强制选版规则，移除冲突来源。不要用其他版本的 AAR 补齐。
 
+若 Debug 构建成功但 `mobileuse apps` 找不到已启动的应用，检查宿主的 Gradle `exclude` 规则是否排除了必需模块。排除 `mobileuse-sdk` 会丢失 [AndroidX Startup 初始化入口](../android/mobileuse-sdk/src/main/AndroidManifest.xml)。
+
 ### iOS 模拟器（iOS 16+，SwiftPM / CocoaPods）
 
 沿用现有 SwiftPM 或 CocoaPods（包括 Add-to-App），不需要额外链接原生 MobileUse。Flutter 3.35 默认使用 CocoaPods，3.47.6 和 3.50.3 默认使用 SwiftPM。兼容 `use_frameworks!`、`use_frameworks! :linkage => :static` 与 `use_modular_headers!`。

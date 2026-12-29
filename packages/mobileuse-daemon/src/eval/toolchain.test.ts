@@ -1,9 +1,11 @@
+import { hash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, assert, expect, it, onTestFinished, vi } from "vitest";
 import { resolveMobileUsePaths } from "../paths.ts";
 import { compileKotlin } from "./kotlin.ts";
+import { kotlinJars, verifyJar } from "./kotlin-jars.ts";
 import { setupAndroid } from "./setup-android.ts";
 import { androidSdk, androidToolchain } from "./toolchain.ts";
 
@@ -100,6 +102,29 @@ it("checks the shared root of android.jar and D8 before running Java", async () 
   };
   await expect(androidSdk()).rejects.toMatchObject(failure);
   await expect(setupAndroid(resolveMobileUsePaths(root))).rejects.toMatchObject(failure);
+});
+
+it("streams a linked candidate into an independent JAR and discards a bad copy", async () => {
+  const { root, add } = fixture();
+  const source = add("source.jar");
+  const link = join(root, "link.jar");
+  const destination = join(root, "staged.jar");
+  const bytes = Buffer.alloc(1024 * 1024 + 17, 42);
+  const [compiler] = kotlinJars;
+  assert(compiler);
+  const jar = { ...compiler, size: bytes.length, sha256: hash("sha256", bytes) };
+  const copy = { destination, optional: true };
+  const { signal } = new AbortController();
+  symlinkSync(source, link);
+  writeFileSync(source, Buffer.alloc(bytes.length));
+  expect(await verifyJar(link, jar, signal, copy)).toBe(false);
+  expect(existsSync(destination)).toBe(false);
+  writeFileSync(source, bytes);
+  expect(await verifyJar(link, jar)).toBe(false);
+  expect(await verifyJar(link, jar, signal, copy)).toBe(true);
+  await expect(verifyJar(link, jar, signal, copy)).rejects.toMatchObject({ code: "EEXIST" });
+  rmSync(source);
+  expect(await verifyJar(destination, jar)).toBe(true);
 });
 
 it("preserves a cache read error instead of reporting a missing compiler", async () => {

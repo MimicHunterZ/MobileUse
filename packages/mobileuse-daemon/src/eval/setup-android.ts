@@ -1,17 +1,6 @@
 import { execFile } from "node:child_process";
-import { hash } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import {
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  rename,
-  rm,
-  rmdir,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rename, rm, rmdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -23,10 +12,9 @@ import {
   compilerVersion,
   type KotlinJar,
   kotlinJars,
-  matchesJar,
-  missingFile,
   snippetVersion,
   verifiedKotlin,
+  verifyJar,
 } from "./kotlin-jars.ts";
 import { androidPlatformIssue, androidSdk, kotlinDirectory } from "./toolchain.ts";
 
@@ -79,30 +67,13 @@ async function* candidates(cached: string, jar: KotlinJar) {
   }
 }
 
-async function localJar(dir: string, jar: KotlinJar, signal: AbortSignal) {
-  const cached = join(dir, jar.path);
-  for await (const path of candidates(cached, jar)) {
-    // A copy may follow links. Read failures in optional caches skip only that candidate.
-    signal.throwIfAborted();
-    let bytes: Buffer;
-    try {
-      const file = await stat(path);
-      if (!file.isFile() || file.size !== jar.size) continue;
-      bytes = await readFile(path, { signal });
-    } catch (error) {
-      signal.throwIfAborted();
-      if (path === cached && !missingFile(error)) throw error;
-      continue;
-    }
-    if (hash("sha256", bytes) === jar.sha256) return bytes;
-  }
-  return undefined;
-}
-
 async function prepareJar(dir: string, stage: string, jar: KotlinJar, signal: AbortSignal) {
+  const cached = join(dir, jar.path);
   const destination = join(stage, jar.path);
-  const bytes = await localJar(dir, jar, signal);
-  if (bytes) return writeFile(destination, bytes, { flag: "wx", signal });
+  for await (const path of candidates(cached, jar)) {
+    signal.throwIfAborted();
+    if (await verifyJar(path, jar, signal, { destination, optional: path !== cached })) return;
+  }
   const url = `https://repo.maven.apache.org/maven2/${jar.mavenPath}`;
   try {
     const stalled = new AbortController();
@@ -136,6 +107,17 @@ async function prepareJar(dir: string, stage: string, jar: KotlinJar, signal: Ab
   }
 }
 
+// Cleanup cannot undo a publish or replace a failure and its recovery instructions.
+async function cleanup(path: string, kind: "backup" | "lock" | "stage", warnings: string[]) {
+  try {
+    if (kind === "lock") await rmdir(path);
+    else await rm(path, { recursive: true, force: true });
+  } catch (error) {
+    const hint = kind === "lock" ? " Remove the lock only if no setup is running." : "";
+    warnings.push(`Cannot remove ${kind} ${path} (${error}).${hint}`);
+  }
+}
+
 async function replaceInstallation(dir: string, stage: string, signal: AbortSignal) {
   // Keep the previous installation outside the staging tree. If rollback fails
   // the caller can still remove the staged files without deleting the backup.
@@ -161,12 +143,12 @@ async function replaceInstallation(dir: string, stage: string, signal: AbortSign
     }
     throw error;
   }
-  if (saved) await rm(backup, { recursive: true });
+  return saved ? backup : undefined;
 }
 
 // Serialize only the final recheck and rename. A slow download cannot block a
 // second setup with a complete local cache. Never move a valid installation.
-async function publish(dir: string, stage: string, signal: AbortSignal) {
+async function publish(dir: string, stage: string, signal: AbortSignal, warnings: string[]) {
   const lock = `${dir}.lock`;
   const deadline = Date.now() + 15_000;
   for (;;) {
@@ -184,16 +166,18 @@ async function publish(dir: string, stage: string, signal: AbortSignal) {
   try {
     const current = await verifiedKotlin(dir, signal);
     signal.throwIfAborted();
-    if (!current) await replaceInstallation(dir, stage, signal);
+    // On reuse the stage remains. A successful rename leaves only the old backup.
+    return current ? stage : await replaceInstallation(dir, stage, signal);
   } finally {
-    await rmdir(lock);
+    await cleanup(lock, "lock", warnings);
   }
 }
 
-async function installKotlin(dir: string) {
+async function installKotlin(dir: string, warnings: string[]) {
   if (await verifiedKotlin(dir)) return;
   await mkdir(dirname(dir), { recursive: true });
   const stage = await mkdtemp(`${dir}.setup-`);
+  let remaining: string | undefined = stage;
   const interrupted = new AbortController();
   const { signal } = interrupted;
   const cancel = () => interrupted.abort(new Error("Setup interrupted."));
@@ -206,28 +190,30 @@ async function installKotlin(dir: string) {
       signal.throwIfAborted();
       await prepareJar(dir, stage, jar, signal);
     }
-    // Verify the staged bytes, even when the source matched before copying.
+    // Verify the bytes on disk independently of the source and download.
     for (const jar of kotlinJars) {
-      if (!(await matchesJar(join(stage, jar.path), jar, signal)))
+      if (!(await verifyJar(join(stage, jar.path), jar, signal)))
         throw new Error(`SHA-256 mismatch for ${jar.file}.`);
     }
-    await publish(dir, stage, signal);
+    remaining = await publish(dir, stage, signal, warnings);
   } finally {
+    if (remaining) await cleanup(remaining, remaining === stage ? "stage" : "backup", warnings);
     process.off("SIGINT", cancel);
     process.off("SIGTERM", cancel);
-    await rm(stage, { force: true, recursive: true });
   }
 }
 
 export async function setupAndroid(paths: MobileUsePaths = resolveMobileUsePaths()) {
+  const warnings: string[] = [];
   try {
     const path = kotlinDirectory(paths.homeDir);
     const sdk = await checkEnvironment();
     ensureMobileUseHome(paths);
-    await installKotlin(path);
-    return { path, compilerVersion, snippetVersion, ...sdk };
+    await installKotlin(path, warnings);
+    return { path, compilerVersion, snippetVersion, ...sdk, ...(warnings.length && { warnings }) };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    throw new RpcProtocolError("COMPILE_ERROR", `${reason} Retry mobileuse setup android.`);
+    const message = [reason, ...warnings, "Retry mobileuse setup android."].join(" ");
+    throw new RpcProtocolError("COMPILE_ERROR", message);
   }
 }

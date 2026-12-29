@@ -1,7 +1,8 @@
 import { join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import {
   checkSelection,
+  collectTests,
   counts,
   exactPattern,
   readBatch,
@@ -9,11 +10,64 @@ import {
   verifyResults,
 } from "./selection.ts";
 
+const createVitest = vi.hoisted(() => vi.fn());
+vi.mock("vitest/node", async (original) => ({
+  parseCLI: (await original<typeof import("vitest/node")>()).parseCLI,
+  createVitest,
+}));
+
 const root = process.cwd();
 const file = "e2e/ios/session.e2e.ts";
 const other = "e2e/ios/identity.e2e.ts";
 const expected = [{ file, name: "session > query (1)" }];
 const plan = { app: "ios", platform: "ios", suites: ["session"], only: ["session > query (1)"] };
+
+test("only selected tests contribute tags, without changing receipt identities", async () => {
+  const selected = {
+    fullName: "renamed > row (1)",
+    tags: [],
+    result: () => ({ state: "pending" }),
+  };
+  const native = { fullName: "renamed > row (2)", tags: ["android-kotlin"] };
+  const tests = [selected, { ...native, result: () => ({ state: "skipped" }) }];
+  const module = {
+    relativeModuleId: "renamed.e2e.ts",
+    errors: () => [],
+    children: { allTests: () => tests, allSuites: () => [] },
+  };
+  const collect = vi.fn().mockResolvedValue({ testModules: [module], unhandledErrors: [] });
+  const close = vi.fn();
+  createVitest.mockResolvedValue({ collect, close });
+  const pattern = exactPattern([selected.fullName]);
+  const filters = [module.relativeModuleId, "-t", pattern];
+  expect(await collectTests(filters)).toEqual([
+    { file: module.relativeModuleId, name: selected.fullName, tags: [] },
+  ]);
+  expect(createVitest.mock.calls.at(-1)?.[0]).toMatchObject({
+    watch: false,
+    testNamePattern: pattern,
+  });
+  expect(collect).toHaveBeenCalledWith([module.relativeModuleId], { staticParse: false });
+  expect(close).toHaveBeenCalledOnce();
+  tests[1] = { ...native, result: selected.result };
+  expect((await collectTests([module.relativeModuleId]))[1]?.tags).toEqual(["android-kotlin"]);
+  expect(close).toHaveBeenCalledTimes(2);
+});
+
+test("collection reports worker, module and nested suite errors and always closes Vitest", async () => {
+  const errors = [new Error("worker"), new Error("module"), new Error("suite")];
+  const module = {
+    errors: () => [errors[1]],
+    children: { allTests: () => [], allSuites: () => [{ errors: () => [errors[2]] }] },
+  };
+  const close = vi.fn();
+  createVitest.mockResolvedValue({
+    collect: async () => ({ testModules: [module], unhandledErrors: [errors[0]] }),
+    close,
+  });
+  await expect(collectTests([file])).rejects.toMatchObject({ errors });
+  expect(close).toHaveBeenCalledOnce();
+});
 
 test("matches the reported iOS version to the selected runtime, including patch releases", () => {
   verifyIOSVersion("18-5", "18.5");

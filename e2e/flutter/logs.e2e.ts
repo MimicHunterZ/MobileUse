@@ -26,8 +26,8 @@ async function phase<T>(name: string, run: () => T | Promise<T>) {
 // Use a separate outer limit for this integration, with bounded operations.
 it(
   "reads a Flutter host through the same platform history",
+  ios ? { timeout: 300_000 } : { tags: "android-kotlin" },
   readHostLogs,
-  ios ? 300_000 : undefined,
 );
 
 async function readHostLogs() {

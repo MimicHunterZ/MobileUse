@@ -10,6 +10,7 @@ import fs, {
   type MakeDirectoryOptions,
   mkdirSync,
   mkdtempSync,
+  type RmOptions,
   readdirSync,
   readFileSync,
   renameSync,
@@ -21,7 +22,7 @@ import fs, {
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { Writable } from "node:stream";
+import { Readable, Writable } from "node:stream";
 import { mock } from "node:test";
 import { promisify } from "node:util";
 import { type KotlinJar, kotlinJars } from "../packages/mobileuse-daemon/src/eval/kotlin-jars.ts";
@@ -82,16 +83,60 @@ try {
   const repair = kotlinJars.filter((jar) => jar.name === "kotlin-daemon-embeddable");
   const [missing] = repair;
   assert(missing);
+  const lock = `${dir}.lock`;
+  const { lstat, mkdir, open, rename, rm, stat } = fs.promises;
+  function failRead(path: string, reason: string, occurrence = 1) {
+    let reads = 0;
+    const { createReadStream } = fs;
+    function* partial() {
+      yield Buffer.of(0);
+      throw new Error(reason);
+    }
+    mock.method(fs, "createReadStream", (...args: Parameters<typeof createReadStream>) => {
+      if (args[0] === path && ++reads === occurrence) return Readable.from(partial());
+      return createReadStream(...args);
+    });
+    return () => assert.equal(reads, occurrence);
+  }
+
+  function failCleanup(kind: "stage" | "backup") {
+    let leftover = "";
+    mock.method(fs.promises, "rmdir", async (path: string) => {
+      assert.equal(path, lock);
+      throw new Error("EACCES releasing lock");
+    });
+    mock.method(fs.promises, "rm", async (path: string, options?: RmOptions) => {
+      if (!options?.recursive) return rm(path, options);
+      leftover = path;
+      throw new Error("EIO removing directory");
+    });
+    return (message: string) => {
+      assert(message.includes(lock) && message.includes("EACCES releasing lock"), message);
+      assert.match(message, /only if no setup is running/);
+      assert(leftover.startsWith(`${dir}.setup-`));
+      assert.equal(leftover.endsWith(".previous"), kind === "backup");
+      assert(message.includes(`Cannot remove ${kind} ${leftover}`), message);
+      assert.match(message, /EIO removing directory/);
+      rmSync(lock, { recursive: true });
+      rmSync(leftover, { recursive: true });
+    };
+  }
+
   function urlFor({ group, name, version, file }: KotlinJar) {
     return ["https://repo.maven.apache.org/maven2", ...group.split("."), name, version, file].join(
       "/",
     );
   }
   async function setup(
-    error?: RegExp,
-    download?: (jar: KotlinJar) => Response | Promise<Response>,
-    jars = download ? repair : [],
+    options: {
+      error?: RegExp;
+      download?: (jar: KotlinJar) => Response | Promise<Response>;
+      jars?: KotlinJar[];
+      cleanup?: "stage" | "backup";
+    } = {},
   ) {
+    const { error, download, jars = download ? repair : [], cleanup } = options;
+    const checkCleanup = cleanup && failCleanup(cleanup);
     const expected = new Map(jars.map((jar) => [urlFor(jar), jar]));
     const request: typeof fetch = async (url, options) => {
       const jar = expected.get(String(url));
@@ -106,14 +151,23 @@ try {
     try {
       const result = await runCli(args);
       assert.equal(fetchJar.mock.callCount(), jars.length, result.stdout);
+      assert.equal(expected.size, 0, result.stdout);
       const body = JSON.parse(result.stdout);
       assert.equal(result.exitCode, error ? 2 : 0, result.stdout);
+      assert.equal(body.ok, !error, result.stdout);
+      assert.equal(result.stderr, undefined);
       if (error) {
         assert.equal(body.error.code, "COMPILE_ERROR");
         assert.match(body.error.message, error);
         assert.match(body.error.message, /mobileuse setup android/);
+        checkCleanup?.(body.error.message);
       } else {
         assert.equal(body.data.path, dir);
+        if (checkCleanup) {
+          assert(Array.isArray(body.data.warnings));
+          assert.equal(body.data.warnings.length, 2);
+          checkCleanup(body.data.warnings.join(" "));
+        } else assert(!("warnings" in body.data));
         checkInstall();
       }
       return body;
@@ -124,19 +178,20 @@ try {
   }
 
   // A local Android Studio installation can still supply files even with an empty HOME.
-  mock.method(fs.promises, "readFile", async () => {
+  mock.method(fs.promises, "stat", async (path: string) => {
+    if (path === seed.android || path === seed.d8) return stat(path);
     throw Object.assign(new Error("Empty cache"), { code: "ENOENT" });
   });
-  await setup(
-    undefined,
-    (jar) => new Response(readFileSync(join(seed.path, jar.path))),
-    kotlinJars,
-  );
+  await setup({
+    download: (jar) => new Response(readFileSync(join(seed.path, jar.path))),
+    jars: kotlinJars,
+  });
   rmSync(dir, { recursive: true });
 
   const gradleCache = join(gradle, "caches/modules-2/files-2.1");
   const maven = join(cache, ".m2/repository");
   let local: string | undefined;
+  let unreadable: string | undefined;
   for (const [i, jar] of kotlinJars.entries()) {
     const artifact = join(jar.name, jar.version);
     const gradleFile = join(gradleCache, jar.group, artifact, "hash", jar.file);
@@ -149,23 +204,30 @@ try {
     if (i === 1) {
       // Skip an unreadable Gradle entry and follow the valid Maven file link.
       mkdirSync(dirname(gradleFile), { recursive: true });
-      writeFileSync(gradleFile, Buffer.alloc(jar.size), { mode: 0 });
+      copyFileSync(source, gradleFile);
+      unreadable = gradleFile;
       symlinkSync(source, path);
     } else copyFileSync(source, path);
     if (jar === missing) local = path;
   }
-  assert(local);
-  mock.method(fs.promises, "readFile", async () => {
+  assert(local && unreadable);
+  mock.method(fs, "createReadStream", () => {
     process.emit("SIGINT");
     throw new Error("Interrupted candidate read");
   });
-  await setup(/Setup interrupted/);
-  mock.method(fs.promises, "writeFile", async () => {
-    throw new Error("ENOSPC writing stage");
+  await setup({ error: /Setup interrupted/ });
+  mock.method(fs.promises, "open", async (path: string, flags: string) => {
+    const output = await open(path, flags);
+    mock.method(output, "writeFile", async () => {
+      throw new Error("ENOSPC writing stage");
+    });
+    return output;
   });
-  await setup(/ENOSPC writing stage/);
+  await setup({ error: /ENOSPC writing stage/ });
   assert(!existsSync(dir));
+  const checkSkipped = failRead(unreadable, "EIO reading Gradle cache");
   await setup();
+  checkSkipped();
   const { ino } = statSync(dir);
   await setup();
   assert.equal(statSync(dir).ino, ino);
@@ -190,9 +252,9 @@ try {
       stream.error(new Error("Connection lost"));
     },
   });
-  await setup(/Connection lost/, () => new Response(interrupted));
+  await setup({ error: /Connection lost/, download: () => new Response(interrupted) });
   checkOriginal();
-  await setup(/SHA-256/, () => new Response(Buffer.alloc(valid.length)));
+  await setup({ error: /SHA-256/, download: () => new Response(Buffer.alloc(valid.length)) });
   checkOriginal();
   mock.method(fs, "createWriteStream", (path: string) => {
     const full = Object.assign(new Error("ENOSPC writing download"), {
@@ -202,24 +264,27 @@ try {
     });
     return new Writable({ write: (_chunk, _encoding, done) => done(full) });
   });
-  const failure = await setup(/ENOSPC writing download/, download);
+  const failure = await setup({ error: /ENOSPC writing download/, download });
   assert.doesNotMatch(failure.error.message, /connectivity|network/i);
   checkOriginal();
 
   // Exercise local disk and publication faults without downloading anything.
   writeFileSync(local, valid);
-  const lock = `${dir}.lock`;
-  const { lstat, mkdir, rename } = fs.promises;
-  mock.method(fs.promises, "readFile", async () => {
-    throw new Error("EIO reading managed cache");
+  // Pass initial verification, then fail while copying the same managed JAR.
+  failRead(installed, "EIO reading managed cache", 2);
+  await setup({ error: /EIO reading managed cache/ });
+  checkOriginal();
+  mock.method(fs.promises, "lstat", async (path: string) => {
+    if (path.startsWith(`${dir}.setup-`) && path.endsWith(missing.path)) writeFileSync(path, bad);
+    return lstat(path);
   });
-  await setup(/EIO reading managed cache/);
+  await setup({ error: /SHA-256/ });
   checkOriginal();
   mock.method(fs.promises, "lstat", async (path: string) => {
     if (existsSync(lock)) throw new Error("EIO during locked recheck");
     return lstat(path);
   });
-  await setup(/EIO during locked recheck/);
+  await setup({ error: /EIO during locked recheck/ });
   checkOriginal();
 
   let busy = true;
@@ -231,7 +296,7 @@ try {
     }
     return mkdir(path, options);
   });
-  await setup(/Setup interrupted/);
+  await setup({ error: /Setup interrupted/ });
   checkOriginal();
 
   for (const failRollback of [false, true]) {
@@ -242,7 +307,7 @@ try {
       if (from === backup && failRollback) throw new Error("EACCES during restore");
       await rename(from, to);
     });
-    const { error } = await setup(/ENOSPC during publication/);
+    const { error } = await setup({ error: /ENOSPC during publication/, cleanup: "stage" });
     if (failRollback) {
       assert.match(error.message, /EACCES during restore/);
       assert(backup && error.message.includes(backup));
@@ -252,16 +317,19 @@ try {
     checkOriginal();
   }
   writeFileSync(local, bad);
-  await setup(undefined, download);
+  await setup({ download, cleanup: "backup" });
 
   writeFileSync(installed, bad);
   let published: number | undefined;
-  await setup(undefined, async () => {
-    // Another installer finishes while this one is still downloading.
-    writeFileSync(local, valid);
-    await execute(bin, args, { cwd });
-    published = statSync(dir).ino;
-    return download();
+  await setup({
+    cleanup: "stage",
+    download: async () => {
+      // Another installer finishes while this one is still downloading.
+      writeFileSync(local, valid);
+      await execute(bin, args, { cwd });
+      published = statSync(dir).ino;
+      return download();
+    },
   });
   assert.equal(statSync(dir).ino, published);
   rmSync(dir, { recursive: true });
@@ -283,9 +351,9 @@ try {
   await setup();
   const { PATH } = process.env;
   Object.assign(process.env, { PATH: cwd });
-  await setup(/java on PATH/);
+  await setup({ error: /java on PATH/ });
   Object.assign(process.env, { PATH, ANDROID_HOME: join(cwd, "no-sdk") });
-  await setup(/ANDROID_HOME/);
+  await setup({ error: /ANDROID_HOME/ });
   checkInstall();
   console.log(
     "Verified packaged Android setup, cache reuse, cancellation, repair, rollback, concurrent publication and offline reuse",

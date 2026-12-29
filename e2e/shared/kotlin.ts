@@ -6,9 +6,6 @@ import { CLI, type MobileUse } from "./cli.ts";
 import { runDirectory } from "./run.ts";
 import { measure } from "./timing.ts";
 
-export const flutterNativeEval =
-  "enforces native vs Flutter routing, cross-platform file suffixes, and disambiguates multiple Flutter engines";
-
 const seed = (dir = runDirectory()) => join(dir, ".setup", "android");
 type CliHome = Pick<MobileUse, "home" | "env">;
 
@@ -27,16 +24,11 @@ function setup(env: NodeJS.ProcessEnv, timeout: number) {
 export function withKotlin<T>(
   dir: string,
   platform: "android" | "ios",
-  tests: { file: string; name: string }[],
+  tests: { tags: string[] }[],
   run: () => T,
 ) {
-  const needed = tests.some(
-    ({ file, name }) =>
-      file === "e2e/android/eval.e2e.ts" ||
-      file === "e2e/flutter/logs.e2e.ts" ||
-      (file === "e2e/flutter/eval.e2e.ts" && name === flutterNativeEval),
-  );
-  if (platform !== "android" || !needed) return run();
+  if (platform !== "android" || !tests.some(({ tags }) => tags.includes("android-kotlin")))
+    return run();
   const home = seed(dir);
   try {
     measure(dir, "setup android", () => {

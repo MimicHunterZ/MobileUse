@@ -23,6 +23,15 @@ function processStub() {
   });
 }
 
+function javaExit(status: number, message = "") {
+  const child = processStub();
+  queueMicrotask(() => {
+    if (message) child.stderr.emit("data", Buffer.from(message));
+    child.emit("close", status);
+  });
+  return child;
+}
+
 it("keeps imports and aliases in the snippet file and orders the resulting DEX files", async () => {
   let dir = "";
   let snippet = "";
@@ -58,9 +67,7 @@ import android.os.Build as String; import kotlin.coroutines.*
       dir = dirname(source);
       snippet = readFileSync(source, "utf8");
       helpers = readFileSync(helper, "utf8");
-      const child = processStub();
-      queueMicrotask(() => child.emit("close", 0));
-      return child;
+      return javaExit(0);
     })
     .mockImplementationOnce((_, args: string[]) => {
       expect(args).toEqual([
@@ -79,9 +86,7 @@ import android.os.Build as String; import kotlin.coroutines.*
       ]);
       writeFileSync(join(dir, "classes2.dex"), "second");
       writeFileSync(join(dir, "classes.dex"), "first");
-      const child = processStub();
-      queueMicrotask(() => child.emit("close", 0));
-      return child;
+      return javaExit(0);
     });
   const blobs = await compileKotlin(imports + body, new AbortController().signal);
   expect(snippet).toContain(
@@ -144,17 +149,25 @@ it.each([
     "",
   ],
   ["Snippet.kt:6:1: error: unresolved reference 'UnsupportedClassVersionError'.", ""],
+  ['Snippet.kt:6:1: error: unresolved reference.\nbad("Unable to locate a Java Runtime")', ""],
+  ['/tmp/Snippet.kt:6:1: error: unresolved reference.\nbad("Snippet.kt:3:17: error:")', ""],
+  [
+    '/tmp/Kotlin cache/Snippet.kt:6:1: error: unresolved reference.\nbad("see Snippet.kt:3:17: error:")',
+    "",
+  ],
+  [
+    'C:\\Kotlin cache\\Snippet.kt:6:1: error: unresolved reference.\r\nbad("/tmp/Snippet.kt:3:17: error:")',
+    "",
+  ],
+  ["../Kotlin cache/Snippet.kt:6:1: error: unresolved reference.", ""],
+  [
+    'Snippet.kt:6:1: error: unresolved reference.\nbad("fun create(app: android.app.Application, self: kotlin.Any?): suspend () -> kotlin.Any? {")',
+    "",
+  ],
 ])(
   "preserves compiler diagnostics and only adds relevant remedies: %s",
   async (message, remedy) => {
-    spawn.mockClear().mockImplementationOnce(() => {
-      const child = processStub();
-      queueMicrotask(() => {
-        child.stderr.emit("data", Buffer.from(message));
-        child.emit("close", 1);
-      });
-      return child;
-    });
+    spawn.mockClear().mockImplementationOnce(() => javaExit(1, message));
     const result = compileKotlin("42", new AbortController().signal);
     await expect(result).rejects.toMatchObject({
       code: "COMPILE_ERROR",
@@ -164,3 +177,29 @@ it.each([
     expect(spawn).toHaveBeenCalledTimes(1);
   },
 );
+
+it("checks the platform on a factory error after imports even without a source echo", async () => {
+  const message =
+    "Snippet.kt:2:8: error: unresolved import.\r\nSnippet.kt:4:17: error: unresolved reference 'android'.";
+  spawn.mockClear().mockImplementationOnce(() => javaExit(1, message));
+  const result = compileKotlin("import android.os.Build\r\n42", new AbortController().signal);
+  await expect(result).rejects.toMatchObject({
+    code: "COMPILE_ERROR",
+    message: `Check ANDROID_HOME.\n${message}`,
+  });
+});
+
+it.each([
+  ["Compilation failed", "Check Android SDK Build Tools (D8)."],
+  ["UnsupportedClassVersionError: unsupported bytecode", "Check java on PATH (use JDK 17+)."],
+])("distinguishes D8 failures from Java startup errors: %s", async (message, hint) => {
+  spawn
+    .mockClear()
+    .mockImplementationOnce(() => javaExit(0))
+    .mockImplementationOnce(() => javaExit(1, message));
+  await expect(compileKotlin("42", new AbortController().signal)).rejects.toMatchObject({
+    code: "COMPILE_ERROR",
+    message: `${hint}\n${message}`,
+  });
+  expect(spawn).toHaveBeenCalledTimes(2);
+});

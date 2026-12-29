@@ -4,7 +4,7 @@ import { delimiter, join } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { createMobileUse } from "../shared/cli.ts";
 import { observeSuspendedEval, relock } from "../shared/eval.ts";
-import { copyKotlin, flutterNativeEval } from "../shared/kotlin.ts";
+import { copyKotlin } from "../shared/kotlin.ts";
 import { projectDir, shell, simctl } from "./build.ts";
 import {
   app,
@@ -483,7 +483,13 @@ it("supports --library cross-library access, obj_ handle chaining across short c
   });
 }, 300_000);
 
-it(flutterNativeEval, async () => {
+it(
+  "enforces native vs Flutter routing, cross-platform file suffixes, and disambiguates multiple Flutter engines",
+  { tags: "android-kotlin", timeout: 300_000 },
+  checkNativeRouting,
+);
+
+async function checkNativeRouting() {
   const hybridSnap = await open(scenario("hybrid"));
   const swiftFile = join(mobileuse.home, "probe.swift");
   writeFileSync(swiftFile, "await Task.yield()\nreturn Bundle.main.bundleIdentifier\n");
@@ -613,7 +619,7 @@ suspendCoroutine<Int> { reply ->
     thread: "main",
     value: dualFlutterNode.simpleName,
   });
-}, 300_000);
+}
 
 function stripFlutterFromPath(pathEnv: string | undefined): string {
   const launcher = process.platform === "win32" ? "flutter.bat" : "flutter";

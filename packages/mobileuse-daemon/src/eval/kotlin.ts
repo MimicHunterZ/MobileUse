@@ -29,8 +29,6 @@ function bodyStart(code: string): number {
 }
 
 const snippetPackage = "io.github.mimichunterz.mobileuse.eval";
-const factorySignature =
-  "fun create(app: android.app.Application, self: kotlin.Any?): suspend () -> kotlin.Any? {";
 
 // Snippet imports and aliases must not change the types used by the helpers.
 const suspendHelpers = `package ${snippetPackage}
@@ -56,13 +54,12 @@ internal suspend fun callSuspend(receiver: Any?, method: Method, vararg args: An
     }
 }`;
 
-function wrapSnippet(code: string): string {
+function wrapSnippet(code: string) {
   const first = bodyStart(code);
   if (first === code.length)
     throw new RpcProtocolError("INVALID_ARGS", "Expected a Kotlin snippet");
-  return `package ${snippetPackage}
-${code.slice(0, first)}
-${factorySignature}
+  const header = `package ${snippetPackage}\n${code.slice(0, first)}\n`;
+  const snippet = `${header}fun create(app: android.app.Application, self: kotlin.Any?): suspend () -> kotlin.Any? {
     suspend fun execute(): kotlin.Any? {
         val result = kotlin.run {
 ${code.slice(first)}
@@ -71,17 +68,39 @@ ${code.slice(first)}
     }
     return ::execute
 }`;
+  return { snippet, factoryLine: header.split(/\r\n?|\n/).length };
 }
 
+const mainClass = {
+  kotlin: "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
+  d8: "com.android.tools.r8.D8",
+};
+
+type CompileStage =
+  | { tool: "kotlin"; classpath: string; android: string; factoryLine: number }
+  | { tool: "d8"; classpath: string };
+
+const checkJava = "Check java on PATH (use JDK 17+).";
 const javaStartupError =
   /UnsupportedClassVersionError:|Unable to locate a Java Runtime|Could not create the Java Virtual Machine/;
+// K2 echoes user code, including quoted strings that look like diagnostic paths.
+const snippetError = /^(?:[^"\r\n]*[\\/])?Snippet\.kt:(\d+):\d+: error:/gm;
 
-async function java(args: string[], signal: AbortSignal, android: string) {
+async function compilerHint(stage: CompileStage, reason: string, signal: AbortSignal) {
+  const errors = stage.tool === "kotlin" ? [...reason.matchAll(snippetError)] : [];
+  if (!errors.length && javaStartupError.test(reason)) return checkJava;
+  if (stage.tool === "d8") return "Check Android SDK Build Tools (D8).";
+  if (errors.length && !errors.some(([, line]) => Number(line) === stage.factoryLine)) return "";
+  return androidPlatformIssue(stage.android, signal);
+}
+
+async function runJava(stage: CompileStage, args: string[], signal: AbortSignal) {
   signal.throwIfAborted();
   const output: Buffer[] = [];
   let failure: Error | undefined;
   const status = await new Promise<number | null>((resolve) => {
-    const child = spawn("java", args, { signal, stdio: ["ignore", "pipe", "pipe"] });
+    const command = ["-cp", stage.classpath, mainClass[stage.tool], ...args];
+    const child = spawn("java", command, { signal, stdio: ["ignore", "pipe", "pipe"] });
     child.stdout.on("data", (chunk) => output.push(chunk));
     child.stderr.on("data", (chunk) => output.push(chunk));
     child.on("error", (err) => {
@@ -94,14 +113,7 @@ async function java(args: string[], signal: AbortSignal, android: string) {
   if (status !== 0 || failure) {
     const reason =
       Buffer.concat(output).toString().trim() || failure?.message || `Java exited with ${status}`;
-    // K2 echoes user code. A broken platform can also produce a diagnostic on our factory.
-    const sourceError = /Snippet\.kt:\d+:\d+: error:/.test(reason);
-    let hint = "";
-    if (failure || (!sourceError && javaStartupError.test(reason)))
-      hint = "Check java on PATH (use JDK 17+).";
-    else if (args.includes("com.android.tools.r8.D8")) hint = "Check Android SDK Build Tools (D8).";
-    else if (!sourceError || reason.includes(factorySignature))
-      hint = await androidPlatformIssue(android, signal);
+    const hint = failure ? checkJava : await compilerHint(stage, reason, signal);
     throw new RpcProtocolError("COMPILE_ERROR", hint ? `${hint}\n${reason}` : reason);
   }
 }
@@ -113,13 +125,12 @@ export async function compileKotlin(code: string, signal: AbortSignal, home?: st
     const source = join(dir, "Snippet.kt");
     const helpers = join(dir, "SuspendHelpers.kt");
     const jar = join(dir, "snippet.jar");
-    await writeFile(source, wrapSnippet(code));
+    const { snippet, factoryLine } = wrapSnippet(code);
+    await writeFile(source, snippet);
     await writeFile(helpers, suspendHelpers);
-    await java(
+    await runJava(
+      { tool: "kotlin", classpath: compiler, android, factoryLine },
       [
-        "-cp",
-        compiler,
-        "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
         "-no-jdk",
         "-no-stdlib",
         "-no-reflect",
@@ -137,25 +148,11 @@ export async function compileKotlin(code: string, signal: AbortSignal, home?: st
         helpers,
       ],
       signal,
-      android,
     );
-    await java(
-      [
-        "-cp",
-        d8,
-        "com.android.tools.r8.D8",
-        "--min-api",
-        "24",
-        "--output",
-        dir,
-        "--lib",
-        android,
-        "--classpath",
-        stdlib,
-        jar,
-      ],
+    await runJava(
+      { tool: "d8", classpath: d8 },
+      ["--min-api", "24", "--output", dir, "--lib", android, "--classpath", stdlib, jar],
       signal,
-      android,
     );
     const files = (await readdir(dir)).filter((name) => name.endsWith(".dex")).sort();
     const dex = await Promise.all(files.map((file) => readFile(join(dir, file), "base64")));

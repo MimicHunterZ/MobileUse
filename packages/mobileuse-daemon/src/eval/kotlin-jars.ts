@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { lstat } from "node:fs/promises";
+import { lstat, open, rm, stat } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 
 export const compilerVersion = "2.0.21";
@@ -97,21 +97,44 @@ export function missingFile(error: unknown) {
   return code === "ENOENT" || code === "ENOTDIR";
 }
 
-export async function matchesJar(path: string, jar: KotlinJar, signal?: AbortSignal) {
-  try {
-    const file = await lstat(path);
-    if (!file.isFile() || file.size !== jar.size) return false;
-    const hash = createHash("sha256");
-    for await (const chunk of createReadStream(path, { signal, highWaterMark: 1024 * 1024 })) {
-      hash.update(chunk);
-    }
-    return hash.digest("hex") === jar.sha256;
-  } catch (error) {
+// A copy streams the same bytes into a new staging file and discards it on mismatch.
+export async function verifyJar(
+  path: string,
+  jar: KotlinJar,
+  signal?: AbortSignal,
+  copy?: { destination: string; optional: boolean },
+) {
+  function readFailure(error: unknown) {
     signal?.throwIfAborted();
-    if (missingFile(error)) return false;
     // A transient read error does not establish that a cached JAR is damaged.
-    throw error;
+    if (!copy?.optional && !missingFile(error)) throw error;
   }
+  // Only a copy source may be a link. Installed and staged JARs must stand alone.
+  const file = await (copy ? stat : lstat)(path).catch(readFailure);
+  if (!file?.isFile() || file.size !== jar.size) return false;
+
+  let complete = false;
+  async function* chunks() {
+    try {
+      yield* createReadStream(path, { signal, highWaterMark: 1024 * 1024, end: jar.size });
+      complete = true;
+    } catch (error) {
+      readFailure(error);
+    }
+  }
+
+  // Never treat a staging write error as an unreadable optional source.
+  const hash = createHash("sha256");
+  {
+    await using output = copy && (await open(copy.destination, "wx"));
+    for await (const chunk of chunks()) {
+      hash.update(chunk);
+      if (output) await output.writeFile(chunk);
+    }
+  }
+  if (complete && hash.digest("hex") === jar.sha256) return true;
+  if (copy) await rm(copy.destination);
+  return false;
 }
 
 export async function verifiedKotlin(dir: string, signal?: AbortSignal) {
@@ -125,7 +148,7 @@ export async function verifiedKotlin(dir: string, signal?: AbortSignal) {
   }
   for (const jar of kotlinJars) {
     signal?.throwIfAborted();
-    if (!(await matchesJar(join(dir, jar.path), jar, signal))) return undefined;
+    if (!(await verifyJar(join(dir, jar.path), jar, signal))) return undefined;
   }
   return {
     compiler: compiler.map(({ path }) => join(dir, path)).join(delimiter),
