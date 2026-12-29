@@ -64,13 +64,6 @@ if (!job) {
         ...process.env,
         MOBILEUSE_E2E_RECEIPT: receipt,
         MOBILEUSE_E2E_IOS_RUNTIME: batch.platform === "ios" ? runtime : undefined,
-        // Only reuse the host built by a completed batch in this very job.
-        MOBILEUSE_SKIP_FLUTTER_IOS_BUILD:
-          batch.app === "flutter" &&
-          batch.platform === "ios" &&
-          job.batches[index - 1]?.app === "flutter"
-            ? "1"
-            : undefined,
       },
     });
     runs.push(JSON.parse(readFileSync(receipt, "utf8")));

@@ -352,6 +352,10 @@ jobs:
       - name: Prepare pixel checks
         if: matrix.pixels
         run: command -v magick || brew install imagemagick
+      - name: Build the Flutter host before booting the simulator
+        if: matrix.flutter
+        id: flutter-host
+        run: bash demos/flutter/build-ios.sh
       - uses: actions/download-artifact@v4
         if: matrix.tarball
         with:
@@ -360,6 +364,7 @@ jobs:
       - name: Run selected simulator checks
         env:
           CI_IOS_BRIDGE: ${{ steps.bridge.outcome }}
+          MOBILEUSE_SKIP_FLUTTER_IOS_BUILD: ${{ steps.flutter-host.outcome == 'success' && '1' || '' }}
         run: |
           if [[ "${{ matrix.tarball }}" == "true" ]]; then
             export MOBILEUSE_E2E_TARBALL="$PWD/artifacts/npm/mimichunterz-mobileuse-$(cat VERSION).tgz"
