@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { Demo, Platform } from "../e2e/shared/scenarios.ts";
 import type { Batch } from "../e2e/shared/selection.ts";
 import { type SuiteId, suitePlan } from "../e2e/suites.ts";
-import { isCodeMode, isDartEval, isSwiftEval, nativeSide, planE2E } from "./ci-e2e.ts";
+import { isCodeMode, nativeSide, planE2E } from "./ci-e2e.ts";
 
 export const runtimes = {
   "18-5": "iPhone 16 Pro",
@@ -89,19 +89,6 @@ export function devicePlan(paths: string[]): DevicePlan {
   for (const { id, paths: reasons } of affected) {
     const scripts = scriptTests[id];
     if (!full && scripts && reasons.every(isCodeMode)) subsets.set(id, scripts);
-    if (!full && reasons.every(isSwiftEval)) {
-      if (id === "flutter/eval")
-        subsets.set(id, [
-          "enforces native vs Flutter routing, cross-platform file suffixes, and disambiguates multiple Flutter engines",
-        ]);
-      if (id === "flutter/logs")
-        subsets.set(id, ["reads a Flutter host through the same platform history"]);
-    }
-    if (!full && reasons.every(isDartEval)) {
-      if (id === "flutter/input") subsets.set(id, ["dual 双引擎坐标", "remount 重新挂载视图"]);
-      if (id === "flutter/logs")
-        subsets.set(id, ["captures Dart standard streams on a fresh Flutter launch"]);
-    }
     if (
       id === "android/catalog" &&
       instrumentation &&

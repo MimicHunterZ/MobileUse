@@ -27,8 +27,13 @@ import {
   LldbDapClient,
   resolveLldbDap,
 } from "./lldb-dap.ts";
-import { type AsyncReturnType, type FormatSwiftOptions, formatSwiftSnippet } from "./swift.ts";
-import { type ParsedSwiftSnippet, parseSwiftSnippet } from "./swift-parser.ts";
+import {
+  type AsyncReturnType,
+  type FormatSwiftOptions,
+  formatSwiftSnippet,
+  type ParsedSwiftSnippet,
+  parseSwiftSnippet,
+} from "./swift.ts";
 
 const MEMORY_CHUNK_BYTES = 256 * 1024;
 

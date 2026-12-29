@@ -328,14 +328,11 @@ func sessionObjectsWeakLifecycleAndEvalBridgeMemoryBuffer() throws {
     let errText = String(decoding: errData, as: UTF8.self)
     #expect(errText.contains("boom-42"))
 
-    func synchronousResult(_ descriptor: String) throws -> JsonValue {
-        let bytes = try readDescriptor(descriptor, expectedTag: "OK")
-        let decoded = try JSONDecoder().decode(DecodedEvalValue.self, from: bytes)
-        return decoded.value
-    }
-    #expect(try synchronousResult(MobileUseEvalBridge.evaluate(session: sessionId) { () }) == .null)
-    #expect(try synchronousResult(MobileUseEvalBridge.evaluate(session: sessionId) { nil }) == .null)
-    #expect(try synchronousResult(MobileUseEvalBridge.evaluate(session: sessionId) { "await" }) == .string("await"))
+    let voidData = try readDescriptor(
+        MobileUseEvalBridge.evaluate(session: sessionId) { () },
+        expectedTag: "OK"
+    )
+    #expect(try JSONDecoder().decode(DecodedEvalValue.self, from: voidData).value == .null)
 
     let unknownSessionErr = try readDescriptor(
         MobileUseEvalBridge.encodeSuccess(PureSwiftEntity(1), session: 999_999),

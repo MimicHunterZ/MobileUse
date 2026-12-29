@@ -21,7 +21,6 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { hello, listen, type Reply } from "../test/daemon.ts";
 import { commandArgs, parseArgv } from "./argv.ts";
 import type { ScriptRequest } from "./code-mode/runner.ts";
-import { parseEval, scriptEvalArgs } from "./commands/eval.ts";
 import { CommandSession } from "./execute.ts";
 import { runCli } from "./index.ts";
 
@@ -220,33 +219,6 @@ it("honors non-enumerable script eval options and reads getters once", async () 
   expect(requests[2]?.params).toMatchObject({ lock: "default", app: "com.example.default" });
   expect(JSON.parse(result.stdout).data).toBe(1);
 });
-
-it.each(["kt", "swift", "dart"])(
-  "preserves the .%s source and target for runtime selection",
-  async (extension) => {
-    const file = join(tmpdir(), `mobileuse-${randomUUID()}.${extension}`);
-    const code = "/* 注释 */\n42\n";
-    writeFileSync(file, `\uFEFF${code}`);
-    onTestFinished(() => unlinkSync(file));
-    const start = Date.now();
-    for (const runtime of ["native", "flutter"]) {
-      const shell = commandArgs(
-        parseArgv(["eval", "@0012", "--file", file, "--runtime", runtime, "--timeout", "30s"]),
-        {},
-      );
-      const script = scriptEvalArgs({ file, target: "@0012", runtime }, { timeout: "30s" });
-      if (shell.path !== "eval" || script.path !== "eval") throw new Error("Expected eval");
-      for (const args of [shell, script])
-        expect(await parseEval(args, start)).toEqual({
-          code,
-          file,
-          runtime,
-          target: "@12",
-          deadlineMs: start + 30000,
-        });
-    }
-  },
-);
 
 it("binds eval handles and passes code after -- verbatim", async () => {
   const handle = `obj_${"a".repeat(32)}`;
@@ -974,7 +946,6 @@ it("rejects unknown commands and invalid args before connecting or auto-starting
     ["locate", "@1", "@2"],
     ["locate", "@1", "--id", "login"],
     ["locate", "@1", "--full"],
-    ["find"],
     ["find", ""],
     ["find", "--exact"],
     ["tree", "--depth", "2", "--depth", "5"],

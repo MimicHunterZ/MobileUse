@@ -111,25 +111,6 @@ export function isCodeMode(path: string) {
   return /^packages\/cli\/src\/(code-mode\/|(commands|definitions)\/run\.ts$)/.test(path);
 }
 
-export function isInputPlanning(path: string) {
-  return (
-    /^packages\/cli\/src\/(commands\/input|definitions\/(gestures|input))\.ts$/.test(path) ||
-    /^packages\/mobileuse-daemon\/src\/input\/(input-display|input-gesture|swipe|tap-point|tracks)\.ts$/.test(
-      path,
-    )
-  );
-}
-
-export function isSwiftEval(path: string) {
-  return /^packages\/mobileuse-daemon\/src\/eval\/(ios|swift|lldb-dap)\.ts$/.test(path);
-}
-
-export function isDartEval(path: string) {
-  return /^packages\/mobileuse-daemon\/src\/eval\/(dart|flutter(-(bridge|frontend|kernel|toolchain|vm))?)\.ts$/.test(
-    path,
-  );
-}
-
 export function isDocumentation(path: string) {
   return /^((AGENTS|GLOSSARY|README|README\.zh-CN)\.md|docs\/.+\.md|(sdk\/(android|ios|flutter)|e2e(\/[^/]+)*)\/README\.md)$/.test(
     path,
@@ -161,29 +142,15 @@ function targets(path: string): SuiteId[] | "full" {
   if (Object.hasOwn(consumers, path)) return consumers[path] ?? [];
   if (path.endsWith(".e2e.ts")) return "full";
   if (isDocumentation(path)) return [];
-  // codegen:check compares every generated file byte for byte. Changed outputs
-  // select their own SDK checks. The target list and check entry point stay full.
   if (
-    /^(packages|scripts|e2e|protocol)\/.*\.test\.ts$/.test(path) ||
-    /^protocol\/codegen\/((swift|kotlin|templates)\/|(check-method-names|emit-dart|ir|plan|stream|templates)\.ts$)/.test(
+    /^(scripts\/ci-|protocol\/|packages\/protocol\/|packages\/rpc\/src\/(?!.*\.test\.ts$))/.test(
       path,
     )
   )
-    return [];
-  if (/^(scripts\/ci-|protocol\/|packages\/protocol\/|packages\/rpc\/src\/)/.test(path))
     return "full";
   if (
-    isInputPlanning(path) ||
-    /^packages\/cli\/src\/(commands\/find|definitions\/tree)\.ts$/.test(path) ||
-    /^packages\/mobileuse-daemon\/src\/(snapshot\/(changes|find)|tree\/tree-diff)\.ts$/.test(
-      path,
-    ) ||
-    /^packages\/cli\/src\/(argv|help|exit-codes|output|skill|(commands|definitions)\/eval)\.ts$/.test(
-      path,
-    ) ||
-    /^packages\/mobileuse-daemon\/src\/eval\/(comments|swift-parser|dart-parser|check-snippets)\.ts$/.test(
-      path,
-    ) ||
+    /^(packages|scripts|e2e)\/.*\.test\.ts$/.test(path) ||
+    /^packages\/cli\/src\/(argv|help|exit-codes|output|skill)\.ts$/.test(path) ||
     /^packages\/cli\/native\/(build-log-pipe\.sh|log-pipe\.c)$/.test(path) ||
     /^scripts\/skills\//.test(path) ||
     /^packages\/[^/]+\/test\//.test(path) ||
@@ -409,9 +376,10 @@ function targets(path: string): SuiteId[] | "full" {
     if (file === "native/console.c") return ["ios/logs", "flutter/logs", "ios/package"];
     if (/^(logs\/|(commands|definitions)\/logs\.|log-pipe)/.test(file)) return logs;
     if (isAndroidEval(path)) return androidEval;
-    if (isSwiftEval(path)) return ["ios/eval", "flutter/eval", "flutter/logs"];
-    if (isDartEval(path)) return ["flutter/eval", "flutter/input", "flutter/logs"];
-    if (file.startsWith("eval/")) return evalSuites;
+    if (/^eval\/(ios|swift|lldb-dap)\./.test(file))
+      return ["ios/eval", "flutter/eval", "flutter/logs"];
+    if (/^eval\/(dart|flutter)/.test(file)) return ["flutter/eval", "flutter/input"];
+    if (/^(eval\/|(commands|definitions)\/eval\.)/.test(file)) return evalSuites;
     if (/^discovery\/adb-/.test(file))
       return [
         "android/forwards",
@@ -478,8 +446,9 @@ export function nativeSide(path: string) {
   )
     return "android";
   if (
-    isSwiftEval(path) ||
-    /^src\/(logs\/ios|input\/simulator-|discovery\/simctl-|snapshot\/ios-symbols)/.test(file) ||
+    /^src\/(logs\/ios|input\/simulator-|discovery\/simctl-|eval\/(ios|swift|lldb-dap)|snapshot\/ios-symbols)/.test(
+      file,
+    ) ||
     /^native\/(console|indigo|orientation)/.test(file)
   )
     return "ios";

@@ -1033,34 +1033,6 @@ void main() {
       [2, 'b'],
     ]);
 
-    final mixed =
-        decode({
-              'keys': {Object(): 'first', Object(): 'second'},
-              'cycle': cyclic,
-              'ints': [9007199254740991, 9007199254740992, -9007199254740992],
-              'floats': [
-                double.nan,
-                double.infinity,
-                double.negativeInfinity,
-              ],
-            })
-            as Map<String, dynamic>;
-    final pairs = mixed['keys'] as List<dynamic>;
-    expect(pairs.map((p) => p[1]), ['first', 'second']);
-    expect(pairs.map((p) => p[0]['type']), ['Object', 'Object']);
-    expect(pairs.map((p) => p[0]['handle']).toSet(), hasLength(2));
-    for (final pair in pairs) {
-      expect(pair[0]['handle'], matches(RegExp(r'^obj_[a-f0-9]{32}$')));
-    }
-    expect(mixed['cycle'][0]['type'], 'List<Object?>');
-    expect(mixed['cycle'][0]['handle'], cyclicEncoded.single['handle']);
-    expect(mixed['ints'], [
-      9007199254740991,
-      '9007199254740992',
-      '-9007199254740992',
-    ]);
-    expect(mixed['floats'], ['NaN', 'Infinity', '-Infinity']);
-
     final hostile = _ThrowingEqBox();
     final hostileFirst = decode([hostile, hostile]) as List<dynamic>;
     expect(

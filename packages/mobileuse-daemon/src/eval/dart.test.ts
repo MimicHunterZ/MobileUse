@@ -1,7 +1,6 @@
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { describe, expect, it } from "vitest";
-import { formatDartSnippet } from "./dart.ts";
-import { parseDartSnippet } from "./dart-parser.ts";
+import { formatDartSnippet, parseDartSnippet } from "./dart.ts";
 
 function expectProtocolError(fn: () => unknown, code: string, messageSubstring?: string): void {
   let caught: unknown;
