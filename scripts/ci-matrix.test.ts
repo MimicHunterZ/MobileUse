@@ -598,6 +598,47 @@ test("runs query and gesture rules without devices, preserving package and platf
   }
 });
 
+test("checks real double taps and multi-touch without unrelated inputs or missing consumers", () => {
+  const daemon = "packages/mobileuse-daemon";
+  const double = `${daemon}/src/input/doubletap.ts`;
+  const tracks = `${daemon}/src/input/track-progress.ts`;
+  const indigo = `${daemon}/native/indigo-gesture.m`;
+  const java = `${daemon}/native/MobileUseGesture.java`;
+  const flutterInput = (...paths: string[]) =>
+    devicePlan(paths)
+      .jobs.flatMap((j) => j.batches)
+      .find((b) => b.app === "flutter" && b.suites.includes("input"));
+  expect(runs(double)).toEqual([
+    "26-0 flutter/input",
+    "26-0 flutter/locate",
+    "26-0 flutter/run-input",
+    "26-0 ios/catalog",
+    "api-35 android/input",
+  ]);
+  expect(flutterInput(double)?.only).toEqual(["doubletap 双击"]);
+  expect(
+    devicePlan([double]).jobs.find((j) => j.id === "ios-26-0-native")?.batches[0]?.only,
+  ).toEqual(["gestures"]);
+  expect(runs(indigo)).toEqual([
+    "18-5 ios/swipe",
+    "26-0 flutter/input",
+    "26-0 ios/swiftui-tap",
+    "26-0 ios/swipe",
+  ]);
+  expect(runs(java)).toEqual(["api-35 android/input"]);
+  expect(runs(tracks)).toEqual([...runs(indigo), ...runs(java)]);
+  expect(flutterInput(indigo, tracks)?.only).toEqual(["gesture 多指手势"]);
+  for (const file of [double, tracks, indigo, java])
+    expect(workflowPlan([file]).checks.tarball, file).toBe(true);
+  for (const other of [
+    "VERSION",
+    "e2e/flutter/input.e2e.ts",
+    `${daemon}/src/input/simulator-input.ts`,
+    tracks,
+  ])
+    expect(flutterInput(double, other)).not.toHaveProperty("only");
+});
+
 test("checks Eval arguments locally and keeps the platform checks for mixed changes", () => {
   const cli = "packages/cli/src/commands/eval.ts";
   const parser = "packages/mobileuse-daemon/src/eval/comments.ts";
