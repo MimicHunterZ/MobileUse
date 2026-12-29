@@ -5,16 +5,18 @@ import { join } from "node:path";
 import { beforeAll, expect, it, onTestFinished } from "vitest";
 import { createMobileUse, type MobileUse } from "../shared/cli.ts";
 import { observeSuspendedEval, relock } from "../shared/eval.ts";
-import { dataFile, one, ref, walk } from "./fixture.ts";
-import { device, install, launch, output, sim, waitApp } from "./host.ts";
+import { dataFile, device, install, launch, output, sim, waitApp } from "./host.ts";
+import { one, ref, walk } from "./nodes.ts";
 
 // Each command attaches LLDB and compiles a new expression. A cold Swift
 // module cache on a hosted Mac can take longer than an entire local test.
 const evalTimeout = "90s";
 const evalArgs = ["eval", "--timeout", evalTimeout];
 let demoBundle: string;
+let tracePath: string;
 beforeAll(() => {
   demoBundle = install(device, "Demo").bundle;
+  tracePath = dataFile(device, demoBundle, "eval-trace.log");
 });
 
 async function startEvalSession() {
@@ -36,9 +38,8 @@ async function startEvalSession() {
   return { cli, bundle, pid, lockId };
 }
 
-function makeTrace(bundle: string) {
+function makeTrace() {
   const id = randomUUID();
-  const tracePath = dataFile(device, bundle, "eval-trace.log");
   return {
     write: `EvalInbox.shared.trace("${id}")`,
     count: () => {
@@ -237,7 +238,7 @@ it("awaits Swift methods on the main actor, preserves bindings, and runs async w
   const { cli, bundle } = await startEvalSession();
   cli.env.MOBILEUSE_APP = bundle;
   const label = one<{ ref: string }>(cli("find", "Pending", "--exact").matches).ref;
-  const write = makeTrace(bundle);
+  const write = makeTrace();
   const result = cli(
     ...evalArgs,
     label,
@@ -263,10 +264,15 @@ return [before, after, app.applicationState == .active, first, second, inbox] as
   expect(cli("find", "Retries 4", "--exact").matches).toMatchObject([{ ref: label }]);
   expect(cli(...evalArgs, handle.handle, "try await (self as! EvalInbox).retry()").value).toBe(5);
   expect(
-    cli(...evalArgs, handle.handle, "--thread", "worker", "await Task.yield()\nreturn self"),
-  ).toEqual({ target: handle.handle, thread: "worker", value: handle });
-  expect(cli(...evalArgs, "await Task.yield()").value).toBeNull();
-  expect(cli(...evalArgs, "await Task.yield()\nreturn !Thread.isMainThread").value).toBe(true);
+    cli(
+      ...evalArgs,
+      handle.handle,
+      "--thread",
+      "worker",
+      "await Task.yield()\nreturn [self as Any, !Thread.isMainThread] as [Any]",
+    ),
+  ).toEqual({ target: handle.handle, thread: "worker", value: [handle, true] });
+  expect(cli(...evalArgs, "await Task.yield()")).toEqual({ thread: "worker", value: null });
   expect(cli(...evalArgs, "nil").value).toBeNull();
   expect(cli(...evalArgs, '"await"').value).toBe("await");
 }, 360_000);
@@ -295,7 +301,7 @@ return inbox.messages[1]`;
 it("reports async Swift errors after a write and leaves compile failures unexecuted", async () => {
   const { cli, bundle } = await startEvalSession();
   cli.env.MOBILEUSE_APP = bundle;
-  const write = makeTrace(bundle);
+  const write = makeTrace();
   const main = [...evalArgs, "--thread", "main"];
   expect(cli.error(2, ...main, `${write.write}\nawait missingFunctionCall()`)).toMatchObject({
     code: "COMPILE_ERROR",
@@ -318,7 +324,7 @@ throw RetryError()`;
 it("reports the original Swift error after task self-cancellation and accepts another eval", async () => {
   const { cli, bundle } = await startEvalSession();
   cli.env.MOBILEUSE_APP = bundle;
-  const marker = makeTrace(bundle);
+  const marker = makeTrace();
   const code = `struct RetryAborted: Error { let detail = "retry-aborted-after-cancel" }
 await Task.yield()
 ${marker.write}
@@ -340,8 +346,8 @@ it.each(["TIMEOUT", "LOCK_REQUIRED", "DISCONNECTED"])(
   async (reason) => {
     const { cli, bundle } = await startEvalSession();
     cli.env.MOBILEUSE_APP = bundle;
-    const started = makeTrace(bundle);
-    const cancelled = makeTrace(bundle);
+    const started = makeTrace();
+    const cancelled = makeTrace();
     const code = `${started.write}
 do {
   try await Task.sleep(nanoseconds: 180_000_000_000)
@@ -379,7 +385,7 @@ it("mutates a live UIView while keeping frozen snapshot files intact, preserves 
   const labelRef = one<{ ref: string }>(found.matches).ref;
   const savedBefore = readFileSync(found.snapshotPath);
 
-  const receipt = makeTrace(bundle);
+  const receipt = makeTrace();
   const throwCode = `struct PostWriteError: Error { let detail = "after-label-mutation" }
 (self as! UILabel).text = "Updated"
 ${receipt.write}
@@ -401,7 +407,7 @@ throw PostWriteError()`;
     { ref: labelRef },
   ]);
 
-  const detachTrace = makeTrace(bundle);
+  const detachTrace = makeTrace();
   const { handle: parentHandle } = cli(
     ...evalArgs,
     ...targetFlags,
@@ -455,7 +461,7 @@ it("resolves UIViewController pages, UIAccessibilityElement nodes, and NodeAdapt
   const a11yNode = one(nodes.filter((n) => n.testId === "a11y_item" && n.origin === "a11y"));
   const virtualBtn = one(nodes.filter((n) => n.testId === "virtual_btn" && n.origin === "swiftui"));
 
-  const virtualTrace = makeTrace(bundle);
+  const virtualTrace = makeTrace();
   expect(
     cli.error(6, ...evalArgs, ...targetFlags, ref(virtualBtn), virtualTrace.write),
   ).toMatchObject({
@@ -484,7 +490,7 @@ it("resolves UIViewController pages, UIAccessibilityElement nodes, and NodeAdapt
 badge.retained = badge.tags.first
 badge.tags.removeAll()`,
   );
-  const removedTagTrace = makeTrace(bundle);
+  const removedTagTrace = makeTrace();
   expect(
     cli.error(3, ...evalArgs, ...targetFlags, ref(tagNode), removedTagTrace.write),
   ).toMatchObject({
@@ -496,8 +502,14 @@ badge.tags.removeAll()`,
   expect(
     cli(...evalArgs, ...targetFlags, ref(detailPage), "self is EvalDetailController").value,
   ).toBe(true);
-  cli(...evalArgs, ...targetFlags, ref(rootPage), "(self as! EvalRootController).detachDetail()");
-  const pageTrace = makeTrace(bundle);
+  const ephemeral = cli(
+    ...evalArgs,
+    ...targetFlags,
+    ref(rootPage),
+    '(self as! EvalRootController).detachDetail()\nreturn EvalTag(id: "temp", label: "ephemeral")',
+  );
+  expect(ephemeral.value).toEqual({ type: "Host.EvalTag", handle: expect.stringMatching(/^obj_/) });
+  const pageTrace = makeTrace();
   expect(cli.error(3, ...evalArgs, ...targetFlags, ref(detailPage), pageTrace.write)).toMatchObject(
     {
       code: expect.stringMatching(/^(NOT_HITTABLE|STALE_REF)$/),
@@ -506,16 +518,9 @@ badge.tags.removeAll()`,
   );
   expect(pageTrace.count()).toBe(0);
 
-  const { handle: ephemeralHandle } = cli(
-    ...evalArgs,
-    ...targetFlags,
-    "--thread",
-    "main",
-    'EvalTag(id: "temp", label: "ephemeral")',
-  ).value;
-  const staleTrace = makeTrace(bundle);
+  const staleTrace = makeTrace();
   expect(
-    cli.error(3, ...evalArgs, ...targetFlags, ephemeralHandle, staleTrace.write),
+    cli.error(3, ...evalArgs, ...targetFlags, ephemeral.value.handle, staleTrace.write),
   ).toMatchObject({
     code: "STALE_REF",
     data: { execution: "not_started" },
@@ -530,7 +535,7 @@ it("rejects compile errors, backgrounded apps, and concurrent debuggers without 
     cli("find", ...targetFlags, "Pending", "--exact").matches,
   ).ref;
 
-  const compileTrace = makeTrace(bundle);
+  const compileTrace = makeTrace();
   expect(
     cli.error(
       2,
@@ -549,7 +554,7 @@ it("rejects compile errors, backgrounded apps, and concurrent debuggers without 
 
   const detachExternal = await attachExternalDebugger(pid);
   try {
-    const busyTrace = makeTrace(bundle);
+    const busyTrace = makeTrace();
     expect(
       cli.error(4, ...evalArgs, ...targetFlags, "--thread", "main", busyTrace.write),
     ).toMatchObject({
@@ -567,7 +572,7 @@ it("rejects compile errors, backgrounded apps, and concurrent debuggers without 
   expect(cli("key", "HOME", "-d", device).delivery).toBe("sent");
   await waitApp(cli as MobileUse, device, bundle, pid, false);
 
-  const bgTrace = makeTrace(bundle);
+  const bgTrace = makeTrace();
   expect(
     cli.error(8, ...evalArgs, ...targetFlags, "--thread", "main", bgTrace.write),
   ).toMatchObject({

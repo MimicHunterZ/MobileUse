@@ -1,5 +1,71 @@
 import { expect, it } from "vitest";
-import { decodeLogcat, parseIdentities } from "./android.ts";
+import { capturedLog } from "../../test/captured-log.ts";
+import logcat from "../../test/fixtures/logcat/samples.json" with { type: "json" };
+import { LogcatDecoder, parseIdentities } from "./android-logcat.ts";
+
+function decode(...chunks: Buffer[]) {
+  const decoder = new LogcatDecoder();
+  const records = chunks.flatMap((chunk) => [...decoder.push(chunk)]);
+  decoder.finish();
+  return records;
+}
+
+it("keeps one logcat capture per supported sample API", () => {
+  expect(logcat.format).toBe(1);
+  expect(logcat.samples.map((sample) => sample.api)).toEqual([24, 26, 37]);
+});
+
+it.each(logcat.samples)(
+  "decodes LogActivity startup across every API $api byte split",
+  (sample) => {
+    const { api, pid, uid, start, end, sha256 } = sample;
+    const raw = capturedLog(`logcat/api-${api}.bin`, sha256);
+    expect(raw.length).toBe(end - start);
+
+    // Demo onCreate writes these three events on the main thread, in order.
+    const records = decode(raw);
+    const info = capturedLog(`logcat/api-${api}.txt`, sample.identitiesSHA256);
+    const snapshot = parseIdentities(info.toString(), new Map());
+    const app = "io.github.mimichunterz.mobileuse.demo.logs";
+    expect(snapshot.runningPid(app)).toBeUndefined();
+    const attributed = structuredClone(records);
+    for (const row of attributed) snapshot.identify(row);
+    expect(attributed).toMatchObject([
+      { app, level: "info", tag: "Login", message: `Console-${pid} info` },
+      { app, level: "warn", tag: "Login", message: `Console-${pid} warning` },
+      { app, level: "error", tag: "Auth", message: `Console-${pid} error\nsecond line` },
+    ]);
+    expect(records.map((r) => r.nativeLevel)).toEqual(["I", "W", "E"]);
+    let offset = 0;
+    for (const row of records) {
+      expect(row).toMatchObject({ source: "logcat", buffer: "main", pid, tid: pid, uid });
+      // Check that CLI filtering has access to the original sub-millisecond time.
+      const seconds = raw.readUInt32LE(offset + 12);
+      const nanos = raw.readUInt32LE(offset + 16);
+      expect(row.timestamp).toMatch(/\.\d{9}Z$/);
+      expect(Date.parse(row.timestamp ?? "")).toBe(seconds * 1000 + Math.floor(nanos / 1e6));
+      expect(Number(row.timestamp?.slice(-10, -1))).toBe(nanos);
+      offset += raw.readUInt16LE(offset) + raw.readUInt16LE(offset + 2);
+    }
+    expect(offset).toBe(raw.length);
+    for (let i = 0; i <= raw.length; i++) {
+      expect(decode(raw.subarray(0, i), raw.subarray(i))).toEqual(records);
+    }
+    expect(decode(...Array.from(raw.keys(), (i) => raw.subarray(i, i + 1)))).toEqual(records);
+    expect(() => decode(raw.subarray(0, -1))).toThrow(/Incomplete binary Logcat record/);
+    expect(() => decode(raw, raw.subarray(0, 3))).toThrow(/Incomplete binary Logcat record/);
+  },
+);
+
+it("yields a ready record before rejecting a corrupted next header", () => {
+  const decoder = new LogcatDecoder();
+  const data = Buffer.alloc(30);
+  data.writeUInt16LE(2);
+  data.writeUInt16LE(28, 2);
+  const records = decoder.push(Buffer.concat([data, Buffer.alloc(4)]));
+  expect(records.next().done).toBe(false);
+  expect(() => records.next()).toThrow(/Unsupported Logcat header length/);
+});
 
 it("attributes a shared UID only to a live PID with one package on API 24", () => {
   const { identify } = parseIdentities(
@@ -67,8 +133,28 @@ package:${other} uid:10239`;
 });
 
 it("keeps a tag truncated by API 37 logd before its NUL terminator", () => {
-  const header = Buffer.from("e40f1c00310e0000310e000024b7306b24084f0c00000000d0070000", "hex");
-  const tag = "MU115LongTag-".padEnd(header.readUInt16LE(0) - 1, "X");
-  const data = Buffer.from(`\x06${tag}`);
-  expect(decodeLogcat(header, data)).toMatchObject({ pid: 3633, level: "error", tag, message: "" });
+  const { pid, start, end, sha256 } = logcat.truncatedTag;
+  const raw = capturedLog("logcat/api-37-truncated.bin", sha256);
+  expect(raw.length).toBe(end - start);
+  expect(raw.subarray(28).includes(0)).toBe(false);
+  const tag = "MU115LongTag-".padEnd(4067, "X");
+  expect(decode(raw)).toMatchObject([{ pid, level: "error", tag, message: "" }]);
+});
+
+it("retains LogActivity's startup failure in the crash buffer", () => {
+  const { pid, uid, sha256 } = logcat.crash;
+  const rows = decode(capturedLog("logcat/api-37-crash.bin", sha256));
+  expect(rows).toMatchObject([
+    {
+      pid,
+      uid,
+      source: "logcat",
+      buffer: "crash",
+      level: "error",
+      nativeLevel: "E",
+      tag: "AndroidRuntime",
+      message: expect.stringContaining(`Console-${pid} startup failure`),
+    },
+  ]);
+  expect(rows[0]?.message).toContain("FATAL EXCEPTION: main");
 });

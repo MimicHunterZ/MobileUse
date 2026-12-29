@@ -56,6 +56,7 @@ import { resolveMobileUsePaths } from "../paths.ts";
 import { MobileUseDaemonServer } from "../server.ts";
 import { Registry } from "../session/registry.ts";
 import { serializeTreeJson } from "../tree/tree-service.ts";
+import { describeChanges } from "./changes.ts";
 import { findNodes } from "./find.ts";
 import { type FrozenTree, RefSpace } from "./ref-space.ts";
 import { SnapshotIndex, subtree } from "./snapshot-nodes.ts";
@@ -646,6 +647,37 @@ it("freezes deeply nested gestures in px and reports the SDK path on a failed re
   });
   expect(store.baseline(connection)).toBeUndefined();
   expect(readdirSync(dir)).toEqual(files);
+});
+
+it("compares complete observations across a query, reordering and disappearing fields", () => {
+  const space = new RefSpace();
+  const capture = (sequence: number, roots: RawNode[]) => ({
+    sequence,
+    snapshotId: `snap_${sequence}`,
+    snapshotPath: `/tree-${sequence}.json`,
+    raw: publish(space, { screen, roots }),
+  });
+  const first = capture(1, [node(11, { text: "Count 0", label: "Counter" }), node(12)]);
+  const next = capture(2, [node(11, { text: "Count 1", label: "Counter" }), node(12)]);
+  const diff = describeChanges(first, next, "text");
+  expect(diff).toMatchObject({
+    baseSnapshotId: first.snapshotId,
+    text: expect.stringContaining("Count 1"),
+  });
+  const query = capture(3, [node(11, { text: "Count 2" })]);
+  expect(findNodes(query.raw.roots, { text: "Count 2", exact: true })).toMatchObject([
+    { ref: "@1" },
+  ]);
+  const last = capture(4, [node(12), node(11, { text: "Count 2" })]);
+  expect(describeChanges(next, last, "json")).toEqual({
+    kind: "diff",
+    snapshotId: last.snapshotId,
+    snapshotPath: last.snapshotPath,
+    baseSnapshotId: next.snapshotId,
+    added: {},
+    removed: [],
+    changed: { "@1": { index: 1, label: null, text: "Count 2" }, "@2": { index: 0 } },
+  });
 });
 
 describe("findNodes", () => {

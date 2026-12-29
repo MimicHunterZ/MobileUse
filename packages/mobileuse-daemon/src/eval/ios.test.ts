@@ -20,13 +20,24 @@ import { type ConnectedApp, Registry } from "../session/registry.ts";
 import { executeEval } from "./execute.ts";
 import { executeIosEval, isMobileUseSdkSource, selectTargetFrame } from "./ios.ts";
 import { LldbDapClient } from "./lldb-dap.ts";
-import { type FormatSwiftOptions, formatSwiftSnippet, parseSwiftSnippet } from "./swift.ts";
+import { type FormatSwiftOptions, formatSwiftSnippet } from "./swift.ts";
+import { parseSwiftSnippet } from "./swift-parser.ts";
 
 function wrapSwiftSnippet(code: string, options: FormatSwiftOptions): string {
   return formatSwiftSnippet(parseSwiftSnippet(code), options, undefined);
 }
 
 describe("parseSwiftSnippet and formatSwiftSnippet", () => {
+  it.each(["nil", '"await"'])("leaves %s for Swift overload resolution", (code) => {
+    const expression = wrapSwiftSnippet(code, {
+      thread: "worker",
+      session: 2,
+      pinId: "pin-2",
+      bridgeModule: "MobileUseTransport",
+    });
+    expect(expression).toContain(`return MobileUseEvalBridge.evaluate(session: 2) {\n${code}\n  }`);
+  });
+
   it("hoists attributed top-level imports and elides redundant Foundation/UIKit imports", () => {
     const code = `/* Outer /* nested */ comment */
 // Leading line comment

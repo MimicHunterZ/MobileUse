@@ -1,5 +1,5 @@
 name: CI
-run-name: "A - Swift imports 349b4ab7 - main plan"
+run-name: "C - Flutter iOS Eval and logs - same 13 tests before boot"
 
 on:
   # push:
@@ -47,7 +47,7 @@ jobs:
           node --input-type=module <<'NODE' | tee -a "$GITHUB_OUTPUT"
           import assert from 'node:assert/strict';
           import { workflowPlan } from './scripts/ci-changes.ts';
-          const { checks, gate, mac, installed, apk } = workflowPlan(["packages/mobileuse-daemon/src/eval/swift.ts"]);
+          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/flutter/eval.e2e.ts","e2e/flutter/logs.e2e.ts"]);
           assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","simulator","typescript"]);
           for (const [key, value] of Object.entries({ ...checks, gate, mac, installed, apk })) console.log(key + '=' + JSON.stringify(value));
           NODE
@@ -245,6 +245,9 @@ jobs:
   mac-host:
     name: Darwin backends and CLI package
     needs: changes
+    outputs:
+      swiftSnippet: ${{ steps.swiftSnippet.outcome }}
+      dartSnippet: ${{ steps.dartSnippet.outcome }}
     # if: fromJSON(needs.changes.outputs.gate).required['mac-host']
     if: ${{ false }}
     runs-on: macos-15
@@ -283,6 +286,17 @@ jobs:
           pnpm --filter @mimichunterz/mobileuse run pack:local
           node scripts/npm-check.ts
           node scripts/npm-android.ts
+      - name: Compile Swift Eval snippets
+        id: swiftSnippet
+        if: fromJSON(needs.changes.outputs.gate).swiftSnippet
+        run: node packages/mobileuse-daemon/src/eval/check-snippets.ts swift
+      - uses: subosito/flutter-action@v2
+        if: fromJSON(needs.changes.outputs.gate).dartSnippet
+        with: *flutter-toolchain
+      - name: Compile Dart Eval snippets
+        id: dartSnippet
+        if: fromJSON(needs.changes.outputs.gate).dartSnippet
+        run: node packages/mobileuse-daemon/src/eval/check-snippets.ts dart
       - name: Test Darwin log and input backends
         if: needs.changes.outputs.darwin == 'true'
         run: >-
@@ -351,6 +365,10 @@ jobs:
       - name: Prepare pixel checks
         if: matrix.pixels
         run: command -v magick || brew install imagemagick
+      - name: Build the Flutter host before booting the simulator
+        if: matrix.flutter
+        id: flutter-host
+        run: bash demos/flutter/build-ios.sh
       - uses: actions/download-artifact@v4
         if: matrix.tarball
         with:
@@ -359,6 +377,7 @@ jobs:
       - name: Run selected simulator checks
         env:
           CI_IOS_BRIDGE: ${{ steps.bridge.outcome }}
+          MOBILEUSE_SKIP_FLUTTER_IOS_BUILD: ${{ steps.flutter-host.outcome == 'success' && '1' || '' }}
         run: |
           if [[ "${{ matrix.tarball }}" == "true" ]]; then
             export MOBILEUSE_E2E_TARBALL="$PWD/artifacts/npm/mimichunterz-mobileuse-$(cat VERSION).tgz"
