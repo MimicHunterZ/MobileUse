@@ -436,6 +436,46 @@ test("samples only behind full Android instrumentation and lets a direct catalog
   expect(catalog("e2e/ios/PathCheck.swift", "e2e/ios/catalog.ts")?.only).toBeUndefined();
 });
 
+test("checks Eval arguments locally and keeps the platform checks for mixed changes", () => {
+  const cli = "packages/cli/src/commands/eval.ts";
+  const parser = "packages/mobileuse-daemon/src/eval/comments.ts";
+  for (const file of [cli, "packages/cli/src/definitions/eval.ts", parser]) {
+    const { gate, plan } = workflowPlan([file]);
+    expect(gate.required.typescript).toBe(true);
+    expect(plan.jobs, file).toEqual([]);
+    expect(runs(file, "e2e/ios/eval.e2e.ts")).toEqual(["26-0 ios/eval"]);
+  }
+  expect(runs(cli, "packages/mobileuse-daemon/src/eval/execute.ts")).toEqual([
+    "26-0 flutter/eval",
+    "26-0 ios/eval",
+    "api-35 android/eval",
+  ]);
+});
+
+test("selects the Flutter consumers of each Eval runtime, including the Dart console", () => {
+  const swift = "packages/mobileuse-daemon/src/eval/lldb-dap.ts";
+  const dart = "packages/mobileuse-daemon/src/eval/dart.ts";
+  const flutter = (...files: string[]) =>
+    devicePlan(files).jobs.find((j) => j.id === "flutter-ios-26-0")?.batches;
+  expect(flutter(swift)).toMatchObject([
+    { suites: ["eval"], only: [expect.stringMatching(/^enforces native vs Flutter/)] },
+    { suites: ["logs"], only: [expect.stringMatching(/^reads a Flutter host/)] },
+  ]);
+  expect(flutter(dart)).toMatchObject([
+    { suites: ["eval"] },
+    { suites: ["input"], only: ["dual 双引擎坐标", "remount 重新挂载视图"] },
+    { suites: ["logs"], only: [expect.stringMatching(/^captures Dart standard streams/)] },
+  ]);
+  expect(flutter(dart)?.[0]?.only).toBeUndefined();
+  expect(flutter(swift, dart)?.[0]).toEqual({
+    app: "flutter",
+    platform: "ios",
+    suites: ["eval", "logs"],
+  });
+  for (const file of ["VERSION", "e2e/flutter/logs.e2e.ts"])
+    expect(flutter(dart, file)?.find((b) => b.suites.includes("logs"))?.only).toBeUndefined();
+});
+
 test("script-only edits cover each language while an Eval change takes priority per host", () => {
   const script = "packages/cli/src/code-mode/execution.ts";
   function evalBatches(...paths: string[]) {
@@ -468,7 +508,12 @@ test("script-only edits cover each language while an Eval change takes priority 
   expect(runs(script, "e2e/shared/logs.ts")).toContain("26-0 flutter/logs");
   const ios = evalBatches("e2e/ios/eval.e2e.ts");
   expect(ios.filter((b) => !b.only).map((b) => b.app)).toEqual(["ios"]);
-  for (const path of ["packages/cli/src/commands/eval.ts", "e2e/shared/eval.ts", "VERSION"]) {
+  expect(evalBatches("packages/cli/src/commands/eval.ts")).toEqual(scoped);
+  for (const path of [
+    "packages/mobileuse-daemon/src/eval/execute.ts",
+    "e2e/shared/eval.ts",
+    "VERSION",
+  ]) {
     const complete = evalBatches(path);
     expect(complete).toHaveLength(3);
     expect(

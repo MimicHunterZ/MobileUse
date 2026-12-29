@@ -111,6 +111,16 @@ export function isCodeMode(path: string) {
   return /^packages\/cli\/src\/(code-mode\/|(commands|definitions)\/run\.ts$)/.test(path);
 }
 
+export function isSwiftEval(path: string) {
+  return /^packages\/mobileuse-daemon\/src\/eval\/(ios|swift|lldb-dap)\.ts$/.test(path);
+}
+
+export function isDartEval(path: string) {
+  return /^packages\/mobileuse-daemon\/src\/eval\/(dart|flutter(-(bridge|frontend|kernel|toolchain|vm))?)\.ts$/.test(
+    path,
+  );
+}
+
 export function isDocumentation(path: string) {
   return /^((AGENTS|GLOSSARY|README|README\.zh-CN)\.md|docs\/.+\.md|(sdk\/(android|ios|flutter)|e2e(\/[^/]+)*)\/README\.md)$/.test(
     path,
@@ -150,7 +160,10 @@ function targets(path: string): SuiteId[] | "full" {
     return "full";
   if (
     /^(packages|scripts|e2e)\/.*\.test\.ts$/.test(path) ||
-    /^packages\/cli\/src\/(argv|help|exit-codes|output|skill)\.ts$/.test(path) ||
+    /^packages\/cli\/src\/(argv|help|exit-codes|output|skill|(commands|definitions)\/eval)\.ts$/.test(
+      path,
+    ) ||
+    path === "packages/mobileuse-daemon/src/eval/comments.ts" ||
     /^packages\/cli\/native\/(build-log-pipe\.sh|log-pipe\.c)$/.test(path) ||
     /^scripts\/skills\//.test(path) ||
     /^packages\/[^/]+\/test\//.test(path) ||
@@ -376,9 +389,8 @@ function targets(path: string): SuiteId[] | "full" {
     if (file === "native/console.c") return ["ios/logs", "flutter/logs", "ios/package"];
     if (/^(logs\/|(commands|definitions)\/logs\.|log-pipe)/.test(file)) return logs;
     if (isAndroidEval(path)) return androidEval;
-    if (/^eval\/(ios|swift|lldb-dap)\./.test(file))
-      return ["ios/eval", "flutter/eval", "flutter/logs"];
-    if (/^eval\/(dart|flutter)/.test(file)) return ["flutter/eval", "flutter/input"];
+    if (isSwiftEval(path)) return ["ios/eval", "flutter/eval", "flutter/logs"];
+    if (isDartEval(path)) return ["flutter/eval", "flutter/input", "flutter/logs"];
     if (/^(eval\/|(commands|definitions)\/eval\.)/.test(file)) return evalSuites;
     if (/^discovery\/adb-/.test(file))
       return [
@@ -446,9 +458,8 @@ export function nativeSide(path: string) {
   )
     return "android";
   if (
-    /^src\/(logs\/ios|input\/simulator-|discovery\/simctl-|eval\/(ios|swift|lldb-dap)|snapshot\/ios-symbols)/.test(
-      file,
-    ) ||
+    isSwiftEval(path) ||
+    /^src\/(logs\/ios|input\/simulator-|discovery\/simctl-|snapshot\/ios-symbols)/.test(file) ||
     /^native\/(console|indigo|orientation)/.test(file)
   )
     return "ios";
