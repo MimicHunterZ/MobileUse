@@ -39,6 +39,16 @@
 typedef void *(*ButtonBuilder)(int, int, int);
 typedef void *(*KeyboardBuilder)(int, int);
 
+static void markPhase(const char *name) {
+    const char *trace = getenv("CI138_TRACE");
+    if (!trace) return;
+    FILE *out = fopen(trace, "a");
+    if (!out) return;
+    fprintf(out, "{\"source\":\"indigo\",\"pid\":%d,\"at\":%.3f,\"phase\":\"%s\"}\n",
+            getpid(), NSDate.date.timeIntervalSince1970 * 1000, name);
+    fclose(out);
+}
+
 static BOOL unavailable(NSString *reason) {
     NSString *line = [[reason componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]
                       componentsJoinedByString:@" "];
@@ -47,6 +57,7 @@ static BOOL unavailable(NSString *reason) {
 }
 
 static NSTask *startOrientationProbe(NSUUID *udid) {
+    markPhase("start-orientation");
     NSString *directory = NSProcessInfo.processInfo.arguments.firstObject.stringByDeletingLastPathComponent;
     NSString *probe = [directory stringByAppendingPathComponent:@"mobileuse-orientation"];
     NSTask *task = [NSTask new];
@@ -58,6 +69,7 @@ static NSTask *startOrientationProbe(NSUUID *udid) {
 }
 
 static unsigned activeOrientation(NSTask *probe) {
+    markPhase("read-orientation");
     if (!probe) return 0;
     NSPipe *requests = probe.standardInput;
     NSPipe *replies = probe.standardOutput;
@@ -70,10 +82,12 @@ static unsigned activeOrientation(NSTask *probe) {
     if (poll(inputs, 2, -1) < 1 || inputs[1].revents) return 0;
     char value;
     if (read(inputs[0].fd, &value, 1) != 1) return 0;
+    markPhase("orientation-ready");
     return value - '0';
 }
 
 static BOOL readViewport(id device, NSUUID *udid, NSTask *__strong *probe, Viewport *screen) {
+    markPhase("read-viewport");
     if (![[device stateString] isEqual:@"Booted"]) return unavailable(@"Simulator is not booted");
     for (id<Port> port in [[device io] ioPorts]) {
         if (![port.portIdentifier isEqual:@"com.apple.framebuffer.display"]) continue;
@@ -186,13 +200,7 @@ static PressResult pressGesture(id client, TouchBuilder touch, NSDate *boot, Vie
     if (!down) return PressFailed;
     // A timed-out caller may terminate the helper between down and up.
     signal(SIGTERM, stopAfterRelease);
-    const char *trace = getenv("CI138_TRACE");
-    BOOL measure = trace && !timing.drag && from.y == to.y;
-    NSMutableString *marks = measure ? [NSMutableString stringWithFormat:@"{\"source\":\"hid\",\"duration\":%d,\"start\":%.3f,\"from\":%.3f,\"to\":%.3f,\"events\":[",
-        timing.durationMs, NSDate.date.timeIntervalSince1970 * 1000, from.x, to.x] : nil;
-    double downAt = NSProcessInfo.processInfo.systemUptime;
     BOOL pressed = sendEvent(client, down, deadline);
-    if (measure) [marks appendFormat:@"[\"down\",0,%.3f,%.3f]", (NSProcessInfo.processInfo.systemUptime - downAt) * 1000, from.x];
     BOOL complete = NO;
     BOOL moving = from.x != to.x || from.y != to.y;
     if (moving && pressed) printf("contact %.17g %.17g %.17g\n", boot.timeIntervalSince1970, point.x, point.y);
@@ -215,10 +223,8 @@ static PressResult pressGesture(id client, TouchBuilder touch, NSDate *boot, Vie
             : normalizedPoint(screen, from.x + (to.x - from.x) * fraction,
                               from.y + (to.y - from.y) * fraction);
         if (moving && (fraction < 1 || timing.drag)) {
-            double beforeMove = NSProcessInfo.processInfo.systemUptime;
             void *move = touch(&next, NULL, 0x32, NSEventTypeLeftMouseDragged, CGSizeMake(1, 1), 0);
             pressed = move && sendEvent(client, move, deadline);
-            if (measure) [marks appendFormat:@",[\"move\",%.3f,%.3f,%.3f]", (beforeMove - downAt) * 1000, (NSProcessInfo.processInfo.systemUptime - downAt) * 1000, next.x * screen.width];
             if (!pressed) break;
             printf("contact %.17g %.17g %.17g\n", boot.timeIntervalSince1970, next.x, next.y);
         }
@@ -229,17 +235,7 @@ static PressResult pressGesture(id client, TouchBuilder touch, NSDate *boot, Vie
         }
     }
     void *up = touch(&point, NULL, 0x32, NSEventTypeLeftMouseUp, CGSizeMake(1, 1), 0);
-    double beforeUp = NSProcessInfo.processInfo.systemUptime;
-    PressResult result = finishPress(client, up, deadline, pressed, complete);
-    if (measure) {
-        [marks appendFormat:@",[\"up\",%.3f,%.3f,%.3f]]}", (beforeUp - downAt) * 1000, (NSProcessInfo.processInfo.systemUptime - downAt) * 1000, point.x * screen.width];
-        FILE *out = fopen(trace, "a");
-        if (out) {
-            fprintf(out, "%s\n", marks.UTF8String);
-            fclose(out);
-        }
-    }
-    return result;
+    return finishPress(client, up, deadline, pressed, complete);
 }
 
 static void reportPress(PressResult result, int index, int count) {
@@ -250,6 +246,7 @@ static void reportPress(PressResult result, int index, int count) {
 }
 
 static BOOL serve(NSString *developer, NSUUID *udid) {
+    markPhase("serve");
     if (!udid) return unavailable(@"Invalid simulator UDID");
     if (!dlopen("/Library/Developer/PrivateFrameworks/CoreSimulator.framework/CoreSimulator", RTLD_NOW))
         return unavailable(@(dlerror()));
@@ -259,6 +256,7 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
     NSString *version = [NSBundle bundleForClass:deviceClass].infoDictionary[@"CFBundleVersion"];
     if (!version.length || [version compare:@"1155.4" options:NSNumericSearch] != NSOrderedAscending)
         return unavailable([NSString stringWithFormat:@"Indigo unsupported on CoreSimulator %@", version]);
+    markPhase("simulator-kit");
     NSString *path = [developer stringByAppendingPathComponent:@"Library/PrivateFrameworks/SimulatorKit.framework/SimulatorKit"];
     void *kit = dlopen(path.fileSystemRepresentation, RTLD_NOW);
     if (!kit) return unavailable(@(dlerror()));
@@ -266,12 +264,15 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
     ButtonBuilder button = dlsym(kit, "IndigoHIDMessageForButton");
     KeyboardBuilder keyboard = dlsym(kit, "IndigoHIDMessageForKeyboardArbitrary");
     NSError *error = nil;
+    markPhase("service-context");
     id context = [NSClassFromString(@"SimServiceContext") sharedServiceContextForDeveloperDir:developer error:&error];
     if (!context) return unavailable(error.localizedDescription ?: @"Missing simulator service");
+    markPhase("default-device-set");
     id set = [context defaultDeviceSetWithError:&error];
     if (!set) return unavailable(error.localizedDescription ?: @"Missing simulator device set");
     id device = [set devicesByUDID][udid];
     if (!device) return unavailable(@"Simulator not found in default device set");
+    markPhase("device-ready");
     id client = nil;
     NSDate *boot = nil;
     NSTask *probe = nil;
@@ -303,11 +304,13 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
                 if (!boot) return unavailable(@"Missing simulator boot time");
                 Class hid = NSClassFromString(@"SimulatorKit.SimDeviceLegacyHIDClient");
                 if (!hid) return unavailable(@"SimDeviceLegacyHIDClient not found");
+                markPhase("connect-hid");
                 client = [[hid alloc] initWithDevice:device error:&error];
                 if (!client) return unavailable(error.localizedDescription ?: @"HID client initialization failed");
                 if (![client respondsToSelector:@selector(sendWithMessage:freeWhenDone:completionQueue:completion:)])
                     return unavailable(@"Missing HID send method");
             }
+            markPhase("prepared");
             if (keys) printf("keys%s%s\n", button ? " HOME" : "", keyboard ? " ENTER DELETE" : "");
             else printf("%.0f %.0f %u\n", screen.width, screen.height, screen.rotation);
             continue;
