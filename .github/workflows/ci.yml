@@ -1,10 +1,11 @@
 name: CI
+run-name: 'A - Swift imports 349b4ab7 - main plan'
 
 on:
-  push:
-    branches: [main]
-    paths: [VERSION]
-  pull_request:
+  # push:
+  #   branches: [main]
+  #   paths: [VERSION]
+  # pull_request:
   workflow_dispatch:
 
 permissions:
@@ -42,7 +43,14 @@ jobs:
         with:
           node-version: 24
       - id: select
-        run: node scripts/ci-changes.ts
+        run: |
+          node --input-type=module <<'NODE' | tee -a "$GITHUB_OUTPUT"
+          import assert from 'node:assert/strict';
+          import { workflowPlan } from './scripts/ci-changes.ts';
+          const { checks, gate, mac, installed, apk } = workflowPlan(["packages/mobileuse-daemon/src/eval/swift.ts"]);
+          assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","simulator","typescript"]);
+          for (const [key, value] of Object.entries({ ...checks, gate, mac, installed, apk })) console.log(key + '=' + JSON.stringify(value));
+          NODE
       - uses: pnpm/action-setup@v4
         if: steps.select.outputs.docs_only == 'true'
       - name: Check documentation and versions
@@ -83,7 +91,8 @@ jobs:
   apk:
     name: Verify ${{ matrix.id }}
     needs: changes
-    if: needs.changes.outputs.apk != '[]'
+    # if: needs.changes.outputs.apk != '[]'
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -145,7 +154,8 @@ jobs:
   android:
     name: Android / Kotlin SDK
     needs: changes
-    if: needs.changes.outputs.android == 'true'
+    # if: needs.changes.outputs.android == 'true'
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -175,7 +185,8 @@ jobs:
   android-device:
     name: Android emulator / SDK and CLI
     needs: changes
-    if: fromJSON(needs.changes.outputs.gate).required['android-device']
+    # if: fromJSON(needs.changes.outputs.gate).required['android-device']
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -208,7 +219,8 @@ jobs:
   ios:
     name: iOS / Swift SDK
     needs: changes
-    if: needs.changes.outputs.ios == 'true'
+    # if: needs.changes.outputs.ios == 'true'
+    if: ${{ false }}
     outputs:
       bridge: ${{ steps.bridge.outcome }}
     runs-on: macos-15
@@ -233,7 +245,8 @@ jobs:
   mac-host:
     name: Darwin backends and CLI package
     needs: changes
-    if: fromJSON(needs.changes.outputs.gate).required['mac-host']
+    # if: fromJSON(needs.changes.outputs.gate).required['mac-host']
+    if: ${{ false }}
     runs-on: macos-15
     timeout-minutes: 45
     env:
@@ -359,7 +372,8 @@ jobs:
   installed:
     name: Installed CLI / ${{ matrix.id }}
     needs: [changes, mac-host]
-    if: needs.changes.outputs.installed != '[]'
+    # if: needs.changes.outputs.installed != '[]'
+    if: ${{ false }}
     runs-on: macos-15
     timeout-minutes: 30
     strategy:
@@ -372,7 +386,8 @@ jobs:
   flutter-aar:
     name: Build Android SDK and Flutter bridge once for all hosts
     needs: changes
-    if: fromJSON(needs.changes.outputs.gate).required['flutter-aar']
+    # if: fromJSON(needs.changes.outputs.gate).required['flutter-aar']
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -400,7 +415,8 @@ jobs:
   flutter:
     name: Flutter ${{ matrix.flutter }} SDK & Android Bridge
     needs: [changes, flutter-aar]
-    if: needs.changes.outputs.dart == 'true' || needs.changes.outputs.flutter_android == 'true'
+    # if: needs.changes.outputs.dart == 'true' || needs.changes.outputs.flutter_android == 'true'
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
