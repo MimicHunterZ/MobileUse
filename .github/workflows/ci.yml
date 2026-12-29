@@ -1,5 +1,5 @@
 name: CI
-run-name: "AB - measure iOS 26.0 first tap from app resolution to HID and capture"
+run-name: "AC - same iOS 26.0 first tap with both signed Locate hosts built before boot"
 
 on:
   # push:
