@@ -419,7 +419,9 @@ jobs:
   flutter:
     name: Flutter ${{ matrix.flutter }} SDK & Android Bridge
     needs: [changes, flutter-aar]
-    if: needs.changes.outputs.dart == 'true' || needs.changes.outputs.flutter_android == 'true'
+    if: >-
+      !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.gate).required.flutter &&
+      (needs.flutter-aar.result == 'success' || !fromJSON(needs.changes.outputs.gate).required['flutter-aar'])
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -440,12 +442,12 @@ jobs:
           channel: stable
           cache: true
       - uses: actions/setup-java@v4
-        if: needs.changes.outputs.flutter_android == 'true' || matrix.flutter == '3.35.0'
+        if: &android-host needs.changes.outputs.flutter_android == 'true' || (matrix.flutter == '3.35.0' && needs.flutter-aar.result == 'success')
         with:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
-        if: needs.changes.outputs.flutter_android == 'true' || matrix.flutter == '3.35.0'
+        if: *android-host
       - name: Analyze and test Flutter Dart package
         if: needs.changes.outputs.dart == 'true'
         working-directory: sdk/flutter/mobileuse_flutter
@@ -458,7 +460,7 @@ jobs:
         if: needs.changes.outputs.dart == 'true'
         run: python3 scripts/protocol-compile-probes/check.py dart
       - uses: actions/download-artifact@v4
-        if: needs.changes.outputs.flutter_android == 'true' || matrix.flutter == '3.35.0'
+        if: *android-host
         with:
           name: flutter-android-maven
           path: artifacts/flutter-android-maven
@@ -466,7 +468,7 @@ jobs:
       - name: Compare Flutter host classpaths before and after Android integration
         env:
           MOBILEUSE_ANDROID_REPO: ${{ github.workspace }}/artifacts/flutter-android-maven
-        if: needs.changes.outputs.flutter_android == 'true' || matrix.flutter == '3.35.0'
+        if: *android-host
         run: |
           case "${{ matrix.flutter }}" in
             3.35.0) bash scripts/check-flutter-bridge.sh android-host ;;

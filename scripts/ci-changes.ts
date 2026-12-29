@@ -135,6 +135,13 @@ export function workflowPlan(paths: string[]) {
   const apk = plan.jobs.filter((job) => job.runtime === "offline").map(({ id }) => ({ id }));
   const android = plan.jobs.some((job) => job.id === "android-device");
   const flutter = checks.dart || checks.flutter_android;
+  const flutterAar =
+    checks.flutter_android ||
+    paths.some(
+      (path) =>
+        affected(path).includes("dart") &&
+        !/^sdk\/flutter\/(mobileuse_flutter|ui_packages_test)\/test\//.test(path),
+    );
   const both =
     plan.full ||
     paths.some((path) =>
@@ -151,7 +158,7 @@ export function workflowPlan(paths: string[]) {
     typescript: !checks.docs_only,
     android: checks.android,
     ios: checks.ios,
-    "flutter-aar": flutter,
+    "flutter-aar": flutterAar,
     flutter,
     "mac-host": checks.darwin || checks.tarball || swiftSnippet || dartSnippet,
     "android-device": android,
