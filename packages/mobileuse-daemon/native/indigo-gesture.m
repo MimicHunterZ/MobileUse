@@ -120,7 +120,7 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
         [contacts addObject:contact];
     }
     void *up = touchMessage(touch, contacts, extended, NSEventTypeLeftMouseUp, nil);
-    return up && sendEvent(client, up, deadline);
+    return up && sendEvent(client, up, deadline) == HIDAcknowledged;
 }
 
 @implementation IndigoGesture {
@@ -207,7 +207,11 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
         }
         _started = YES;
     }
-    if (!sendEvent(_client, message, _deadline)) return NO;
+    HIDResult result = sendEvent(_client, message, _deadline);
+    if (result != HIDAcknowledged) {
+        _interrupted = result == HIDTimedOut;
+        return NO;
+    }
     _lastSend = nowMs();
     if (up.count) {
         NSIndexSet *removed = [_active indexesOfObjectsPassingTest:^BOOL(GestureContact *contact, NSUInteger i, BOOL *stop) {
