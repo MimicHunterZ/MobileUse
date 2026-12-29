@@ -1,5 +1,5 @@
 name: CI
-run-name: "J - iOS swipe minimum duration before fix"
+run-name: "K - iOS Eval 12 tests, job-local LLDB index"
 
 on:
   # push:
@@ -47,8 +47,8 @@ jobs:
           node --input-type=module <<'NODE' | tee -a "$GITHUB_OUTPUT"
           import assert from 'node:assert/strict';
           import { workflowPlan } from './scripts/ci-changes.ts';
-          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/flutter/input.e2e.ts"]);
-          gate.jobs[0].batches[0].only = ["swipe 滑动"]; gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
+          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/ios/eval.e2e.ts"]);
+          gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
           assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","simulator"]);
           for (const [key, value] of Object.entries({ ...checks, gate, mac, installed, apk })) console.log(key + '=' + JSON.stringify(value));
           NODE
@@ -376,7 +376,12 @@ jobs:
             export MOBILEUSE_E2E_TARBALL="$PWD/artifacts/npm/mimichunterz-mobileuse-$(cat VERSION).tgz"
             test -f "$MOBILEUSE_E2E_TARBALL"
           fi
+          type -a xcrun
+          cache="$(getconf DARWIN_USER_CACHE_DIR)lldb/IndexCache"
+          if [[ -d "$cache" ]]; then du -sk "$cache"; fi
           bash scripts/ci-ios.sh
+          du -sk "$cache"
+          find "$cache" -type f | wc -l
       - *upload-proof
       - *upload-diagnostics
 

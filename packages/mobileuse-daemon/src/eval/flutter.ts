@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import {
   checkSchema,
   type EvalTarget,
@@ -168,6 +169,9 @@ async function resolveVmWsEndpoint(
   throw new RpcProtocolError("UNSUPPORTED", `Unsupported Flutter eval host platform: ${platform}`);
 }
 
+// Reinstalling the app creates a new SDK connection, even if the PID is reused.
+const iosContainers = new WeakMap<ConnectedApp, string>();
+
 async function acquireExpressionCompiler(
   app: ConnectedApp,
   client: VmServiceClient,
@@ -195,14 +199,21 @@ async function acquireExpressionCompiler(
       signal,
     });
   } else {
-    if (!host.getIosAppContainer) {
+    const { getIosAppContainer } = host;
+    if (!getIosAppContainer) {
       throw new RpcProtocolError(
         "INTERNAL",
         "iOS simulator backend is unavailable for Flutter eval",
       );
     }
     kernel = await resolveIosKernelBlob({
-      getAppContainer: host.getIosAppContainer,
+      getAppContainer: async (deviceId, appId, signal) => {
+        const cached = iosContainers.get(app);
+        if (cached && existsSync(cached)) return cached;
+        const path = await getIosAppContainer(deviceId, appId, signal);
+        iosContainers.set(app, path);
+        return path;
+      },
       deviceId: app.deviceId,
       appId: app.appId,
       cacheRoot: host.cacheDir,

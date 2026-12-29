@@ -42,6 +42,8 @@ NODE
   )
   test -x "$debugger"
   export MOBILEUSE_LLDB_DAP="$debugger"
+  # Each eval detaches and exits. Only the symbol index survives across processes on this runner.
+  printf '\nsettings set symbols.enable-lldb-index-cache true\n' >> "$HOME/.lldbinit-lldb-dap"
   echo "[ci] LLDB ready before boot after ${SECONDS}s"
 fi
 
