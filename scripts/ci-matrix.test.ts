@@ -123,6 +123,37 @@ test("the default gate includes the old simulator matrix, Android instrumentatio
   expect(mixed.jobs.find((job) => job.id === "ios-26-0-logs")).toBeDefined();
 });
 
+test("full Swift Eval shares the locate simulator with one short group and keeps every suite", () => {
+  const locate = "e2e/ios/locate.e2e.ts";
+  const startup = "e2e/ios/startup.e2e.ts";
+  const logs = "e2e/ios/logs.e2e.ts";
+  const swift = "e2e/ios/eval.e2e.ts";
+  const short = ["geometry", "occlusion", "swipe"].map((name) => `e2e/ios/${name}.e2e.ts`);
+  const inputs = [locate, startup, logs];
+  const full = devicePlan([...inputs, swift]);
+  expect(macMatrix(full)[0]?.id).toBe("ios-26-0-eval");
+  expect(
+    full.jobs.filter((job) => job.id.endsWith("-locate")).map((job) => job.batches[0]?.suites),
+  ).toEqual([
+    ["locate", "startup"],
+    ["locate", "logs"],
+  ]);
+  expect(runs(...inputs, swift)).toEqual([...runs(...inputs), "26-0 ios/eval"].sort());
+  expect(devicePlan(inputs).jobs).toHaveLength(5);
+  expect(
+    devicePlan([...inputs, "packages/cli/src/code-mode/execute.ts"]).jobs.some(
+      (job) => job.id === "ios-18-5-startup",
+    ),
+  ).toBe(true);
+  const reduced = devicePlan([locate, ...short, swift]);
+  expect(reduced.jobs.filter((job) => job.runtime === "18-5")).toMatchObject([
+    { id: "ios-18-5-locate", batches: [{ suites: ["locate", "geometry", "occlusion", "swipe"] }] },
+  ]);
+  expect(runs(locate, ...short, swift)).toEqual(
+    [...runs(locate, ...short), "26-0 ios/eval"].sort(),
+  );
+});
+
 test("the release entry expands all suites with no subsets, separating dedicated devices", () => {
   const { gate, plan, installed } = workflowPlan([], true);
   const selected = gate.jobs.flatMap((job) =>
