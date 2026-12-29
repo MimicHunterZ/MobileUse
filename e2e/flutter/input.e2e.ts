@@ -310,6 +310,12 @@ testScene("swipe", async (entry) => {
   expect(checkDiff(reverse)).toMatchObject({ point: horizontal.end, end: point });
   const expected = ["tap 1", "long 1", "horizontal 1", "horizontal 1"];
   await received(expected);
+  if (ios) {
+    const short = mobileuse("swipe", xy(point), xy(horizontal.end), "--duration", "1", ...target);
+    expect(checkDiff(short)).toMatchObject({ point, end: horizontal.end });
+    expected.push("horizontal 1");
+    await received(expected);
+  }
   const vertical = mobileuse("swipe", id, "up", ...target);
   expect(checkDiff(vertical)).toMatchObject({
     target: id,

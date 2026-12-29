@@ -1,5 +1,5 @@
 name: CI
-run-name: "I - Flutter iOS 26 - same 51 cases - preboot and session discovery"
+run-name: "J - iOS swipe minimum duration before fix"
 
 on:
   # push:
@@ -47,8 +47,8 @@ jobs:
           node --input-type=module <<'NODE' | tee -a "$GITHUB_OUTPUT"
           import assert from 'node:assert/strict';
           import { workflowPlan } from './scripts/ci-changes.ts';
-          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/flutter/fixture.ts","packages/mobileuse-daemon/src/eval/check-snippets.ts","sdk/ios/Sources/MobileUseUIKit/GestureRules.swift"]);
-          gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
+          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/flutter/input.e2e.ts"]);
+          gate.jobs[0].batches[0].only = ["swipe 滑动"]; gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
           assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","simulator"]);
           for (const [key, value] of Object.entries({ ...checks, gate, mac, installed, apk })) console.log(key + '=' + JSON.stringify(value));
           NODE
