@@ -6,6 +6,11 @@ on:
     paths: [VERSION]
   pull_request:
   workflow_dispatch:
+    inputs:
+      release:
+        description: Run all registered suites for a release candidate
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -42,6 +47,8 @@ jobs:
         with:
           node-version: 24
       - id: select
+        env:
+          CI_RELEASE: ${{ github.event_name == 'push' || inputs.release == true }}
         run: node scripts/ci-changes.ts
       - uses: pnpm/action-setup@v4
         if: steps.select.outputs.docs_only == 'true'
@@ -232,6 +239,8 @@ jobs:
     outputs:
       snapshotReplay: ${{ steps.replay.outcome }}
       oslogReplay: ${{ steps.oslog.outcome }}
+      swiftSnippet: ${{ steps.swiftSnippet.outcome }}
+      dartSnippet: ${{ steps.dartSnippet.outcome }}
     if: fromJSON(needs.changes.outputs.gate).required['mac-host']
     runs-on: macos-15
     timeout-minutes: 15
@@ -276,6 +285,17 @@ jobs:
         id: oslog
         if: fromJSON(needs.changes.outputs.gate).oslogReplay
         run: pnpm exec vitest run packages/mobileuse-daemon/test/oslog-replay.test.ts
+      - name: Compile Swift Eval snippets
+        id: swiftSnippet
+        if: fromJSON(needs.changes.outputs.gate).swiftSnippet
+        run: node packages/mobileuse-daemon/src/eval/check-snippets.ts swift
+      - uses: subosito/flutter-action@v2
+        if: fromJSON(needs.changes.outputs.gate).dartSnippet
+        with: *flutter-toolchain
+      - name: Compile Dart Eval snippets
+        id: dartSnippet
+        if: fromJSON(needs.changes.outputs.gate).dartSnippet
+        run: node packages/mobileuse-daemon/src/eval/check-snippets.ts dart
       - name: Test Darwin log and input backends
         if: needs.changes.outputs.darwin == 'true'
         run: >-

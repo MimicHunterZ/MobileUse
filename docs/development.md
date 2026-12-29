@@ -43,7 +43,7 @@ node sdk/ios/Tests/SnapshotReplay/check.mjs
 
 **数据边界。** 单帧为 gzip 压缩的 JSON，多帧为 gzip 压缩的 JSON Lines，每行是一帧完整观测。多帧只接受同一会话中按序采集的记录。每次刷新用上一轮的注册表续接，分别读取刷新前与校验目标时的弱属性结果。样本中没有 SDK 节点、CLI 引用、手势优先级或差异结果。读取未录制的属性、资源表、命中位置或判活信息会使测试失败。闭包、指针、环境内部存储、未安全加载的属性和超过深度限制的子项保留缺口。
 
-当前样本限定为已选定的单窗口竖屏 Demo。窗口选择、格式串和手势规则另有[手写单测](../sdk/ios/Tests/SnapshotReplay/Checks.swift)。回放不能证明私有接口仍可读取、对象实际存活或事件被正确接收。定向设备验证可用 `pnpm e2e ios --device "$UDID" --suite session --suite layout --suite pages` 和 `pnpm e2e ios --device "$UDID" --case gestures`，输入用例要求本机支持 Indigo。
+当前样本限定为已选定的单窗口竖屏 Demo。窗口选择、格式串和手势规则另有[手写单测](../sdk/ios/Tests/SnapshotReplay/Checks.swift)。设备用例在实时采集时复核同一组断言，另验私有接口、进程更换后的旧引用、`Clipped` 的搜索与展开、截图和触摸回调。定向验证可用 `pnpm e2e ios --device "$UDID" --suite session --suite layout --suite pages` 和 `pnpm e2e ios --device "$UDID" --case gestures`，输入用例要求本机支持 Indigo。
 
 **按需更新。** 先检查[录制条件](design/e2e-replay.md#录制入库与更新)。选择一个场景 `gestures`、`swiftui` 或 `layout`，再传已启动的临时模拟器 UDID。下面的命令会安装和启动 Demo，在布局场景向该 Demo 自身发送两次 `SIGUSR1`。
 
@@ -61,6 +61,8 @@ python3 sdk/ios/Tests/SnapshotReplay/capture.py layout "$UDID"
 pnpm run build
 pnpm exec vitest run packages/mobileuse-daemon/test/logcat-replay.test.ts packages/mobileuse-daemon/src/logs/android.test.ts
 ```
+
+原先在设备上验证的日志回调解锁已迁到主机。测试确认 `mobileuse run` 在同一批 RPC 消息中收到三条记录，在首条回调中用另一个 CLI 进程解锁。锁应释放，脚本只触发一次回调并收到 `LOCK_REQUIRED`。真实 Logcat 的取流和解锁后的进程回收仍由[设备套件](../e2e/android/logs.e2e.ts)验证。
 
 [采集清单](../packages/mobileuse-daemon/test/fixtures/logcat/samples.json)记录 API 24、26、37 的镜像指纹、adb 版本与实际命令。每个版本的一次查询包含两部分输入。
 
@@ -81,14 +83,16 @@ pnpm exec vitest run packages/mobileuse-daemon/test/logcat-replay.test.ts packag
 
 ## CI 检查范围
 
-下文说明现行 CI。逐模块减少模拟器启动的目标、迁移条件与发布前验收见[框架原始样本与 E2E 回放设计](design/e2e-replay.md)。
+日常 PR 默认在主机上验证。涉及平台读取、系统输入、调试器或运行时集成时，按影响范围启动设备。判断一条设备断言能否迁到主机，见[回放设计](design/e2e-replay.md#模块验收)。
 
 日常改动通过 PR 合入 `main`。[CI](../.github/workflows/ci.yml) 比较两个分支的共同祖先与 PR 最新提交。同一 PR 推送新提交时，取消上一轮检查。合入前需与最新 `main` 同步并通过 `CI result`。该检查汇总所有作业的结果。按范围跳过的平台不影响合入，任何作业失败或取消都会阻止合入。
 
-[选择脚本](../scripts/ci-changes.ts)合并所有路径的影响范围，移动文件时同时考虑新旧路径。只改普通文档时，`Select checks` 在 Ubuntu 校验版本、链接和索引。其他 PR 都运行 `pnpm run check`，再执行命中的主机、产物和设备任务。用下列命令在本地预览矩阵和待验项。
+[选择脚本](../scripts/ci-changes.ts)合并所有路径的影响范围，移动文件时同时考虑新旧路径。只改普通文档时，`Select checks` 在 Ubuntu 校验版本、链接和索引。其他 PR 都运行 `pnpm run check`，再执行命中的主机、产物和设备任务。以下命令依次预览指定路径、基础矩阵和发布回归。`jobs` 包含自动设备与离线 APK 作业，`manual` 列出专用设备待验项。
 
 ```sh
 node scripts/ci-changes.ts --dry-run e2e/ios/logs.e2e.ts e2e/input.ts
+node scripts/ci-changes.ts --dry-run
+node scripts/ci-changes.ts --dry-run --release
 ```
 
 排查 Mac 耗时先看 `CI result` 的[时间表](../scripts/ci-timing.ts)。从本轮启动到作业创建且依赖完成为前置等待，之后到作业开始为排队和调度，再到作业结束为执行。表格按完成时间从晚到早排序，重跑只计本轮实际执行的任务。并行任务的执行时长相加得到 Mac 占用时间。判断 PR 等了多久要看整个工作流的起止时间。统计使用只读的 Actions 元数据，读取失败不影响测试判定。
@@ -97,34 +101,33 @@ iOS 矩阵按 CoreSimulator 的主版本和次版本选择唯一设备。实际�
 
 需要编译 Swift 与 Flutter 桥接代码时，优先复用 Flutter iOS 作业已安装的工具链，在开机前编译。未选中 Flutter iOS 时由 Swift SDK 作业编译。SwiftPM 测试和协议边界检查仍在 Swift SDK 作业上运行。汇总会校验桥接编译的执行位置和成功状态。
 
-| 改动示例 | 工作区检查之外的验证 |
+| 单独改动的内容 | 验证范围 |
 |---|---|
-| CLI 帮助、树文本格式或普通 TypeScript 单测 | 无需模拟器。Darwin 专有用例在 Mac 上运行 |
-| CLI Skill 源文、生成物 | 在 Mac 上打包并离线安装，校验入口和二进制 |
-| 仅改 CLI Code Mode 实现 | 跑脚本、日志和输入链路，Eval 只跑各宿主的 `mobileuse run` 用例。同时修改 Eval 实现或测试时，完整运行受影响的 Eval 套件 |
-| 仅 `e2e/ios/logs.e2e.ts` | iOS 26.0 的 logs，全文件收集 |
-| `packages/mobileuse-daemon/src/logs/ios.ts` | Darwin 主机、原生 iOS 与 Flutter iOS 日志 |
-| 仅改 `logs/ios-events.ts` 或 iOS 日志样本 | 工作区事件测试和 Mac 上的 iOS 日志回放，无设备作业。日志回放与快照回放分开验收 |
-| 仅改 `logs/android-logcat.ts`、`eval/comments.ts` 或 `eval/pending.ts` | 工作区包含 Android 日志回放和 Eval 取消时序单测。改动 adb 读取、启动、调试器或 VM 连接仍需设备 |
-| 仅 `e2e/android/locate-apk.e2e.ts` | Linux 构建并核对 APK，修改构建夹具还会跑设备 XML 定位 |
-| 仅改 Android 的 `ViewSemantics.kt` 或 `ComposeSemantics.kt` | JVM 单测和 Android 构建，无设备作业。View 规则还会编译 Flutter Android 桥接 |
-| Android 平台读取或 Compose 布局采集 | JVM、Android 构建和模拟器。instrumentation 核对完整目录初态、无障碍属性与布局句柄，CLI 对混排和弹窗做交互验收 |
-| 仅改 Flutter 的 `control_semantics.dart` | 三个[指定版本](../scripts/ci-changes.ts)均跑 Dart 分析和 Widget Test。引擎和挂载改动保留设备检查 |
-| iOS SDK 测试 | SwiftPM 测试。修改快照样本时还要在 Mac 上执行全部九份回放 |
-| 仅改 [SwiftUI 手势规则](../sdk/ios/Sources/MobileUseUIKit/SwiftUIGestureRules.swift)、[文本格式化](../sdk/ios/Sources/MobileUseUIKit/SwiftUITextFormat.swift)或[窗口筛选](../sdk/ios/Sources/MobileUseUIKit/WindowSelection.swift) | SwiftPM、桥接编译和三个版本的主机回放，无设备作业 |
-| 仅改 Daemon 的 [find](../packages/mobileuse-daemon/src/snapshot/find.ts)、[文本差异](../packages/mobileuse-daemon/src/tree/tree-diff.ts)或 [JSON 差异](../packages/mobileuse-daemon/src/snapshot/changes.ts) | 工作区单测和 Mac 快照回放，无设备作业。改动 `snapshot-store.ts` 等会话或发布逻辑仍需设备 |
-| 仅改 Daemon 的 `input-gesture.ts`、`tap-point.ts`、`swipe.ts` 或 `tracks.ts` | 工作区单测和 Mac 快照回放。真实目标解析、轨迹执行进度和输入后端改动保留设备检查 |
-| SwiftUI 反射、属性读取、原生类型转换与挂载 | 主机检查、回放和原有设备套件。混合改动取并集 |
+| CLI 公共入口与命令分派 | 打包并离线安装，执行 iOS 快照与日志回放。单改 CLI Skill 只加打包验收 |
+| CLI 的 `commands/eval.ts` 或 `definitions/logs.ts` | 工作区核对[命令与脚本的 RPC 参数](../packages/cli/src/dispatch.test.ts)，日志定义另跑 iOS 日志回放 |
+| `packages/cli/src/code-mode/` 实现 | 设备验证脚本、日志和输入，Eval 只选各宿主的 `mobileuse run` 用例。若同时修改 Eval 运行时或设备测试，完整运行受影响的 Eval 套件 |
+| 日志解析与归属 | `android-logcat.ts` 走工作区回放，`ios-events.ts` 加跑 Mac 日志回放。改动 `logs/ios.ts` 还会验证原生 iOS 和 Flutter iOS 取流 |
+| Eval 词法解析 | `swift-parser.ts`、`dart-parser.ts` 在 Mac 上分别做[工具链检查](../packages/mobileuse-daemon/src/eval/check-snippets.ts)，`comments.ts` 同时检查两种语言。改动执行包装、调试器或 VM 连接仍需设备 |
+| Daemon 的 Dart 求值实现 | Flutter iOS 完整运行 `eval`，再复用同一构建运行[输入套件](../e2e/flutter/input.e2e.ts)中调用求值的 `dual` 和 `remount`。其他改动也触发输入套件时运行整套。Flutter Android 保留两套完整的手工验收 |
+| iOS 的[会话辅助代码](../e2e/ios/fixture.ts) | 运行直接或间接使用该文件的套件。[原生 Eval](../e2e/ios/eval.e2e.ts) 独立管理会话和执行记录，改动共用的[节点工具](../e2e/ios/nodes.ts)或[宿主工具](../e2e/ios/host.ts)仍会触发 Eval |
+| `input/input-display.ts` 或 `discovery/shared-task.ts` | 主机核对屏幕变化与越界拒发，或并发与取消。两者均保留打包验收，前者还跑 iOS 快照回放 |
+| Daemon 的 `find`、文本与 JSON 差异、轨迹规划 | 工作区单测和 Mac 快照回放。改动会话、实时目标解析、轨迹执行或输入后端仍需设备 |
+| 协议生成器 | 跨端构建、协议检查、回放和 Android 离线 APK。生成文件按所属平台分流，例如 `GeneratedTransport.swift` 触发依赖 SDK 会话的 iOS 套件及 Flutter iOS 验收 |
+| Android 的 `ViewSemantics.kt` 或 `ComposeSemantics.kt` | JVM 单测和 Android 构建。View 规则还会编译 Flutter Android 桥接。改动平台读取或布局采集时加跑 instrumentation 和设备套件 |
+| Flutter 的 `control_semantics.dart` | 三个[指定版本](../scripts/ci-changes.ts)均跑 Dart 分析和 Widget Test。引擎和挂载改动保留设备检查 |
+| `e2e/ios/` 的 `gestures.ts`、`swiftui.ts` 或 `layout.ts` | 三版快照回放。修改[手势落点](../e2e/ios/gesture-points.ts)加跑 `catalog` 与 `swiftui-tap`，修改[布局取点与比较](../e2e/ios/layout-frame.ts)加跑 `layout` |
+| [SwiftUI 手势规则](../sdk/ios/Sources/MobileUseUIKit/SwiftUIGestureRules.swift)、[文本格式化](../sdk/ios/Sources/MobileUseUIKit/SwiftUITextFormat.swift)或[窗口筛选](../sdk/ios/Sources/MobileUseUIKit/WindowSelection.swift) | SwiftPM、桥接编译和三版快照回放。改动 `SwiftUIParser.swift` 加跑两版原生 iOS，改动 `SwiftUIProvider.swift` 还会检查 Flutter iOS |
+| Flutter iOS 的 `Native/` 源码链接 | 指向对应 SDK 源文件时检查链接、SwiftPM 与桥接编译。SDK 源文件的变更独立分流 |
 
 [路径规则](../scripts/ci-e2e.ts)决定受影响的套件，[设备矩阵](../scripts/ci-matrix.ts)决定宿主与系统版本。直接修改整套测试优先于场景抽样。新增套件时登记[平台和设备要求](../e2e/suites.ts)。移动或删除套件时，在路径规则的 `consumers` 中将旧路径指向接手的套件。确需撤销覆盖时显式登记空列表并写明原因。
 
 原生 Android 使用临时 API 35 x86_64 模拟器。Mac 上并行构建工作区并查找模拟器，构建完成后再开机，避免编译原生工具与系统启动争用资源。只有安装包验收等待正式 tarball。iOS 26.0 前两次启动若连续 60 秒停在 BackBoard，回收该次启动。其余情况保留 150 秒上限，最多启动 3 次。已进入用例后不会自动重发操作。
 
-每个任务按[验收计划](../e2e/README.md#定向执行)运行，`CI result` 核对必跑作业、Flutter 工具链版本、实际用例和提交。Flutter Android 的 ARM64、双 iPhone 与跨端隔离在摘要中单列待验项和命令。
+每个任务按[验收计划](../e2e/README.md#定向执行)运行。`CI result` [核对](../scripts/ci-evidence.ts)必跑作业、回放和片段编译结果、Flutter 工具链版本、设备系统、实际用例和提交。专用设备的待验项和命令在 `Select checks` 摘要中单列。
 
-共享协议、`VERSION`、工作流、选择器、未识别路径、空改动或无法可靠比较时执行 `Full CI`。它保留所有主机检查、Android APK、原生 Android 模拟器、iOS 18.5 与 26.0 的定位、身份、安装包、输入及重连，以及 iOS 26.0 差异链、会话和 Flutter iOS 冒烟。明确命中的其他套件仍会执行。完整设备回归见[验收入口](../e2e/README.md)，正式候选包另做[分发验收](../e2e/distribution/README.md)。
+PR 改动协议 schema、RPC 实现、`VERSION`、工作流或设备执行与结果校验脚本时，执行 **`Full CI` 基础矩阵**。未识别路径、空改动或无法可靠比较时也执行此矩阵。它包含全部主机检查、Android 离线 APK、原生 Android 模拟器与 instrumentation、iOS 18.5 与 26.0 的定位、身份、安装包、输入及重连，以及 iOS 26.0 的差异、会话和 Flutter 输入检查。明确命中的其他套件仍会执行。只改 `ci-changes.ts`、`ci-e2e.ts`、`ci-matrix.ts` 及其单测时走工作区检查。
 
-普通 PR 合入后不再触发 CI。`main` 上修改 `VERSION` 时，自动对[待发布提交](release.md#等待-ci-并正式发布)执行全量检查。需要手动跑全量时，在 Actions 选择 **CI → Run workflow**，或执行 `gh workflow run ci.yml --ref main`。这不会发布软件包。
+**发布回归**仅在 `main` 上的推送包含 `VERSION` 变更时自动触发。手动运行 `gh workflow run ci.yml --ref main` 默认执行基础矩阵，加 `-f release=true` 才按全部登记套件展开，并在摘要中标出 `Release regression`。两种运行均不发布软件包。自动范围与手工验收见[发布指南](release.md#等待-ci-并正式发布)。
 
 新增检查作业时，将其加入 `result.needs`，并按依赖更新[分流用例](../scripts/ci-changes.test.ts)。分支保护依赖固定的检查名称 `CI result`。
 

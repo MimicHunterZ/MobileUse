@@ -8,8 +8,8 @@ import { createMobileUse, type MobileUse } from "../shared/cli.ts";
 import { observeSuspendedEval, relock } from "../shared/eval.ts";
 import { runDirectory } from "../shared/run.ts";
 import { measure } from "../shared/timing.ts";
-import { dataFile, one, ref, walk } from "./fixture.ts";
 import { device, install, launch, output, sim, waitApp } from "./host.ts";
+import { one, ref, walk } from "./nodes.ts";
 
 // Each command attaches LLDB and compiles a new expression. A cold Swift
 // module cache on a hosted Mac can take longer than an entire local test.
@@ -40,7 +40,7 @@ async function startEvalSession() {
 
 function makeTrace(bundle: string) {
   const id = randomUUID();
-  const tracePath = dataFile(device, bundle, "eval-trace.log");
+  const tracePath = join(sim("get_app_container", device, bundle, "data"), "tmp", "eval-trace.log");
   return {
     write: `EvalInbox.shared.trace("${id}")`,
     count: () => {

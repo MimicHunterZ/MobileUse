@@ -24,7 +24,7 @@ it("shares the work but not the cancellation of individual waiters", async () =>
   await expect(tasks.run("device", two.signal, async () => 43)).resolves.toBe(43);
 });
 
-it("detaches on last cancellation before a retry and ignores late cleanup", async () => {
+it("detaches before a synchronous retry from the last cancellation and ignores late cleanup", async () => {
   const tasks = new SharedTasks<string, number>();
   const old = Promise.withResolvers<number>();
   const replacement = Promise.withResolvers<number>();
@@ -37,15 +37,18 @@ it("detaches on last cancellation before a retry and ignores late cleanup", asyn
   });
   const active = await started.promise;
   const reason = new Error("first command expired");
+  const retry = Promise.withResolvers<number>();
+  active.addEventListener("abort", () => {
+    retry.resolve(tasks.run("key", next.signal, () => replacement.promise));
+  });
   controller.abort(reason);
-  expect(active.aborted).toBe(true);
-  const retry = tasks.run("key", next.signal, () => replacement.promise);
+  expect(active.reason).toBe(reason);
   await expect(first).rejects.toBe(reason);
   old.reject(new Error("late failure"));
   await old.promise.catch(() => {});
   const joined = tasks.run("key", next.signal, async () => -1);
   replacement.resolve(42);
-  await expect(Promise.all([retry, joined])).resolves.toEqual([42, 42]);
+  await expect(Promise.all([retry.promise, joined])).resolves.toEqual([42, 42]);
 });
 
 it("never starts pre-cancelled work and releases a failed key", async () => {

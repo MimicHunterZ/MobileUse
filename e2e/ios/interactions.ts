@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { expect } from "vitest";
 import { dataFile, type Item, type Json, one, type Rect, type Session, walk } from "./fixture.ts";
-import { gestures, type Point } from "./gestures.ts";
+import { gesturePoints, type Point } from "./gesture-points.ts";
+import { checkGestureBindings } from "./gestures.ts";
 import { device } from "./host.ts";
 
 export function swiftuiClickTargets(roots: Item[]) {
@@ -177,7 +178,12 @@ function command({ x, y, operation }: Point, scale: number) {
 }
 
 export async function observe(s: Session, scene: string, roots: Item[], scale: number, os: string) {
-  const points = scene === "gestures" ? gestures(walk(roots), scale) : clicks(scene, roots, scale);
+  let points: Point[];
+  if (scene === "gestures") {
+    const nodes = walk(roots);
+    checkGestureBindings(nodes, scale);
+    points = gesturePoints(nodes, scale);
+  } else points = clicks(scene, roots, scale);
   const file = dataFile(device, s.bundle, `callbacks-${s.pid}`);
   rmSync(file, { force: true });
   const read = () => (existsSync(file) ? readFileSync(file, "utf8").split("、") : []);

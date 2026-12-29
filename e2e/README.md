@@ -14,7 +14,7 @@
 
 ## 定向执行
 
-[套件清单](suites.ts)同时供本地入口和 CI 分流使用。重复传入 `--suite` 可在同一轮运行多个套件。显式选择的每个文件都必须有测试命中。`--dry-run` 只输出所选套件和设备要求，不安装、不连接设备。
+[套件清单](suites.ts)同时供本地入口和 [CI 分流](../docs/development.md#ci-检查范围)使用。下列命令中的 `--full` 展开所选宿主的全部适用套件。跨宿主的[发布回归](../docs/release.md#等待-ci-并正式发布)另按提交核对自动和手工结果。重复传入 `--suite` 可在同一轮运行多个套件。显式选择的每个文件都必须有测试命中。`--dry-run` 只输出所选套件和设备要求，不安装、不连接设备。
 
 ```sh
 pnpm e2e ios --suite logs --suite locate --dry-run
@@ -204,7 +204,8 @@ iOS 日常回归使用原生 Demo 和独立的无 SDK 日志宿主，覆盖会�
 ```sh
 pnpm e2e ios --suite input --device "$UDID"
 pnpm e2e ios --suite reconnect --device "$UDID"
-pnpm e2e ios --suite multi --device "$IOS16_UDID" --second-device "$IOS26_UDID"
+pnpm e2e ios --suite multi --device "$UDID" --second-device "$SECOND_UDID"
+pnpm e2e ios --suite isolation --device "$UDID" --second-device "$SECOND_UDID" --android-device "$SERIAL"
 pnpm e2e ios --suite package --device "$UDID"
 pnpm e2e ios --full --device "$IOS16_UDID" --second-device "$IOS26_UDID" --android-device "$SERIAL"
 pnpm e2e flutter --platform android --suite release

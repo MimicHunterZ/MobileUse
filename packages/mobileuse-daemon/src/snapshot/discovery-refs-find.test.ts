@@ -22,6 +22,7 @@ import { duplexPair } from "node:stream";
 import {
   checkSchema,
   DaemonMethod,
+  type InputParams,
   type JsonValue,
   MAX_FRAME_BYTES,
   PROTOCOL_VERSION,
@@ -49,6 +50,10 @@ import {
 } from "../discovery/adb-backend.ts";
 import type { DiscoveredDevice, DiscoveredSocket } from "../discovery/device.ts";
 import { AdbInput, keyboardRegions, supportsMotionEvents } from "../input/adb-input.ts";
+import type { InputScreen } from "../input/input-display.ts";
+import { executeInput } from "../input/input-execution.ts";
+import type { PreparedGesture } from "../input/input-gesture.ts";
+import { InputRouter } from "../input/input-router.ts";
 import { LiveResolver, targetGeometry } from "../input/live-resolver.ts";
 import { selectTapPoint } from "../input/tap-point.ts";
 import type { TargetResolver } from "../input/target-resolver.ts";
@@ -1374,6 +1379,119 @@ describe("Registry.unregisterApp and MobileUseDaemonServer multi-app discovery",
     expect(store.requireRef(app.connection, 2)).toBe(2);
     expect(codeOf(() => store.requireRef(app.connection, 3))).toBe("NOT_FOUND");
   });
+
+  const keyboard = { x: 0, y: 1600, width: 1080, height: 760 };
+  const bar = { x: 0, y: 2360, width: 1080, height: 40 };
+  const outside = { code: "INVALID_ARGS", message: /Path outside 1080x2400 display/ };
+  const moved = { code: "INVALID_ARGS", message: /Display changed/ };
+  type DisplayCase = [
+    "px" | "@2",
+    number,
+    number,
+    Partial<InputScreen>,
+    typeof outside | undefined,
+  ];
+  it.each([
+    ["@2", -1e-50, 0.5, {}, outside],
+    ["@2", 0.5, -1e-50, {}, outside],
+    ["px", 1080, 1, {}, outside],
+    ["px", 1, 2400, {}, outside],
+    ["px", 1079.999999, 1, {}, outside],
+    ["px", 1, 2399.999999, {}, outside],
+    ["px", 1, 1, { width: 1081 }, moved],
+    ["px", 1, 1, { height: 2401 }, moved],
+    ["px", 1, 1, { rotation: 180 }, moved],
+    [
+      "@2",
+      0.5,
+      0.5,
+      { imeRegions: [{ ...keyboard, y: 1599 }] },
+      { code: "UNSUPPORTED", message: /Keyboard moved/ },
+    ],
+    [
+      "@2",
+      0.5,
+      0.5,
+      { systemRegions: [{ ...bar, y: 2359 }] },
+      { code: "UNSUPPORTED", message: /System bars moved/ },
+    ],
+    ["@2", 0.5, 0.5, {}, undefined],
+    ["px", 99.5, 199.5, {}, undefined],
+  ] satisfies DisplayCase[])(
+    "checks %s gesture endpoint (%s, %s) and display changes %j before submission",
+    async (target, x, y, change, error) => {
+      const { cli, daemon, sdkA } = await startDiscovery();
+      const { lockId: lock, deviceId } = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {});
+      const bound = target === "@2";
+      if (bound) await cli.request(DaemonMethod.TREE_GET, { lock });
+      const { registry, appLink, locks } = daemon;
+      const app = bound ? registry.resolveApp(deviceId) : undefined;
+      const router = new InputRouter(registry, appLink, new LiveResolver(registry));
+      const params: InputParams = {
+        lock,
+        deadlineMs: Date.now() + 5000,
+        action: "gesture",
+        ...(bound && { target: { ref: 2 } }),
+        tracks: [
+          [
+            [0, 0, 0],
+            [80, x, y],
+          ],
+        ],
+      };
+      const initial = bound ? { ...screen, imeRegions: [keyboard], systemRegions: [bar] } : screen;
+      const observations = [initial, { ...structuredClone(initial), ...change }];
+      const submissions: PreparedGesture[] = [];
+      const result = executeInput(
+        locks,
+        params,
+        5000,
+        new AbortController().signal,
+        async (context) => {
+          const plan = await router.route(params, context).plan({
+            quantize: new AdbInput("adb").quantize,
+            async screen(owner, readRegions, action) {
+              expect(owner).toBe(app);
+              expect(readRegions).toBe(bound);
+              expect(action).toBe(observations.length === 2 ? undefined : "gesture");
+              const next = observations.shift();
+              expect.assert(next);
+              return next;
+            },
+          });
+          const { gesture, checkBeforeSend } = plan;
+          expect.assert(gesture);
+          expect(plan.refs).toEqual(bound ? { target } : {});
+          return {
+            checkBeforeSend,
+            async send({ onSubmit }) {
+              onSubmit();
+              submissions.push(gesture);
+            },
+          };
+        },
+      );
+      if (error) {
+        await expect(result).rejects.toMatchObject({
+          code: error.code,
+          message: expect.stringMatching(error.message),
+          data: { delivery: "not_sent" },
+        });
+        expect(submissions).toEqual([]);
+      } else {
+        await result;
+        const end = bound ? [5, 5] : [99.5, 199.5];
+        expect(submissions).toMatchObject([
+          {
+            action: "gesture",
+            frames: [{ segments: [[0, 0, 0, 80, ...end]] }, { up: [0] }],
+          },
+        ]);
+      }
+      expect(sdkA.queries).toEqual(bound ? [null, [2]] : []);
+      expect(observations).toHaveLength(error === outside ? 1 : 0);
+    },
+  );
 
   async function startAdbInput({ secondTapPid = 1001, motionEvents = false } = {}) {
     const { cli, daemon, sdkA } = await startDiscovery();

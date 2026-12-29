@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseSync } from "rolldown/utils";
 import { expect, onTestFinished, test } from "vitest";
+import { workflowPlan } from "../../scripts/ci-changes.ts";
 import { planE2E, suiteIds } from "../../scripts/ci-e2e.ts";
 import { suitePlan } from "../suites.ts";
 import { measure } from "./timing.ts";
@@ -101,7 +102,12 @@ test("failed phases leave their duration and do not swallow the cause", () => {
   ]);
 });
 
-test("each shared fixture selects every suite that imports or re-exports it", () => {
+test("shared fixtures require their consumers and replayed assertions require the replay entry", () => {
+  const replayed: Record<string, string[]> = {
+    "e2e/ios/gestures.ts": ["ios/catalog", "ios/swiftui-tap"],
+    "e2e/ios/swiftui.ts": ["ios/session"],
+    "e2e/ios/layout.ts": ["ios/layout"],
+  };
   const dependencies = new Map<string, string[]>();
   function imports(file: string) {
     const cached = dependencies.get(file);
@@ -128,7 +134,10 @@ test("each shared fixture selects every suite that imports or re-exports it", ()
         // Only the optional HTML export uses this module.
         if (dependency === "e2e/review.ts") continue;
         const plan = planE2E([dependency]);
-        if (!plan.full)
+        if (replayed[dependency]?.includes(id)) {
+          expect(imports("sdk/ios/Tests/SnapshotReplay/check.mjs")).toContain(dependency);
+          expect(workflowPlan([dependency]).gate.snapshotReplay).toBe(true);
+        } else if (!plan.full)
           expect(
             plan.affected.map((item) => item.id),
             dependency,

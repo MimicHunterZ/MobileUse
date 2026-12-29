@@ -15,7 +15,7 @@ import {
 } from "../src/index.ts";
 
 const run = promisify(execFile);
-const cli = join(import.meta.dirname, "../../cli/dist/bin.mjs");
+export const cli = join(import.meta.dirname, "../../cli/dist/bin.mjs");
 
 export function rawLogInput(name: string, sha256: string) {
   const bytes = gunzipSync(readFileSync(join(import.meta.dirname, "fixtures", name)));
@@ -27,7 +27,10 @@ export function rawLogInput(name: string, sha256: string) {
 // discoverable. Use the production lock, RPC, streaming consumer and CLI.
 export async function withLogCli(
   device: AndroidDevice | IosDevice,
-  verify: (logs: (...args: string[]) => Promise<string>) => Promise<void>,
+  verify: (
+    logs: (...args: string[]) => Promise<string>,
+    session: { home: string; lock: string; run: (script: string) => Promise<string> },
+  ) => Promise<void>,
 ) {
   const home = mkdtempSync(join(tmpdir(), "mu-logs-"));
   class Simulator extends SimctlBackend {
@@ -58,9 +61,10 @@ export async function withLogCli(
       async drainForwards() {},
     },
   });
-  async function invoke(...args: string[]) {
+  const base = { MOBILEUSE_HOME: home, PATH: "" } as const;
+  async function invoke(env: NodeJS.ProcessEnv, ...args: string[]) {
     const { stdout, stderr } = await run(process.execPath, [cli, ...args], {
-      env: { MOBILEUSE_HOME: home, PATH: "" },
+      env,
       timeout: 5000,
     });
     expect(stderr).toBe("");
@@ -68,12 +72,16 @@ export async function withLogCli(
   }
   try {
     await daemon.start();
-    expect(JSON.parse(await invoke("daemon", "status")).data.pid).toBe(process.pid);
-    const lock = JSON.parse(await invoke("lock", "-d", device.id)).data.lockId;
+    expect(JSON.parse(await invoke(base, "daemon", "status")).data.pid).toBe(process.pid);
+    const lock = JSON.parse(await invoke(base, "lock", "-d", device.id)).data.lockId;
     try {
-      await verify((...args) => invoke("logs", "--lock", lock, ...args));
+      await verify((...args) => invoke(base, "logs", "--lock", lock, ...args), {
+        home,
+        lock,
+        run: (script) => invoke({ ...base, MOBILEUSE_LOCK: lock }, "run", script),
+      });
     } finally {
-      await invoke("unlock", "--lock", lock);
+      if (daemon.locks.getLockForDevice(device.id)) await invoke(base, "unlock", "--lock", lock);
     }
   } finally {
     await daemon.stop();

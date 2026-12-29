@@ -60,15 +60,18 @@ function uikit({ capture, query, expand }: Session) {
   );
 }
 function swiftui({ capture, query, expand }: Session) {
-  const { view, nodes, yaml } = capture(true);
+  const { view, nodes, yaml, tag } = capture(true);
   const sample = swiftUISample(nodes);
   swiftUIYaml(sample, yaml);
   const found = query("find", "Save", "--exact");
   refreshed(view, found);
   swiftUIFind(sample, found.matches);
-  const match = one<Json>(query("find", "--id", "save").matches);
-  assert.equal(match.ref, ref(sample.disabled));
-  expand(view, sample.disabled, match.ref);
+  const button = tag("save");
+  const byId = query("find", "--id", "save");
+  refreshed(found, byId);
+  const match = one<Json>(byId.matches);
+  assert.equal(match.ref, ref(button));
+  refreshed(byId, expand(view, button, match.ref));
   return match.ref as string;
 }
 
@@ -118,15 +121,16 @@ test("handles an occupied port and rejects references from a previous SwiftUI pr
   );
   try {
     await once(server, "message");
-    let prior = "";
+    let prior: { pid: number; reference: string };
     await verify("swiftui", (s) => {
-      prior = swiftui(s);
+      prior = { pid: s.pid, reference: swiftui(s) };
     });
     await verify(
       "swiftui",
-      ({ capture, query, expand, target }) => {
+      ({ capture, query, expand, target, pid }) => {
+        assert.notEqual(pid, prior.pid);
         const { view, nodes, tag } = capture(false);
-        const stale = mobileuse.error(3, "tap", prior, ...target);
+        const stale = mobileuse.error(3, "tap", prior.reference, ...target);
         assert.equal(stale.code, "STALE_REF");
         assert.equal(stale.data.delivery, "not_sent");
         const button = one(nodes.filter((node) => node.role === "button" && node.state.enabled));

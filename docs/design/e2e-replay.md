@@ -1,12 +1,10 @@
 # 框架原始样本与 E2E 回放设计
 
-**设计已确认，按模块迁移。** 目标是让已覆盖的解析、查询和输出改动在主机上完成验证，普通 PR 无需为这些改动启动模拟器。涉及平台访问与真实交互时，按影响范围执行设备测试。正式发布前执行完整设备回归，不安排每周或其他周期回归。
-
-[ADR 0025](../adr/0025-framework-sample-replay.md) 记录取舍。[系统架构](../architecture.md)与[开发指南](../development.md#ci-检查范围)描述现状。以下是迁移目标，不能据此直接删减现有验收。
+日常 PR 默认在主机上验证。已迁移的规则用当前代码处理原始观测，平台读取和真实交互按影响范围执行设备测试。发布前执行完整回归，不设周期任务。取舍见 [ADR 0025](../adr/0025-framework-sample-replay.md)，当前触发条件见[开发指南](../development.md#ci-检查范围)。
 
 ## 实施进度与下一步
 
-**已按五个阶段迁移首批可独立验证的规则。** 旧 P1 的五个试验文件已移除，保留原有协议与异常单测。历史 SDK 响应仅供研究。iOS 快照和两端的系统日志使用原始输入回放。Android View、Compose、Flutter 控件以及 Eval 的确定性规则在主机上直接测试。
+iOS 快照和两端的系统日志使用原始输入回放。Android View、Compose、Flutter 控件以及 Eval 的确定性规则在主机上直接测试。历史 SDK 响应仅供研究。
 
 ### iOS 快照
 
@@ -24,7 +22,7 @@
 - [读取接口](../architecture/ui-snapshot.md#swiftui)统一 `Text` 的外层和嵌套转换。原先回放把 `Optional<Text>` 直接转为原生 `Text`，会漏掉 `Page heading`，已用 18.5 原始样本复现。主机根据 Demo 的资源清单和语言环境处理本地化键。遇到未包含的本地化资源、富文本或格式化器会报错。
 - [有序回放](../../sdk/ios/Tests/SnapshotReplay/Replay.swift)复用宿主、控制器、元类型及弱属性的样本内身份。每次请求消耗一帧，刷新前和按引用校验时分开判活。截图、框架输入和当前 SDK 输出分别核验。探针只注入临时 Demo。手势样本仍使用原来的单帧文件。
 - [差异断言](../../sdk/ios/Tests/SnapshotReplay/changes.mjs)把本轮全局查询的完整像素树交给当前 `describeChanges`，核对滚出、进入、字段清空、命中路径与遮挡。不模拟事件成功。实际操作回执、会话基线发布与断连仍按原有设备和时序测试验证。
-- 对比分支 `c1d9a61c` 的[本地计划](../../scripts/ci-changes.ts)，单改 `snapshot/find.ts`、`snapshot/changes.ts` 或 `tree/tree-diff.ts` 时设备作业由 3 个降至 0 个。混入 `snapshot/snapshot-store.ts` 仍为 3 个。仅改文本格式化、手势规则或窗口筛选时为 0 个，混入 SwiftUI 运行时读取为 5 个。[门禁](../../scripts/ci-matrix.test.ts)要求主机回放独立通过。这些数据是路径试算，未测量远端耗时或长期节省比例。
+- 仅改手势、文本与布局断言时，三版回放替代日常设备调用。定向设备测试和发布回归仍用实时采集结果复核这些断言。[手势落点](../../e2e/ios/gesture-points.ts)取自当前画面，[会话测试](../../e2e/ios/session.e2e.ts)核对查询刷新、PID 更换及旧引用拒发。布局三帧只有全局查询，逐帧搜索和展开 `Clipped` 仍在设备执行。
 
 ### Android、Flutter 与公共模块
 
@@ -33,14 +31,13 @@
 | [Android View](../architecture/ui-snapshot.md#view-与虚拟节点) | [JVM 测试](../../sdk/android/mobileuse-sdk/src/test/kotlin/io/github/mimichunterz/mobileuse/sdk/ViewSemanticsTest.kt)提供属性及动作编号，覆盖 API 26 提示、30 状态描述、36 三态勾选的分界，核对可编辑性、动作顺序、进度与滚动 | [无障碍代理](../../sdk/android/mobileuse-sdk/src/androidTest/kotlin/io/github/mimichunterz/mobileuse/sdk/A11yActionsTest.kt)、平台 API、虚拟节点、触摸和列表复用。测试 APK 单独指定 targetSdk 35，避免老目标版本弹窗在 API 37 上占用前台 |
 | [Compose](../architecture/ui-snapshot.md#compose) | [直接构造未合并语义](../../sdk/android/mobileuse-compose/src/test/kotlin/io/github/mimichunterz/mobileuse/compose/ComposeSemanticsTest.kt)，核对正文、标签、角色、值、动作与拦截。回调只验证存在性 | 修饰符反射、布局放置、句柄失效、原生子树回挂和交互 |
 | [Flutter](../architecture/flutter.md#3-dart-子树) | [Widget Test](../../sdk/flutter/mobileuse_flutter/test/catalog_test.dart)用框架实际生成的语义检验三态切换时的身份、只读、禁用、滑块和动作归属。保留两套 Material 包的测试 | 原生混排、isolate 与引擎切换、多宿主失败时的绑定、键盘和真实输入 |
-| [Android 日志](../development.md#android-日志回放) | API 24、26、37 各一次退出后查询。设备原始输出经当前 Daemon 到真实 CLI，与采集当次输出逐字节相同。另用 API 37 的长标签原始帧验证 [7ce2245d](https://github.com/MimicHunterZ/MobileUse/commit/7ce2245d794f7a5d68c8290be489a8716172033a) 修复前的解码器会抛错，当前代码保留 4,067 字节标签和空正文 | 实时进程、冷启动、并发启动、日志流就绪、取消和资源回收 |
+| [Android 日志](../development.md#android-日志回放) | API 24、26、37 的原始输出覆盖应用退出后的日志归属。首条回调中解锁的用例已从设备套件迁到[主机回放](../../packages/mobileuse-daemon/test/logcat-replay.test.ts)。API 37 长标签原始帧在 [7ce2245d](https://github.com/MimicHunterZ/MobileUse/commit/7ce2245d794f7a5d68c8290be489a8716172033a) 修复前会触发解码异常，当前代码保留 4,067 字节标签和空正文 | API 35 尚无原始样本。设备验收保留实际取流、冷启动、并发启动、日志流就绪、取消和资源回收 |
 | [iOS 日志](../development.md#ios-日志回放) | 三版系统的两个 Bundle ID 在历史日志中共用相同映像路径和 UUID。由 RunningBoard 事件区分，每版四条业务日志与实时 CLI 输出逐字节相同。[d69338f2](https://github.com/MimicHunterZ/MobileUse/commit/d69338f276b1cc5475333c9196bee6b2d9e1c843) 前的代码用同一安装清单会漏查已卸载应用 | 实际 `simctl` 查询、换装、监听就绪、启动竞争、双终端与管道关闭 |
-| Eval | [确定性单测](../../packages/mobileuse-daemon/src/eval/pending.test.ts)验证三种语言的嵌套注释、响应与取消同轮发生、通道同步关闭和迟到回复 | 真正附着 LLDB 或 VM、类加载、执行与取消副作用 |
-| 输入 | [用本轮布局快照规划轨迹](../../sdk/ios/Tests/SnapshotReplay/input.mjs)，检查裁剪、坐标、变换、时间轴和并发触点 | 设备坐标量化、重新定位、实际分发、操作回执和应用回调 |
+| Eval | [主机测试](../../packages/mobileuse-daemon/src/eval/check-snippets.ts)检查 Swift 完整包装的语法，单独编译运行 Swift 片段，将 Dart 片段编译为 Kernel。[时序测试](../../packages/mobileuse-daemon/src/eval/pending.test.ts)验证响应与取消同轮发生、通道同步关闭和迟到回复 | 应用内执行、LLDB 或 VM 附着、类加载、取消副作用 |
+| 输入 | [布局回放](../../sdk/ios/Tests/SnapshotReplay/input.mjs)验证轨迹规划。[坐标测试](../../packages/mobileuse-daemon/src/input/input-display.test.ts)对照两端量化结果。[输入路由测试](../../packages/mobileuse-daemon/src/snapshot/discovery-refs-find.test.ts)用手写屏幕数据验证越界、尺寸或方向变化时拒发。按引用操作还要复核键盘和系统栏区域，区域移动时拒发，条件稳定时只提交一次 | 屏幕读取、目标重新定位、实际分发、释放、操作回执和应用回调 |
+| 设备发现 | [并发任务测试](../../packages/mobileuse-daemon/src/discovery/shared-task.test.ts)核对同键复用、取消、同步重试与迟到清理 | 扫描进程、核实归属、连接与转发回收 |
 
-单改既有的四个轨迹规划文件之一，设备作业从 8 个降至 0 个。混入 Android 输入后端为 1 个，混入模拟器输入后端为 7 个。单改 `eval/comments.ts` 或 `eval/pending.ts` 从 3 个降至 0 个。新拆出的规则文件按[开发指南](../development.md#ci-检查范围)单独分流。未从设备套件中删除这些断言。
-
-**验证范围。** 本地 Android 使用 API 24、26、37，各通过 53 项 instrumentation、17 项快照和 9 项日志测试。Flutter 3.47.6 和 3.50.3 已跑主机测试，另在 API 37 验证了 `groups`、`form`、`capabilities`。CI 对应的 API 35、Flutter 3.35.0 及 Xcode 26.0.1 仍需在对应环境核对。iOS 原生输入控件、任意多宿主、动态无障碍元素和触摸仍走设备。本地 CoreSimulator 1215.3 未通过 Indigo 输入检查，离线结果不计为触摸成功。
+首批迁移时，本地 Android API 24、26、37 各通过 53 项 instrumentation、17 项快照和 9 项日志测试，包含当时的回调解锁用例。Flutter 3.47.6 和 3.50.3 已跑主机测试，另在 API 37 验证了 `groups`、`form`、`capabilities`。本地 CoreSimulator 1215.3 未通过 Indigo 输入检查。iOS 原生输入控件、多宿主、动态无障碍元素和触摸仍走设备。
 
 后续按实际兼容问题增补原始输入。优先观察未迁移的私有读取与真实交互，复核远端作业选择与耗时，再决定下一批要隔离的规则。完整设备验收沿用[发布前要求](#ci-与正式发布)。
 
@@ -131,7 +128,7 @@ sequenceDiagram
 
 从真实 CLI 入口调用 `mobileuse tree --full --format json --app "$BUNDLE" --lock "$LOCK"`，在标准输出的 `data.tree` 中按标识定位子树。分别核对 SDK 解析、Daemon 单位与引用转换、CLI 输出字段和子项顺序。只检查 `snapshotPath` 指向的文件无法证明 CLI 实际输出了字段。
 
-按 [Demo 声明](../../demos/ios/Sources/Host/Interactions.swift)写预期，复用[手势结构断言](../../e2e/ios/gestures.ts)。当前[设备交互](../../e2e/ios/interactions.ts)与[目录场景](../../e2e/ios/catalog.ts)核对 13 条触摸记录，另有[按引用点击测试](../../e2e/ios/swiftui-tap.e2e.ts)。迁移时逐条区分结构与行为，不能用录制的旧回调代替真实操作。
+按 [Demo 声明](../../demos/ios/Sources/Host/Interactions.swift)写预期，复用[手势结构断言](../../e2e/ios/gestures.ts)。[设备交互](../../e2e/ios/interactions.ts)与[目录场景](../../e2e/ios/catalog.ts)从当前树选点，执行 13 次操作并核对回调和位移，另有[按引用点击测试](../../e2e/ios/swiftui-tap.e2e.ts)。
 
 | Demo 标识 | 离线断言示例 | 仍由设备证明 |
 |---|---|---|
@@ -161,22 +158,9 @@ sequenceDiagram
 
 ## CI 与正式发布
 
-以下规则在对应模块通过验收后启用。普通 PR 对所有改动取并集，重命名检查新旧路径。不能只凭目录或扩展名将同时访问平台的文件标记为纯逻辑。
+各模块通过[验收](#模块验收)后再调整[日常分流](../development.md#ci-检查范围)。新增或更新样本必须选中使用它的回放。用[矩阵测试](../../scripts/ci-matrix.test.ts)核对单路径、组合改动、未识别路径和发布入口，用[选择器测试](../../scripts/ci-changes.test.ts)核对重命名和事件。分别记录设备作业数、实际启动次数、执行器耗时和整轮等待时间。
 
-| 改动 | 所需检查 |
-|---|---|
-| 纯算法、解析规则、CLI 输出、查询和差异 | 相关单测与场景回放。已迁移的纯路径无需启动设备 |
-| 新增或更新样本 | 首次或更新时提供真实观测与同源对照证据。普通检出从 Git 取得压缩输入，样本变更必须选中其消费者 |
-| 平台访问、反射、类型转换、绑定和生命周期 | 离线验证加受影响版本的采集与集成验证 |
-| 真实输入后端 | 离线验证加受影响平台的真实输入、回调与副作用验证 |
-| 协议、重大跨模块改动 | 生产编解码、相关主机构建、离线链路与相关平台设备集成验证 |
-| 未迁移、影响范围未知或无法可靠比较 | 保留或扩大相应设备检查。不确定性不能导致跳过验证 |
-
-实施时同时检查[路径规则](../../scripts/ci-e2e.ts)、[主机检查](../../scripts/ci-changes.ts)、[设备矩阵](../../scripts/ci-matrix.ts)和[结果校验](../../scripts/ci-evidence.ts)。测试单路径、混合路径、移动、删除、未知变更、版本和工作流变更。保留 `CI result` 对提交、实际运行时、必跑作业与用例集合的校验，新增必跑作业同步纳入 [`result.needs`](../../.github/workflows/ci.yml)。样本缺失或回放失败不能用设备绿灯抵消。分别衡量设备作业数、启动次数、执行器耗时和总等待时间，避免用减少的断言数承诺节省比例。
-
-**完整设备回归仅在正式发布前执行。** 不新增定时触发器。新版本采样、平台变更和疑难故障仍可按需执行定向设备验证。当前 [`Full CI`](../development.md#ci-检查范围) 是基础矩阵加额外命中项，手动触发、版本变更或该名称本身均不能证明设备套件全部执行。
-
-发布验收以[待打标签的提交](../release.md#等待-ci-并正式发布)为准。实施发布检查时，从[套件清单](../../e2e/suites.ts)和[设备验收入口](../../e2e/README.md)展开适用宿主与版本，核对预期与实际通过集合。包括 Android 原生与 instrumentation、iOS 原生、Flutter 双宿主，以及 [ARM64 Android、双 iPhone 和跨端隔离等专项](../../e2e/README.md#专项验收)。无设备资源的项目明确保留为待验，不能把手动清单当通过记录或拼接不同提交的结果。候选包的[分发验收](../../e2e/distribution/README.md)单独核对。
+发布回归按[登记套件](../../e2e/suites.ts)展开，逐套核对适用宿主、系统版本和通过集合。[发布指南](../release.md#等待-ci-并正式发布)分别核对同一提交的自动矩阵和专用设备手工结果。候选包的[分发验收](../../e2e/distribution/README.md)单独执行。
 
 ## 推广顺序
 
