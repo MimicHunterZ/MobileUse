@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { prepareHosts } from "../e2e/ios/build.ts";
-import { oncePerRun } from "../e2e/shared/run.ts";
+import { iosBatchSetup, oncePerRun } from "../e2e/shared/run.ts";
 import type { Gate } from "./ci-changes.ts";
 import { type Evidence, saveEvidence, verifyJob } from "./ci-evidence.ts";
 
@@ -33,7 +33,9 @@ if (process.argv[2] === "--prepare-ios") {
       setup,
     );
   } else {
-    prepareHosts(new Set(job.batches.flatMap((batch) => batch.suites)));
+    const first = job.batches[0];
+    assert(first);
+    prepareHosts(new Set(first.suites));
   }
 } else if (!job) {
   const version = gate.versions.find((v) => CI_JOB === `flutter-${v}`);
@@ -86,6 +88,8 @@ if (process.argv[2] === "--prepare-ios") {
         ...process.env,
         MOBILEUSE_E2E_RECEIPT: receipt,
         MOBILEUSE_E2E_IOS_RUNTIME: batch.platform === "ios" ? runtime : undefined,
+        MOBILEUSE_E2E_IOS_SETUP:
+          batch.app === "ios" ? iosBatchSetup(setup, index, batch.suites) : setup,
         // The marker is created only after this runner finishes building the app.
         MOBILEUSE_SKIP_FLUTTER_IOS_BUILD:
           batch.app === "flutter" &&

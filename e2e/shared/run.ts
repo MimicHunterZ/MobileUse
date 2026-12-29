@@ -28,6 +28,12 @@ export function selectedDevice() {
   return device;
 }
 
+// Another host can overwrite the Swift object files LLDB needs for Eval.
+// The standalone reboot batch only reuses Geometry on the same simulator.
+export function iosBatchSetup(setup: string | undefined, index: number, suites: string[]) {
+  return index === 0 || (suites.length === 1 && suites[0] === "reconnect") ? setup : undefined;
+}
+
 // Vitest isolates each suite in its own worker. The runner schedules them serially.
 export function oncePerRun(key: string, prepare: () => void, jobDirectory?: string) {
   const run = runDirectory();
