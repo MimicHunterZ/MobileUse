@@ -186,7 +186,7 @@ unset MOBILEUSE_LOCK
 | **Jetpack Compose** | Android API 24+ | Debug Compose extension | Composable call sites |
 | **UIKit** | iOS 15+ simulator | SwiftPM or Git CocoaPods | Creation stacks, Storyboard/XIB |
 | **SwiftUI** | iOS 16+ simulator | SwiftPM or Git CocoaPods | Debug source markers |
-| **Flutter** | Flutter 3.35+, Dart 3.9+; Android API 24+ / iOS 16+ simulator | Pinned Git dev dependency | Widget creation locations |
+| **Flutter** | Flutter 3.35+, Dart 3.9+, Android API 24+ / iOS 16+ simulator | Git dev dependency pinned to a published release tag | Widget creation locations |
 
 Kotlin projects on Android, including Flutter Android hosts, require Kotlin 2.0.0 or later. Java-only apps do not need the Kotlin plugin.
 

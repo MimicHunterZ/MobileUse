@@ -183,7 +183,7 @@ unset MOBILEUSE_LOCK
 | **Jetpack Compose** | Android API 24+ | Debug Compose 扩展 | Composable 调用位置 |
 | **UIKit** | iOS 15+ 模拟器 | SwiftPM 或 Git CocoaPods | 创建栈、Storyboard/XIB |
 | **SwiftUI** | iOS 16+ 模拟器 | SwiftPM 或 Git CocoaPods | Debug 源码标记 |
-| **Flutter** | Flutter 3.35+、Dart 3.9+；Android API 24+ / iOS 16+ 模拟器 | 固定版本 Git 开发依赖 | Widget 创建位置 |
+| **Flutter** | Flutter 3.35+、Dart 3.9+、Android API 24+ / iOS 16+ 模拟器 | 固定到已发布标签的 Git 开发依赖 | Widget 创建位置 |
 
 Android 和 Flutter Android 的 Kotlin 工程要求 Kotlin 2.0.0+。纯 Java 宿主无需引入 Kotlin 插件。
 
