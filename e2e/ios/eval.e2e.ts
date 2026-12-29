@@ -263,10 +263,15 @@ return [before, after, app.applicationState == .active, first, second, inbox] as
   expect(cli("find", "Retries 4", "--exact").matches).toMatchObject([{ ref: label }]);
   expect(cli(...evalArgs, handle.handle, "try await (self as! EvalInbox).retry()").value).toBe(5);
   expect(
-    cli(...evalArgs, handle.handle, "--thread", "worker", "await Task.yield()\nreturn self"),
-  ).toEqual({ target: handle.handle, thread: "worker", value: handle });
-  expect(cli(...evalArgs, "await Task.yield()").value).toBeNull();
-  expect(cli(...evalArgs, "await Task.yield()\nreturn !Thread.isMainThread").value).toBe(true);
+    cli(
+      ...evalArgs,
+      handle.handle,
+      "--thread",
+      "worker",
+      "await Task.yield()\nreturn [self as Any, !Thread.isMainThread] as [Any]",
+    ),
+  ).toEqual({ target: handle.handle, thread: "worker", value: [handle, true] });
+  expect(cli(...evalArgs, "await Task.yield()")).toEqual({ thread: "worker", value: null });
 }, 360_000);
 
 it("preserves async Swift nil, explicit Void returns, generic values, and multiple return paths", async () => {
@@ -494,7 +499,13 @@ badge.tags.removeAll()`,
   expect(
     cli(...evalArgs, ...targetFlags, ref(detailPage), "self is EvalDetailController").value,
   ).toBe(true);
-  cli(...evalArgs, ...targetFlags, ref(rootPage), "(self as! EvalRootController).detachDetail()");
+  const ephemeral = cli(
+    ...evalArgs,
+    ...targetFlags,
+    ref(rootPage),
+    '(self as! EvalRootController).detachDetail()\nreturn EvalTag(id: "temp", label: "ephemeral")',
+  );
+  expect(ephemeral.value).toEqual({ type: "Host.EvalTag", handle: expect.stringMatching(/^obj_/) });
   const pageTrace = makeTrace(bundle);
   expect(cli.error(3, ...evalArgs, ...targetFlags, ref(detailPage), pageTrace.write)).toMatchObject(
     {
@@ -504,16 +515,9 @@ badge.tags.removeAll()`,
   );
   expect(pageTrace.count()).toBe(0);
 
-  const { handle: ephemeralHandle } = cli(
-    ...evalArgs,
-    ...targetFlags,
-    "--thread",
-    "main",
-    'EvalTag(id: "temp", label: "ephemeral")',
-  ).value;
   const staleTrace = makeTrace(bundle);
   expect(
-    cli.error(3, ...evalArgs, ...targetFlags, ephemeralHandle, staleTrace.write),
+    cli.error(3, ...evalArgs, ...targetFlags, ephemeral.value.handle, staleTrace.write),
   ).toMatchObject({
     code: "STALE_REF",
     data: { execution: "not_started" },

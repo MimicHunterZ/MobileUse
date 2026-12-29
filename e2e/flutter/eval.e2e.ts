@@ -454,17 +454,27 @@ async function checkNativeRouting() {
     throw new Error("Expected both native and flutter nodes in hybrid scene");
   }
   const nativeRef = `@${nativeNode.id}`;
+  let nativeHandle: string;
   if (ios) {
     const swiftFile = join(mobileuse.home, "probe.swift");
     writeFileSync(swiftFile, "await Task.yield()\nreturn Bundle.main.bundleIdentifier\n");
     // Start the cold debugger with the async file. Its body runs after
     // detach, before we exercise synchronous reads in the suspended host.
     expect(mobileuse(...evalArgs, "--file", swiftFile)).toEqual({ thread: "worker", value: app });
-    expect(mobileuse(...evalArgs, nativeRef, "(self as? UILabel)?.text")).toEqual({
+    const label = mobileuse(
+      ...evalArgs,
+      nativeRef,
+      "[(self as? UILabel)?.text as Any, self as Any]",
+    );
+    expect(label).toEqual({
       target: nativeRef,
       thread: "main",
-      value: "iOS / Native host",
+      value: [
+        "iOS / Native host",
+        { type: expect.stringMatching(/UILabel$/), handle: expect.stringMatching(/^obj_/) },
+      ],
     });
+    nativeHandle = label.value[1].handle;
     expect(mobileuse(...evalArgs, "--runtime", "native", "Bundle.main.bundleIdentifier")).toEqual({
       thread: "worker",
       value: app,
@@ -481,9 +491,9 @@ async function checkNativeRouting() {
     expect(nativeEval.target).toBe(nativeRef);
     expect(nativeEval.thread).toBe("main");
     expect(typeof nativeEval.value).toBe("string");
+    nativeHandle = mobileuse(...evalArgs, nativeRef, "self").value.handle;
   }
 
-  const nativeHandle = mobileuse(...evalArgs, nativeRef, "self").value.handle as string;
   expect(nativeHandle).toMatch(/^obj_[a-f0-9]{32}$/);
   expect(
     mobileuse(...evalArgs, "--runtime", "flutter", `{'handle':'${nativeHandle}','type':'View'}`),
