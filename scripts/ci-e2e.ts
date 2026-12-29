@@ -320,6 +320,8 @@ function targets(path: string): SuiteId[] | "full" {
   if (path.startsWith("sdk/android/")) return [...android, ...flutter];
   if (/^sdk\/ios\/locate\/|\/SourceLocation\.swift$/.test(path))
     return ["ios/locate", "ios/identity"];
+  if (/^sdk\/ios\/Sources\/MobileUseUIKit\/(GestureRules|SwiftUITextFormat)\.swift$/.test(path))
+    return [];
   if (/^sdk\/ios\/Sources\/MobileUseUIKit\/SwiftUI/.test(path))
     return [
       "ios/identity",

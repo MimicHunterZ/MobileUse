@@ -439,6 +439,22 @@ test("samples only behind full Android instrumentation and lets a direct catalog
   expect(catalog("e2e/ios/PathCheck.swift", "e2e/ios/catalog.ts")?.only).toBeUndefined();
 });
 
+test("tests gesture rules and text formatting on the host but captures actual SwiftUI on both runtimes", () => {
+  const root = "sdk/ios/Sources/MobileUseUIKit";
+  for (const name of ["GestureRules", "SwiftUITextFormat"]) {
+    const rule = `${root}/${name}.swift`;
+    const { gate } = workflowPlan([rule]);
+    expect(gate.jobs, name).toEqual([]);
+    expect(gate.required.ios).toBe(true);
+    expect(gate.iosBridge).toBe("ios");
+    const capture = `${root}/SwiftUIInteractions.swift`;
+    const selected = runs(capture);
+    expect(selected).toContain("18-5 ios/swiftui-tap");
+    expect(selected).toContain("26-0 ios/swiftui-tap");
+    expect(runs(rule, capture)).toEqual(selected);
+  }
+});
+
 test("validates Swift JSON on the host and preserves real transport and bridge checks", () => {
   const transport = "sdk/ios/Sources/MobileUseTransport";
   for (const file of ["JsonTree.swift", "JsonStreamWriter.swift"]) {
