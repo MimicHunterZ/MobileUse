@@ -41,6 +41,16 @@
       "sha256": "5a68329ac5439a80fbf80f6b878750681a1cca892dfd2a67e3cb1ee2fda5b6b4"
     }
   ],
+  "crash": {
+    "api": 37,
+    "base": "a8d9cc68e254f6214e8c9162bfa1f0821b9b1ef1",
+    "fingerprint": "google/sdk_gphone64_arm64/emu64a:17/CE2A.260420.019/15611780:user/release-keys",
+    "scene": "LogActivity startup failure after process exit",
+    "command": "adb exec-out logcat -B -b crash -d -s AndroidRuntime:E",
+    "pid": 4634,
+    "uid": 10237,
+    "sha256": "042b1c4abce2c0ad4f28349e51a8db7d8353fc730f12085bf4cb4dda1918a3a0"
+  },
   "truncatedTag": {
     "api": 37,
     "fingerprint": "google/sdk_gphone64_arm64/emu64a:17/CE2A.260420.019/15611780:user/release-keys",

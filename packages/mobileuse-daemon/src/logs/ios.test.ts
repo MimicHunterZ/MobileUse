@@ -1,8 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { hash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
 import { expect, it } from "vitest";
+import { capturedLog } from "../../test/captured-log.ts";
 import oslog from "../../test/fixtures/oslog/samples.json" with { type: "json" };
 import { appHistoryPredicate } from "./ios.ts";
 import { events, historyOwners, records } from "./ios-events.ts";
@@ -13,21 +11,15 @@ it("covers each recorded Console runtime", () => {
 
 it.each(oslog.samples)("attributes iOS $version log batches after uninstall", (sample) => {
   const { version, firstPid, secondPid, executableUUID } = sample;
-  function input(type: string, digest: string) {
-    const file = new URL(
-      `../../test/fixtures/oslog/console-${version}.${type}.gz`,
-      import.meta.url,
-    );
-    const raw = gunzipSync(readFileSync(file));
-    expect(hash("sha256", raw)).toBe(digest);
-    return raw.toString();
-  }
+  const file = `oslog/console-${version}`;
   const first = "io.github.mimichunterz.mobileuse.console.first";
   const second = "io.github.mimichunterz.mobileuse.console.second";
-  const apps = input("plist", sample.appsSHA256);
+  const apps = capturedLog(`${file}.plist`, sample.appsSHA256).toString();
   expect(apps).not.toContain(first);
   expect(apps).toContain(second);
-  const batch = events(input("ndjson", sample.sha256).trimEnd().split("\n"));
+  const batch = events(
+    capturedLog(`${file}.ndjson`, sample.sha256).toString().trimEnd().split("\n"),
+  );
   expect(batch).toHaveLength(sample.lines.length);
   expect(new Set(batch.map((event) => event.uuid))).toEqual(new Set([executableUUID]));
   expect(new Set(batch.map((event) => event.image)).size).toBe(1);
@@ -37,10 +29,31 @@ it.each(oslog.samples)("attributes iOS $version log batches after uninstall", (s
     [first, firstPid],
     [second, secondPid],
   ] as const;
-  expect(all.filter((row) => row.subsystem === "org.example.console")).toMatchObject(
+  const demo = all.filter((row) => row.subsystem === "org.example.console");
+  for (const row of demo) {
+    expect(row).toMatchObject({ source: "oslog", process: "Host", library: "Host" });
+    expect(row.timestamp).toMatch(/Z$/);
+  }
+  expect(demo).toMatchObject(
     launches.flatMap(([app, pid]) => [
-      { app, pid, level: "info", tag: "Login", message: `Console-${pid} notice` },
-      { app, pid, level: "error", tag: "Auth", message: `Console-${pid} error\nsecond line` },
+      {
+        app,
+        pid,
+        level: "info",
+        nativeLevel: "Default",
+        tag: "Login",
+        category: "Login",
+        message: `Console-${pid} notice`,
+      },
+      {
+        app,
+        pid,
+        level: "error",
+        nativeLevel: "Error",
+        tag: "Auth",
+        category: "Auth",
+        message: `Console-${pid} error\nsecond line`,
+      },
     ]),
   );
 });
@@ -56,7 +69,7 @@ const identity = {
   formatString: "Identity resolved as %{public}@",
   eventMessage: "Identity resolved as application<demo.first>",
 };
-function line(at: number, fields: Record<string, unknown> = {}) {
+function line(at: number, fields: Record<string, unknown>) {
   return JSON.stringify({
     eventType: "logEvent",
     eventMessage: "notice",
@@ -74,18 +87,18 @@ it("keeps a reused PID's previous identity out of its new RunningBoard connectio
   const rows = records(
     events([
       line(10, identity),
-      line(11),
+      line(11, {}),
       line(20, {
         ...identity,
         formatString: "Initializing connection",
         eventMessage: "Initializing connection",
       }),
       line(15, identity),
-      line(21),
+      line(21, {}),
       line(22, { ...identity, eventMessage: "Identity resolved as app<demo.next((null))>" }),
-      line(23),
-      line(16),
-      line(24),
+      line(23, {}),
+      line(16, {}),
+      line(24, {}),
     ]),
     new Map(),
     historyOwners(),
@@ -106,9 +119,9 @@ it("keeps a reused PID's previous identity out of its new RunningBoard connectio
 it("accepts earlier identity evidence for a time window without a handshake", () => {
   const history = historyOwners();
   const paths = new Map<string, string>();
-  expect(records(events([line(30)]), paths, history)[0]?.app).toBeUndefined();
+  expect(records(events([line(30, {})]), paths, history)[0]?.app).toBeUndefined();
   records(events([line(10, identity)]), paths, history);
-  expect(records(events([line(31)]), paths, history)[0]?.app).toBe("demo.first");
+  expect(records(events([line(31, {})]), paths, history)[0]?.app).toBe("demo.first");
 });
 
 it("separates reboots, image changes and lookalike messages from authoritative identities", () => {
@@ -118,7 +131,7 @@ it("separates reboots, image changes and lookalike messages from authoritative i
       line(10, { ...identity, senderImagePath: path }),
       line(11, identity),
       line(12, { processImageUUID: "replacement" }),
-      line(13),
+      line(13, {}),
       line(14, identity),
       line(1, { bootUUID: "next" }),
       line(2, { bootUUID: "next", processID: 18 }),
@@ -135,7 +148,7 @@ it("separates reboots, image changes and lookalike messages from authoritative i
     undefined,
     undefined,
   ]);
-  const live = records(events([line(20)]), paths, undefined);
+  const live = records(events([line(20, {})]), paths, undefined);
   expect(live).toMatchObject([{ app: "installed", timestamp: "2026-01-02T17:02:03.004211Z" }]);
 });
 
@@ -170,3 +183,15 @@ for path in CommandLine.arguments.dropFirst(2) where predicate.evaluate(with: ["
   // The first Swift invocation builds the Foundation module cache on a clean runner.
   35_000,
 );
+
+it("distinguishes missing and empty system fields", () => {
+  const [missing, empty] = events([
+    line(1, {}),
+    line(2, { category: "", subsystem: "", senderImagePath: "" }),
+  ]);
+  expect(missing?.record).not.toHaveProperty("category");
+  expect(missing?.record).not.toHaveProperty("tag");
+  expect(missing?.record).not.toHaveProperty("subsystem");
+  expect(empty?.record).toMatchObject({ category: "", tag: "", subsystem: "" });
+  expect(empty?.record).not.toHaveProperty("library");
+});

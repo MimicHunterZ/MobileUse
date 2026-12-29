@@ -1,7 +1,5 @@
-import { hash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { gunzipSync } from "node:zlib";
 import { expect, it } from "vitest";
+import { capturedLog } from "../../test/captured-log.ts";
 import logcat from "../../test/fixtures/logcat/samples.json" with { type: "json" };
 import { LogcatDecoder, parseIdentities } from "./android-logcat.ts";
 
@@ -21,16 +19,12 @@ it.each(logcat.samples)(
   "decodes LogActivity startup across every API $api byte split",
   (sample) => {
     const { api, pid, uid, start, end, sha256 } = sample;
-    const path = new URL(`../../test/fixtures/logcat/api-${api}.bin.gz`, import.meta.url);
-    const raw = gunzipSync(readFileSync(path));
+    const raw = capturedLog(`logcat/api-${api}.bin`, sha256);
     expect(raw.length).toBe(end - start);
-    expect(hash("sha256", raw)).toBe(sha256);
 
     // Demo onCreate writes these three events on the main thread, in order.
     const records = decode(raw);
-    const text = new URL(`../../test/fixtures/logcat/api-${api}.txt.gz`, import.meta.url);
-    const info = gunzipSync(readFileSync(text));
-    expect(hash("sha256", info)).toBe(sample.identitiesSHA256);
+    const info = capturedLog(`logcat/api-${api}.txt`, sample.identitiesSHA256);
     const snapshot = parseIdentities(info.toString(), new Map());
     const app = "io.github.mimichunterz.mobileuse.demo.logs";
     expect(snapshot.runningPid(app)).toBeUndefined();
@@ -140,11 +134,27 @@ package:${other} uid:10239`;
 
 it("keeps a tag truncated by API 37 logd before its NUL terminator", () => {
   const { pid, start, end, sha256 } = logcat.truncatedTag;
-  const path = new URL("../../test/fixtures/logcat/api-37-truncated.bin.gz", import.meta.url);
-  const raw = gunzipSync(readFileSync(path));
+  const raw = capturedLog("logcat/api-37-truncated.bin", sha256);
   expect(raw.length).toBe(end - start);
-  expect(hash("sha256", raw)).toBe(sha256);
   expect(raw.subarray(28).includes(0)).toBe(false);
   const tag = "MU115LongTag-".padEnd(4067, "X");
   expect(decode(raw)).toMatchObject([{ pid, level: "error", tag, message: "" }]);
+});
+
+it("retains LogActivity's startup failure in the crash buffer", () => {
+  const { pid, uid, sha256 } = logcat.crash;
+  const rows = decode(capturedLog("logcat/api-37-crash.bin", sha256));
+  expect(rows).toMatchObject([
+    {
+      pid,
+      uid,
+      source: "logcat",
+      buffer: "crash",
+      level: "error",
+      nativeLevel: "E",
+      tag: "AndroidRuntime",
+      message: expect.stringContaining(`Console-${pid} startup failure`),
+    },
+  ]);
+  expect(rows[0]?.message).toContain("FATAL EXCEPTION: main");
 });
