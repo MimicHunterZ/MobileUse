@@ -54,7 +54,9 @@ AAPT2 链接时附加 Debug overlay。宿主实际已有其他链接参数时传
 
 三端都在片段完成后编码一次返回值。排队、编译、目标复核、执行和等待完成共用同一个截止时间。[ADR 0023](../adr/0023-async-eval.md) 记录了原生挂起函数、Swift 闭包重载与 Dart 异步闭包的选择依据。
 
-**Android 原生。** CLI 的 [setup android](../../.agents/skills/mobileuse/references/setup-android.md) 在开发机按[固定清单](../../packages/mobileuse-daemon/src/eval/kotlin-jars.ts)校验 SHA-256，复制匹配的本地 JAR，只从 Maven Central 补齐缺件。每次安装独立暂存，完整校验后在同版本发布锁内复查并重命名。不同版本并存。守护进程按自己的主目录和指定版本逐次校验，缺件或损坏时在发送前失败，不下载、不搜索系统 Kotlin。仅补装文件不需要重启。
+**Android 原生。** CLI 的 [setup android](../../.agents/skills/mobileuse/references/setup-android.md) 优先复制开发机上匹配的 JAR，缺件一律先向 Maven Central 请求。仅 `kotlin-compiler-embeddable` 允许重定向，目标须为 `JetBrains/kotlin` 同版本 GitHub Release 中的同名 JAR，下一跳仅限该仓库的发布资产 CDN。下载失败不切换仓库。
+
+每次安装独立暂存，按[固定清单](../../packages/mobileuse-daemon/src/eval/kotlin-jars.ts)逐一核对所有 JAR 的字节数和 SHA-256，全部通过后在同版本发布锁内复查并重命名。不同版本并存。守护进程按自己的主目录和指定版本逐次校验，缺件或损坏时在发送前失败，不下载、不搜索系统 Kotlin。仅补装文件不需要重启。
 
 [片段编译](../../packages/mobileuse-daemon/src/eval/kotlin.ts)用 Kotlin/JVM 2.0.21 和编译器自身依赖启动编译器。片段语言与 API 为 2.0，JVM 目标 17，编译类路径只含 `android.jar` 与 stdlib 2.0.0。求值编译器按 [ADR 0026](../adr/0026-android-kotlin-toolchain.md) 独立管理，不随 [SDK 构建插件升级](../adr/0027-flutter-android-aar.md)或宿主 KGP 改变。
 

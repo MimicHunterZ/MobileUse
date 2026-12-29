@@ -88,6 +88,8 @@ mobileuse setup android
 mobileuse eval --runtime native '42'
 ```
 
-工具链安装在 `$MOBILEUSE_HOME/toolchains/kotlin/2.0.21`，主目录默认是 `~/.mobileuse`。安装优先复制本机内容匹配的 JAR，全部缺失时需从 Maven Central 下载约 64 MiB。求值本身离线运行，不读取宿主工程，也无需在 App 中添加第二份标准库。缺件或校验失败时返回 `COMPILE_ERROR`、`not_started`，在同一主目录重新安装即可。
+工具链安装在 `$MOBILEUSE_HOME/toolchains/kotlin/2.0.21`，主目录默认是 `~/.mobileuse`。安装优先复制本机内容匹配的 JAR，全部缺失时需下载约 64 MiB。受限网络下，请允许开发机通过 HTTPS 访问 `repo1.maven.org`。若 Maven Central 将编译器下载请求重定向到 GitHub，还需放行 `github.com` 和 `release-assets.githubusercontent.com`。
+
+求值本身离线运行，不读取宿主工程，也无需在 App 中添加第二份标准库。缺件或校验失败时返回 `COMPILE_ERROR`、`not_started`，在同一主目录重新安装即可。
 
 片段只可见 Kotlin 2.0 API、stdlib 2.0.0 和开发机选定的 Android 平台。访问业务类需反射。实际执行使用设备上的 Android API 和 App 的标准库。D8 的 `--min-api 24` 不会补齐高版本 Framework 类，调用前可先读 `android.os.Build.VERSION.SDK_INT`。失败后按 [eval 回执](../../.agents/skills/mobileuse/references/eval.md#失败与取消)核对副作用，再决定是否换用其他方法。

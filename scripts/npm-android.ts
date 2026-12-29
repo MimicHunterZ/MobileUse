@@ -80,9 +80,9 @@ try {
   }
 
   const { runCli } = await import(join(pkg, "dist/index.mjs"));
-  const repair = kotlinJars.filter((jar) => jar.name === "kotlin-daemon-embeddable");
-  const [missing] = repair;
+  const missing = kotlinJars.find((jar) => jar.name === "kotlin-daemon-embeddable");
   assert(missing);
+  const repair = urlFor(missing);
   const lock = `${dir}.lock`;
   const { lstat, mkdir, open, rename, rm, stat } = fs.promises;
   function failRead(path: string, reason: string, occurrence = 1) {
@@ -125,35 +125,39 @@ try {
   function urlFor({ group, name, version, file }: KotlinJar) {
     return ["https://repo1.maven.org/maven2", ...group.split("."), name, version, file].join("/");
   }
+  type Download = () => Response | Promise<Response>;
+  type RequestStep = [string, Download];
   async function setup(
     options: {
       error?: RegExp;
-      download?: (jar: KotlinJar) => Response | Promise<Response>;
-      jars?: KotlinJar[];
+      download?: Download;
+      requests?: RequestStep[];
       cleanup?: "stage" | "backup";
     } = {},
   ) {
-    const { error, download, jars = download ? repair : [], cleanup } = options;
+    const { error, download, requests = download ? [[repair, download]] : [], cleanup } = options;
     const checkCleanup = cleanup && failCleanup(cleanup);
-    const expected = new Map(jars.map((jar) => [urlFor(jar), jar]));
+    let index = 0;
+    let previous: Response | undefined;
     const request: typeof fetch = async (url, options) => {
-      const jar = expected.get(String(url));
-      assert(download && jar, `Unexpected download: ${url}`);
-      expected.delete(String(url));
+      assert(!previous || previous.bodyUsed);
+      const step = requests[index++];
+      assert(step && String(url) === step[0], `Unexpected download at request ${index}`);
+      assert(options?.signal instanceof AbortSignal);
       assert.equal(options?.redirect, "manual");
       assert.equal(
         new Headers(options?.headers).get("user-agent"),
         `MobileUse/${version} (+https://github.com/MimicHunterZ/MobileUse)`,
       );
-      return download(jar);
+      previous = await step[1]();
+      return previous;
     };
     const fetchJar = mock.method(globalThis, "fetch", request);
     // The bundle uses named imports of the built-ins. Scope each fault to one repair.
     syncBuiltinESMExports();
     try {
       const result = await runCli(args);
-      assert.equal(fetchJar.mock.callCount(), jars.length, result.stdout);
-      assert.equal(expected.size, 0, result.stdout);
+      assert.equal(fetchJar.mock.callCount(), requests.length, result.stdout);
       const body = JSON.parse(result.stdout);
       assert.equal(result.exitCode, error ? 2 : 0, result.stdout);
       assert.equal(body.ok, !error, result.stdout);
@@ -180,13 +184,68 @@ try {
   }
 
   // A local Android Studio installation can still supply files even with an empty HOME.
-  mock.method(fs.promises, "stat", async (path: string) => {
-    if (path === seed.android || path === seed.d8) return stat(path);
-    throw Object.assign(new Error("Empty cache"), { code: "ENOENT" });
-  });
+  function isolateCache() {
+    mock.method(fs.promises, "stat", async (path: string) => {
+      if (path === seed.android || path === seed.d8 || path.startsWith(dir)) return stat(path);
+      throw Object.assign(new Error("Empty cache"), { code: "ENOENT" });
+    });
+  }
+  isolateCache();
   await setup({
-    download: (jar) => new Response(readFileSync(join(seed.path, jar.path))),
-    jars: kotlinJars,
+    requests: kotlinJars.map((jar) => [
+      urlFor(jar),
+      () => new Response(readFileSync(join(seed.path, jar.path))),
+    ]),
+  });
+  const compiler = kotlinJars.find((jar) => jar.name === "kotlin-compiler-embeddable");
+  assert(compiler);
+  const installedCompiler = join(dir, compiler.path);
+  rmSync(installedCompiler);
+  const central = urlFor(compiler);
+  const release =
+    "https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-embeddable-2.0.21.jar";
+  const asset =
+    "https://release-assets.githubusercontent.com/github-production-release-asset/3432266/12345678-1234-1234-1234-123456789abc?sig=secret-token";
+  function redirect(url: string, status: number, location: string): RequestStep {
+    return [url, () => new Response("redirect", { status, headers: { location } })];
+  }
+  const toRelease = redirect(central, 301, release.replace("JetBrains", "jetbrains"));
+  const toAsset = redirect(release, 302, asset);
+  async function rejectDownload(error: RegExp, ...requests: RequestStep[]) {
+    isolateCache();
+    const result = await setup({ error, requests });
+    assert.doesNotMatch(result.error.message, /secret-|12345678-1234/);
+    assert(!existsSync(installedCompiler));
+  }
+  await rejectDownload(/HTTP 302/, redirect(central, 302, release));
+  for (const target of [
+    release.replace("v2.0.21", "v2.0.22"),
+    `${release}.asc`,
+    release.replace("github.com", "github.com.example"),
+  ])
+    await rejectDownload(/HTTP 301/, redirect(central, 301, target));
+  for (const target of [
+    asset.replace("3432266", "34322660"),
+    asset.replace("//", "//secret-user@"),
+    asset.replace("https:", "http:"),
+  ])
+    await rejectDownload(/HTTP 302/, toRelease, redirect(release, 302, target));
+  await rejectDownload(/HTTP 302/, toRelease, toAsset, redirect(asset, 302, asset));
+  const rejectAsset = (error: RegExp, body: Download) =>
+    rejectDownload(error, toRelease, toAsset, [asset, body]);
+  await rejectAsset(/GitHub release asset/, () => Promise.reject(new Error(asset)));
+  mock.method(fs, "createWriteStream", () => {
+    throw Object.assign(new Error("Cannot open stage"), { code: "EACCES" });
+  });
+  await rejectAsset(/EACCES/, () => new Response("x"));
+  await rejectAsset(/SHA-256/, () => new Response(Buffer.alloc(compiler.size)));
+  isolateCache();
+  await setup({
+    requests: [
+      toRelease,
+      toAsset,
+      [asset, () => new Response(readFileSync(join(seed.path, compiler.path)))],
+    ],
   });
   rmSync(dir, { recursive: true });
 
