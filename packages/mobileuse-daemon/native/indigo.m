@@ -50,8 +50,8 @@ static NSTask *startOrientationProbe(NSUUID *udid) {
     NSString *directory = NSProcessInfo.processInfo.arguments.firstObject.stringByDeletingLastPathComponent;
     NSString *probe = [directory stringByAppendingPathComponent:@"mobileuse-orientation"];
     NSTask *task = [NSTask new];
-    task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/xcrun"];
-    task.arguments = @[@"simctl", @"spawn", udid.UUIDString, probe];
+    task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/env"];
+    task.arguments = @[@"xcrun", @"simctl", @"spawn", udid.UUIDString, probe];
     task.standardInput = [NSPipe pipe];
     task.standardOutput = [NSPipe pipe];
     return [task launchAndReturnError:NULL] ? task : nil;
