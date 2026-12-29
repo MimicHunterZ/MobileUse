@@ -41,3 +41,6 @@ export function one<T>(items: T[]): T {
 export function tagged(nodes: Item[]) {
   return (name: string) => one(nodes.filter((n) => n.testId === name));
 }
+export function ref(n: Item) {
+  return `@${n.id}`;
+}

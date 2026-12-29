@@ -18,6 +18,7 @@ import {
   walk,
 } from "./fixture.ts";
 import { device, install, launch, sim, waitApp } from "./host.ts";
+import { swiftUIFind, swiftUISample, swiftUIYaml } from "./swiftui.ts";
 
 function uikit({ capture, query, expand }: Session) {
   const { view, full, nodes, pages, yaml, tag } = capture(true);
@@ -60,34 +61,14 @@ function uikit({ capture, query, expand }: Session) {
 }
 function swiftui({ capture, query, expand }: Session) {
   const { view, nodes, yaml } = capture(true);
-  const contents = walk([one(nodes.filter((n) => n.simpleName === "SwiftUISample"))]);
-  assert(contents.every((n) => n.origin === "swiftui"));
-  const title = one(contents.filter((n) => n.testId === "heading"));
-  assert.equal(one(walk([title]).filter((n) => n.text === "SwiftUI page")).label, "Page heading");
-  const buttons = contents.filter((n) => n.actions.includes("click"));
-  assert.equal(buttons.length, 2);
-  const labels = new Set<string>();
-  for (const button of buttons) {
-    assert.equal(button.role, "button");
-    assert.equal(button.testId, button.state.enabled ? undefined : "save");
-    const label = one(walk([button]).filter((n) => n.text === "Save"));
-    labels.add(ref(label));
-    assert.equal(label.state.enabled, button.state.enabled);
-    assert(label.bounds.width > 0 && label.bounds.height > 0);
-    const row = one(yaml.split("\n").filter((l) => l.includes(` ${ref(button)} [`)));
-    assert(row.includes("click") && row.includes("disabled") !== button.state.enabled);
-  }
-  assert.equal(labels.size, 2);
+  const sample = swiftUISample(nodes);
+  swiftUIYaml(sample, yaml);
   const found = query("find", "Save", "--exact");
   refreshed(view, found);
-  const expected = nodes
-    .filter((n) => [n.text, n.hint, n.label, n.value].includes("Save"))
-    .map(ref);
-  const refs = found.matches.map((m: Json) => m.ref);
-  assert.deepEqual(refs.sort(), expected.sort());
-  for (const label of labels) assert(refs.includes(label));
+  swiftUIFind(sample, found.matches);
   const match = one<Json>(query("find", "--id", "save").matches);
-  expand(view, one(buttons.filter((n) => !n.state.enabled)), match.ref);
+  assert.equal(match.ref, ref(sample.disabled));
+  expand(view, sample.disabled, match.ref);
   return match.ref as string;
 }
 

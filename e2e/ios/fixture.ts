@@ -7,14 +7,11 @@ import { createMobileUse, type MobileUse } from "../shared/cli.ts";
 import { runDirectory } from "../shared/run.ts";
 import { measure } from "../shared/timing.ts";
 import { device, install, launch, output, sim, waitApp } from "./host.ts";
-import { type Item, type Json, one, tagged, walk } from "./nodes.ts";
+import { type Item, type Json, one, ref, tagged, walk } from "./nodes.ts";
 
-export { type Item, type Json, one, type Rect, tagged, walk } from "./nodes.ts";
+export { type Item, type Json, one, type Rect, ref, tagged, walk } from "./nodes.ts";
 export function node(view: Json, name: string) {
   return tagged(walk(view.tree))(name);
-}
-export function ref(n: Item) {
-  return `@${n.id}`;
 }
 export function saved(view: Json) {
   const full = JSON.parse(readFileSync(view.snapshotPath, "utf8"));
