@@ -203,6 +203,15 @@ export class AppLink {
     deviceId: string | undefined,
     signal: AbortSignal,
   ): Promise<AppProtocolMismatch[]> {
+    signal.throwIfAborted();
+    if (this.stopped) return [];
+    if (this.simulators && deviceId && this.registry.getDevice(deviceId)?.platform === "ios") {
+      // Existing sockets track disconnects and foreground changes. Every new
+      // session still has to prove its UDID, PID and bundle via launchctl.
+      const mismatches = await this.scanSimulatorPorts(this.simulators, deviceId, signal);
+      if (!this.registry.listApps(deviceId).length) await this.refreshDevices(undefined, signal);
+      return mismatches;
+    }
     await this.refreshDevices(deviceId, signal);
     signal.throwIfAborted();
     if (this.stopped) return [];
@@ -221,21 +230,6 @@ export class AppLink {
       scans.push(this.scanSimulatorPorts(this.simulators, deviceId, signal));
     }
     return (await Promise.all(scans)).flat();
-  }
-
-  public async scanInputApps(
-    deviceId: string,
-    signal: AbortSignal,
-  ): Promise<AppProtocolMismatch[]> {
-    signal.throwIfAborted();
-    if (this.stopped) return [];
-    if (!this.simulators || this.registry.getDevice(deviceId)?.platform !== "ios") {
-      return this.scanApps(deviceId, signal);
-    }
-    // The HID backend checks the locked simulator's boot state before sending.
-    const mismatches = await this.scanSimulatorPorts(this.simulators, deviceId, signal);
-    if (!this.registry.listApps(deviceId).length) await this.refreshDevices(undefined, signal);
-    return mismatches;
   }
 
   private async scanSimulatorPorts(

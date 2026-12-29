@@ -31,12 +31,12 @@ export interface InputRoute {
 
 export class InputRouter {
   private readonly registry: Pick<Registry, "getDevice" | "resolveApp">;
-  private readonly appLink: Pick<AppLink, "scanInputApps">;
+  private readonly appLink: Pick<AppLink, "scanApps">;
   private readonly resolver: TargetResolver;
 
   constructor(
     registry: Pick<Registry, "getDevice" | "resolveApp">,
-    appLink: Pick<AppLink, "scanInputApps">,
+    appLink: Pick<AppLink, "scanApps">,
     resolver: TargetResolver,
   ) {
     this.registry = registry;
@@ -142,7 +142,7 @@ export class InputRouter {
     check: () => void,
   ) {
     if (selector === undefined && !hasReference) return;
-    const mismatches = await this.appLink.scanInputApps(deviceId, signal);
+    const mismatches = await this.appLink.scanApps(deviceId, signal);
     check();
     const app = this.registry.resolveApp(deviceId, selector, mismatches);
     requireForeground(app);

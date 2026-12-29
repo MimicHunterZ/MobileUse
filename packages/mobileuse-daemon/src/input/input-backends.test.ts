@@ -244,7 +244,7 @@ function simulatorRpc() {
     locks,
     new InputRouter(
       { getDevice: () => ios, resolveApp: vi.fn() },
-      { scanInputApps: vi.fn() },
+      { scanApps: vi.fn() },
       { resolve: vi.fn() },
     ),
     new Registry(),
