@@ -439,6 +439,24 @@ test("samples only behind full Android instrumentation and lets a direct catalog
   expect(catalog("e2e/ios/PathCheck.swift", "e2e/ios/catalog.ts")?.only).toBeUndefined();
 });
 
+test("validates Swift JSON on the host and preserves real transport and bridge checks", () => {
+  const transport = "sdk/ios/Sources/MobileUseTransport";
+  for (const file of ["JsonTree.swift", "JsonStreamWriter.swift"]) {
+    const source = `${transport}/${file}`;
+    const workflow = workflowPlan([source]);
+    expect(workflow.gate.jobs).toEqual([]);
+    expect(workflow.gate.required.ios).toBe(true);
+    expect(workflow.gate.iosBridge).toBe("ios");
+    const server = `${transport}/SimulatorSession.swift`;
+    expect(workflowPlan([source, server])).toEqual(workflowPlan([server]));
+  }
+  const generated = runs(`${transport}/GeneratedTransport.swift`);
+  expect(generated).toEqual(
+    expect.arrayContaining(["26-0 ios/eval", "26-0 flutter/eval", "26-0 ios/session"]),
+  );
+  expect(generated).not.toContain("26-0 ios/logs");
+});
+
 test("a change to the iOS session helper does not boot unrelated hosts or LLDB", () => {
   const fixture = "e2e/ios/fixture.ts";
   const nodes = "e2e/ios/nodes.ts";
@@ -567,6 +585,11 @@ test("selects the Flutter consumers of each Eval runtime, including the Dart con
     { suites: ["eval"], only: [expect.stringMatching(/^enforces native vs Flutter/)] },
     { suites: ["logs"], only: [expect.stringMatching(/^reads a Flutter host/)] },
   ]);
+  for (const name of ["MobileUseEvalBridge", "EvalEncoder", "SessionObjects"]) {
+    const source = `sdk/ios/Sources/MobileUseTransport/${name}.swift`;
+    expect(flutter(source), name).toEqual(flutter(swift));
+    expect(workflowPlan([source]).gate.iosBridge).toBe("flutter-ios-26-0");
+  }
   expect(flutter(dart)).toMatchObject([
     { suites: ["eval"] },
     { suites: ["input"], only: ["dual 双引擎坐标", "remount 重新挂载视图"] },
