@@ -235,7 +235,7 @@ function targets(path: string): SuiteId[] | "full" {
   if (/^scripts\/npm-/.test(path)) return ["ios/package"];
   if (path.startsWith("demos/ios/")) {
     if (path.endsWith("/Controls.swift")) return ["ios/controls", "ios/catalog"];
-    if (path.endsWith("/Lifecycle.swift")) return ["ios/lifecycle"];
+    if (path.endsWith("/Lifecycle.swift")) return ["ios/lifecycle", "ios/swipe", "ios/multi"];
     if (path.endsWith("/Locate.swift") || path.includes("/Locate/")) return ["ios/locate"];
     if (path.endsWith("/Mixed.swift")) return ["ios/mixed", "ios/eval"];
     if (path.endsWith("/Occlusion.swift")) return ["ios/occlusion", "ios/geometry"];

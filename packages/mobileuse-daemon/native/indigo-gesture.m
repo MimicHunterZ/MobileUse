@@ -1,6 +1,8 @@
 #import "indigo-gesture.h"
 #import <malloc/malloc.h>
 #import <unistd.h>
+extern BOOL delayGestureAck;
+extern void reportGestureEvent(const char *, int, int, double);
 
 // Private Indigo records are 4-byte aligned, including the two doubles in the location.
 typedef struct {
@@ -128,7 +130,8 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
     NSArray<NSDictionary *> *_frames;
     NSMutableArray<GestureContact *> *_active;
     NSArray *_reported;
-    BOOL _extended, _started, _interrupted;
+    BOOL _extended, _started;
+    HIDResult _lastEvent;
     id _client;
     double _boot, _expires, _lastSend;
     dispatch_time_t _deadline;
@@ -185,15 +188,20 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
 - (BOOL)wait:(double)delay {
     struct pollfd input = { .fd = STDIN_FILENO, .events = POLLIN };
     double remaining = _expires - nowMs();
-    _interrupted = stopping || remaining <= 0 ||
+    BOOL interrupted = stopping || remaining <= 0 ||
         poll(&input, 1, (int)ceil(MIN(MAX(0, delay), remaining))) != 0 ||
         stopping || nowMs() >= _expires;
-    return !_interrupted;
+    if (interrupted) _lastEvent = HIDInterrupted;
+    return !interrupted;
 }
 
 - (BOOL)send:(NSUInteger)phase departing:(NSIndexSet *)up {
     void *message = touchMessage(_build, _active, _extended, phase, up);
-    if (!message || ![self wait:0]) {
+    if (!message) {
+        _lastEvent = HIDFailed;
+        return NO;
+    }
+    if (![self wait:0]) {
         free(message);
         return NO;
     }
@@ -207,11 +215,14 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
         }
         _started = YES;
     }
-    HIDResult result = sendEvent(_client, message, _deadline);
-    if (result != HIDAcknowledged) {
-        _interrupted = result == HIDTimedOut;
-        return NO;
+    if (phase == NSEventTypeLeftMouseDragged && _expires - nowMs() < 100 && getenv("CI138_TRACE")) {
+        NSString *flag = [@(getenv("CI138_TRACE")) stringByAppendingString:@".delay"];
+        delayGestureAck = access(flag.fileSystemRepresentation, F_OK) == 0;
     }
+    _lastEvent = sendEvent(_client, message, _deadline);
+    if (_lastEvent != HIDAcknowledged)
+        reportGestureEvent("move-result", _lastEvent, (int)phase, _expires - nowMs());
+    if (_lastEvent != HIDAcknowledged) return NO;
     _lastSend = nowMs();
     if (up.count) {
         NSIndexSet *removed = [_active indexesOfObjectsPassingTest:^BOOL(GestureContact *contact, NSUInteger i, BOOL *stop) {
@@ -288,6 +299,7 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
     _deadline = deadline;
     double start = nowMs(), previous = 0, anchor = start;
     _expires = start + remainingMs;
+    reportGestureEvent("begin", 0, 0, remainingMs);
     NSUInteger index = 0;
     for (NSDictionary *frame in _frames) @autoreleasepool {
         double time = [frame[@"time"] doubleValue];
@@ -296,7 +308,7 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
         if (![self advanceFrom:previous to:time anchor:anchor up:up moveOnly:[frame[@"moveOnly"] boolValue]] ||
             ![self apply:frame[@"segments"] time:time screen:screen]) {
             if (!_started) {
-                if (_interrupted) puts("expired");
+                if (_lastEvent == HIDInterrupted) puts("expired");
                 else puts("unavailable Cannot construct gesture down");
                 return NO;
             }
@@ -305,7 +317,8 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
                 dispatch_time_t cleanup = dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC);
                 if (!releasePoints(_client, _build, _extended, _reported, MAX(_deadline, cleanup))) return NO;
             }
-            puts(_interrupted ? "released" : "failed_released");
+            reportRelease(_lastEvent);
+            reportGestureEvent("released", _lastEvent, (int)_reported.count, _expires - nowMs());
             return NO;
         }
         anchor = _lastSend;

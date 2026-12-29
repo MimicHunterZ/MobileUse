@@ -18,6 +18,9 @@ prepare_workspace() {
     # Populate Node's compile cache before simulator startup. Tests use their own daemon.
     node --input-type=module <<'NODE'
 import { createMobileUse } from "./e2e/shared/cli.ts";
+const start = Date.now();
+await import("vitest/node");
+console.log("[ci] Vitest import", Date.now()-start,"ms");
 const cli = createMobileUse();
 try {
   cli("locks");
@@ -105,51 +108,11 @@ compile_eval_snippet swift CI_SWIFT_SNIPPET
 compile_eval_snippet dart CI_DART_SNIPPET
 udid=$selected
 export MOBILEUSE_E2E_DEVICE="$udid"
-sample_cpu() {
-  echo "[sample] $1 ${SECONDS}s"
-  sysctl -n hw.ncpu hw.memsize vm.swapusage
-  ps -A -o %cpu=,rss=,comm= | LC_ALL=C sort -rn | sed -n '1,8p' | awk '{n=split($3,f,"/"); print "[load]",$1,$2,f[n]}'
-}
-sample_cpu before
-export CI138_EARLY="$RUNNER_TEMP/early-selection.json"
-MOBILEUSE_E2E_IOS_RUNTIME="$IOS_RUNTIME" MOBILEUSE_E2E_RUN_DIR="$RUNNER_TEMP" MOBILEUSE_E2E_PLATFORM=ios node --input-type=module <<'NODE'
-import { checkSelection, collect, exactPattern } from "./e2e/shared/selection.ts";
-import { writeFileSync } from "node:fs";
-import assert from "node:assert/strict";
-const { CI_JOB, CI_GATE } = process.env;
-const {batches} = JSON.parse(CI_GATE).jobs.find(j=>j.id===CI_JOB);
-assert.equal(batches.length,1);
-const [b]=batches;
-const files=b.suites.map(s=>"e2e/"+b.app+"/"+s+".e2e.ts");
-const filters=[...files,...(b.only?["-t",exactPattern(b.only)]:[])];
-const t=performance.now();
-const tests=collect(process.cwd(),process.env,filters);
-checkSelection(tests,files,b.only);
-console.log("[sample] early collection ms", Math.round(performance.now()-t), tests.length);
-writeFileSync(process.env.CI138_EARLY,JSON.stringify(tests.map(({file,name})=>({file,name}))));
-NODE
 echo "[ci] simulator selected after ${selected_at}s, starting boot after ${SECONDS}s"
 for attempt in 1 2 3; do
   if node scripts/ci-boot.ts "$udid" "$attempt"; then
     echo "[ci] simulator and CLI ready after ${SECONDS}s"
-    sample_cpu ready
-    node scripts/ci-device.ts &
-    run=$!
-    while kill -0 "$run" 2>/dev/null; do
-      for i in {1..20}; do sleep 1; kill -0 "$run" 2>/dev/null || break; done
-      sample_cpu running
-    done
-    wait "$run"
-    node --input-type=module <<'NODE'
-import { readFileSync, globSync } from "node:fs";
-import assert from "node:assert/strict";
-import { testKeys } from "./e2e/shared/selection.ts";
-const files=globSync("artifacts/*/expected.json");
-assert.equal(files.length,1);
-const keys=name=>testKeys(JSON.parse(readFileSync(name,"utf8")));
-assert.deepEqual(keys(files[0]),keys(process.env.CI138_EARLY));
-console.log("[sample] matched",keys(files[0]));
-NODE
+    node scripts/ci-device.ts
     exit 0
   fi
   if ((attempt == 3)); then exit 1; fi
