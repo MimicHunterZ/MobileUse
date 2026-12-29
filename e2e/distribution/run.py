@@ -28,7 +28,7 @@ def run_host(host, device, tarball, repo, url, revision):
             release = apk / "release/view-release.apk"
             product = apk
         elif dart:
-            product, flutter_root = flutter.build(root, url, revision, locks, platform)
+            product, flutter_root = flutter.build(root, url, revision, locks, platform, repo)
             debug = product
             release = (debug.with_name("app-release.apk") if platform == "android"
                        else debug.parents[1] / "iphoneos/Runner.app")

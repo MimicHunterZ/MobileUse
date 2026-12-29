@@ -84,12 +84,12 @@ describe("RPC method names", () => {
     ).toBe(true);
     expect(
       files.has(
-        "sdk/flutter/mobileuse_flutter/android/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUsePlugin.kt",
+        "sdk/flutter/mobileuse_flutter/android/src/main/java/io/github/mimichunterz/mobileuse/flutter/MobileUsePlugin.java",
       ),
     ).toBe(true);
     expect(
       files.has(
-        "sdk/flutter/mobileuse_flutter/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUseBridge.kt",
+        "sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUseBridge.kt",
       ),
     ).toBe(true);
     expect(files.has("sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart")).toBe(true);

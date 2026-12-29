@@ -37,9 +37,15 @@ function affected(path: string): readonly Check[] {
     ["packages/cli/src/skill.ts", "scripts/npm-check.ts", "scripts/npm-android.ts"].includes(path)
   )
     return ["tarball"];
+  if (under("sdk/android/mobileuse-flutter")) return ["android", "flutter_android"];
   if (
-    path === "scripts/CheckKotlinRuntime.java" ||
-    under("sdk/android/mobileuse-flutter", "sdk/flutter/mobileuse_flutter/android")
+    [
+      "scripts/CheckKotlinRuntime.java",
+      "scripts/flutter-android-repo.sh",
+      "scripts/flutter-android-host.sh",
+      "scripts/flutter-android-host.gradle.kts",
+    ].includes(path) ||
+    under("sdk/flutter/mobileuse_flutter/android")
   )
     return ["flutter_android"];
   if (
@@ -55,7 +61,7 @@ function affected(path: string): readonly Check[] {
     /^sdk\/android\/[^/]+\/src\/(test|androidTest)\//.test(path)
   )
     return ["android"];
-  // The Flutter Android bridge compiles sources from the core, transport and SDK modules.
+  // Both native and Flutter hosts consume the SDK, core, transport and protocol artifacts.
   if (under("sdk/android")) return ["android", "flutter_android"];
   if (under("sdk/ios/locate")) return [];
   if (under("sdk/ios/Tests", "sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Tests"))
@@ -126,12 +132,14 @@ export function workflowPlan(paths: string[]) {
   const installed = matrix.filter((row) => row.tarball);
   const apk = plan.jobs.filter((job) => job.runtime === "offline").map(({ id }) => ({ id }));
   const android = plan.jobs.some((job) => job.id === "android-device");
+  const flutter = checks.dart || checks.flutter_android;
   const required = {
     changes: true,
     typescript: !checks.docs_only,
     android: checks.android,
     ios: checks.ios,
-    flutter: checks.dart || checks.flutter_android,
+    "flutter-aar": flutter,
+    flutter,
     "mac-host": checks.darwin || checks.tarball,
     "android-device": android,
     apk: apk.length > 0,

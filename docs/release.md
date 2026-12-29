@@ -28,7 +28,7 @@ pnpm run version:set "$version"
 git diff --stat
 ```
 
-`version:set` 同步 `VERSION`、组件版本、README 和三端接入示例，并重新生成 Agent Skill。Android XML Locate 插件和 Gradle Marker 打包时读取 `VERSION`。协议版本独立维护。手动修改 `VERSION` 后用 `pnpm run version:sync` 同步。
+`version:set` 同步 `VERSION`、组件版本、README 和三端接入示例，并重新生成 Agent Skill。Android SDK、Flutter Android 插件、XML Locate 插件和 Gradle Marker 构建时读取 `VERSION`。协议版本独立维护。手动修改 `VERSION` 后用 `pnpm run version:sync` 同步。
 
 根据上次发布以来的改动，在 [CHANGELOG.md](../CHANGELOG.md) 顶部添加唯一的版本章节，例如 `## [0.1.3] - YYYY-MM-DD`，填写实际日期、用户可见变化及必要的迁移步骤。以下 `notes` 命令输出的正文会直接用于 GitHub Release。
 
@@ -105,10 +105,11 @@ test -n "$run_id" && gh run watch "$run_id" --exit-status
 |---|---|
 | `candidate` | 提交属于 `main`，标签与 `VERSION` 一致。通过检查、npm 离线安装验证，生成包含 npm 包、Maven 文件和清单的 `candidate` artifact。 |
 | `central` | 核对清单摘要、远端标签及注册表，签名上传并逐字节复验[发布清单](../sdk/android/central/bundle.py)中的 Android 模块、XML Locate 插件和 Marker。 |
+| `flutter-android` | 通过已推送的 Git 标签和 Maven Central 构建隔离的 [Flutter Android 宿主](../e2e/flutter/git-release.ts)，核对标签、提交、原生依赖、注册和调试隔离。 |
 | `npm` | 复核 Central 产物，通过 OIDC 发布并核对 tarball、SHA-512 和 dist-tag。正式版指向 `latest`，预发布指向 `beta` 或 `rc`。 |
 | `release` | 用 CHANGELOG 正文创建 GitHub Release，beta 和 rc 标为预发布。 |
 
-**Flutter Android 发布边界。** 当前清单包含五个 SDK 模块，共 31 个 Maven 文件。[ADR 0027](adr/0027-flutter-android-aar.md) 落地后将新增 `mobileuse-flutter`，变为六个模块、36 个文件。届时 Git 标签可拉取与 Debug 可构建之间存在时间差。须确认 Central 的同版 SDK 与桥接及其传递产物已可下载、与候选清单一致，并用发布标签验证实际消费后再宣布可用。缺包时按[失败恢复](#失败恢复)处理，不能用另一版本补齐。
+**Flutter Android 发布边界。** [发布清单](../sdk/android/central/bundle.py)覆盖六个 SDK 模块（含 `mobileuse-flutter`）、XML Locate 插件和 Marker，共 36 个 Maven 主文件。Git 标签可能先于 Maven 产物可见。等到同版产物与候选逐字节一致、发布标签的消费验证通过并完成后续作业，再宣布可用。缺包时按[失败恢复](#失败恢复)处理。
 
 ```bash
 gh run view "$run_id" --json headSha,conclusion,url

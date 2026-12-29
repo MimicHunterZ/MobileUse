@@ -37,13 +37,13 @@ Git 依赖应保留原 URL、固定 ref 和子目录 path。覆盖会影响整�
 用 `mobileuse --version` 核对协议。以下 Kotlin 基线和求值安装步骤适用于协议 2。旧版差异见 [ADR 0026](../../docs/adr/0026-android-kotlin-toolchain.md#升级边界)，仓库内验证见[本地开发](../../docs/development.md#sdk-本地开发接入)。
 
 - 安装 Android SDK Platform 35。插件以 JVM 17 为目标，JDK 需同时满足宿主 Gradle/AGP 要求。
-- 宿主使用外置 Kotlin Gradle Plugin（KGP）时下限为 2.0.0。AGP 9 内置 Kotlin 无需额外应用插件。具体 Flutter、AGP 或业务依赖有更高要求时沿用更高下限。
-- 当前[源码实现](mobileuse_flutter/android/build.gradle.kts)在 AGP 8 或关闭内置 Kotlin 的 AGP 9 下需要宿主应用 `org.jetbrains.kotlin.android`。使用 KGP 2.5 时，Gradle 会为插件单独解析 [Kotlin 编译器 2.4.20](../../docs/adr/0026-android-kotlin-toolchain.md#版本与职责)。App 仍用自己的编译器和标准库。
+- 宿主使用外置 Kotlin Gradle Plugin（KGP）时下限为 2.0.0。AGP 9 内置 Kotlin 无需额外应用插件。具体 Flutter、AGP 或业务依赖有更高要求时沿用更高下限。Flutter 3.35.0 配 KGP 2.0.0 可以构建，但 Flutter 会提示将来需要升级。
+- 确保 Gradle 能从 `mavenCentral()` 解析依赖。[插件](mobileuse_flutter/android/build.gradle.kts)按 Git 标签对应的版本自动引入 `io.github.mimichunterz:mobileuse-sdk` 和 `io.github.mimichunterz:mobileuse-flutter`，仅用于 Debug。宿主提供 Flutter 引擎并编译 Java 注册入口，沿用自己的 Kotlin 编译器和标准库。
 - **旧工程迁移**。Flutter 3.35 仍受支持。使用 KGP 1.8.10、1.9.x 等 Kotlin 1.x 的项目需自行升级，检查 `android/settings.gradle(.kts)`、版本目录或旧工程的 `ext.kotlin_version`，在 `android/` 下[核对接入前后的 stdlib](../android/README.md#核对-kotlin-依赖)。无需因此提高 Android API 下限。
 - 仅在 Android 宿主执行 Kotlin 时需[安装求值工具链](../android/README.md#kotlin-片段编译)。无目标的 Dart 求值仍走 Flutter，主动选择 Kotlin 时用 `--runtime native`。
 - 若曾手动接入旧版 AAR、JAR、Dart 导入或 `installMobileUse()`，先移除旧接入，执行 `flutter clean` 后重新构建。
 
-**双 AAR 方案尚未发布。** 按 [ADR 0027](../../docs/adr/0027-flutter-android-aar.md)，迁移后仍只需上面的 Git 开发依赖。Debug 构建将从 Maven Central 解析同版 SDK 和桥接 AAR，不再为插件下载专用编译器。届时若 `flutter pub get` 成功但 Gradle 报缺包，请检查发布是否完成、标签是否匹配以及宿主是否能访问 `mavenCentral()`。不要手动混用其他版本的 AAR。
+若 `flutter pub get` 成功但 Gradle 报缺包，请核对 Git 标签、[发布状态](../../docs/release.md#跟踪和验证)和 Maven Central 的可访问性。标签可能先于 Maven 产物可见。若提示 `Expected MobileUse …, resolved …`，检查报错坐标的版本约束和强制选版规则，移除冲突来源。不要用其他版本的 AAR 补齐。
 
 ### iOS 模拟器（iOS 16+，SwiftPM / CocoaPods）
 
@@ -55,4 +55,4 @@ Git 依赖应保留原 URL、固定 ref 和子目录 path。覆盖会影响整�
 
 在已有设备或模拟器运行 Debug 应用，确认能读取真实 Flutter 控件和原生混排结构；开启 Widget 创建追踪时核对源码位置。独立 Dart 求值需要开发机安装与 App 匹配的 Flutter SDK，不需要为求值增加宿主依赖。
 
-切换 Debug → Release → Debug 时，不使用 `--no-pub` 复用旧注册文件。Android Release 的依赖图、DEX、Manifest 和 Dart AOT 中不应包含调试实现；iOS Release 与真机允许保留无功能注册空壳，但不得运行调试服务。再次运行 Debug 应用，确认 MobileUse 可正常发现和采集。
+切换 Debug → Release → Debug 时，不使用 `--no-pub` 复用旧注册文件。Android Release 和 Profile 的依赖图、DEX、Manifest 和 Dart AOT 中不应包含调试实现。Profile 若仍注册插件，仅执行空入口。iOS Release 与真机允许保留无功能注册空壳，但不得运行调试服务。再次运行 Debug 应用，确认 MobileUse 可正常发现和采集。

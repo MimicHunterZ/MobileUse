@@ -33,6 +33,8 @@ def inspect(host, variant):
                     assert marker not in name and not contains(data, marker), (apk, name, marker)
         else:
             assert any(contains(data, "Lkotlin/KotlinVersion;") for data in dex), apk
+            assert not any(contains(data, "Lio/flutter/") or contains(data, "Lio/github/mimichunterz/mobileuse/flutter/")
+                           for data in dex), apk
             assert contains(manifest, "io.github.mimichunterz.mobileuse.sdk.MobileUseInitializer")
             assert any(contains(data, "Lio/github/mimichunterz/mobileuse/sdk/MobileUseSdk;") for data in dex)
             if host == "compose":

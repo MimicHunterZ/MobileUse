@@ -11,10 +11,9 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        if (providers.gradleProperty("flutterEngineVersion").isPresent) {
-            maven("https://storage.googleapis.com/download.flutter.io") {
-                content { includeGroup("io.flutter") }
-            }
+        exclusiveContent {
+            forRepository { maven("https://storage.googleapis.com/download.flutter.io") }
+            filter { includeGroup("io.flutter") }
         }
     }
 }
@@ -28,5 +27,4 @@ include(":mobileuse-sdk")
 include(":demo-app")
 project(":demo-app").projectDir = file("../../demos/android")
 include(":mobileuse-compose")
-
-if (providers.gradleProperty("flutterEngineVersion").isPresent) include(":mobileuse-flutter")
+include(":mobileuse-flutter")

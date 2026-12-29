@@ -12,7 +12,8 @@ subprocess.run([sys.executable, "-B", "central/test_bundle.py"], check=True)
 with TemporaryDirectory() as temp:
     repo = Path(temp) / "repo"
     subprocess.run([*gradle, f"-PcentralStaging={repo}", "stageCentral",
-                    ":mobileuse-sdk:testDebugUnitTest", ":mobileuse-transport:testDebugUnitTest"], check=True)
+                    ":mobileuse-sdk:testDebugUnitTest", ":mobileuse-transport:testDebugUnitTest",
+                    ":mobileuse-flutter:testDebugUnitTest"], check=True)
     home = Path(temp) / "gpg"
     home.mkdir(mode=0o700)
     env = dict(os.environ, GNUPGHOME=str(home))

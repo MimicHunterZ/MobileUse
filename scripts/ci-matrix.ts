@@ -69,7 +69,7 @@ export function devicePlan(paths: string[]): DevicePlan {
   const flutter = new Set<string>();
   const both = new Set(dual);
   let apk = full;
-  let release = false;
+  let release = full;
   const instrumentation =
     full ||
     paths.some((path) =>

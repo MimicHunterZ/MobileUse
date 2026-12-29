@@ -4,7 +4,6 @@ Each marked line must produce its own expected compiler diagnostic. A missing
 SDK, an unrelated build failure, or another rejected line cannot satisfy it.
 """
 import argparse
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -62,10 +61,9 @@ def main():
     args = parser.parse_args()
     if args.platform == "kotlin":
         android = ROOT / "sdk/android"
-        engine = os.environ["FLUTTER_ENGINE_VERSION"]
         def command(src):
             return [android / "gradlew", "-p", android, "--console=plain",
-                    f"-PflutterEngineVersion={engine}", f"-PprotocolProbeDir={src.parent}",
+                    f"-PprotocolProbeDir={src.parent}",
                     ":mobileuse-flutter:compileDebugUnitTestKotlin"]
         parent, filename, code = android / "mobileuse-flutter/build", "Probe.kt", 1
     elif args.platform == "swift":

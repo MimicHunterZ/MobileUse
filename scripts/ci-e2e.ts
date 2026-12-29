@@ -40,6 +40,10 @@ const consumers: Record<string, SuiteId[]> = {
   "e2e/flutter/pixels.ts": ["flutter/catalog"],
   "e2e/flutter/rpc.ts": ["flutter/catalog", "flutter/locate"],
   "e2e/flutter/release.ts": ["flutter/release"],
+  "e2e/flutter/git-release.ts": ["flutter/release"],
+  "scripts/flutter-android-repo.sh": flutter,
+  "scripts/flutter-android-host.sh": ["flutter/catalog", "flutter/eval"],
+  "scripts/flutter-android-host.gradle.kts": ["flutter/catalog", "flutter/eval"],
   "demos/android/src/androidTest/assets/catalog.json": ["android/catalog"],
   "demos/android/scenarios.json": [
     "android/catalog",
@@ -421,6 +425,7 @@ function targets(path: string): SuiteId[] | "full" {
 
 // Flutter is one suite directory but the native integrations are separate consumers.
 export function nativeSide(path: string) {
+  if (path.startsWith("scripts/flutter-android-")) return "android";
   if (path === "e2e/shared/kotlin.ts") return "android";
   if (path.startsWith("sdk/android/") || path.startsWith("sdk/flutter/mobileuse_flutter/android/"))
     return "android";

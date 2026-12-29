@@ -31,7 +31,6 @@ const files = [
   ...globSync("packages/*/package.json", { cwd: root }),
   "packages/cli/src/version.ts",
   "packages/mobileuse-daemon/src/client.ts",
-  "sdk/android/build.gradle.kts",
   "sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/MobileUseInitializer.kt",
   "MobileUse.podspec",
   "sdk/ios/Sources/MobileUse/MobileUse.swift",

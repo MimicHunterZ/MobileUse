@@ -71,19 +71,35 @@
 
 另用相同挂起函数保存 `Continuation`，恢复后返回 42。语言与 API 设为 2.0，运行时只提供 stdlib 2.0.0。2.1.20 和 2.2.21 均正常，2.3.20 和 2.4.20 正常但提示语言 2.0 已弃用，2.5.0 拒绝编译，且对语言 2.2 也已[开始提示弃用](https://kotlinlang.org/docs/compatibility-guide-25.html)。这三版仅做编译器探针。
 
+## 正式实现的本地验证
+
+2026-12-29，按 [#133](https://github.com/MimicHunterZ/MobileUse/issues/133) 用 KGP 2.2.21 重新构建。下表记录接入前后 Debug、Release 各自的编译和运行依赖。七组均保持原有标准库和引擎。对每个 Debug APK 做了 [TraceReferences 检查](../../scripts/CheckKotlinRuntime.java)，未发现 MobileUse 对 Kotlin、Flutter 或自身模块的缺失引用。三个版本都消费下面两份 AAR，未给插件解析单独的编译器。
+
+| Flutter | AGP | App Kotlin | 分别验证的 stdlib |
+|---|---|---|---|
+| 3.35.0 | 8.9.1 | 外置 2.0.0 | 2.0.0，Flutter 提示将来需升级 |
+| 3.47.6 | 9.1.0 | 模板默认 2.4.0 | 默认 2.4.0、显式 2.0.0 |
+| 3.47.6 | 9.1.0 | 外置 2.5.0 | 默认 2.5.0、显式 2.0.0 |
+| 3.50.3 | 9.3.1 | 内置 2.4.10 | 默认 2.4.10、显式 2.0.0 |
+
+| 本地候选 | SHA-256 |
+|---|---|
+| `mobileuse-sdk` | `a9edcb0736b1ecde4ae1ba333da9d1d87a05664cb39bb738291ab5104e54090f` |
+| `mobileuse-flutter` | `f9bad9b86794f6ea4ba2479475ef0816acc193f126c6490c24ca7e1ad772be01` |
+
+**版本冲突。** 在隔离仓库额外提供一个可解析的 `mobileuse-core:99.0.0`。App 直接声明严格版本时可以覆盖插件传递的严格约束。改为核对 App 的实际运行依赖后，普通请求、严格请求和 `force` 都会报告期望版本及选中的错版坐标。另将专用仓库清空，并在第二个仓库保留同版文件。Debug 报缺失的两个坐标，Release 和 Profile 不需要这两个 AAR。Profile 保留注册时，反汇编确认两个回调都只有 `return-void`。
+
+**设备与分发。** 在 ARM64 模拟器使用显式 stdlib 2.0.0，复验混排、双引擎与重建、引用、异步取消、Dart 和原生求值。3.47.6 的 2.5.0 压力组在 API 24 和 37 都能让 Dart `40 + 2` 返回 42。另用同一份本地候选的 CLI、Git 插件和 Maven 产物运行 [Android 与 Flutter Android 分发验收](../../e2e/distribution/README.md)，在 API 37 确认两个应用的点击回调均记录 `Confirmed`。这些结果未覆盖真实注册表发布。
+
 ## 复验方法
 
-1. 用相同提交构建一份本地 Maven 候选。原型给 `stageCentral` 传入上述 `flutterEngineVersion`，将 flutter 加入[发布配置](../../sdk/android/build.gradle.kts)与[清单检查](../../sdk/android/central/bundle.py)，使桥接模块独立编译。以下为 Git 插件原型使用的 Kotlin DSL，目录与变量名可随实现调整。
+[本地 Maven 产物与宿主矩阵](../development.md#flutter-android-本地-maven-产物)说明如何运行桥接单测、构建对照和 Git 验收。发布模块使用固定的最低版本 embedding，无需传入开发机的引擎版本。
 
-   ```kotlin
-   val mobileUseVersion = file("../../../../VERSION").readText().trim()
-   dependencies {
-       api("org.jetbrains.kotlin:kotlin-stdlib:2.0.0")
-       debugImplementation("io.github.mimichunterz:mobileuse-sdk:$mobileUseVersion")
-       debugImplementation("io.github.mimichunterz:mobileuse-flutter:$mobileUseVersion")
-   }
-   ```
+用 [Flutter Demo](../../demos/flutter/build.sh) 在设备上复测。以下命令适用于 Flutter 3.47.6，`stress` 在新生成的宿主中选用外置 KGP 2.5.0 和 stdlib 2.0.0。3.35.0 用 `minimum`，3.47.6 模板默认 KGP 用 `current`，3.50.3 内置 Kotlin 用 `builtin`。省略 `MOBILEUSE_FLUTTER_ANDROID_HOST` 保留模板默认工具链。
 
-2. 在生成的测试宿主中用 [Gradle 的独占内容过滤](https://docs.gradle.org/current/userguide/filtering_repository_content.html)限定 MobileUse 坐标只来自该候选。沿用[宿主脚本](../../scripts/check-flutter-bridge.sh)分别比较接入前后 Debug / Release 的 compile 和 runtime classpath，核实解析版本与产物摘要。对照组一次只变更一个条件。
-3. 对最终 APK 用 `dexdump -d` 按调用方统计指令，将 [TraceReferences 校验](../../scripts/CheckKotlinRuntime.java)的缺失目标范围从 Kotlin 扩展到 Flutter 和 MobileUse。检查引擎、合并 Manifest、两个服务文件以及 [Release 隔离](../../e2e/flutter/release.ts)。用[Git 消费工程](../../e2e/flutter/git-release.ts)切换构建模式，每次重新生成注册文件。
-4. 用相同 SHA-256 的 APK 跑 [Eval](../../e2e/flutter/eval.e2e.ts) 和 [catalog](../../e2e/flutter/catalog.e2e.ts) 的 `hybrid`、`dual`、`rebuild` 用例，检查实际返回值、像素与应用回调。原型用临时副本预装待测 APK，避免测试脚本重建源码版。正式入口待 [#133](https://github.com/MimicHunterZ/MobileUse/issues/133) 接入。
+```bash
+MOBILEUSE_FLUTTER_ANDROID_HOST=stress pnpm e2e flutter --platform android \
+  --device "$SERIAL" --suite catalog --suite eval
+```
+
+核对构建输出中的 Maven 摘要和 `e2e/flutter/build/snapshot_demo/android/versions.txt` 中的实际编译器、标准库与引擎版本。只复测多引擎和求值路由时可加 `--test 'hybrid|dual|rebuild|enforces native vs Flutter'`。完整套件还会核对应用回调、像素、引用和异步释放。

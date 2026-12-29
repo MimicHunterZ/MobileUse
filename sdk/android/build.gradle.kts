@@ -2,20 +2,25 @@ import com.android.build.api.artifact.SingleArtifact
 import com.android.build.api.dsl.LibraryExtension
 import com.android.build.api.variant.LibraryAndroidComponentsExtension
 import org.gradle.jvm.tasks.Jar
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
 
 plugins {
     id("com.android.library") version "8.11.1" apply false
     id("com.android.application") version "8.11.1" apply false
-    kotlin("plugin.compose") version "2.1.20" apply false
-    kotlin("jvm") version "2.1.20" apply false
-    kotlin("android") version "2.1.20" apply false
+    kotlin("plugin.compose") version "2.2.21" apply false
+    kotlin("jvm") version "2.2.21" apply false
+    kotlin("android") version "2.2.21" apply false
 }
 
+val mobileUseVersion = file("../../VERSION").readText().trim()
 subprojects {
+    tasks.withType<KotlinJvmCompile>().configureEach {
+        compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
+    }
     group = "io.github.mimichunterz"
-    version = "0.1.2"
+    version = mobileUseVersion
 }
 
 // Exercise explicit AAR/JAR consumption. Using project() would deliberately skip the marker.
@@ -47,11 +52,14 @@ val stageXmlLocate by tasks.registering(GradleBuild::class) {
     startParameter.projectProperties = mapOf("xmlLocateStaging" to staging.get().absolutePath)
     tasks = listOf("test", "validatePlugins", "publishAllPublicationsToStagingRepository")
 }
-val stageCentral by tasks.registering {
-    dependsOn(stageXmlLocate)
+val stageSdk by tasks.registering {
     group = "publishing"
 }
-configure(listOf("sdk", "core", "transport", "compose", "protocol").map { project(":mobileuse-$it") }) {
+tasks.register("stageCentral") {
+    dependsOn(stageXmlLocate, stageSdk)
+    group = "publishing"
+}
+configure(listOf("sdk", "core", "transport", "compose", "protocol", "flutter").map { project(":mobileuse-$it") }) {
     // Keep published metadata and dependencies readable by Kotlin 2.0 hosts.
     tasks.withType<KotlinJvmCompile>().configureEach {
         compilerOptions {
@@ -123,5 +131,5 @@ configure(listOf("sdk", "core", "transport", "compose", "protocol").map { projec
         }
     }
     val publishPath = "$path:publishCentralPublicationToStagingRepository"
-    stageCentral.configure { dependsOn(publishPath) }
+    stageSdk.configure { dependsOn(publishPath) }
 }

@@ -104,7 +104,9 @@ def build(sha):
                        cwd=ROOT / "sdk/android", check=True)
         check_commit(sha)
         digest = stage(CANDIDATE, sha, tarball, repo)
-        verify(CANDIDATE, sha, digest)
+        manifest = verify(CANDIDATE, sha, digest)
+        count = sum(name.startswith("central/") for name in manifest["sha256"])
+        print(f"Verified {count} Maven files for {VERSION}", flush=True)
         return digest
 
 

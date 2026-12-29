@@ -4,10 +4,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const sdk =
-  /io[./]github[./]mimichunterz[./]mobileuse|mobileuse_flutter|org[./]lsposed[./]hiddenapibypass/;
+  /io[./]github[./]mimichunterz[./:]mobileuse|mobileuse_flutter|org[./]lsposed[./]hiddenapibypass/;
 
 export type Mode = "debug" | "release";
-export function checkApk(app: string, mode: Mode) {
+export function checkApk(app: string, mode: Mode | "profile", version: string) {
   const size = join(app, "build/release-size");
   const graph = execFileSync(
     "./gradlew",
@@ -30,6 +30,15 @@ export function checkApk(app: string, mode: Mode) {
   assert(manifest.includes("dev.mobileuse.snapshot_demo") && dex.startsWith("dex\n"));
   if (mode === "debug") {
     assert(graph.includes("project :mobileuse_flutter") && graph.includes("hiddenapibypass"));
+    for (const module of ["sdk", "flutter", "core", "protocol", "transport"]) {
+      const coordinate = `io.github.mimichunterz:mobileuse-${module}:`;
+      const resolved = graph.split("\n").filter((line) => line.includes(coordinate));
+      assert(resolved.length, `Missing ${coordinate}${version}`);
+      for (const line of resolved) {
+        const selected = line.split(coordinate).at(-1)?.split(" -> ").at(-1)?.split(" ")[0];
+        assert.equal(selected, version, line);
+      }
+    }
     assert(manifest.includes("io.github.mimichunterz.mobileuse.sdk.MobileUseInitializer"));
     for (const [service, provider] of Object.entries({
       NodeProvider: "FlutterProvider",
@@ -45,12 +54,47 @@ export function checkApk(app: string, mode: Mode) {
     return;
   }
 
+  const aot = read("lib/arm64-v8a/libapp.so");
+  assert(aot.startsWith("\x7fELF"));
+  if (mode === "profile") {
+    // Flutter may register the Java no-op in Profile and keep Dart source URIs.
+    assert(!sdk.test(graph.replaceAll("project :mobileuse_flutter", "")));
+    assert(!sdk.test(manifest) && !sdk.test(entries));
+    const runtime =
+      /Lio\/github\/mimichunterz\/mobileuse\/(?!flutter\/(?:MobileUsePlugin|MobileUseFlutter|entry\/R[^;]*);)|hiddenapibypass/;
+    assert(!runtime.test(dex), "MobileUse implementation in Profile DEX");
+    if (dex.includes("Lio/github/mimichunterz/mobileuse/flutter/MobileUseFlutter;")) {
+      const code = execFileSync(
+        "apkanalyzer",
+        [
+          "dex",
+          "code",
+          "--class",
+          "io.github.mimichunterz.mobileuse.flutter.MobileUseFlutter",
+          apk,
+        ],
+        { encoding: "utf8" },
+      );
+      for (const name of ["onAttachedToEngine", "onDetachedFromEngine"]) {
+        const body = code.split(`.method public ${name}(`)[1]?.split(".end method")[0];
+        assert(body, `Missing Profile callback ${name}`);
+        const instructions = body
+          .split("\n")
+          .map((line) => line.trim())
+          .filter((line) => /^[a-z]/.test(line));
+        assert.deepEqual(instructions, ["return-void"], name);
+      }
+    }
+    assert(
+      !/ext\.mobileuse\.eval|mobileuse\/tree|MobileUseEvalBridge/.test(aot),
+      "Dart bridge in Profile",
+    );
+    return;
+  }
   const mapping = readFileSync(join(app, "build/app/outputs/mapping/release/mapping.txt"), "utf8");
   for (const [name, content] of Object.entries({ graph, manifest, entries, dex, mapping })) {
     assert(!sdk.test(content) && !content.includes("MobileUseFlutter"), `SDK found in ${name}`);
   }
-  const aot = read("lib/arm64-v8a/libapp.so");
-  assert(aot.startsWith("\x7fELF"));
   checkAot(aot, join(size, "trace.arm64-v8a.json"));
 }
 

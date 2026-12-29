@@ -1,6 +1,6 @@
 plugins { id 'org.jetbrains.kotlin.android' }
+kotlin.compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
 android {
-    kotlinOptions.jvmTarget = '17'
     sourceSets.main.manifest.srcFile '../view/src/main/AndroidManifest.xml'
     if (!project.hasProperty('withoutSdk')) sourceSets.debug.kotlin.srcDir 'src/withSdk/kotlin'
 }
