@@ -13,6 +13,7 @@ const android = under("android"),
   flutter = under("flutter");
 const logs: SuiteId[] = ["android/logs", "ios/logs", "flutter/logs"];
 const evalSuites: SuiteId[] = ["android/eval", "ios/eval", "flutter/eval"];
+const iosWithNodes = ios.filter((id) => id !== "ios/startup" && id !== "ios/logs");
 const androidEval: SuiteId[] = ["android/eval", "flutter/eval", "flutter/logs"];
 
 // Unlike a platform flag, a shared fixture can have consumers in different hosts.
@@ -32,6 +33,8 @@ const consumers: Record<string, SuiteId[]> = {
   "e2e/ios/tap.ts": ["ios/input", "ios/reconnect", "ios/multi"],
   "e2e/ios/dual.ts": ["ios/multi", "ios/isolation", "ios/input", "ios/reconnect"],
   "e2e/ios/wire.ts": ["ios/mixed", "ios/lifecycle"],
+  "e2e/ios/nodes.ts": iosWithNodes,
+  "e2e/ios/fixture.ts": iosWithNodes.filter((id) => id !== "ios/eval"),
   "e2e/ios/interactions.ts": ["ios/catalog", "ios/swiftui-tap"],
   "e2e/ios/catalog.ts": ["ios/catalog"],
   "e2e/ios/PathCheck.swift": ["ios/catalog"],

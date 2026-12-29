@@ -16,6 +16,9 @@ export function output(command: string, ...args: string[]) {
 export function sim(...args: string[]) {
   return output("xcrun", "simctl", ...args);
 }
+export function dataFile(device: string, bundle: string, name: string) {
+  return join(sim("get_app_container", device, bundle, "data"), "tmp", name);
+}
 export function build(host: string, variant = "debug", startup = false) {
   const linked = variant === "debug",
     config = variant === "release" ? "release" : "debug";

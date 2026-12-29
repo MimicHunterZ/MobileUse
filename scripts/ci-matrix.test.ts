@@ -439,6 +439,23 @@ test("samples only behind full Android instrumentation and lets a direct catalog
   expect(catalog("e2e/ios/PathCheck.swift", "e2e/ios/catalog.ts")?.only).toBeUndefined();
 });
 
+test("a change to the iOS session helper does not boot unrelated hosts or LLDB", () => {
+  const fixture = "e2e/ios/fixture.ts";
+  const nodes = "e2e/ios/nodes.ts";
+  const host = "e2e/ios/host.ts";
+  const selected = runs(fixture);
+  expect(selected).toContain("26-0 ios/session");
+  expect(selected).toContain("18-5 ios/reconnect");
+  expect(selected).not.toContain("26-0 ios/eval");
+  expect(runs(nodes)).toContain("26-0 ios/eval");
+  for (const id of ["18-5 ios/startup", "26-0 ios/startup", "26-0 ios/logs"]) {
+    expect(runs(host)).toContain(id);
+    expect(runs(nodes)).not.toContain(id);
+    expect(selected).not.toContain(id);
+  }
+  expect(runs(fixture, "e2e/ios/eval.e2e.ts")).toContain("26-0 ios/eval");
+});
+
 test("replays log decoders on the host and exercises live producers on their platform", () => {
   const dir = "packages/mobileuse-daemon/src/logs";
   for (const [parser, producer] of [

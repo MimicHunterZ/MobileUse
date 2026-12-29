@@ -2,56 +2,17 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { NodeState } from "@mimichunterz/mobileuse-protocol";
 import { parse } from "yaml";
 import { createMobileUse, type MobileUse } from "../shared/cli.ts";
 import { runDirectory } from "../shared/run.ts";
 import { measure } from "../shared/timing.ts";
 import { device, install, launch, output, sim, waitApp } from "./host.ts";
-export type Json = ReturnType<typeof JSON.parse>;
-export type Rect = { x: number; y: number; width: number; height: number };
-export interface Item {
-  id: number;
-  rootId: number;
-  simpleName: string;
-  testId: string;
-  text: string;
-  label: string;
-  value: string;
-  hint: string;
-  actions: string[];
-  state: NodeState;
-  bounds: Rect;
-  origin: string;
-  source: string;
-  role: string;
-  ios: Json;
-  touch: Json;
-  window: Json;
-  occlusion: Json;
-  hitPath: Json;
-  gesture: Json;
-  actionParams: Json;
-  visibility: Json;
-  children?: Item[];
-  isContainer?: boolean;
-  isPresented?: boolean;
-}
-export function walk(items: Item[]): Item[] {
-  return items.flatMap((node) => [node, ...walk(node.children ?? [])]);
-}
-export function one<T>(items: T[]): T {
-  assert.equal(items.length, 1, JSON.stringify(items));
-  return items[0] as T;
-}
-export function tagged(nodes: Item[]) {
-  return (name: string) => one(nodes.filter((n) => n.testId === name));
-}
+import { type Item, type Json, one, ref, tagged, walk } from "./nodes.ts";
+
+export { dataFile } from "./host.ts";
+export { type Item, type Json, one, type Rect, ref, tagged, walk } from "./nodes.ts";
 export function node(view: Json, name: string) {
   return tagged(walk(view.tree))(name);
-}
-export function ref(n: Item) {
-  return `@${n.id}`;
 }
 export function saved(view: Json) {
   const full = JSON.parse(readFileSync(view.snapshotPath, "utf8"));
@@ -83,9 +44,6 @@ export function helperPid(mobileuse: MobileUse, device: string) {
       ).split(/\s+/),
     ),
   );
-}
-export function dataFile(device: string, bundle: string, name: string) {
-  return join(sim("get_app_container", device, bundle, "data"), "tmp", name);
 }
 export function session(mobileuse: MobileUse, pid: number, bundle: string, lock: string) {
   function query(...args: string[]) {
