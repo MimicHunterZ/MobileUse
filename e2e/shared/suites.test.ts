@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { globSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseSync } from "rolldown/utils";
@@ -7,6 +7,7 @@ import { expect, onTestFinished, test } from "vitest";
 import { workflowPlan } from "../../scripts/ci-changes.ts";
 import { planE2E, suiteIds } from "../../scripts/ci-e2e.ts";
 import { suitePlan } from "../suites.ts";
+import { oncePerRun } from "./run.ts";
 import { measure } from "./timing.ts";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -100,6 +101,34 @@ test("failed phases leave their duration and do not swallow the cause", () => {
     { name: "build", ok: true, ms: expect.any(Number) },
     { name: "install", ok: false, ms: expect.any(Number) },
   ]);
+});
+
+test("only completed setup is reused across batches in the same job", () => {
+  const root = mkdtempSync(join(tmpdir(), "mobileuse-setup-"));
+  const key = "MOBILEUSE_E2E_RUN_DIR";
+  const previous = process.env[key];
+  onTestFinished(() => {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+    rmSync(root, { recursive: true, force: true });
+  });
+  const source = join(root, "source");
+  const job = mkdtempSync(join(root, "job-"));
+  function batch(shared?: string) {
+    const run = mkdtempSync(join(root, "run-"));
+    process.env[key] = run;
+    const prepare = () => copyFileSync(source, join(root, "product"));
+    oncePerRun("build", prepare, shared);
+    oncePerRun("build", prepare, shared);
+    return JSON.parse(readFileSync(join(run, "timings.jsonl"), "utf8"));
+  }
+  expect(() => batch(job)).toThrow(/ENOENT/);
+  writeFileSync(source, "product");
+  expect(batch(job)).toMatchObject({ name: "build", ok: true });
+  rmSync(source);
+  expect(batch(job)).toMatchObject({ name: "build", ok: true, detail: "reused" });
+  expect(() => batch(mkdtempSync(join(root, "job-")))).toThrow(/ENOENT/);
+  expect(() => batch()).toThrow(/ENOENT/);
 });
 
 test("shared fixtures require their consumers and replayed assertions require the replay entry", () => {

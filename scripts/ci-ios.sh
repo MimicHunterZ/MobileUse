@@ -7,17 +7,23 @@ if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hoste
   exit 1
 fi
 : "${IOS_RUNTIME:?}" "${IOS_MODEL:?}"
-# Overlap the workspace build with Xcode and device discovery. Booting iOS
-# while compiling native helpers was much slower on the hosted Macs.
+# Build the CLI and selected apps while Xcode discovers the simulator.
+# Compiling during boot competes with CoreSimulator on hosted Macs.
 prepare_workspace() {
   pnpm install --frozen-lockfile
   node e2e/shared/build.ts
 }
+mkdir -p artifacts
+MOBILEUSE_E2E_IOS_SETUP=$(mktemp -d "$PWD/artifacts/ios-setup.XXXXXX")
+export MOBILEUSE_E2E_IOS_SETUP
 prepare_workspace &
 prepare_pid=$!
+MOBILEUSE_E2E_RUN_DIR="$MOBILEUSE_E2E_IOS_SETUP" node scripts/ci-device.ts --prepare-ios &
+demo_pid=$!
 udid=""
 cleanup() {
   if [[ -n "$prepare_pid" ]]; then wait "$prepare_pid" || true; fi
+  if [[ -n "$demo_pid" ]]; then wait "$demo_pid" || true; fi
   if [[ -n "$udid" ]]; then xcrun simctl shutdown "$udid" || true; fi
 }
 trap cleanup EXIT
@@ -29,6 +35,8 @@ selected=$(xcrun simctl list devices available --json |
 selected_at=$SECONDS
 wait "$prepare_pid"
 prepare_pid=""
+wait "$demo_pid"
+demo_pid=""
 udid=$selected
 export MOBILEUSE_E2E_DEVICE="$udid"
 echo "[ci] simulator selected after ${selected_at}s, starting boot after ${SECONDS}s"
