@@ -1,4 +1,4 @@
-import { type ChildProcess, execFile } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { subscribe } from "node:diagnostics_channel";
 import { appendFileSync } from "node:fs";
 
@@ -30,24 +30,8 @@ if (trace) {
       if (tool !== "--find" && tool !== "simctl") return;
       const spawnMs = performance.now() - begin;
       const proc = { start, pid: child.pid, tool, verb, spawnMs };
-      let timer: NodeJS.Timeout | undefined;
-      if (tool === "--find" || verb === "list") {
-        if (tool === "--find") record("start", proc);
-        timer = setTimeout(() => {
-          if (!child.pid || child.killed || child.exitCode !== null || child.signalCode !== null)
-            return;
-          record("slow", proc);
-          execFile(
-            "/usr/bin/sample",
-            [String(child.pid), "1", "10", "-mayDie", "-file", `${trace}.${child.pid}.sample`],
-            (error) => {
-              record("sample", { pid: child.pid, code: error?.code ?? 0 });
-            },
-          );
-        }, 1800).unref();
-      }
+      if (tool === "--find") record("start", proc);
       child.once("exit", (code, signal) => {
-        clearTimeout(timer);
         record("xcrun", {
           ...proc,
           ms: Math.round(performance.now() - begin),

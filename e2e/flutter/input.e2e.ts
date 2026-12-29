@@ -295,26 +295,37 @@ testScene("dual", async (entry) => {
     expect(Math.abs(Number(entry[4]) * scale - y)).toBeLessThan(1);
   }
 });
-async function horizontalSequence(entry: Scenario) {
+async function horizontalSequence(entry: Scenario, rounds: number) {
   const view = await open(entry);
   const row = view.tagged("item-1");
   const id = ref(row);
-  const receipt = mobileuse("tap", id, ...target);
-  const point = receipt.point;
-  expect(checkDiff(mobileuse("longpress", id, "--duration", "800", ...target))).toEqual(
-    checkDiff(receipt),
-  );
-  const horizontal = mobileuse("swipe", xy(point), "right", "--distance", "0.25", ...target);
-  expect(checkDiff(horizontal)).toMatchObject({ point, end: { y: point.y } });
-  expect(horizontal.end.x).toBeGreaterThan(point.x);
-  const reverse = mobileuse("swipe", xy(horizontal.end), xy(point), "--duration", "400", ...target);
-  expect(checkDiff(reverse)).toMatchObject({ point: horizontal.end, end: point });
-  const expected = ["tap 1", "long 1", "horizontal 1", "horizontal 1"];
-  await received(expected);
+  const expected: string[] = [];
+  let point: Point = { x: -1, y: -1 };
+  for (let n = 0; n < rounds; n++) {
+    const receipt = mobileuse("tap", id, ...target);
+    point = receipt.point;
+    expect(checkDiff(mobileuse("longpress", id, "--duration", "800", ...target))).toEqual(
+      checkDiff(receipt),
+    );
+    const horizontal = mobileuse("swipe", xy(point), "right", "--distance", "0.25", ...target);
+    expect(checkDiff(horizontal)).toMatchObject({ point, end: { y: point.y } });
+    expect(horizontal.end.x).toBeGreaterThan(point.x);
+    const reverse = mobileuse(
+      "swipe",
+      xy(horizontal.end),
+      xy(point),
+      "--duration",
+      "400",
+      ...target,
+    );
+    expect(checkDiff(reverse)).toMatchObject({ point: horizontal.end, end: point });
+    expected.push("tap 1", "long 1", "horizontal 1", "horizontal 1");
+    await received(expected);
+  }
   return { view, row, id, point, expected };
 }
 testScene("swipe", async (entry) => {
-  const { view, row, id, point, expected } = await horizontalSequence(entry);
+  const { view, row, id, point, expected } = await horizontalSequence(entry, 1);
   const vertical = mobileuse("swipe", id, "up", ...target);
   expect(checkDiff(vertical)).toMatchObject({
     target: id,
@@ -775,6 +786,6 @@ for (let trial = 1; trial <= 12; trial++) {
   it(`CI138 horizontal ${trial}`, async () => {
     const entry = catalog.find((scene) => scene.id === "swipe");
     if (!entry) throw new Error("No swipe scene");
-    await horizontalSequence(entry);
+    await horizontalSequence(entry, 5);
   });
 }

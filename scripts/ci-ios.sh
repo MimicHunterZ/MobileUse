@@ -15,8 +15,14 @@ prepare_workspace() {
 }
 prepare_workspace &
 prepare_pid=$!
+date +%s > "$CI138_TRACE.origin"
+/usr/bin/vm_stat 1 > "$CI138_TRACE.vm" &
+vm_pid=$!
+/usr/sbin/iostat -w 1 > "$CI138_TRACE.io" &
+io_pid=$!
 udid=""
 cleanup() {
+  kill "$vm_pid" "$io_pid" || true
   if [[ -n "$prepare_pid" ]]; then wait "$prepare_pid" || true; fi
   if [[ -n "$udid" ]]; then xcrun simctl shutdown "$udid" || true; fi
 }
@@ -31,17 +37,15 @@ wait "$prepare_pid"
 prepare_pid=""
 udid=$selected
 export MOBILEUSE_E2E_DEVICE="$udid"
-node scripts/ci138-host.ts preboot
+node scripts/ci138-host.ts preboot "$RUNNER_TEMP/ci138-verified-path"
 echo "[ci] simulator selected after ${selected_at}s, starting boot after ${SECONDS}s"
 for attempt in 1 2 3; do
   if node scripts/ci-boot.ts "$udid" "$attempt"; then
     echo "[ci] simulator and CLI ready after ${SECONDS}s"
-    stop="$RUNNER_TEMP/ci138-done"
-    node scripts/ci138-host.ts running "$stop" &
+    node scripts/ci138-host.ts running "$RUNNER_TEMP/ci138-verified-path" &
     probe=$!
     result=0
     node scripts/ci-device.ts || result=$?
-    touch "$stop"
     wait "$probe" || result=$?
     exit "$result"
   fi

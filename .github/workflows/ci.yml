@@ -1,5 +1,5 @@
 name: CI
-run-name: "Trace G - host tool lookup and isolated Flutter horizontal gestures"
+run-name: "Trace H - same app repeated touch sequences and preflight path"
 
 on:
   # push:
