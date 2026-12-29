@@ -170,7 +170,7 @@ export const environmentCommands = {
       format: "dynamic",
       result: "setup android",
       description:
-        "成功时 `data.path` 为工具链目录，`data.compilerVersion` 为编译器版本，`data.snippetVersion` 为片段标准库版本。`data.android` 和 `data.d8` 为选用的 Android 平台和 D8 JAR 路径。",
+        "成功时 `data.path` 为工具链目录，`data.compilerVersion` 为编译器版本，`data.snippetVersion` 为片段标准库版本。`data.android` 和 `data.d8` 为选用的 Android 平台和 D8 JAR 路径。仅在清理失败时返回 `data.warnings`，字符串数组中列出相关路径和原因。",
     },
   },
   "skill install": {

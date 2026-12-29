@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { relative } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { Demo, Platform } from "./scenarios.ts";
 
 export interface Batch {
@@ -46,6 +47,9 @@ export interface Registration {
   file: string;
   name: string;
 }
+interface CollectedTest extends Registration {
+  tags: string[];
+}
 interface TestFile {
   name: string;
   status: string;
@@ -56,25 +60,46 @@ export interface Results {
   numPassedTests: number;
 }
 
+export const vitestArgs = ["--config", "e2e/vitest.config.ts", "--allowOnly=false"];
+
+// Keep collection in a separate process with the same environment as the test run.
 export function collect(root: string, env: NodeJS.ProcessEnv, filters: string[]) {
-  const tests: Registration[] = JSON.parse(
-    execFileSync(
-      "pnpm",
-      [
-        "exec",
-        "vitest",
-        "list",
-        "--no-staticParse",
-        "--config",
-        "e2e/vitest.config.ts",
-        ...filters,
-        // Vitest accepts an optional filename after --json. Keep it last.
-        "--json",
-      ],
-      { cwd: root, env, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 },
-    ),
-  );
-  return tests.map(({ file, name }) => ({ file: relative(root, file), name }));
+  const json = execFileSync(process.execPath, [import.meta.filename, ...filters], {
+    cwd: root,
+    env,
+    encoding: "utf8",
+    maxBuffer: 8 * 1024 * 1024,
+  });
+  return JSON.parse(json) as CollectedTest[];
+}
+
+// `vitest list --json` omits tags. Use the same dynamic collection API as the CLI.
+export async function collectTests(filters: string[]) {
+  const { createVitest, parseCLI } = await import("vitest/node");
+  const { filter, options } = parseCLI(["vitest", "run", ...vitestArgs, ...filters]);
+  const vitest = await createVitest({ ...options, watch: false }, {}, { stdout: process.stderr });
+  try {
+    const { testModules, unhandledErrors } = await vitest.collect(filter, { staticParse: false });
+    const errors = [...unhandledErrors];
+    const tests: CollectedTest[] = [];
+    for (const module of testModules) {
+      for (const suite of [module, ...module.children.allSuites()]) errors.push(...suite.errors());
+      for (const test of module.children.allTests()) {
+        const result = test.result();
+        if (result.state === "skipped") continue;
+        if (result.state === "failed") errors.push(...result.errors);
+        tests.push({ file: module.relativeModuleId, name: test.fullName, tags: test.tags });
+      }
+    }
+    if (errors.length) throw new AggregateError(errors, "E2E collection failed");
+    return tests;
+  } finally {
+    await vitest.close();
+  }
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  console.log(JSON.stringify(await collectTests(process.argv.slice(2))));
 }
 
 export function testKeys(tests: Registration[]) {

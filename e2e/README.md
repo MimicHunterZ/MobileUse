@@ -79,6 +79,8 @@ Android instrumentation 与完整目录报告共用[独立标记](../demos/andro
 
 选中 Android Eval、Flutter Android 混排求值或宿主日志用例时，[执行器](run.ts)在收集用例后、申请设备锁前执行一次 `mobileuse setup android`，独立限时 30 分钟。每轮使用临时主目录，不读取日常 `MOBILEUSE_HOME` 中的安装。Gradle、Maven 和本机 Kotlin 等来源缺件时需能访问 Maven Central。同轮各 CLI 使用已校验的独立副本，结束后清理。单跑 Dart 用例无需安装。
 
+新增依赖 Kotlin 的用例时，在 Vitest 选项中声明 `tags: "android-kotlin"`。整套都需要时，在文件开头写 `// @module-tag android-kotlin`。
+
 原生缺件用例在守护进程启动前提供可发现的 `KOTLIN_HOME`，验证自管目录缺件或损坏时拒绝求值，再用本地 JAR 离线修复。Flutter 混排用例同时验证缺件时 Dart 求值可用。分别在 API 24 和较新设备运行原生套件，可对照 `NotificationChannel` 的异常和成功路径。
 
 用同一检出的 CLI 和 Debug SDK 验证[同步与异步求值](../docs/architecture/runtime.md#运行时与资源释放)。运行时指定设备，四条命令分别验证原生和 Flutter 宿主。

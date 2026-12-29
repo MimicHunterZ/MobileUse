@@ -61,6 +61,18 @@ test("device and app references expose the fields needed to select a process", (
   ]);
 });
 
+test("the Android setup reference covers the toolchain and optional cleanup warnings", () => {
+  const { checkPage } = environment();
+  checkPage("setup android", [
+    "path",
+    "compilerVersion",
+    "snippetVersion",
+    "android",
+    "d8",
+    "warnings",
+  ]);
+});
+
 test("lock TTL is checked before connecting but ignored for help", () => {
   const { run } = install();
   expect(run(["lock", "--ttl", "0s", "--help"], 0).command).toBe("help");

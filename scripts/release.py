@@ -89,6 +89,9 @@ def stage(directory, sha, tarball, repo=None):
         for suffix in ("", ".md5", ".sha1", ".sha256", ".sha512"):
             shutil.copyfile(f"{path}{suffix}", f"{target}{suffix}")
     data = json.dumps(inventory(directory, sha), sort_keys=True, indent=2).encode() + b"\n"
+    if repo:
+        # Validate the staged bytes once. Later consumers verify them against the approved digest.
+        bundle.check_repository(directory / "central")
     (directory / "manifest.json").write_bytes(data)
     return sha256(data)
 

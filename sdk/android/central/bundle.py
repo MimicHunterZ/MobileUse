@@ -42,8 +42,23 @@ DEPS = {
 
 
 def artifacts(repo):
+    """Enumerate the complete publication by coordinate, independent of files on disk."""
     yield from sdk_artifacts(repo)
     yield from xml_locate.artifacts(repo, VERSION)
+
+
+def sdk_modules(repo):
+    for module, edges in DEPS.items():
+        name = f"mobileuse-{module}"
+        base = repo / GROUP.replace(".", "/") / name / VERSION / f"{name}-{VERSION}"
+        kind = "jar" if module == "protocol" else "aar"
+        yield name, base, kind, edges
+
+
+def sdk_artifacts(repo):
+    for _, base, kind, _ in sdk_modules(repo):
+        for suffix in (f".{kind}", ".module", ".pom", "-sources.jar", "-javadoc.jar"):
+            yield Path(f"{base}{suffix}")
 
 
 def check_metadata(jar):
@@ -124,15 +139,11 @@ def check_classes(path):
         return check_metadata(jar)
 
 
-def sdk_artifacts(repo):
-    for module, edges in DEPS.items():
-        name = f"mobileuse-{module}"
-        directory = repo / GROUP.replace(".", "/") / name / VERSION
-        base = directory / f"{name}-{VERSION}"
+def check_repository(repo):
+    for name, base, kind, edges in sdk_modules(repo):
         pom = ET.parse(f"{base}.pom").getroot()
         for element in pom.iter():
             element.tag = element.tag.split("}")[-1]
-        kind = "jar" if module == "protocol" else "aar"
         for field, expected in [
             ("groupId", GROUP), ("artifactId", name), ("version", VERSION), ("packaging", kind)
         ]:
@@ -144,13 +155,12 @@ def sdk_artifacts(repo):
         check_dependencies(base, pom, edges)
         count = check_classes(Path(f"{base}.{kind}"))
         print(f"{base.name}: Kotlin metadata 2.0.0 ({count} classes) and stdlib {STDLIB} (POM, java-api, java-runtime)")
-        for suffix in (f".{kind}", ".module", ".pom", "-sources.jar", "-javadoc.jar"):
-            path = Path(f"{base}{suffix}")
-            if suffix.endswith(("jar", "aar")):
-                with ZipFile(path) as archive:
-                    if not any(n.endswith((".kt", ".class", "classes.jar", "index.html")) for n in archive.namelist()):
-                        raise ValueError(f"Empty {path}")
-            yield path
+    for path in sdk_artifacts(repo):
+        if path.suffix in (".jar", ".aar"):
+            with ZipFile(path) as archive:
+                if not any(n.endswith((".kt", ".class", "classes.jar", "index.html")) for n in archive.namelist()):
+                    raise ValueError(f"Empty {path}")
+    xml_locate.check_repository(repo, VERSION)
 
 
 def main():
@@ -159,6 +169,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--key", required=True, help="GPG signing key fingerprint")
     args = parser.parse_args()
+    check_repository(args.repository)
     paths = list(artifacts(args.repository))
     # Only create a deliverable once every signature and checksum has passed.
     output = io.BytesIO()

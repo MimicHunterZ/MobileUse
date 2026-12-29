@@ -32,6 +32,36 @@ class ReleaseTest(unittest.TestCase):
         self.digest = r.stage(self.directory, self.sha, tgz)
         self.data = tgz.read_bytes()
 
+    def test_candidate_checks_staged_maven_files_once_before_writing_manifest(self):
+        repo = self.root / "staging"
+        candidate = self.root / "full"
+        tarball = self.directory / r.TARBALL
+        remote = {}
+        for path in r.bundle.artifacts(repo):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            data = path.name.encode()
+            path.write_bytes(data)
+            for algorithm in ("md5", "sha1", "sha256", "sha512"):
+                Path(f"{path}.{algorithm}").write_text(hashlib.new(algorithm, data).hexdigest())
+            remote[f"{r.CENTRAL}/{path.relative_to(repo)}"] = data
+        with (
+            patch.object(r.bundle, "check_repository") as check,
+            patch.object(r, "read_public", side_effect=remote.__getitem__) as read,
+        ):
+            digest = r.stage(candidate, self.sha, tarball, repo)
+            manifest = r.verify(candidate, self.sha, digest)
+            self.assertEqual(len(manifest["sha256"]), 37)
+            for _ in range(2):
+                self.assertTrue(r.central_exists(candidate, self.sha))
+            self.assertEqual(read.call_count, 2 * 36)
+            check.assert_called_once_with(candidate / "central")
+
+            rejected = self.root / "rejected"
+            check.side_effect = ValueError("invalid Kotlin metadata")
+            with self.assertRaisesRegex(ValueError, "invalid Kotlin metadata"):
+                r.stage(rejected, self.sha, tarball, repo)
+            self.assertFalse((rejected / "manifest.json").exists())
+
     def test_sdk_only_repository_cannot_pass_inventory(self):
         repo = self.directory / "central"
         repo.mkdir()

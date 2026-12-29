@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { CLI } from "./cli.ts";
-import { copyKotlin, externalKotlin, flutterNativeEval, withKotlin } from "./kotlin.ts";
+import { copyKotlin, externalKotlin, withKotlin } from "./kotlin.ts";
 
 const spawnSync = vi.hoisted(() => vi.fn());
 vi.mock("node:child_process", async (original) => ({
@@ -11,9 +11,8 @@ vi.mock("node:child_process", async (original) => ({
   spawnSync,
 }));
 
-const native = { file: "e2e/android/eval.e2e.ts", name: "Kotlin" };
-const routing = { file: "e2e/flutter/eval.e2e.ts", name: flutterNativeEval };
-const logs = { file: "e2e/flutter/logs.e2e.ts", name: "host logs" };
+const native = { tags: ["android-kotlin"] };
+const dart = { tags: [] };
 
 let dir: string;
 let seed: string;
@@ -39,17 +38,20 @@ beforeEach(() => {
   });
 });
 
-test("skips Kotlin setup for iOS, standalone Android logs and filtered Dart tests", () => {
+test("skips Kotlin setup for iOS and Android selections without the Kotlin tag", () => {
   const run = vi.fn();
-  withKotlin(dir, "ios", [routing, logs], run);
-  withKotlin(dir, "android", [{ ...logs, file: "e2e/android/logs.e2e.ts" }], run);
-  withKotlin(dir, "android", [{ ...routing, name: "Dart" }], run);
+  withKotlin(dir, "ios", [native], run);
+  withKotlin(dir, "android", [dart], run);
+  withKotlin(dir, "android", [{ tags: ["other"] }], run);
   expect(run).toHaveBeenCalledTimes(3);
   expect(spawnSync).not.toHaveBeenCalled();
 });
 
-test.each([native, routing, logs])("prepares Kotlin before Vitest for $file", (test) => {
-  withKotlin(dir, "android", [test], () => expect(spawnSync).toHaveBeenCalledOnce());
+test("prepares Kotlin once before Vitest even when multiple suites request it", () => {
+  withKotlin(dir, "android", [dart, native, native], () => {
+    expect(spawnSync).toHaveBeenCalledOnce();
+    expect(existsSync(seed)).toBe(true);
+  });
   expect(existsSync(seed)).toBe(false);
 });
 
@@ -68,7 +70,7 @@ test("shares one installation across suites and cleans up even when a test fails
     }
     throw new Error("test failure");
   };
-  expect(() => withKotlin(dir, "android", [routing, logs], run)).toThrow("test failure");
+  expect(() => withKotlin(dir, "android", [native, native], run)).toThrow("test failure");
   expect(spawnSync).toHaveBeenCalledOnce();
   expect(existsSync(seed)).toBe(false);
   expect(existsSync(join(installed.home, "toolchains/kotlin/1/lib/kotlin-stdlib-1.jar"))).toBe(
