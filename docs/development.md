@@ -46,7 +46,7 @@ Swift 桥接编译和 [Eval 片段编译](../packages/mobileuse-daemon/src/eval/
 |---|---|
 | CLI 帮助、树文本格式或普通 TypeScript 单测 | 无需模拟器。Darwin 专有用例在 Mac 上运行 |
 | 仅改查找、树差异或手势轨迹计算 | 主机运行查询、快照和输入测试。输入命令和轨迹规则保留 CLI 打包检查。改到实际采集、坐标分发或回调时仍运行对应平台 |
-| 双击进度或多指轨迹执行 | 保留打包检查。双击在 Android 输入、iOS 手势页、Flutter 的输入、定位和脚本中验证。多指轨迹按平台验证实际移动、中断恢复和缩放。修改公共输入后端时恢复对应平台的完整输入范围 |
+| 双击进度或多指轨迹执行 | 涉及 iOS 时保留两版系统的安装包验收。双击在 Android 输入、iOS 手势页、Flutter 的输入、定位和脚本中验证。多指轨迹按平台验证实际移动、中断恢复和缩放。修改公共输入后端时恢复对应平台的完整输入范围 |
 | 仅改 Swift 或 Dart 片段解析 | 主机测试与对应编译器检查。改到包装或运行时则验证对应设备入口 |
 | LLDB 通道 | 运行原生 iOS Eval，另在 Flutter iOS 验证原生混排求值和原生日志。共用会话代码变更会选回完整 Flutter Eval |
 | 仅改 SwiftUI 手势规则、文本格式或 Swift JSON 写入 | SwiftPM 测试、协议检查和桥接编译。实际 SwiftUI 读取仍在两版系统验证 |
@@ -62,7 +62,7 @@ Swift 桥接编译和 [Eval 片段编译](../packages/mobileuse-daemon/src/eval/
 
 [路径规则](../scripts/ci-e2e.ts)决定受影响的套件，[设备矩阵](../scripts/ci-matrix.ts)决定宿主与系统版本。直接修改整套测试优先于场景抽样。新增套件时登记[平台和设备要求](../e2e/suites.ts)。移动或删除套件时，在路径规则的 `consumers` 中将旧路径指向接手的套件。确需撤销覆盖时显式登记空列表并写明原因。
 
-原生 Android 使用临时 API 35 x86_64 模拟器。Mac 上并行构建工作区并查找模拟器。首次枚举通过 Xcode 完成初始化。[准备脚本](../scripts/ci-ios.sh)确认启动脚本指向同一份 Apple `simctl` 后，本作业后续直接运行它，避免每次调用都执行 `xcodebuild -runFirstLaunch`。
+原生 Android 使用临时 API 35 x86_64 模拟器。Mac 上并行构建工作区并查找模拟器。首次枚举通过 Xcode 完成初始化。[准备脚本](../scripts/ci-ios.sh)确认启动脚本指向同一份 Apple `simctl` 后，本作业通过 `PATH` 查找的 `xcrun simctl` 直接运行该工具，避免每次调用都执行 `xcodebuild -runFirstLaunch`。
 
 Flutter iOS 在开机前构建宿主并编译分配给该作业的片段。各批次复用本次构建，仍需安装、启动和核对应用回调。需要 LLDB 时提前查找调试器并运行 `--help`。同一作业内复用路径和符号索引，每次原生求值仍独立附加和断开。
 

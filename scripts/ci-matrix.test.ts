@@ -609,10 +609,12 @@ test("checks real double taps and multi-touch without unrelated inputs or missin
       .jobs.flatMap((j) => j.batches)
       .find((b) => b.app === "flutter" && b.suites.includes("input"));
   expect(runs(double)).toEqual([
+    "18-5 ios/package",
     "26-0 flutter/input",
     "26-0 flutter/locate",
     "26-0 flutter/run-input",
     "26-0 ios/catalog",
+    "26-0 ios/package",
     "api-35 android/input",
   ]);
   expect(flutterInput(double)?.only).toEqual(["doubletap 双击"]);
@@ -620,12 +622,23 @@ test("checks real double taps and multi-touch without unrelated inputs or missin
     devicePlan([double]).jobs.find((j) => j.id === "ios-26-0-native")?.batches[0]?.only,
   ).toEqual(["gestures"]);
   expect(runs(indigo)).toEqual([
+    "18-5 ios/package",
     "18-5 ios/swipe",
     "26-0 flutter/input",
+    "26-0 ios/package",
     "26-0 ios/swiftui-tap",
     "26-0 ios/swipe",
   ]);
   expect(runs(java)).toEqual(["api-35 android/input"]);
+  expect(devicePlan([java]).manual).toContainEqual(
+    expect.objectContaining({ host: "flutter-android", id: "flutter/input" }),
+  );
+  for (const file of [double, tracks, indigo]) {
+    expect(
+      workflowPlan([file]).installed.map((job) => job.runtime),
+      file,
+    ).toEqual(["18-5", "26-0"]);
+  }
   expect(runs(tracks)).toEqual([...runs(indigo), ...runs(java)]);
   expect(flutterInput(indigo, tracks)?.only).toEqual(["gesture 多指手势"]);
   for (const file of [double, tracks, indigo, java])

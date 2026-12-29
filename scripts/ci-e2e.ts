@@ -460,6 +460,7 @@ function targets(path: string): SuiteId[] | "full" {
       return [
         "android/input",
         "ios/catalog",
+        "ios/package",
         "flutter/input",
         "flutter/locate",
         "flutter/run-input",
@@ -467,7 +468,7 @@ function targets(path: string): SuiteId[] | "full" {
     if (command === "gesture") {
       const side = nativeSide(path);
       if (side === "android") return ["android/input", "flutter/input"];
-      const hosts: SuiteId[] = ["ios/swipe", "ios/swiftui-tap", "flutter/input"];
+      const hosts: SuiteId[] = ["ios/package", "ios/swipe", "ios/swiftui-tap", "flutter/input"];
       return side === "ios" ? hosts : ["android/input", ...hosts];
     }
     if (file.startsWith("input/adb-") || isAndroidTouchHelper(path))
