@@ -146,6 +146,8 @@ export function prepareHosts(suites: ReadonlySet<string>) {
   if (["input", "geometry", "package", "reconnect"].some((suite) => suites.has(suite)))
     build("Geometry");
   if (suites.has("input")) build("LegacyGeometry");
+  if (suites.has("occlusion")) build("Occlusion");
+  if (suites.has("swipe") || suites.has("lifecycle")) build("Lifecycle");
   if (suites.has("locate")) build("LocateScene");
   if (suites.has("locate") || suites.has("identity")) build("Locate");
   if (["eval", "session", "catalog", "swiftui-tap", "swipe"].some((suite) => suites.has(suite)))
