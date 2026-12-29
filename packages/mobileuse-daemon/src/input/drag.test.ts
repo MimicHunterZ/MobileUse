@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { AdbInput } from "./adb-input.ts";
 import { adbError } from "./adb-shell.ts";
 import { prepareGesture } from "./input-gesture.ts";
+import { SimulatorInput } from "./simulator-input.ts";
 
 const screen = { width: 200, height: 400, rotation: 0 };
 const start = {
@@ -19,6 +20,41 @@ const drag = {
   deadlineMs: 1000,
 } as const;
 const { quantize } = new AdbInput("adb");
+
+it("preserves both bound endpoints and all three drag timings on both platforms", () => {
+  const end = { ...start, shape: { paths: [], bounds: { x: 96, y: 256, width: 48, height: 64 } } };
+  const input = { ...drag, end: { ref: 2 }, holdMs: 800, durationMs: 400, pauseMs: 300 };
+  for (const display of [new AdbInput("adb"), new SimulatorInput()]) {
+    expect(prepareGesture(input, screen, { start, end }, display.quantize)).toEqual({
+      action: "drag",
+      point: { x: 40, y: 60 },
+      end: { x: 120, y: 288 },
+      holdMs: 800,
+      durationMs: 400,
+      pauseMs: 300,
+    });
+  }
+});
+
+it("uses the five exposed pixels and rejects a reference fully covered by the keyboard or system bars", () => {
+  const tap = { action: "tap", target: drag.target, deadlineMs: 1000 } as const;
+  for (const { quantize } of [new AdbInput("adb"), new SimulatorInput()]) {
+    for (const key of ["imeRegions", "systemRegions"]) {
+      const prepare = (y: number) =>
+        prepareGesture(
+          tap,
+          {
+            ...screen,
+            [key]: [{ x: 0, y, width: screen.width, height: screen.height - y }],
+          },
+          { start },
+          quantize,
+        );
+      expect(prepare(45)).toEqual({ action: "tap", point: { x: 40, y: 42 } });
+      expect(() => prepare(40)).toThrow(expect.objectContaining({ code: "NOT_HITTABLE" }));
+    }
+  }
+});
 
 it.each(["swipe", "drag"] as const)(
   "keeps an omitted %s distance on screen and rejects explicit overflow",

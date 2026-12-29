@@ -48,8 +48,41 @@ import Testing
     #expect(actions.actionParams?.longClick == nil)
 }
 
+@Test func directAndCombinedGesturesPreserveOnlySupportedActions() {
+    let pinch = GestureTree.pinch(.init(minimumScaleDelta: 0.25))
+    let rotate = GestureTree.rotate(.init(minimumAngleDelta: 0.5))
+    var actions = GestureActions()
+    for ignored in [GestureTree.unknown(.init()), .physicalButtonPress(.init()),
+                    .tap(.init(count: 3)), .simultaneous(.init(children: [pinch, rotate]))] {
+        ignored.collect(into: &actions)
+    }
+    #expect(actions.kinds.isEmpty)
+    GestureTree.drag(.init(minimumDistance: 15)).collect(into: &actions)
+    pinch.collect(into: &actions)
+    rotate.collect(into: &actions)
+    #expect(actions.kinds == [.drag, .pinch, .rotate])
+    #expect(actions.actionParams?.drag?.minimumDistance == 15)
+
+    var control = GestureActions()
+    control.add(.click)
+    control.addLongClick(.init(minimumDurationMs: 500))
+    control.add(.doubleClick)
+    control.addSwipe(.init(direction: .left))
+    control.add(.drag)
+    control.add(.pinch)
+    control.add(.rotate)
+    #expect(control.kinds == [.click, .longClick, .doubleClick, .swipe, .drag, .pinch, .rotate])
+    #expect(control.actionParams == ActionParams(longClick: .init(minimumDurationMs: 500), swipe: .init(direction: .left)))
+    control.addSwipe(.init(direction: .right))
+    #expect(control.actionParams?.swipe == nil)
+}
+
 @Test func localizedTextKeepsPositionsEscapesAndMissingArguments() {
-    let args: [SwiftUIReflection.ResolvedFormatArg] = [.string("本地"), .signedInt(3)]
+    let classify = SwiftUIReflection.classifyFormatValue
+    let args = [classify("本地"), classify(3)]
+    #expect([1, 2].map { SwiftUIReflection.formatLocalized("Row %lld", arguments: [classify($0)]) } == ["Row 1", "Row 2"])
+    #expect(SwiftUIReflection.formatLocalized("%llu", arguments: [classify(UInt64(5))]) == "5")
+    #expect(SwiftUIReflection.formatLocalized("%.0f", arguments: [classify(7.0)]) == "7")
     #expect(SwiftUIReflection.formatLocalized("%2$lld · %1$@ %%", arguments: args) == "3 · 本地 %")
     #expect(SwiftUIReflection.formatLocalized("%lld / %@ / %d", arguments: args) == "本地 / 3 / %d")
     #expect(SwiftUIReflection.formatLocalized("%#@missing", arguments: args) == "%#@missing")
