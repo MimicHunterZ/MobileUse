@@ -114,6 +114,26 @@ Future<void> start() async {
       }
     });
   }
+  if (scene == 'swipe' && Platform.isIOS) {
+    final trace = File('${Directory.systemTemp.path}/swipe-$pid')..writeAsStringSync('');
+    final frames = StringBuffer();
+    final clock = Stopwatch();
+    var down = Duration.zero;
+    GestureBinding.instance.pointerRouter.addGlobalRoute((event) {
+      if (event is PointerDownEvent) {
+        down = event.timeStamp;
+        clock..reset()..start();
+        frames.clear();
+      }
+      if (!clock.isRunning) return;
+      final platformUs = (event.timeStamp - down).inMicroseconds;
+      frames.writeln('${event.pointer} ${event.runtimeType} $platformUs ${clock.elapsedMicroseconds} ${event.position}');
+      if (event is PointerUpEvent || event is PointerCancelEvent) {
+        clock.stop();
+        trace.writeAsStringSync(frames.toString(), mode: FileMode.append);
+      }
+    });
+  }
   final directory = scene == 'menu' ? await menu() : null;
   runApp(
     MaterialApp(

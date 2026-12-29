@@ -30,10 +30,14 @@ export function selectedDevice() {
 
 // Vitest isolates each suite in its own worker. The runner schedules them serially.
 export function oncePerRun(key: string, prepare: () => void) {
-  const directory = join(runDirectory(), ".setup");
+  prepareOnce(runDirectory(), key, prepare);
+}
+
+export function prepareOnce(root: string, key: string, prepare: () => void) {
+  const directory = join(root, ".setup");
   const marker = join(directory, key);
   if (existsSync(marker)) return;
   mkdirSync(directory, { recursive: true });
-  measure(runDirectory(), key, prepare);
+  measure(root, key, prepare);
   writeFileSync(marker, "");
 }

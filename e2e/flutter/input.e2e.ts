@@ -1,10 +1,12 @@
 import { once } from "node:events";
+import { existsSync, readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { RawNode } from "@mimichunterz/mobileuse-protocol";
-import { afterAll, expect } from "vitest";
+import { afterAll, expect, onTestFailed } from "vitest";
 import { parseMobileUseJson } from "../shared/cli.ts";
 import {
   api,
+  appTempFile,
   catalog,
   checkDiff,
   device,
@@ -296,6 +298,14 @@ testScene("dual", async (entry) => {
 });
 testScene("swipe", async (entry) => {
   const view = await open(entry);
+  if (ios)
+    onTestFailed(() => {
+      const trace = appTempFile(`swipe-${view.pid}`);
+      if (existsSync(trace))
+        console.error(
+          `pointer event platformUs deliveryUs position\n${readFileSync(trace, "utf8")}`,
+        );
+    });
   const row = view.tagged("item-1");
   const id = ref(row);
   const receipt = mobileuse("tap", id, ...target);

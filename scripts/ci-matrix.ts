@@ -228,6 +228,17 @@ export function devicePlan(paths: string[]): DevicePlan {
   return { full, jobs, manual };
 }
 
+function firstSwiftHost(batches: Batch[]) {
+  const suites = batches.filter((batch) => batch.app === "ios").flatMap((batch) => batch.suites);
+  if (suites.includes("locate")) return "LocateScene";
+  if (suites.includes("identity")) return "Locate";
+  if (suites.some((s) => ["input", "package", "geometry", "reconnect"].includes(s)))
+    return "Geometry";
+  if (suites.some((s) => ["catalog", "eval", "session", "swipe", "swiftui-tap"].includes(s)))
+    return "Demo";
+  return "";
+}
+
 export function macMatrix(plan: DevicePlan) {
   return plan.jobs.flatMap(({ id, runtime, batches }) => {
     if (runtime === "offline" || runtime === "api-35") return [];
@@ -237,6 +248,7 @@ export function macMatrix(plan: DevicePlan) {
         id,
         runtime,
         device: runtimes[runtime],
+        prebuild: firstSwiftHost(batches),
         flutter: batches.some((batch) => batch.app === "flutter"),
         lldb: batches.some(
           (batch) =>

@@ -51,6 +51,18 @@ test("all registered files select their own suite on every applicable host", () 
   }
 });
 
+test("prebuilds only Swift hosts that will be installed by this job", () => {
+  const prebuild = (suite: string) =>
+    macMatrix(devicePlan([`e2e/${suite}.e2e.ts`])).map((job) => job.prebuild);
+  expect(prebuild("ios/swipe")).toEqual(["Demo", "Demo"]);
+  expect(prebuild("ios/eval")).toEqual(["Demo"]);
+  expect(prebuild("ios/package")).toEqual(["Geometry", "Geometry"]);
+  expect(prebuild("ios/identity")).toEqual(["Locate", "Locate"]);
+  expect(prebuild("ios/locate")).toEqual(["LocateScene", "LocateScene"]);
+  expect(prebuild("ios/logs")).toEqual([""]);
+  expect(prebuild("flutter/eval")).toEqual([""]);
+});
+
 test("only native Eval and Flutter log producers need the debugger before simulator boot", () => {
   const needsDebugger = (path: string) =>
     macMatrix(devicePlan([path]))

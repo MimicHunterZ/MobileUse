@@ -27,6 +27,15 @@ selected=$(xcrun simctl list devices available --json |
   jq -er --arg runtime "com.apple.CoreSimulator.SimRuntime.iOS-$IOS_RUNTIME" --arg name "$IOS_MODEL" \
     '[.devices[$runtime][] | select(.name == $name)] | if length == 1 then .[0].udid else error("Expected one simulator") end')
 selected_at=$SECONDS
+if [[ -n "$CI_PREBUILD" ]]; then
+  mkdir -p artifacts
+  builds=$(mktemp -d "$PWD/artifacts/ios-builds.XXXXXX")
+  export MOBILEUSE_E2E_IOS_BUILDS="$builds"
+  MOBILEUSE_E2E_DEVICE="$selected" node --input-type=module <<'NODE'
+import { build } from "./e2e/ios/host.ts";
+build(process.env.CI_PREBUILD);
+NODE
+fi
 wait "$prepare_pid"
 prepare_pid=""
 
