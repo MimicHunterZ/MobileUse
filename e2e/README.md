@@ -114,7 +114,9 @@ MOBILEUSE_E2E_GRADLE_9=/path/to/gradle-9.6.0/bin/gradle pnpm e2e android --suite
 
 ## iOS 源码定位
 
-`pnpm e2e ios --suite locate --device "$UDID"` 构建 Locate 和 LocateScene 两个独立宿主。需要 Python 3 和 Xcode 自带的 SwiftSyntax、ibtool、atos。[定位套件](ios/locate.e2e.ts)通过真实 CLI 验证 WindowGroup 内直接声明的控件、同名按钮、跨查询复用和替换后的引用失效、条件分支、列表重排与滚动、嵌套调用、Storyboard、重复实例化的 XIB、损坏和缺失的标记以及 UIKit 创建行。[身份套件](ios/identity.e2e.ts) 单独验证 SwiftUI 控件重建、旧号拒发和回调次数。可在同一轮用 `--suite locate --suite identity` 复用 Locate 宿主。构建参数与用户接入见 [iOS SDK](../sdk/ios/README.md#源码定位)。
+`pnpm e2e ios --suite locate --device "$UDID"` 构建 Locate 和 LocateScene 两个独立宿主。需要 Python 3 和 Xcode 自带的 SwiftSyntax、ibtool、atos。[定位套件](ios/locate.e2e.ts)通过真实 CLI 验证 WindowGroup 内直接声明的控件、同名按钮、跨查询复用和替换后的引用失效、条件分支、列表重排与滚动、嵌套调用、Storyboard、重复实例化的 XIB、损坏和缺失的标记以及 UIKit 创建行。[身份套件](ios/identity.e2e.ts)单独验证 SwiftUI 控件重建、旧号拒发和回调次数。
+
+同一轮可用 `--suite locate --suite identity` 复用 Locate 宿主。每个套件分别启动守护进程并持有设备锁。每条用例独立启动应用，核对进程和 SDK 连接，结束时终止应用并确认连接消失。构建参数与用户接入见 [iOS SDK](../sdk/ios/README.md#源码定位)。
 
 ## Flutter 源码定位
 

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { afterAll, beforeAll } from "vitest";
 import { parse } from "yaml";
 import { createMobileUse, type MobileUse } from "../shared/cli.ts";
 import { runDirectory } from "../shared/run.ts";
@@ -107,23 +108,54 @@ export function session(mobileuse: MobileUse, pid: number, bundle: string, lock:
   return active;
 }
 export type Session = ReturnType<typeof session>;
-export async function run(
-  host: string,
-  args: string[],
-  verify: (s: Session) => Promise<void> | void,
-  mask?: number,
-) {
+type Verify = (s: Session) => Promise<void> | void;
+
+function acquire(mobileuse: MobileUse): string {
+  return measure(runDirectory(), "acquire device", () => mobileuse("lock", "-d", device).lockId);
+}
+
+function release(mobileuse: MobileUse, lockId: string) {
+  const result = mobileuse("unlock", "--lock", lockId);
+  assert(result.released && result.lockId === lockId && result.deviceId === device);
+}
+
+// Only for suites that keep the same lock. Each launch still owns a fresh SDK connection.
+export function shareDevice(...hosts: string[]) {
+  let mobileuse: MobileUse;
+  let lock: string;
+  beforeAll(() => {
+    for (const host of hosts) install(device, host);
+    mobileuse = createMobileUse();
+    lock = acquire(mobileuse);
+  });
+  afterAll(() => {
+    try {
+      if (lock) release(mobileuse, lock);
+    } finally {
+      mobileuse?.close();
+    }
+  });
+  return async (host: string, args: string[], verify: Verify) => {
+    const { bundle } = install(device, host);
+    const pid = launch(device, bundle, args);
+    try {
+      await waitApp(mobileuse, device, bundle, pid);
+      await verify(session(mobileuse, pid, bundle, lock));
+    } finally {
+      sim("terminate", device, bundle);
+      await waitApp(mobileuse, device, bundle, null);
+    }
+  };
+}
+
+export async function run(host: string, args: string[], verify: Verify, mask?: number) {
   const { bundle } = install(device, host);
   const mobileuse = createMobileUse();
   let launched = false;
   try {
     // Resolve the device and start the daemon before competing with a cold
     // simulator launch. Do not repeat either operation on timeout.
-    const lock = measure(
-      runDirectory(),
-      "acquire device",
-      () => mobileuse("lock", "-d", device).lockId,
-    );
+    const lock = acquire(mobileuse);
     let active: Session | undefined;
     try {
       const pid = launch(device, bundle, args, mask);
@@ -132,9 +164,7 @@ export async function run(
       active = session(mobileuse, pid, bundle, lock);
       await verify(active);
     } finally {
-      const lockId = active?.lock ?? lock;
-      const result = mobileuse("unlock", "--lock", lockId);
-      assert(result.released && result.lockId === lockId && result.deviceId === device);
+      release(mobileuse, active?.lock ?? lock);
     }
   } finally {
     try {
