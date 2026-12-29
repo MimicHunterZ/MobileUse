@@ -2,7 +2,15 @@ import assert from "node:assert/strict";
 import type { Demo, Platform } from "../e2e/shared/scenarios.ts";
 import type { Batch } from "../e2e/shared/selection.ts";
 import { type SuiteId, suitePlan } from "../e2e/suites.ts";
-import { isAndroidSemantics, isCodeMode, nativeSide, planE2E } from "./ci-e2e.ts";
+import {
+  isAndroidSemantics,
+  isCodeMode,
+  isDartEvalImplementation,
+  isGenerator,
+  nativeSide,
+  planE2E,
+  suiteIds,
+} from "./ci-e2e.ts";
 
 export const runtimes = {
   "18-5": "iPhone 16 Pro",
@@ -21,6 +29,7 @@ export interface DeviceJob {
 
 export interface DevicePlan {
   full: boolean;
+  release: boolean;
   jobs: DeviceJob[];
   manual: { id: SuiteId; host: Host; reason: string }[];
 }
@@ -59,27 +68,29 @@ function batch(app: Demo, platform: Platform, suites: string[], only?: string[])
   return { app, platform, suites, ...(only && { only }) };
 }
 
-// Full CI preserves the stable smoke matrix. Direct edits may select additional suites.
-export function devicePlan(paths: string[]): DevicePlan {
-  const { full, affected } = planE2E(paths);
+export function devicePlan(paths: string[], release = false): DevicePlan {
+  const { full: fallback, affected } = planE2E(
+    release ? suiteIds.map((id) => `e2e/${id}.e2e.ts`) : paths,
+  );
+  const full = release || fallback;
   const jobs: DeviceJob[] = [];
   const manual: DevicePlan["manual"] = [];
   const ios = new Set<string>();
   const native = new Set<string>();
   const flutter = new Set<string>();
   const both = new Set(dual);
-  let apk = full;
-  let release = false;
+  let apk = full || paths.some(isGenerator);
+  let flutterApk = false;
   const instrumentation =
     full ||
     paths.some(
       (path) =>
         !isAndroidSemantics(path) &&
-        /^(demos\/android\/(?!src\/logs\/)|sdk\/android\/(mobileuse-(core|sdk|compose)\/(src\/(main|androidTest)\/|build\.gradle\.kts$)|settings\.gradle))/.test(
+        /^(demos\/android\/(?!src\/logs\/)|sdk\/android\/(mobileuse-(core|sdk|compose|transport|protocol)\/(src\/(main|androidTest)\/|build\.gradle\.kts$)|settings\.gradle))/.test(
           path,
         ),
     );
-  if (full) {
+  if (fallback) {
     for (const suite of baseline) ios.add(suite);
     native.add("run");
     flutter.add("run-input");
@@ -91,6 +102,8 @@ export function devicePlan(paths: string[]): DevicePlan {
   for (const { id, paths: reasons } of affected) {
     const scripts = scriptTests[id];
     if (!full && scripts && reasons.every(isCodeMode)) subsets.set(id, scripts);
+    if (!full && id === "flutter/input" && reasons.every(isDartEvalImplementation))
+      subsets.set(id, ["dual 双引擎坐标", "remount 重新挂载视图"]);
     if (
       id === "android/catalog" &&
       instrumentation &&
@@ -111,7 +124,7 @@ export function devicePlan(paths: string[]): DevicePlan {
     const [app, name] = id.split("/") as [Demo, string];
     if (id === "android/locate-apk") apk = true;
     else if (id === "flutter/release")
-      release ||= reasons.some((path) => nativeSide(path) !== "ios");
+      flutterApk ||= reasons.some((path) => nativeSide(path) !== "ios");
     else if (app === "android") native.add(name);
     else if (app === "ios") {
       const plan = suitePlan("ios", "ios", [name]);
@@ -123,7 +136,7 @@ export function devicePlan(paths: string[]): DevicePlan {
         });
       } else {
         ios.add(name);
-        if (reasons.some((path) => /SwiftUI|\/indigo\.m$|\/orientation\.c$/.test(path)))
+        if (release || reasons.some((path) => /SwiftUI|\/indigo\.m$|\/orientation\.c$/.test(path)))
           both.add(name);
       }
     } else {
@@ -158,7 +171,7 @@ export function devicePlan(paths: string[]): DevicePlan {
     batchesFor("android", "android", [...native].sort()),
     instrumentation,
   );
-  if (release) push("flutter-apk", "offline", [batch("flutter", "android", ["release"])]);
+  if (flutterApk) push("flutter-apk", "offline", [batch("flutter", "android", ["release"])]);
   for (const runtime of Object.keys(runtimes) as Runtime[]) {
     const buckets = new Map<string, string[]>();
     function add(group: string, suite: string) {
@@ -180,7 +193,7 @@ export function devicePlan(paths: string[]): DevicePlan {
     for (const [group, names] of buckets) {
       const regular = names.filter((n) => n !== "reconnect");
       const batches = batchesFor("ios", "ios", regular);
-      if (full && runtime === "26-0" && group === "input" && !ios.has("swiftui-tap"))
+      if (fallback && runtime === "26-0" && group === "input" && !ios.has("swiftui-tap"))
         batches.push(batch("ios", "ios", ["swiftui-tap"], [compact]));
       // Reboot runs last and never shares the Vitest process with other suites.
       if (names.includes("reconnect")) batches.push(batch("ios", "ios", ["reconnect"]));
@@ -189,7 +202,7 @@ export function devicePlan(paths: string[]): DevicePlan {
   }
   if (flutter.size)
     push("flutter-ios-26-0", "26-0", batchesFor("flutter", "ios", [...flutter].sort()));
-  if (full) {
+  if (fallback) {
     for (const [id, host, reason] of [
       ["flutter/run-input", "flutter-android", "ARM64 Android"],
       ["ios/multi", "ios", "two iPhones"],
@@ -199,7 +212,7 @@ export function devicePlan(paths: string[]): DevicePlan {
         manual.push({ id, host, reason });
   }
   assert.equal(new Set(jobs.map((job) => job.id)).size, jobs.length);
-  return { full, jobs, manual };
+  return { full, release, jobs, manual };
 }
 
 export function macMatrix(plan: DevicePlan) {

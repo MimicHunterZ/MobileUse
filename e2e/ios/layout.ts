@@ -1,16 +1,8 @@
 import assert from "node:assert/strict";
-import { type Item, one, type Rect, tagged, walk } from "./nodes.ts";
+import { compare, edges, layoutText } from "./layout-frame.ts";
+import { type Item, one, tagged, walk } from "./nodes.ts";
 
-export function edges({ x, y, width, height }: Rect) {
-  return [x, y, x + width, y + height] as const;
-}
-export function compare(actual: readonly number[], expected: readonly number[]) {
-  assert(
-    actual.every((v, i) => Math.abs(v - Number(expected[i])) <= 1),
-    JSON.stringify({ actual, expected }),
-  );
-}
-export function layout(step: string, nodes: Item[], scale: number, tree?: Item[]) {
+export function checkLayout(step: string, nodes: Item[], scale: number, tree?: Item[]) {
   const scrolled = step !== "initial";
   const tag = tagged(nodes);
   assert.deepEqual(
@@ -37,7 +29,7 @@ export function layout(step: string, nodes: Item[], scale: number, tree?: Item[]
   }
   const displayed = tree && new Set(walk(tree).map((n) => n.id));
   function text(value: string) {
-    const match = one(nodes.filter((n) => n.text === value));
+    const match = layoutText(nodes, value);
     if (displayed) assert.equal(displayed.has(match.id), !match.visibility);
     return match;
   }
@@ -100,5 +92,4 @@ export function layout(step: string, nodes: Item[], scale: number, tree?: Item[]
     const end = edges(viewport)[3];
     assert(top < end && end < bottom);
   }
-  return { native, label, text };
 }

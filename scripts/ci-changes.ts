@@ -3,8 +3,11 @@ import { appendFileSync, readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import {
   isAndroidTouchHelper,
+  isCliEntry,
   isDocumentation,
+  isGenerator,
   isGesturePlanning,
+  isSnapshotAssertion,
   planE2E,
   unmappedSuites,
 } from "./ci-e2e.ts";
@@ -26,7 +29,17 @@ type Check = (typeof all)[number];
 function affected(path: string): readonly Check[] {
   const under = (...dirs: string[]) => dirs.some((dir) => path.startsWith(`${dir}/`));
   if (isDocumentation(path)) return [];
+  if (isGenerator(path)) return all;
+  if (under("scripts/protocol-compile-probes"))
+    return ["ios", "ios_bridge", "dart", "flutter_android"];
   if (
+    isCliEntry(path) ||
+    /^packages\/cli\/src\/(daemon-client|commands\/(input|run)|definitions\/(input|gestures|run))\.ts$/.test(
+      path,
+    ) ||
+    /^packages\/mobileuse-daemon\/src\/(daemon-bin|server|lock-manager|input\/input-display|snapshot\/ref-space|session\/[^.]+|discovery\/(?!adb-|simctl-)[^.]+)\.ts$/.test(
+      path,
+    ) ||
     under(
       ".agents/skills/mobileuse",
       "packages/cli/skill",
@@ -80,7 +93,7 @@ export function selectChecks(paths: string[], plan = devicePlan(paths)) {
   if (plan.jobs.some((job) => job.batches.some((b) => b.suites.includes("package"))))
     checks.add("tarball");
   return {
-    docs_only: paths.length > 0 && paths.every(isDocumentation),
+    docs_only: !plan.full && paths.every(isDocumentation),
     android: checks.has("android"),
     ios: checks.has("ios"),
     ios_bridge: checks.has("ios_bridge"),
@@ -116,12 +129,14 @@ export const flutterVersions = ["3.35.0", "3.47.6", "3.50.3"];
 
 function usesOslogReplay(path: string) {
   return (
+    isCliEntry(path) ||
+    isGenerator(path) ||
     path === "demos/ios/Sources/Host/Console.swift" ||
     /^packages\/mobileuse-daemon\/src\/logs\/(ios|ios-events|platform|query)\.ts$/.test(path) ||
     /^packages\/mobileuse-daemon\/test\/(fixtures\/oslog\/.+|oslog-replay\.test\.ts|log-replay\.ts)$/.test(
       path,
     ) ||
-    /^packages\/cli\/src\/((commands|definitions)\/logs|log-pipe|execute|index|bin)\.ts$/.test(path)
+    /^packages\/cli\/src\/((commands|definitions)\/logs|log-pipe)\.ts$/.test(path)
   );
 }
 
@@ -129,13 +144,16 @@ function usesSnapshotReplay(path: string) {
   if (isDocumentation(path) || path.endsWith(".test.ts")) return false;
   if (
     path === "Package.swift" ||
+    isCliEntry(path) ||
+    isGenerator(path) ||
     isGesturePlanning(path) ||
+    isSnapshotAssertion(path) ||
     path.startsWith("sdk/ios/Sources/") ||
     path.startsWith("sdk/ios/Tests/SnapshotReplay/")
   )
     return true;
   if (
-    /^e2e\/ios\/(gestures|nodes|interactions|swiftui|layout)\.ts$/.test(path) ||
+    /^e2e\/ios\/(nodes|interactions|gesture-points|layout-frame)\.ts$/.test(path) ||
     /^demos\/ios\/Sources\/Host\/(Demo|Interactions|SwiftUISample|SwiftUILayout)\.swift$/.test(
       path,
     ) ||
@@ -144,7 +162,7 @@ function usesSnapshotReplay(path: string) {
   )
     return true;
   if (path.startsWith("packages/cli/src/"))
-    return /^(bin|index|execute|output|call-daemon|daemon-client|argv|definitions\/(commands|tree|targets|runtime|options))\.ts$/.test(
+    return /^(output|daemon-client|argv|commands\/(find|input)|definitions\/(tree|input|gestures))\.ts$/.test(
       path.slice("packages/cli/src/".length),
     );
   if (!path.startsWith("packages/mobileuse-daemon/src/")) return false;
@@ -154,8 +172,8 @@ function usesSnapshotReplay(path: string) {
   );
 }
 
-export function workflowPlan(paths: string[]) {
-  const plan = devicePlan(paths);
+export function workflowPlan(paths: string[], release = false) {
+  const plan = devicePlan(paths, release);
   const checks = selectChecks(paths, plan);
   const matrix = macMatrix(plan);
   const mac = matrix.filter((row) => !row.tarball);
@@ -164,13 +182,30 @@ export function workflowPlan(paths: string[]) {
   const android = plan.jobs.some((job) => job.id === "android-device");
   const snapshotReplay = plan.full || paths.some(usesSnapshotReplay);
   const oslogReplay = plan.full || paths.some(usesOslogReplay);
+  const bothSnippets =
+    plan.full ||
+    paths.some((path) =>
+      /^packages\/mobileuse-daemon\/src\/eval\/(check-snippets|comments)\.ts$/.test(path),
+    );
+  const swiftSnippet =
+    bothSnippets ||
+    paths.some((path) => /^packages\/mobileuse-daemon\/src\/eval\/swift(-parser)?\.ts$/.test(path));
+  const dartSnippet =
+    bothSnippets ||
+    paths.some((path) => /^packages\/mobileuse-daemon\/src\/eval\/dart(-parser)?\.ts$/.test(path));
   const required = {
     changes: true,
     typescript: !checks.docs_only,
     android: checks.android,
     ios: checks.ios,
     flutter: checks.dart || checks.flutter_android,
-    "mac-host": checks.darwin || checks.tarball || snapshotReplay || oslogReplay,
+    "mac-host":
+      checks.darwin ||
+      checks.tarball ||
+      snapshotReplay ||
+      oslogReplay ||
+      swiftSnippet ||
+      dartSnippet,
     "android-device": android,
     apk: apk.length > 0,
     simulator: mac.length > 0,
@@ -180,6 +215,8 @@ export function workflowPlan(paths: string[]) {
     required,
     snapshotReplay,
     oslogReplay,
+    swiftSnippet,
+    dartSnippet,
     jobs: plan.jobs,
     // Reuse the Flutter SDK already installed for iOS E2E whenever possible.
     // A Swift-only change must still compile the bridge without booting iOS.
@@ -198,8 +235,16 @@ function report(paths: string[], workflow: ReturnType<typeof workflowPlan>) {
   const lines = [
     `**${scope}**`,
     "",
+    ...(plan.release
+      ? [
+          "Release regression · all registered suites. Dedicated devices require separate verification.",
+          "",
+        ]
+      : []),
     ...(workflow.gate.snapshotReplay ? ["iOS snapshot replay on `mac-host`", ""] : []),
     ...(workflow.gate.oslogReplay ? ["iOS log replay on `mac-host`", ""] : []),
+    ...(workflow.gate.swiftSnippet ? ["Swift snippet compilation on `mac-host`", ""] : []),
+    ...(workflow.gate.dartSnippet ? ["Dart snippet compilation on `mac-host`", ""] : []),
     ...(workflow.gate.iosBridge
       ? [`Swift bridge compilation: \`${workflow.gate.iosBridge}\``, ""]
       : []),
@@ -247,7 +292,9 @@ function report(paths: string[], workflow: ReturnType<typeof workflowPlan>) {
     }
   }
   lines.push("", "#### Selection details", "");
-  if (plan.full) {
+  if (plan.release) {
+    lines.push("- Release regression: all suites from e2e/suites.ts");
+  } else if (plan.full) {
     const reasons = paths
       .filter((path) => planE2E([path]).full)
       .map((path) => path.replace(/[^a-zA-Z0-9_./-]/g, "?"));
@@ -263,15 +310,18 @@ function report(paths: string[], workflow: ReturnType<typeof workflowPlan>) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
+  const { CI_RELEASE } = process.env;
   const preview = process.argv[2] === "--dry-run";
-  const paths = preview ? process.argv.slice(3) : changedFiles();
-  const workflow = workflowPlan(paths);
+  const release = preview ? process.argv[3] === "--release" : CI_RELEASE === "true";
+  const paths = preview ? process.argv.slice(release ? 4 : 3) : changedFiles();
+  const workflow = workflowPlan(paths, release);
   if (preview) {
     console.log(
       JSON.stringify(
         {
           ...workflow.gate,
           full: workflow.plan.full,
+          release,
           checks: workflow.checks,
           manual: workflow.plan.manual,
           affected: planE2E(paths).affected,

@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vitest";
@@ -123,6 +123,183 @@ test("the default gate includes the old simulator matrix, Android instrumentatio
   expect(mixed.jobs.find((job) => job.id === "ios-26-0-logs")).toBeDefined();
 });
 
+test("the release entry expands all suites with no subsets, separating dedicated devices", () => {
+  const { gate, plan, installed } = workflowPlan([], true);
+  const selected = gate.jobs.flatMap((job) =>
+    job.batches.flatMap((batch) => {
+      expect(batch.only).toBeUndefined();
+      return batch.suites.map((name) => `${job.runtime} ${batch.app}/${name}`);
+    }),
+  );
+  const manual = new Set(["ios/multi", "ios/isolation"]);
+  const expected = suiteIds.flatMap((id) => {
+    if (manual.has(id)) return [];
+    if (id === "android/locate-apk" || id === "flutter/release") return [`offline ${id}`];
+    if (id.startsWith("android/")) return [`api-35 ${id}`];
+    if (id.startsWith("flutter/")) {
+      manual.add(id);
+      return [`26-0 ${id}`];
+    }
+    return [`18-5 ${id}`, `26-0 ${id}`];
+  });
+  expect(selected.sort()).toEqual(expected.sort());
+  expect(plan.manual.map(({ id }) => id).sort()).toEqual([...manual].sort());
+  expect(installed.map((job) => job.runtime)).toEqual(["18-5", "26-0"]);
+  expect(gate.jobs.find((job) => job.id === "android-device")?.instrumentation).toBe(true);
+  const { needs, evidence } = coverage(gate);
+  verifyCI(gate, needs, evidence, "sha");
+  expect(() => verifyCI(gate, needs, coverage(workflowPlan([]).gate).evidence, "sha")).toThrow();
+  const preview = execFileSync(
+    process.execPath,
+    [join(import.meta.dirname, "ci-changes.ts"), "--dry-run", "--release"],
+    { encoding: "utf8" },
+  );
+  expect(JSON.parse(preview)).toMatchObject({
+    release: true,
+    jobs: gate.jobs,
+    manual: plan.manual,
+  });
+});
+
+test("selector changes run in the workspace while device execution and unknown changes keep fallback", () => {
+  const selectors = ["changes", "matrix", "e2e"].flatMap((name) => [
+    `scripts/ci-${name}.ts`,
+    `scripts/ci-${name}.test.ts`,
+  ]);
+  const { gate } = workflowPlan(selectors);
+  expect(gate.jobs).toEqual([]);
+  expect(gate.required.typescript).toBe(true);
+  for (const path of [
+    "scripts/ci-android.sh",
+    "scripts/ci-ios.sh",
+    "scripts/ci-device.ts",
+    "scripts/ci-evidence.ts",
+    "scripts/ci-boot.ts",
+    ".github/workflows/ci.yml",
+    "unclassified.file",
+    "protocol/schema/ui.ts",
+    "packages/rpc/src/connection.ts",
+  ]) {
+    expect(devicePlan([...selectors, path]), path).toEqual(devicePlan([]));
+  }
+});
+
+test("generator edits keep host and APK checks while each generated output selects its platform", () => {
+  const generator = "protocol/codegen/targets.ts";
+  const { gate, checks } = workflowPlan([generator]);
+  expect(checks).toEqual(workflowPlan([]).checks);
+  expect(gate.iosBridge).toBe("ios");
+  expect(gate.jobs.map((job) => job.id)).toEqual(["android-apk"]);
+  const android =
+    "sdk/android/mobileuse-transport/src/main/kotlin/io/github/mimichunterz/mobileuse/transport/GeneratedTransport.kt";
+  const kotlin = workflowPlan([generator, android]);
+  expect(kotlin.mac).toEqual([]);
+  expect(kotlin.installed).toEqual([]);
+  expect(kotlin.gate.jobs.find((job) => job.id === "android-device")?.instrumentation).toBe(true);
+  const swift = "sdk/ios/Sources/MobileUseTransport/GeneratedTransport.swift";
+  const ios = workflowPlan([generator, swift]);
+  expect(ios.gate.iosBridge).toBe("flutter-ios-26-0");
+  expect(ios.gate.required["android-device"]).toBe(false);
+  expect(runs(generator, android, swift)).toEqual(runs(android, swift));
+  const transport = workflowPlan([swift]);
+  expect(transport.gate).toMatchObject({
+    required: { typescript: true, ios: true },
+    snapshotReplay: true,
+    iosBridge: "flutter-ios-26-0",
+  });
+  const protocol = runs("sdk/ios/Sources/MobileUseProtocol/GeneratedProtocol.swift");
+  expect(runs(swift)).toEqual(protocol.filter((id) => !/ios\/(startup|logs)$/.test(id)));
+  expect(runs(swift)).toEqual(
+    expect.arrayContaining(["26-0 ios/eval", "18-5 ios/locate", "26-0 flutter/logs"]),
+  );
+  expect(
+    runs(swift, "sdk/ios/Sources/MobileUseRuntime/MobileUseRuntime.m", "e2e/ios/logs.e2e.ts"),
+  ).toEqual(protocol);
+  expect(devicePlan([swift, "protocol/schema/ui.ts"]).full).toBe(true);
+});
+
+test("SwiftUI readers retain native hosts while provider selection also covers Flutter", () => {
+  const prefix = "sdk/ios/Sources/MobileUseUIKit/SwiftUI";
+  const provider = `${prefix}Provider.swift`;
+  const selected = runs(provider);
+  expect(selected).toContain("26-0 flutter/catalog");
+  expect(selected).toContain("18-5 ios/catalog");
+  expect(selected).toContain("26-0 ios/catalog");
+  expect(runs(`${prefix}NewReader.swift`)).toEqual(selected);
+  for (const name of [
+    "Runtime",
+    "Parser",
+    "AttributeGraph",
+    "Identity",
+    "Text",
+    "Interactions",
+    "Mounts",
+  ]) {
+    const file = `${prefix}${name}.swift`;
+    const { gate } = workflowPlan([file]);
+    expect(gate).toMatchObject({ required: { ios: true }, iosBridge: "ios", snapshotReplay: true });
+    expect(runs(file), file).toEqual(selected.filter((id) => id !== "26-0 flutter/catalog"));
+    expect(runs(file, provider)).toEqual(selected);
+  }
+});
+
+test("CocoaPods source links keep bridge and link checks without broadening the SDK change", () => {
+  const root = "sdk/flutter/mobileuse_flutter/ios/";
+  const links = globSync(`${root}Native/**/*.{swift,h,m}`, {
+    cwd: join(import.meta.dirname, ".."),
+  });
+  expect(links.length).toBeGreaterThan(0);
+  expect(workflowPlan(links).gate).toMatchObject({
+    required: { typescript: true, ios: true },
+    iosBridge: "ios",
+    jobs: [],
+  });
+  for (const path of [
+    "sdk/ios/Sources/MobileUseUIKit/SwiftUIGestureRules.swift",
+    "sdk/ios/Sources/MobileUseUIKit/SwiftUIParser.swift",
+    "sdk/ios/Sources/MobileUseUIKit/UIKitRuntime.swift",
+  ])
+    expect(workflowPlan([...links, path])).toEqual(workflowPlan([path]));
+  for (const file of [
+    "mobileuse_flutter.podspec",
+    "mobileuse_flutter/Sources/mobileuse_flutter/FlutterProvider.swift",
+    "Native/MobileUseUIKit/Unknown.swift",
+    "Native/config.json",
+  ]) {
+    expect(runs(...links, root + file), file).toContain("26-0 flutter/catalog");
+  }
+});
+
+test("iOS Eval uses host and node helpers independently of the session fixture", () => {
+  const fixture = "e2e/ios/fixture.ts";
+  const nodes = "e2e/ios/nodes.ts";
+  const host = "e2e/ios/host.ts";
+  const evaluation = "e2e/ios/eval.e2e.ts";
+  expect(runs(fixture)).not.toContain("26-0 ios/eval");
+  expect(runs(nodes)).toContain("26-0 ios/eval");
+  expect(runs(fixture, evaluation)).toEqual(runs(nodes));
+  expect(runs(fixture, nodes)).toEqual(runs(nodes));
+  expect(runs(fixture, host)).toEqual(runs(host));
+  expect(runs(host)).toEqual(
+    expect.arrayContaining([
+      "18-5 ios/startup",
+      "26-0 ios/startup",
+      "26-0 ios/logs",
+      "26-0 ios/eval",
+    ]),
+  );
+  expect(runs(evaluation)).toEqual(["26-0 ios/eval"]);
+  for (const path of [fixture, nodes]) {
+    const selected = runs(path);
+    expect(selected).toContain("18-5 ios/swipe");
+    expect(selected).toContain("26-0 ios/session");
+    expect(selected.some((id) => /\/(startup|logs)$/.test(id))).toBe(false);
+    expect(runs(path, evaluation, "e2e/ios/startup.e2e.ts", "e2e/ios/logs.e2e.ts")).toEqual(
+      runs(host),
+    );
+  }
+});
+
 test("direct, shared and platform-specific edits never request unrelated hosts", () => {
   expect(runs("e2e/ios/logs.e2e.ts")).toEqual(["26-0 ios/logs"]);
   expect(runs("e2e/android/locate-apk.e2e.ts")).toEqual(["offline android/locate-apk"]);
@@ -218,14 +395,49 @@ test("the Apple host tests the decoder without a simulator and object handles ta
   ]);
 });
 
-test("packaging the Skill stays offline, while a runtime change checks the installed CLI", () => {
-  const skill = workflowPlan([".agents/skills/mobileuse/SKILL.md"]);
-  expect(skill.checks.tarball).toBe(true);
-  expect(skill.plan.jobs).toEqual([]);
-  const runtime = workflowPlan(["packages/cli/src/bin.ts"]);
-  expect(runtime.installed.map((row) => row.runtime)).toEqual(["18-5", "26-0"]);
-  expect(runtime.gate.required["android-device"]).toBe(true);
-  expect(runtime.mac.map((row) => row.id)).toEqual(["flutter-ios-26-0"]);
+test("CLI dispatch installs the package offline and keeps both replays without fixed devices", () => {
+  for (const path of [".agents/skills/mobileuse/SKILL.md", "packages/cli/src/bin.ts"]) {
+    const { checks, plan } = workflowPlan([path]);
+    expect(checks.tarball).toBe(true);
+    expect(plan.jobs).toEqual([]);
+  }
+  for (const file of ["bin", "index", "execute", "call-daemon", "definitions/commands"]) {
+    const { gate } = workflowPlan([`packages/cli/src/${file}.ts`]);
+    expect(gate).toMatchObject({ jobs: [], snapshotReplay: true, oslogReplay: true });
+  }
+  const packaging = workflowPlan(["scripts/npm-pack.ts"]);
+  expect(packaging.installed.map((row) => row.runtime)).toEqual(["18-5", "26-0"]);
+  expect(packaging.checks.tarball).toBe(true);
+  const argumentsOnly = [
+    "commands/input",
+    "definitions/input",
+    "definitions/gestures",
+    "commands/run",
+    "definitions/run",
+  ].map((file) => `packages/cli/src/${file}.ts`);
+  for (const path of argumentsOnly) {
+    const { checks, plan } = workflowPlan([path]);
+    expect(checks.tarball, path).toBe(true);
+    expect(plan.jobs, path).toEqual([]);
+  }
+  for (const path of [
+    "scripts/npm-install.ts",
+    "packages/cli/src/code-mode/runner.ts",
+    "packages/mobileuse-daemon/src/input/input-dispatch.ts",
+  ]) {
+    const live = devicePlan([path]);
+    expect(live.jobs.length, path).toBeGreaterThan(0);
+    expect(devicePlan([...argumentsOnly, path])).toEqual(live);
+  }
+  const session = workflowPlan(["packages/mobileuse-daemon/src/server.ts"]);
+  expect(session.checks.tarball).toBe(true);
+  expect(session.installed).toEqual([]);
+  const actual = runs("packages/mobileuse-daemon/src/server.ts");
+  expect(actual).toContain("18-5 ios/reconnect");
+  expect(actual).toContain("26-0 ios/reconnect");
+  expect(actual).toContain("api-35 android/forwards");
+  expect(actual).not.toContain("api-35 android/run");
+  expect(actual).not.toContain("26-0 flutter/run-input");
 });
 
 test("iOS logging, Android input, symbolication and tree formatting keep distinct scope", () => {
@@ -256,6 +468,8 @@ function coverage(gate: Gate, sdkBridge = gate.iosBridge === "ios") {
           bridge: name === "ios" && sdkBridge ? "success" : "skipped",
           snapshotReplay: name === "mac-host" && gate.snapshotReplay ? "success" : "skipped",
           oslogReplay: name === "mac-host" && gate.oslogReplay ? "success" : "skipped",
+          swiftSnippet: name === "mac-host" && gate.swiftSnippet ? "success" : "skipped",
+          dartSnippet: name === "mac-host" && gate.dartSnippet ? "success" : "skipped",
         },
       },
     ]),
@@ -449,6 +663,49 @@ test("samples only behind full Android instrumentation and lets a direct catalog
   expect(catalog("e2e/ios/PathCheck.swift", "e2e/ios/catalog.ts")?.only).toBeUndefined();
 });
 
+test("Dart Eval runs the complete Flutter Eval suite and inputs that evaluate bindings", () => {
+  const dir = "packages/mobileuse-daemon/src/eval/";
+  const dart = `${dir}dart.ts`;
+  const expected = ["dual 双引擎坐标", "remount 重新挂载视图"];
+  const files = [
+    "dart",
+    "flutter",
+    "flutter-bridge",
+    "flutter-frontend",
+    "flutter-kernel",
+    "flutter-toolchain",
+    "flutter-vm",
+  ].map((file) => `${dir}${file}.ts`);
+  for (const paths of [...files.map((path) => [path]), files]) {
+    const plan = devicePlan(paths);
+    expect(plan.jobs).toMatchObject([
+      {
+        id: "flutter-ios-26-0",
+        batches: [{ suites: ["eval"] }, { suites: ["input"], only: expected }],
+      },
+    ]);
+    expect(plan.jobs[0]?.batches[0]?.only).toBeUndefined();
+    expect(plan.manual).toMatchObject([
+      { host: "flutter-android", id: "flutter/eval" },
+      { host: "flutter-android", id: "flutter/input" },
+    ]);
+  }
+  for (const path of [
+    "e2e/flutter/input.e2e.ts",
+    "e2e/flutter/fixture.ts",
+    "demos/flutter/scenarios.json",
+    "packages/mobileuse-daemon/src/input/simulator-input.ts",
+    `${dir}flutter-new.ts`,
+    "unknown.file",
+  ]) {
+    const input = devicePlan([dart, path])
+      .jobs.flatMap((job) => job.batches)
+      .find((batch) => batch.app === "flutter" && batch.suites.includes("input"));
+    expect(input, path).toBeDefined();
+    expect(input?.only, path).toBeUndefined();
+  }
+});
+
 test("script-only edits cover each language while an Eval change takes priority per host", () => {
   const script = "packages/cli/src/code-mode/execution.ts";
   function evalBatches(...paths: string[]) {
@@ -481,7 +738,12 @@ test("script-only edits cover each language while an Eval change takes priority 
   expect(runs(script, "e2e/shared/logs.ts")).toContain("26-0 flutter/logs");
   const ios = evalBatches("e2e/ios/eval.e2e.ts");
   expect(ios.filter((b) => !b.only).map((b) => b.app)).toEqual(["ios"]);
-  for (const path of ["packages/cli/src/commands/eval.ts", "e2e/shared/eval.ts", "VERSION"]) {
+  expect(evalBatches("packages/cli/src/commands/eval.ts")).toEqual(scoped);
+  for (const path of [
+    "packages/mobileuse-daemon/src/eval/execute.ts",
+    "e2e/shared/eval.ts",
+    "VERSION",
+  ]) {
     const complete = evalBatches(path);
     expect(complete).toHaveLength(3);
     expect(
@@ -501,16 +763,42 @@ test("a removed suite still requires an explicit coverage migration even if all 
 test("host-only log and Eval rules do not suppress the checks for live readers", () => {
   const src = "packages/mobileuse-daemon/src/";
   const rules = [
-    ...["logs/android-logcat", "eval/comments", "eval/pending"].map((name) => `${src}${name}.ts`),
+    ...[
+      "logs/android-logcat",
+      "eval/comments",
+      "eval/pending",
+      "eval/swift-parser",
+      "eval/dart-parser",
+      "input/input-display",
+      "discovery/shared-task",
+    ].map((name) => `${src}${name}.ts`),
+    ...[
+      "commands/eval",
+      "commands/find",
+      "commands/input",
+      "commands/run",
+      "definitions/eval",
+      "definitions/logs",
+      "definitions/gestures",
+      "definitions/tree",
+    ].map((name) => `packages/cli/src/${name}.ts`),
     "packages/mobileuse-daemon/test/fixtures/logcat/api-37.bin.gz",
     "packages/mobileuse-daemon/test/fixtures/logcat/samples.json",
   ];
   const { gate } = workflowPlan(rules);
   expect(gate.required.typescript).toBe(true);
   expect(gate.jobs).toEqual([]);
+  expect(workflowPlan(["packages/cli/src/definitions/logs.ts"]).gate.oslogReplay).toBe(true);
   for (const live of [
     "logs/android",
     "logs/ios",
+    "logs/query",
+    "discovery/adb-backend",
+    "discovery/simctl-backend",
+    "eval/swift",
+    "eval/dart",
+    "eval/ios",
+    "eval/android",
     "eval/lldb-dap",
     "eval/flutter-vm",
     "eval/kotlin",
@@ -520,7 +808,31 @@ test("host-only log and Eval rules do not suppress the checks for live readers",
   ]) {
     const path = `${src}${live}.ts`;
     expect(runs(path).length, path).toBeGreaterThan(0);
-    expect(runs(...rules, path)).toEqual(runs(path));
+    expect(devicePlan([...rules, path])).toEqual(devicePlan([path]));
+  }
+});
+
+test.each([
+  ["swift-parser", true, false],
+  ["dart-parser", false, true],
+  ["check-snippets", true, true],
+  ["comments", true, true],
+] as const)("requires a matching host compiler receipt for %s", (file, swift, dart) => {
+  const { gate } = workflowPlan([`packages/mobileuse-daemon/src/eval/${file}.ts`]);
+  expect(gate).toMatchObject({
+    jobs: [],
+    required: { typescript: true, "mac-host": true },
+    swiftSnippet: swift,
+    dartSnippet: dart,
+  });
+  const { needs, evidence } = coverage(gate);
+  verifyCI(gate, needs, evidence, "sha");
+  for (const step of ["swiftSnippet", "dartSnippet"] as const) {
+    if (!gate[step]) continue;
+    const host = coverage(gate).needs["mac-host"];
+    if (!host) throw new Error("Missing mac-host");
+    host.outputs[step] = "skipped";
+    expect(() => verifyCI(gate, { ...needs, "mac-host": host }, evidence, "sha")).toThrow(step);
   }
 });
 
@@ -573,6 +885,11 @@ test("offline iOS replay requires its own successful host step, independent of d
   }
   const hostOnly = [
     ...planning,
+    "e2e/ios/gestures.ts",
+    "e2e/ios/swiftui.ts",
+    "e2e/ios/layout.ts",
+    "packages/cli/src/commands/find.ts",
+    "packages/mobileuse-daemon/src/input/input-display.ts",
     format,
     find,
     frames,
@@ -589,8 +906,8 @@ test("offline iOS replay requires its own successful host step, independent of d
     expect(runs(path, "e2e/android/input.e2e.ts")).toContain("api-35 android/input");
   }
   expect(runs(reader)).toContain("26-0 ios/session");
-  expect(runs("e2e/ios/swiftui.ts")).toEqual(["26-0 ios/session"]);
-  expect(runs("e2e/ios/layout.ts")).toEqual(["26-0 ios/layout"]);
+  expect(runs("e2e/ios/gesture-points.ts")).toEqual(["26-0 ios/catalog", "26-0 ios/swiftui-tap"]);
+  expect(runs("e2e/ios/layout-frame.ts")).toEqual(["26-0 ios/layout"]);
   const uikit = "sdk/ios/Sources/MobileUseUIKit/UIKitRuntime.swift";
   expect(runs(uikit)).toEqual(
     expect.arrayContaining(["26-0 ios/layout", "26-0 ios/pages", "26-0 ios/controls"]),
@@ -605,16 +922,15 @@ test("offline iOS replay requires its own successful host step, independent of d
   for (const paths of [
     ...hostOnly.map((path) => [path]),
     [uikit],
-    ["e2e/ios/layout.ts"],
+    ["e2e/ios/layout-frame.ts"],
     ["demos/ios/Sources/Host/SwiftUILayout.swift"],
     [reader],
     [find, platform],
-    ["e2e/ios/swiftui.ts"],
     ["demos/ios/Sources/Host/SwiftUISample.swift"],
     ["packages/snapshot-test/src/index.ts"],
     [rules, platform],
     [fixture, platform],
-    ["e2e/ios/gestures.ts"],
+    ["e2e/ios/gesture-points.ts"],
     ["packages/mobileuse-daemon/src/tree/tree-units.ts"],
     ["unknown/location"],
     [".github/workflows/ci.yml"],

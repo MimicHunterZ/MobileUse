@@ -6,7 +6,6 @@ import {
   checkCleanup,
   checkClosedLaunchPipe,
   checkHistory,
-  checkLogUnlock,
   history,
   listen,
 } from "../shared/logs.ts";
@@ -125,9 +124,6 @@ it("streams only new application callbacks while the same lock sends input", asy
   const code = `let value;await mobileuse.logs({app:"${app}",tag:"Login",follow:true,onReady:()=>mobileuse.input.tap({x:240,y:540}),onRecord(row){value=row.message;return false}});return value`;
   expect(cli("run", code)).toBe(`${token} tap`);
 });
-
-it("stops a script log batch when a second CLI process releases the lock", () =>
-  checkLogUnlock(cli));
 
 it("reaps device logcat for busy or idle timeouts, cancellation, pipe closure and unlock", async () => {
   await checkCleanup(

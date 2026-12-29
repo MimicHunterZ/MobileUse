@@ -1,4 +1,5 @@
 import { realpathSync } from "node:fs";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { type SuiteId, suites } from "../e2e/suites.ts";
 
@@ -13,6 +14,7 @@ const android = under("android"),
   flutter = under("flutter");
 const logs: SuiteId[] = ["android/logs", "ios/logs", "flutter/logs"];
 const evalSuites: SuiteId[] = ["android/eval", "ios/eval", "flutter/eval"];
+const iosWithSession = ios.filter((id) => id !== "ios/startup" && id !== "ios/logs");
 
 // Unlike a platform flag, a shared fixture can have consumers in different hosts.
 // Include non-import dependencies (scripts, templates and compiler inputs) explicitly.
@@ -30,9 +32,10 @@ const consumers: Record<string, SuiteId[]> = {
   "e2e/ios/tap.ts": ["ios/input", "ios/reconnect", "ios/multi"],
   "e2e/ios/dual.ts": ["ios/multi", "ios/isolation", "ios/input", "ios/reconnect"],
   "e2e/ios/wire.ts": ["ios/mixed", "ios/lifecycle"],
-  "e2e/ios/gestures.ts": ["ios/catalog", "ios/swiftui-tap"],
-  "e2e/ios/swiftui.ts": ["ios/session"],
-  "e2e/ios/layout.ts": ["ios/layout"],
+  "e2e/ios/fixture.ts": iosWithSession.filter((id) => id !== "ios/eval"),
+  "e2e/ios/nodes.ts": iosWithSession,
+  "e2e/ios/gesture-points.ts": ["ios/catalog", "ios/swiftui-tap"],
+  "e2e/ios/layout-frame.ts": ["ios/layout"],
   "e2e/ios/interactions.ts": ["ios/catalog", "ios/swiftui-tap"],
   "e2e/ios/catalog.ts": ["ios/catalog"],
   "e2e/ios/PathCheck.swift": ["ios/catalog"],
@@ -79,7 +82,6 @@ const input: SuiteId[] = [
   "flutter/input",
   "flutter/run-input",
 ];
-const smoke: SuiteId[] = ["android/run", "ios/package", "flutter/run-input"];
 const tree: SuiteId[] = [
   "android/snapshot",
   "android/input",
@@ -92,7 +94,6 @@ const tree: SuiteId[] = [
   "flutter/locate",
 ];
 const session: SuiteId[] = [
-  ...smoke,
   "android/forwards",
   "android/snapshot",
   "ios/session",
@@ -105,7 +106,40 @@ const session: SuiteId[] = [
 ];
 
 export function isCodeMode(path: string) {
-  return /^packages\/cli\/src\/(code-mode\/|(commands|definitions)\/run\.ts$)/.test(path);
+  return path.startsWith("packages/cli/src/code-mode/");
+}
+
+export function isDartEvalImplementation(path: string) {
+  return /^packages\/mobileuse-daemon\/src\/eval\/(dart|flutter(-(bridge|frontend|kernel|toolchain|vm))?)\.ts$/.test(
+    path,
+  );
+}
+
+export function isCliEntry(path: string) {
+  return /^packages\/(cli\/src\/(bin|index|execute|call-daemon|definitions\/(commands|environment|options|runtime|targets|types|envelope))|mobileuse-daemon\/src\/index)\.ts$/.test(
+    path,
+  );
+}
+
+export function isGenerator(path: string) {
+  return path.startsWith("protocol/codegen/") && !path.endsWith(".test.ts");
+}
+
+export function isSnapshotAssertion(path: string) {
+  return /^e2e\/ios\/(gestures|swiftui|layout)\.ts$/.test(path);
+}
+
+// The SwiftPM demo uses the SDK sources directly. native.test.ts checks the
+// CocoaPods links, including missing, absolute and misdirected links.
+function isNativeSourceLink(path: string) {
+  const prefix = "sdk/flutter/mobileuse_flutter/ios/Native/";
+  if (!path.startsWith(prefix) || !/\.(swift|h|m)$/.test(path)) return false;
+  const source = join(import.meta.dirname, "../sdk/ios/Sources", path.slice(prefix.length));
+  try {
+    return realpathSync(join(import.meta.dirname, "..", path)) === source;
+  } catch {
+    return false;
+  }
 }
 
 export function isDocumentation(path: string) {
@@ -142,16 +176,23 @@ function targets(path: string): SuiteId[] | "full" {
   if (suite) return [suite];
   if (Object.hasOwn(consumers, path)) return consumers[path] ?? [];
   if (path.endsWith(".e2e.ts")) return "full";
-  if (isDocumentation(path) || isAndroidSemantics(path)) return [];
+  if (isDocumentation(path) || isAndroidSemantics(path) || isSnapshotAssertion(path)) return [];
+  // codegen:check compares the generated files. Each changed output selects
+  // its own platform below. The schema is also consumed directly at runtime.
   if (
-    /^(scripts\/ci-|protocol\/|packages\/protocol\/|packages\/rpc\/src\/(?!.*\.test\.ts$))/.test(
-      path,
-    )
+    isGenerator(path) ||
+    /^scripts\/ci-(changes|e2e|matrix)\.ts$/.test(path) ||
+    path.startsWith("scripts/protocol-compile-probes/") ||
+    /^(packages|scripts|protocol|e2e)\/.*\.test\.ts$/.test(path)
   )
+    return [];
+  if (/^(scripts\/ci-|protocol\/|packages\/protocol\/|packages\/rpc\/src\/)/.test(path))
     return "full";
   if (
-    /^(packages|scripts|e2e)\/.*\.test\.ts$/.test(path) ||
-    /^packages\/cli\/src\/(argv|help|exit-codes|output|skill)\.ts$/.test(path) ||
+    isCliEntry(path) ||
+    /^packages\/cli\/src\/(argv|help|exit-codes|output|skill|commands\/(eval|find|input|run)|definitions\/(eval|gestures|input|logs|run|tree))\.ts$/.test(
+      path,
+    ) ||
     /^packages\/cli\/native\/(build-log-pipe\.sh|log-pipe\.c)$/.test(path) ||
     /^scripts\/skills\//.test(path) ||
     /^packages\/[^/]+\/test\//.test(path) ||
@@ -231,7 +272,7 @@ function targets(path: string): SuiteId[] | "full" {
     /^demos\/flutter\/eval_/.test(path)
   )
     return ["flutter/eval", "flutter/logs"];
-  if (path.startsWith("sdk/flutter/ui_packages_test/")) return [];
+  if (path.startsWith("sdk/flutter/ui_packages_test/") || isNativeSourceLink(path)) return [];
   if (
     path === "demos/flutter/main.dart" ||
     path === "sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart"
@@ -288,8 +329,9 @@ function targets(path: string): SuiteId[] | "full" {
     )
   )
     return [];
-  if (/^sdk\/ios\/Sources\/MobileUseUIKit\/SwiftUI/.test(path))
-    return [
+  const swiftUI = "sdk/ios/Sources/MobileUseUIKit/SwiftUI";
+  if (path.startsWith(swiftUI)) {
+    const checks: SuiteId[] = [
       "ios/identity",
       "ios/locate",
       "ios/mixed",
@@ -297,8 +339,17 @@ function targets(path: string): SuiteId[] | "full" {
       "ios/catalog",
       "ios/session",
       "ios/swiftui-tap",
-      "flutter/catalog",
     ];
+    // Provider selection runs for Flutter views too. These readers only run
+    // after SwiftUIProvider has claimed a hosting view.
+    if (
+      !/^(Runtime|Parser|AttributeGraph|Identity|Text|Interactions|Mounts)\.swift$/.test(
+        path.slice(swiftUI.length),
+      )
+    )
+      checks.push("flutter/catalog");
+    return checks;
+  }
   if (
     /^sdk\/ios\/Sources\/MobileUseUIKit\/(Occlusion|UIKitControl|UIKitRuntime|UIKitSnapshot|AccessibilityElements)\.swift$/.test(
       path,
@@ -340,6 +391,8 @@ function targets(path: string): SuiteId[] | "full" {
     ];
   if (path === "sdk/ios/Sources/MobileUseTransport/TreeResponse.swift")
     return ["ios/session", "ios/mixed", "ios/catalog", "ios/swiftui-tap", "flutter/catalog"];
+  if (path === "sdk/ios/Sources/MobileUseTransport/GeneratedTransport.swift")
+    return [...iosWithSession, ...flutter];
   if (
     /^sdk\/ios\/Sources\/MobileUseTransport\/(SimulatorServer|SimulatorSession)\.swift$/.test(path)
   )
@@ -371,19 +424,13 @@ function targets(path: string): SuiteId[] | "full" {
   if (path.startsWith("sdk/ios/")) return [...ios, ...flutter];
   if (
     isGesturePlanning(path) ||
-    /^packages\/mobileuse-daemon\/src\/(logs\/(android-logcat|ios-events)|eval\/(comments|pending))\.ts$/.test(
+    /^packages\/mobileuse-daemon\/src\/(input\/input-display|discovery\/shared-task|logs\/(android-logcat|ios-events)|eval\/(comments|pending|swift-parser|dart-parser|check-snippets))\.ts$/.test(
       path,
     )
   )
     return [];
   if (/^packages\/(cli|mobileuse-daemon)\//.test(path)) {
     const file = path.replace(/^packages\/[^/]+\/(src\/)?/, "");
-    if (
-      /^(bin|index|execute|call-daemon|definitions\/(commands|environment|options|runtime|targets))\.ts$/.test(
-        file,
-      )
-    )
-      return smoke;
     if (
       /^(daemon-client|daemon-bin|commands\/(devices|locks|daemon)|snapshot\/ref-space)\.ts$/.test(
         file,

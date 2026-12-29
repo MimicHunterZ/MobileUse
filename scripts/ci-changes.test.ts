@@ -49,6 +49,11 @@ test.each<[string, string[]]>([
   ["e2e/ios/package.e2e.ts", ["tarball"]],
   ["packages/cli/src/bin.ts", ["tarball"]],
   ["packages/mobileuse-daemon/src/server.ts", ["tarball"]],
+  ["packages/mobileuse-daemon/src/discovery/shared-task.ts", ["tarball"]],
+  ["packages/mobileuse-daemon/src/input/input-display.ts", ["tarball"]],
+  ["scripts/ci-changes.ts", []],
+  ["scripts/ci-matrix.test.ts", []],
+  ["scripts/protocol-compile-probes/check.py", ["ios", "ios_bridge", "dart", "flutter_android"]],
   ["packages/cli/skill/SKILL.md", ["tarball"]],
   ["packages/cli/src/argv.ts", []],
   ["packages/cli/src/log-pipe.test.ts", []],
@@ -74,7 +79,7 @@ test("mixed changes take the union, unknown and release inputs keep all checks",
     "packages/protocol/src/index.ts",
     "pnpm-lock.yaml",
     ".github/workflows/ci.yml",
-    "scripts/ci-changes.ts",
+    "scripts/ci-device.ts",
     "docs/build.sh",
     "new/tool.md",
   ]) {
@@ -110,7 +115,7 @@ test("only PRs select checks from the complete diff, including both sides of mov
     );
     return git("rev-parse", "HEAD");
   };
-  function select(name: string, event: object) {
+  function select(name: string, event: object, release = false) {
     const file = join(root, "event.json");
     const output = join(root, "output");
     const summary = join(root, "summary");
@@ -121,6 +126,7 @@ test("only PRs select checks from the complete diff, including both sides of mov
       cwd,
       env: {
         ...process.env,
+        CI_RELEASE: String(release),
         GITHUB_EVENT_NAME: name,
         GITHUB_EVENT_PATH: file,
         GITHUB_OUTPUT: output,
@@ -152,6 +158,13 @@ test("only PRs select checks from the complete diff, including both sides of mov
     const report = readFileSync(summary, "utf8");
     expect(report).toContain(scope);
     expect(report).toContain("Required E2E jobs");
+    expect(report.includes("Release regression")).toBe(release);
+    if (release) {
+      expect(report).toContain("flutter-apk");
+      expect(report).toContain("ios-18-5-eval");
+      expect(report).toContain("flutter --suite eval --platform android");
+      expect(report).toContain("ios --suite isolation");
+    }
     return selected;
   }
 
@@ -166,8 +179,9 @@ test("only PRs select checks from the complete diff, including both sides of mov
   const first = commit(android);
   const head = commit("docs/guide.md");
   expect(pullRequest(first, head)).toEqual(["docs_only"]);
-  expect(select("push", { before, after: head })).toEqual(full);
+  expect(select("push", { before, after: head }, true)).toEqual(full);
   expect(select("workflow_dispatch", {})).toEqual(full);
+  expect(select("workflow_dispatch", {}, true)).toEqual(full);
 
   git("switch", "-q", "main");
   const base = commit("sdk/ios/Tests/Case.swift");

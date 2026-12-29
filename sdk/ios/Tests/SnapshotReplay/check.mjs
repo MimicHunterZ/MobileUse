@@ -15,8 +15,9 @@ import {
 } from "@mimichunterz/mobileuse-daemon";
 import { checkSnapshot } from "@mimichunterz/mobileuse-snapshot-test";
 import { parse } from "yaml";
-import { gestures } from "../../../../e2e/ios/gestures.ts";
-import { layout } from "../../../../e2e/ios/layout.ts";
+import { gesturePoints } from "../../../../e2e/ios/gesture-points.ts";
+import { checkGestureBindings } from "../../../../e2e/ios/gestures.ts";
+import { checkLayout } from "../../../../e2e/ios/layout.ts";
 import { one, ref, tagged, walk } from "../../../../e2e/ios/nodes.ts";
 import { swiftUIFind, swiftUISample, swiftUIYaml } from "../../../../e2e/ios/swiftui.ts";
 import { checkChanges } from "./changes.mjs";
@@ -30,13 +31,8 @@ const run = promisify(execFile);
 
 function checkGestures(nodes, scale) {
   const tag = tagged(nodes);
-  assert.equal(gestures(nodes, scale).length, 13);
-  assert.equal(nodes.filter((n) => n.gesture).length, 9);
-  for (const key of ["priority", "simultaneous"]) {
-    for (const binding of walk([tag(key)]).filter((n) => n.gesture)) {
-      assert.deepEqual(binding.actions, ["click"]);
-    }
-  }
+  checkGestureBindings(nodes, scale);
+  assert.equal(gesturePoints(nodes, scale).length, 13);
   assert(walk([tag("outcome")]).some((n) => n.text === "等待操作"));
   assert.equal(tag("exclusive").bounds.width, 260 * scale);
   assert.equal(tag("exclusive").bounds.height, 44 * scale);
@@ -301,7 +297,7 @@ async function verify(executable, home, raw, metadata) {
         order,
         version === "18.5" ? ["heading", false, true] : [true, false, "heading"],
       );
-    } else layout(step, nodes, scale, visible);
+    } else checkLayout(step, nodes, scale, visible);
   }
   for (const [index, reply] of replies.entries()) {
     assert.equal(reply.screen.unit, "pt");

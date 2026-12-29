@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { type Json, one, ref, refreshed, run } from "./fixture.ts";
 import { device, output, sim } from "./host.ts";
-import { compare, edges, layout } from "./layout.ts";
+import { checkLayout } from "./layout.ts";
+import { compare, edges, layoutText } from "./layout-frame.ts";
 
 function colorEdges(path: string, color: string) {
   const geometry = output(
@@ -37,7 +38,10 @@ test("SwiftUI layout, clipping and transformations", () =>
       if (scrolled) await advance(1000);
       const { view, nodes, tag, image, scale } = capture(false, "layout", step);
       sim("io", device, "screenshot", image);
-      const { native, label, text } = layout(step, nodes, scale, view.tree);
+      checkLayout(step, nodes, scale, view.tree);
+      const text = (value: string) => layoutText(nodes, value);
+      const native = text("Native"),
+        label = text("Submit");
       compare(edges(native.bounds), colorEdges(image, "blue"));
       const [l, t, r, b] = edges(label.bounds),
         [x1, y1, x2, y2] = colorEdges(image, "red");

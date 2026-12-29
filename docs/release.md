@@ -1,6 +1,6 @@
 # 发布 SDK 与 CLI
 
-**推送版本标签会正式发布。** 只准备版本时，在推送标签前停下。手动运行 [Release packages](../.github/workflows/release.yml) 只构建候选包。常规发布无需在本机配置签名、登录 npm 或连接设备。
+**推送版本标签会正式发布。** 只准备版本时，在推送标签前停下。手动运行 [Release packages](../.github/workflows/release.yml) 只构建和检查候选包。签名与上传在 CI 执行，发布前另需专用设备完成[手工验收](#等待-ci-并正式发布)。
 
 ## 准备并提交版本
 
@@ -58,7 +58,7 @@ gh pr checks "$pr" --watch &&
   gh pr merge "$pr" --rebase --match-head-commit "$(git rev-parse HEAD)"
 ```
 
-发布前需确认待打标签的提交通过全量 CI。rebase 会改变提交号，从已合入的 PR 读取 `sha`。修改 `VERSION` 时，`main` 自动触发全量检查。
+发布回归以待打标签的提交为准。rebase 会改变提交号，从已合入的 PR 读取 `sha`。`main` 上的推送包含 `VERSION` 变更时，[CI](../.github/workflows/ci.yml) 自动启动发布回归。
 
 ```bash
 git fetch origin main
@@ -67,21 +67,27 @@ test -n "$sha" && git merge-base --is-ancestor "$sha" origin/main
 ci_event=push
 ```
 
-若后续修复未修改 `VERSION`，将 `pr` 设为已合入的修复 PR，重新执行上面的命令获取 `sha`。只有此时才需要在最新 `main` 手动触发全量检查。
+若后续修复未修改 `VERSION`，将 `pr` 设为已合入的修复 PR，重新执行上面的命令获取 `sha`。确认它仍是 `main` 最新提交后，手动启动发布回归。在 Actions 的 **CI → Run workflow** 中勾选 `release`，或运行以下命令。
 
 ```bash
 ci_event=workflow_dispatch
-test "$sha" = "$(git rev-parse origin/main)" && gh workflow run ci.yml --ref main
+test "$sha" = "$(git rev-parse origin/main)" && gh workflow run ci.yml --ref main -f release=true
 ```
 
 按事件和提交查找运行，若暂未查到，稍后只重试查询。CI 失败时先排查。
 
 ```bash
 ci_id=$(gh run list -w ci.yml --event "$ci_event" --branch main --commit "$sha" --json databaseId --jq '.[0].databaseId // empty')
-test -n "$ci_id" && gh run watch "$ci_id" --exit-status
+test -n "$ci_id" && gh run watch "$ci_id" --exit-status &&
+  gh run view "$ci_id" --json url --jq .url
 ```
 
-**仅在确认该提交的运行摘要为 `Full CI`、检查成功且要正式发布时执行下一段。** 标签固定在已检查的提交上。推送后 SwiftPM、CocoaPods 和 Flutter 即可通过该 Git 标签引用 SDK。
+打开运行摘要，确认 `Select checks` 标明 **`Release regression`**。默认手动运行的 `Full CI` 只覆盖[基础矩阵](development.md#ci-检查范围)。同一提交有多次运行时，将 `ci_id` 设为发布回归的运行 ID，再核对同一 `sha` 的两部分结果。
+
+- **自动检查**以 `CI result` 通过为准。发布矩阵按[套件清单](../e2e/suites.ts)执行 Android API 35 原生套件和 instrumentation、iOS 18.5 与 26.0 的全部单机套件、Flutter iOS 26.0 套件及两项离线 APK 检查。
+- **手工验收**在干净工作区检出 `$sha` 后执行。按摘要中 `Additional checks requiring dedicated devices` 的命令验证 [Flutter Android ARM64](../e2e/README.md#flutter-双端设备与发布验收)、[双 iPhone 与跨端隔离](../e2e/README.md#专项验收)。核对[每轮记录](../e2e/README.md#定向执行)中 `run.json` 的 `revision`、设备和套件，以及 `coverage.json` 的预期数和通过数。CI 仅列出这些命令，未执行的项目保留为待验。
+
+**自动检查和手工验收全部通过后，确认正式发布再推送标签。** 标签固定在已检查的提交上。推送后 SwiftPM、CocoaPods 和 Flutter 即可通过该 Git 标签引用 SDK。
 
 ```bash
 test "$(gh run view "$ci_id" --json conclusion,headSha --jq 'select(.conclusion == "success") | .headSha')" = "$sha" &&
