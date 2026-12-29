@@ -20,7 +20,7 @@ import {
 } from "./fixture.ts";
 import { device } from "./host.ts";
 
-const run = shareDevice("Demo", "Lifecycle");
+const run = shareDevice("test", "Demo", "Lifecycle");
 
 function appTest(host: string, args: string[]) {
   return test.extend<{ session: Session; callbacks: string }>({

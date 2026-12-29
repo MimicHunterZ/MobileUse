@@ -18,7 +18,7 @@ import {
 import { device, sim, waitApp } from "./host.ts";
 import { swiftuiClickTargets } from "./interactions.ts";
 
-const run = shareDevice("Demo");
+const run = shareDevice("suite", "Demo");
 
 // The first simctl launch alone took 121 s on the hosted iOS 18.5 runner.
 test(

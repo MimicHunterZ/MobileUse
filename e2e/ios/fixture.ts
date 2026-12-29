@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { afterAll, beforeAll } from "vitest";
+import { afterAll, beforeAll, onTestFinished } from "vitest";
 import { parse } from "yaml";
 import { createMobileUse, type MobileUse } from "../shared/cli.ts";
 import { runDirectory } from "../shared/run.ts";
@@ -119,31 +119,43 @@ function release(mobileuse: MobileUse, lockId: string) {
   assert(result.released && result.lockId === lockId && result.deviceId === device);
 }
 
-// Each launch owns a fresh SDK connection. An interruption test can replace the lock.
-export function shareDevice(...hosts: string[]) {
+export function shareDevice(lockScope: "suite" | "test", ...hosts: string[]) {
   let mobileuse: MobileUse;
-  let lock: string;
+  let suiteLock: string | undefined;
   beforeAll(() => {
     for (const host of hosts) install(device, host);
     mobileuse = createMobileUse();
-    lock = acquire(mobileuse);
+    if (lockScope === "suite") suiteLock = acquire(mobileuse);
   });
   afterAll(() => {
     try {
-      if (lock) release(mobileuse, lock);
+      if (suiteLock) release(mobileuse, suiteLock);
     } finally {
       mobileuse?.close();
     }
   });
   return async (host: string, args: string[], verify: Verify) => {
     const { bundle } = install(device, host);
+    const lock = suiteLock ?? acquire(mobileuse);
+    let active: Session | undefined;
+    if (!suiteLock) {
+      onTestFinished(({ task }) => {
+        const id = active?.lock ?? lock;
+        // A failed interruption test may have already lost its short-lived lock.
+        if (
+          task.result?.state === "fail" &&
+          !mobileuse("locks").locks.some((item: Json) => item.lockId === id)
+        )
+          return;
+        release(mobileuse, id);
+      });
+    }
     const pid = launch(device, bundle, args);
-    const active = session(mobileuse, pid, bundle, lock);
+    active = session(mobileuse, pid, bundle, lock);
     try {
       await waitApp(mobileuse, device, bundle, pid);
       await verify(active);
     } finally {
-      lock = active.lock;
       sim("terminate", device, bundle);
       await waitApp(mobileuse, device, bundle, null);
     }
