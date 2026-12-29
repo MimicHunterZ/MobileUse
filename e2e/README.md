@@ -157,6 +157,8 @@ pnpm e2e android --device emulator-5554
 
 ## 自定义手势验收
 
+SwiftUI 点击套件持有同一把设备锁，逐例重新启动应用，核对进程和 SDK 连接，并在终止后确认连接消失。验证解锁、换锁和断连的用例独立管理设备锁。
+
 [Android 输入用例](android/input.e2e.ts)验证原控件移动后的实时定位、从控件外开始、后段越界零输入、旧引用失效和多组触摸的采集次数。[测试程序](shared/scoped-adb.mjs)通过真实 adb 延迟下发 `continue`，核对超时后的按下次数。分别在组间 `idle` 后、最终 `sent` 转发前后暂停，核对换锁时的回执、界面观察结果和下一条命令的排队顺序。
 
 [SwiftUI 用例](ios/swiftui-tap.e2e.ts)验证错峰抬起后下一组双指缩放的实际回调。[UIKit 用例](ios/swipe.e2e.ts)在滚动开始后验证取消、超时、换锁和辅助进程退出时的释放与后续点击。
