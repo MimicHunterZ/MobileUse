@@ -123,9 +123,7 @@ try {
   }
 
   function urlFor({ group, name, version, file }: KotlinJar) {
-    return ["https://repo.maven.apache.org/maven2", ...group.split("."), name, version, file].join(
-      "/",
-    );
+    return ["https://repo1.maven.org/maven2", ...group.split("."), name, version, file].join("/");
   }
   async function setup(
     options: {
@@ -142,7 +140,11 @@ try {
       const jar = expected.get(String(url));
       assert(download && jar, `Unexpected download: ${url}`);
       expected.delete(String(url));
-      assert.equal(options?.redirect, "error");
+      assert.equal(options?.redirect, "manual");
+      assert.equal(
+        new Headers(options?.headers).get("user-agent"),
+        `MobileUse/${version} (+https://github.com/MimicHunterZ/MobileUse)`,
+      );
       return download(jar);
     };
     const fetchJar = mock.method(globalThis, "fetch", request);
@@ -243,6 +245,19 @@ try {
   function checkOriginal() {
     assert.equal(statSync(dir).ino, ino);
     checkInstall({ path: installed, bytes: bad });
+  }
+  for (const [location, error] of [
+    [
+      "https://secret-user:secret-pass@other.example/secret-path?secret-token=1#secret-fragment",
+      /HTTP 302 \(Location origin https:\/\/other\.example\)/,
+    ],
+    ["https://[secret-invalid", /HTTP 302/],
+  ] as const) {
+    const response = new Response("redirect", { status: 302, headers: { location } });
+    const result = await setup({ error, download: () => response });
+    assert.doesNotMatch(result.error.message, /secret-/);
+    assert(response.bodyUsed);
+    checkOriginal();
   }
   const interrupted = new ReadableStream({
     start(stream) {
