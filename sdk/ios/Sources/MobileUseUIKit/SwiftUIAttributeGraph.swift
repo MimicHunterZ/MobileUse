@@ -1,24 +1,133 @@
-#if DEBUG && os(iOS) && targetEnvironment(simulator)
+#if DEBUG && ((os(iOS) && targetEnvironment(simulator)) || MOBILEUSE_REPLAY)
 #if !MOBILEUSE_SINGLE_MODULE
 import MobileUseCore
 import MobileUseRuntime
 #endif
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#else
+import Foundation
+#endif
 
 struct SwiftUIRecord {
-    let type: Any.Type
+    let type: SwiftUIRuntime.Metadata
     let value: Any
     let properties: [_ViewDebug.Property: Any]
     let identity: SwiftUIIdentity?
     let children: [SwiftUIRecord]
+
+    static func readProperty(
+        _ name: String, mask: UInt32, into result: inout [_ViewDebug.Property: Any], load: () throws -> Any
+    ) throws {
+        let property: _ViewDebug.Property
+        switch name {
+        case "position": property = .position
+        case "size": property = .size
+        case "transform": property = .transform
+        case "environment": property = .environment
+        case "phase": property = .phase
+        case "displayList": property = .displayList
+        case "layoutComputer": property = .layoutComputer
+        default: return
+        }
+        // The graph can expose properties that the host excluded from SwiftUI debug records.
+        guard mask & (1 << property.rawValue) != 0 else { return }
+        let value = try load()
+        if (property == .position && !(value is CGPoint)) || (property == .size && !(value is CGSize)) {
+            guard let wrapped = Mirror(reflecting: value).descendant("value") else {
+                throw CaptureError(.unsupported, "Unrecognized SwiftUI debug layout for \(name)")
+            }
+            result[property] = wrapped
+        } else {
+            result[property] = value
+        }
+    }
 }
 
+struct SwiftUIGraphElement<Key> {
+    let key: Key
+    let flags: UInt32
+    let hasAttribute: Bool
+    let hasMetadata: Bool
+}
+
+struct SwiftUIPrimary {
+    let type: SwiftUIRuntime.Metadata
+    let value: Any
+    let weakAttribute: UInt64
+}
+
+// The visitor borrows the graph only while the underlying subgraph is alive.
+// Values must stay lazy: AGGraphGetValue is unsafe for some unrequested properties.
 @MainActor
-final class SwiftUIAttributeGraph {
+protocol SwiftUIGraphReading {
+    associatedtype Key
+    associatedtype Property
+    typealias Element = SwiftUIGraphElement<Key>
+    var iosMajor: Int { get }
+    var mask: UInt32 { get }
+    func forEachRoot(in host: UIView, _ visit: (Element) throws -> Void) throws
+    func forEachChild(of key: Key, _ visit: (Element) throws -> Void) throws
+    func primary(_ key: Key) throws -> SwiftUIPrimary
+    func forEachProperty(of key: Key, _ visit: (String, Property) throws -> Void) throws
+    func loadProperty(_ property: Property) throws -> Any
+    func resolves(_ weakAttribute: UInt64, to key: Key) throws -> Bool
+}
+
+extension SwiftUIGraphReading {
+    func capture(_ host: UIView) throws -> [SwiftUIRecord] {
+        guard mask != 0 else { return [] }
+        func includes(_ property: _ViewDebug.Property) -> Bool {
+            mask & (1 << property.rawValue) != 0
+        }
+        guard includes(.type), includes(.value) else {
+            throw CaptureError(.unsupported, "SwiftUI debug type or value unavailable")
+        }
+        var roots: [SwiftUIRecord] = []
+        try forEachRoot(in: host) { try read($0, into: &roots) }
+        return roots
+    }
+
+    private func read(_ element: Element, into output: inout [SwiftUIRecord]) throws {
+        try Task.checkCancellation()
+        let key = element.key
+        guard element.flags & 1 == 0, element.hasAttribute, element.hasMetadata else {
+            try forEachChild(of: key) { try read($0, into: &output) }
+            return
+        }
+        let primary = try primary(key)
+        var properties: [_ViewDebug.Property: Any] = [:]
+        try forEachProperty(of: key) { name, property in
+            try SwiftUIRecord.readProperty(name, mask: mask, into: &properties) {
+                try loadProperty(property)
+            }
+        }
+        var children: [SwiftUIRecord] = []
+        try forEachChild(of: key) { try read($0, into: &children) }
+        // The original attribute may have expired while reading its descendants.
+        let identity = try resolves(primary.weakAttribute, to: key)
+            ? SwiftUIIdentity(weakAttribute: primary.weakAttribute, type: ObjectIdentifier(primary.type)) : nil
+        output.append(SwiftUIRecord(type: primary.type, value: primary.value, properties: properties,
+                                    identity: identity, children: children))
+    }
+}
+
+#if canImport(UIKit)
+@MainActor
+final class SwiftUIAttributeGraph: SwiftUIGraphReading {
+    typealias Property = UInt32
+
+    struct Key {
+        let element: UInt32
+        let attribute: UInt32
+        let metadata: UInt
+    }
+
     static let shared = Result { try SwiftUIAttributeGraph() }
 
-    private let mask: UInt32
+    let iosMajor = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+    let mask: UInt32
     private let nilAttribute: UInt32
     private let root: @convention(c) (UnsafeRawPointer) -> UInt32
     private let flags: @convention(c) (UInt32) -> UInt32
@@ -84,21 +193,17 @@ final class SwiftUIAttributeGraph {
         resolve(weakAttribute) != nilAttribute
     }
 
-    private func includes(_ property: _ViewDebug.Property) -> Bool {
-        mask & (1 << property.rawValue) != 0
+    private func entry(_ element: UInt32) -> Element {
+        let key = Key(element: element, attribute: attribute(element), metadata: metadata(element))
+        return Element(key: key, flags: flags(element), hasAttribute: key.attribute != nilAttribute,
+                       hasMetadata: key.metadata != 0)
     }
 
-    func capture(_ host: UIView) throws -> [SwiftUIRecord] {
-        guard mask != 0 else { return [] }
-        guard includes(.type), includes(.value) else {
-            throw CaptureError(.unsupported, "SwiftUI debug type or value unavailable")
-        }
+    func forEachRoot(in host: UIView, _ visit: (Element) throws -> Void) throws {
         let graph = try graphObjects(host)
-        return try withExtendedLifetime(graph) {
+        try withExtendedLifetime(graph) {
             let tree = root(Unmanaged.passUnretained(graph.subgraph).toOpaque())
-            var records: [SwiftUIRecord] = []
-            if tree != 0 { try read(tree, into: &records) }
-            return records
+            if tree != 0 { try visit(entry(tree)) }
         }
     }
 
@@ -129,65 +234,35 @@ final class SwiftUIAttributeGraph {
         return (graph as AnyObject, subgraph as AnyObject)
     }
 
-    private func read(_ element: UInt32, into output: inout [SwiftUIRecord]) throws {
-        try Task.checkCancellation()
-        let id = attribute(element)
-        let meta = metadata(element)
-        guard flags(element) & 1 == 0, id != nilAttribute, meta != 0 else {
-            try readChildren(element, into: &output)
-            return
-        }
-        let weakAttribute = makeWeak(id)
-        let type = unsafeBitCast(meta, to: Any.Type.self)
-        let value = try load(id, meta)
-        let properties = try properties(element)
-        var descendants: [SwiftUIRecord] = []
-        try readChildren(element, into: &descendants)
-        let identity = resolve(weakAttribute) == id
-            ? SwiftUIIdentity(weakAttribute: weakAttribute, type: ObjectIdentifier(type)) : nil
-        output.append(SwiftUIRecord(
-            type: type, value: value, properties: properties, identity: identity, children: descendants
-        ))
+    func primary(_ key: Key) throws -> SwiftUIPrimary {
+        let weakAttribute = makeWeak(key.attribute)
+        return SwiftUIPrimary(type: unsafeBitCast(key.metadata, to: Any.Type.self),
+                              value: try load(key.attribute, key.metadata), weakAttribute: weakAttribute)
     }
 
-    private func readChildren(_ element: UInt32, into output: inout [SwiftUIRecord]) throws {
-        var iterator = children(element)
+    func resolves(_ weakAttribute: UInt64, to key: Key) -> Bool {
+        resolve(weakAttribute) == key.attribute
+    }
+
+    func forEachChild(of key: Key, _ visit: (Element) throws -> Void) throws {
+        var iterator = children(key.element)
         while case let child = nextChild(&iterator), child != 0 {
-            try read(child, into: &output)
+            try visit(entry(child))
         }
     }
 
-    private func properties(_ element: UInt32) throws -> [_ViewDebug.Property: Any] {
-        var result: [_ViewDebug.Property: Any] = [:]
-        var iterator = values(element)
+    func forEachProperty(of key: Key, _ visit: (String, Property) throws -> Void) throws {
+        var iterator = values(key.element)
         while case let item = nextValue(&iterator), item != 0 {
             guard let key = valueKey(item), let name = String(validatingCString: key) else {
                 throw CaptureError(.unsupported, "Invalid SwiftUI debug property key")
             }
-            let property: _ViewDebug.Property
-            switch name {
-            case "position": property = .position
-            case "size": property = .size
-            case "transform": property = .transform
-            case "environment": property = .environment
-            case "phase": property = .phase
-            case "displayList": property = .displayList
-            case "layoutComputer": property = .layoutComputer
-            default: continue
-            }
-            // The graph can expose properties that the host excluded from SwiftUI debug records.
-            guard includes(property) else { continue }
-            let value = try load(valueAttribute(item), valueMetadata(item))
-            if (property == .position && !(value is CGPoint)) || (property == .size && !(value is CGSize)) {
-                guard let wrapped = Mirror(reflecting: value).descendant("value") else {
-                    throw CaptureError(.unsupported, "Unrecognized SwiftUI debug layout for \(name)")
-                }
-                result[property] = wrapped
-            } else {
-                result[property] = value
-            }
+            try visit(name, item)
         }
-        return result
+    }
+
+    func loadProperty(_ property: Property) throws -> Any {
+        try load(valueAttribute(property), valueMetadata(property))
     }
 
     private func load(_ id: UInt32, _ meta: UInt) throws -> Any {
@@ -200,4 +275,5 @@ final class SwiftUIAttributeGraph {
         return _openExistential(unsafeBitCast(meta, to: Any.Type.self), do: copy)
     }
 }
+#endif
 #endif

@@ -1,8 +1,12 @@
-#if DEBUG && os(iOS) && targetEnvironment(simulator)
+#if DEBUG && ((os(iOS) && targetEnvironment(simulator)) || MOBILEUSE_REPLAY)
 #if !MOBILEUSE_SINGLE_MODULE
 import MobileUseProtocol
 #endif
+#if canImport(UIKit)
 import UIKit
+#else
+import Foundation
+#endif
 
 struct GestureActions {
     private(set) var kinds: [NodeActionKind] = []
@@ -62,6 +66,7 @@ struct GestureActions {
         slot = value
     }
 
+    #if canImport(UIKit)
     @MainActor
     mutating func collect(_ gesture: UIGestureRecognizer, in view: UIView) {
         guard gesture.isEnabled,
@@ -113,16 +118,25 @@ struct GestureActions {
         default: break
         }
     }
+    #endif
+}
+
+@MainActor
+func canScroll(_ scroll: UIScrollView) -> Bool {
+    guard scroll.isScrollEnabled else { return false }
+    let inset = scroll.adjustedContentInset
+    return scroll.contentSize.width + inset.left + inset.right > scroll.bounds.width ||
+        scroll.contentSize.height + inset.top + inset.bottom > scroll.bounds.height
 }
 
 @MainActor
 struct UIKitControl {
     struct Context {
         let secure: Bool
-        let titleLabel: UILabel?
+        let titleLabel: UIView?
         let mergedClick: Bool
 
-        static let root = Context(secure: false, titleLabel: nil, mergedClick: false)
+        @MainActor static let root = Context(secure: false, titleLabel: nil, mergedClick: false)
     }
 
     let context: Context
@@ -137,56 +151,45 @@ struct UIKitControl {
 
     init(_ object: NSObject, parent: Context) {
         let view = object as? UIView
-        let control = view as? UIControl
-        let button = view as? UIButton
-        let field = view as? UITextField
-        let editor = view as? UITextView
+        let control = UIKitRuntime.Control(object)
         let scroll = view as? UIScrollView
-        let toggle = view as? UISwitch
-        let input = view is UIKeyInput
-        let traits = object.accessibilityTraits
-        role = toggle == nil ? nil : "switch"
-        let enabled = (control?.isEnabled ?? true) && !traits.contains(.notEnabled)
+        let input = control.isInput
+        let traits = control.traits
+        let checked = control.isOn
+        role = checked == nil ? nil : "switch"
+        let enabled = (control.isEnabled ?? true) && !traits.notEnabled
         state = NodeState(
-            enabled: enabled, checked: toggle?.isOn,
-            selected: traits.contains(.selected) ? true : control?.isSelected,
-            focused: input ? view?.isFirstResponder : nil, scrollable: scroll == nil ? nil : true
+            enabled: enabled, checked: checked,
+            selected: traits.selected ? true : control.isSelected,
+            focused: input ? control.isFirstResponder : nil, scrollable: scroll == nil ? nil : true
         )
 
-        let secure = parent.secure || (view as? UITextInputTraits)?.isSecureTextEntry == true
-        let title = button?.currentTitle
-        let content = (view as? UILabel)?.text ?? title ?? field?.text ?? editor?.text
-        let name = object.accessibilityLabel
+        let secure = parent.secure || control.isSecure
+        let title = control.title
+        let content = control.labelText ?? title ?? control.fieldText ?? control.editorText
+        let name = control.label
         text = secure || object === parent.titleLabel ? nil : content
         label = secure || name == content ? nil : name
-        hint = parent.secure ? nil : field?.placeholder ?? object.accessibilityHint
-        value = secure ? nil : object.accessibilityValue ?? toggle.map { $0.isOn ? "on" : "off" }
+        hint = parent.secure ? nil : control.placeholder ?? control.hint
+        value = secure ? nil : control.value ?? checked.map { $0 ? "on" : "off" }
 
-        let events = control?.allControlEvents ?? []
-        let primary = !input && !events.intersection([.primaryActionTriggered, .touchUpInside]).isEmpty
-        let declared = !traits.intersection([.button, .link]).isEmpty
+        let events = control.events
+        let primary = !input && (events.primary || events.touchUpInside)
+        let declared = traits.button || traits.link
         var gestures = GestureActions()
-        if primary || (declared && (!parent.mergedClick || object.isAccessibilityElement)) { gestures.add(.click) }
-        if let view, !input {
-            for gesture in view.gestureRecognizers ?? [] { gestures.collect(gesture, in: view) }
-        }
+        if primary || (declared && (!parent.mergedClick || control.isAccessibilityElement)) { gestures.add(.click) }
+        if !input { control.collect(into: &gestures) }
         actionParams = gestures.actionParams
         var actions = gestures.kinds
         let click = actions.contains(.click)
-        if input, enabled, view?.isUserInteractionEnabled == true, editor?.isEditable != false {
+        if input, enabled, view?.isUserInteractionEnabled == true, control.isEditable != false {
             actions.append(.setText)
         }
-        if let scroll, scroll.isScrollEnabled {
-            let inset = scroll.adjustedContentInset
-            if scroll.contentSize.width + inset.left + inset.right > scroll.bounds.width ||
-                scroll.contentSize.height + inset.top + inset.bottom > scroll.bounds.height {
-                actions.append(.scroll)
-            }
-        }
+        if let scroll, canScroll(scroll) { actions.append(.scroll) }
         self.actions = actions
         context = Context(
-            secure: secure, titleLabel: title == nil ? parent.titleLabel : button?.titleLabel,
-            mergedClick: parent.mergedClick || (click && object.isAccessibilityElement)
+            secure: secure, titleLabel: title == nil ? parent.titleLabel : control.titleLabel,
+            mergedClick: parent.mergedClick || (click && control.isAccessibilityElement)
         )
     }
 }

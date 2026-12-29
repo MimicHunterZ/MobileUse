@@ -1,0 +1,103 @@
+{
+  "samples": [
+    {
+      "base": "96aeb9193f6d79039e2e3fa5b7bf2cac9b3fa4ba",
+      "captureSourcesSHA256": "014f96f5335a9c423cbc259ee3404bd57ba0575afce0bc3f068723e3940a0696",
+      "toolchain": "Xcode 27.3\nBuild version 27C47",
+      "version": "18.5",
+      "build": "Version 18.5 (Build 22F77)",
+      "framework": "6.5.4",
+      "model": "iPhone17,1",
+      "sha256": "96c7aaf5843de940adc934ac53b4915973858f7731f91e888f8ee63089558ac7",
+      "scenario": "gestures"
+    },
+    {
+      "base": "96aeb9193f6d79039e2e3fa5b7bf2cac9b3fa4ba",
+      "captureSourcesSHA256": "014f96f5335a9c423cbc259ee3404bd57ba0575afce0bc3f068723e3940a0696",
+      "toolchain": "Xcode 27.3\nBuild version 27C47",
+      "version": "26.0.1",
+      "build": "Version 26.0.1 (Build 23A8464)",
+      "framework": "7.0.84.1.107",
+      "model": "iPhone18,1",
+      "sha256": "46e832db358d7199cec956ce8966ed01997984090aa1273e89762c170d0b907d",
+      "scenario": "gestures"
+    },
+    {
+      "base": "96aeb9193f6d79039e2e3fa5b7bf2cac9b3fa4ba",
+      "captureSourcesSHA256": "014f96f5335a9c423cbc259ee3404bd57ba0575afce0bc3f068723e3940a0696",
+      "toolchain": "Xcode 27.3\nBuild version 27C47",
+      "version": "26.5",
+      "build": "Version 26.5 (Build 23F77)",
+      "framework": "7.5.3",
+      "model": "iPhone17,1",
+      "sha256": "d218a1d466cc635ac5c57ba7965fae14bc83acca7f1923ba294144c3772cf586",
+      "scenario": "gestures"
+    },
+    {
+      "base": "c1d9a61c6d572ab3641c09d791f740f6388cea06",
+      "captureSourcesSHA256": "f45744e4c78c01b0d962c87781883cbf0e676d4ada7837a3524c806b61c39117",
+      "toolchain": "Xcode 27.3\nBuild version 27C47",
+      "scenario": "swiftui",
+      "version": "18.5",
+      "build": "Version 18.5 (Build 22F77)",
+      "framework": "6.5.4",
+      "model": "iPhone17,1",
+      "sha256": "8c24e036ddc91ec7cfce92c6438f2479506eab94044c6bc32fc077af923af319"
+    },
+    {
+      "base": "c1d9a61c6d572ab3641c09d791f740f6388cea06",
+      "captureSourcesSHA256": "f45744e4c78c01b0d962c87781883cbf0e676d4ada7837a3524c806b61c39117",
+      "toolchain": "Xcode 27.3\nBuild version 27C47",
+      "scenario": "swiftui",
+      "version": "26.0.1",
+      "build": "Version 26.0.1 (Build 23A8464)",
+      "framework": "7.0.84.1.107",
+      "model": "iPhone18,1",
+      "sha256": "d89b068409e4d7ee5dbdc599b7c682d05cca06f2b587ec671a9ecac81d318e90"
+    },
+    {
+      "base": "c1d9a61c6d572ab3641c09d791f740f6388cea06",
+      "captureSourcesSHA256": "f45744e4c78c01b0d962c87781883cbf0e676d4ada7837a3524c806b61c39117",
+      "toolchain": "Xcode 27.3\nBuild version 27C47",
+      "scenario": "swiftui",
+      "version": "26.5",
+      "build": "Version 26.5 (Build 23F77)",
+      "framework": "7.5.3",
+      "model": "iPhone17,1",
+      "sha256": "3e593e75e1f61943682d58c0251394f028fd66c701b1b2375ac0a7d0cc07e40b"
+    },
+    {
+      "base": "c1d9a61c6d572ab3641c09d791f740f6388cea06",
+      "captureSourcesSHA256": "b1b468fbbe236e31c72642a202fcbf1a01aa7f83dc64eeaa1ddfbcbae72823a1",
+      "toolchain": "Xcode 27.3\nBuild version 27C47",
+      "scenario": "layout",
+      "version": "18.5",
+      "build": "Version 18.5 (Build 22F77)",
+      "framework": "6.5.4",
+      "model": "iPhone17,1",
+      "sha256": "5c8f51b749c81a973552ee0da296a82bf127aa3c20ebf8b562a24be392ce8523"
+    },
+    {
+      "base": "c1d9a61c6d572ab3641c09d791f740f6388cea06",
+      "captureSourcesSHA256": "b1b468fbbe236e31c72642a202fcbf1a01aa7f83dc64eeaa1ddfbcbae72823a1",
+      "toolchain": "Xcode 27.3\nBuild version 27C47",
+      "scenario": "layout",
+      "version": "26.0.1",
+      "build": "Version 26.0.1 (Build 23A8464)",
+      "framework": "7.0.84.1.107",
+      "model": "iPhone18,1",
+      "sha256": "455b49c2c9fc2582023f7cc49bcd2242df3710602321a091bd2caca30bdbce9b"
+    },
+    {
+      "base": "c1d9a61c6d572ab3641c09d791f740f6388cea06",
+      "captureSourcesSHA256": "b1b468fbbe236e31c72642a202fcbf1a01aa7f83dc64eeaa1ddfbcbae72823a1",
+      "toolchain": "Xcode 27.3\nBuild version 27C47",
+      "scenario": "layout",
+      "version": "26.5",
+      "build": "Version 26.5 (Build 23F77)",
+      "framework": "7.5.3",
+      "model": "iPhone17,1",
+      "sha256": "6e2a889d4dbcb91e0216ec3468ccedef398c33fc7eb5ba05015f24fe2ea6ec4a"
+    }
+  ]
+}

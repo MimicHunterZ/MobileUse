@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { Demo, Platform } from "../e2e/shared/scenarios.ts";
 import type { Batch } from "../e2e/shared/selection.ts";
 import { type SuiteId, suitePlan } from "../e2e/suites.ts";
-import { isCodeMode, nativeSide, planE2E } from "./ci-e2e.ts";
+import { isAndroidSemantics, isCodeMode, nativeSide, planE2E } from "./ci-e2e.ts";
 
 export const runtimes = {
   "18-5": "iPhone 16 Pro",
@@ -72,10 +72,12 @@ export function devicePlan(paths: string[]): DevicePlan {
   let release = false;
   const instrumentation =
     full ||
-    paths.some((path) =>
-      /^(demos\/android\/(?!src\/logs\/)|sdk\/android\/(mobileuse-(core|sdk|compose)\/src\/(main|androidTest)\/|settings\.gradle))/.test(
-        path,
-      ),
+    paths.some(
+      (path) =>
+        !isAndroidSemantics(path) &&
+        /^(demos\/android\/(?!src\/logs\/)|sdk\/android\/(mobileuse-(core|sdk|compose)\/(src\/(main|androidTest)\/|build\.gradle\.kts$)|settings\.gradle))/.test(
+          path,
+        ),
     );
   if (full) {
     for (const suite of baseline) ios.add(suite);

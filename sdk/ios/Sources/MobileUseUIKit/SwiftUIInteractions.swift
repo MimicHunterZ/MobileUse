@@ -1,34 +1,13 @@
-#if DEBUG && os(iOS) && targetEnvironment(simulator)
+#if DEBUG && ((os(iOS) && targetEnvironment(simulator)) || MOBILEUSE_REPLAY)
 #if !MOBILEUSE_SINGLE_MODULE
 import MobileUseProtocol
 #endif
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
-
-extension GestureTree {
-    func collect(into result: inout GestureActions) {
-        switch self {
-        case .tap(let tap) where tap.count == 1: result.add(.click)
-        case .tap(let tap) where tap.count == 2: result.add(.doubleClick)
-        case .longPress(let press):
-            result.addLongClick(LongClickActionParams(minimumDurationMs: press.seconds * 1000))
-        case .drag(let drag):
-            result.addDrag(DragActionParams(minimumDistance: drag.minimumDistance))
-        case .pinch: result.add(.pinch)
-        case .rotate: result.add(.rotate)
-        case .sequence(let group):
-            guard group.children.count == 2, case .longPress(let press) = group.children[0],
-                  case .drag(let drag) = group.children[1] else { return }
-            result.addLongPressDrag(LongPressDragActionParams(
-                minimumDurationMs: press.seconds * 1000,
-                minimumDistance: drag.minimumDistance
-            ))
-        case .exclusive(let group):
-            for child in group.children { child.collect(into: &result) }
-        case .tap, .simultaneous, .physicalButtonPress, .unknown: break
-        }
-    }
-}
+#else
+import Foundation
+#endif
 
 extension GestureBinding {
     var acceptsTouch: Bool {
@@ -71,37 +50,23 @@ extension _ContentShapeModifier: HitShapeModifier {
     }
 }
 
-@MainActor
-private protocol Composition {
-    var tree: GestureTree { get }
-}
-
-extension ExclusiveGesture: Composition {
-    @MainActor fileprivate var tree: GestureTree {
-        .exclusive(.init(children: [gestureTree(first), gestureTree(second)]))
-    }
-}
-
-extension SequenceGesture: Composition {
-    @MainActor fileprivate var tree: GestureTree {
-        .sequence(.init(children: [gestureTree(first), gestureTree(second)]))
-    }
-}
-
-extension SimultaneousGesture: Composition {
-    @MainActor fileprivate var tree: GestureTree {
-        .simultaneous(.init(children: [gestureTree(first), gestureTree(second)]))
-    }
+enum GesturePair {
+    case exclusive(Any, Any)
+    case sequence(Any, Any)
+    case simultaneous(Any, Any)
 }
 
 @MainActor
-private func gestureTree(_ value: Any) -> GestureTree {
-    if #available(iOS 16, *), let tap = value as? SpatialTapGesture { return .tap(.init(count: tap.count)) }
-    if #available(iOS 17, *) {
-        if let pinch = value as? MagnifyGesture { return .pinch(.init(minimumScaleDelta: pinch.minimumScaleDelta)) }
-        if let rotation = value as? RotateGesture { return .rotate(.init(minimumAngleDelta: rotation.minimumAngleDelta.radians)) }
+private func gestureTree(_ value: Any, iosMajor: Int) -> GestureTree {
+    let native = SwiftUIRuntime.gestureValue(value)
+    if #available(iOS 16, macOS 13, *), iosMajor >= 16, let tap = native as? SpatialTapGesture {
+        return .tap(.init(count: tap.count))
     }
-    switch value {
+    if #available(iOS 17, macOS 14, *), iosMajor >= 17 {
+        if let pinch = native as? MagnifyGesture { return .pinch(.init(minimumScaleDelta: pinch.minimumScaleDelta)) }
+        if let rotation = native as? RotateGesture { return .rotate(.init(minimumAngleDelta: rotation.minimumAngleDelta.radians)) }
+    }
+    switch native {
     case let pinch as MagnificationGesture:
         return .pinch(.init(minimumScaleDelta: pinch.minimumScaleDelta))
     case let rotation as RotationGesture:
@@ -112,37 +77,31 @@ private func gestureTree(_ value: Any) -> GestureTree {
         return .longPress(.init(seconds: press.minimumDuration, maximumDistance: press.maximumDistance))
     case let drag as DragGesture:
         return .drag(.init(minimumDistance: drag.minimumDistance))
-    case let group as any Composition:
-        return group.tree
+    case let group as GesturePair:
+        func children(_ first: Any, _ second: Any) -> [GestureTree] {
+            [gestureTree(first, iosMajor: iosMajor), gestureTree(second, iosMajor: iosMajor)]
+        }
+        switch group {
+        case .exclusive(let a, let b): return .exclusive(.init(children: children(a, b)))
+        case .sequence(let a, let b): return .sequence(.init(children: children(a, b)))
+        case .simultaneous(let a, let b): return .simultaneous(.init(children: children(a, b)))
+        }
     default:
-        guard let wrapped = SwiftUIReflection.field(value, "_body", "content"), wrapped is any Gesture else {
-            if String(reflecting: type(of: value)) == "SwiftUI.PhysicalButtonPressGesture" {
+        guard let wrapped = SwiftUIReflection.field(value, "_body", "content"), SwiftUIRuntime.gesture(wrapped) != nil else {
+            if SwiftUIRuntime.name(value, qualified: true) == "SwiftUI.PhysicalButtonPressGesture" {
                 return .physicalButtonPress(.init())
             }
             return .unknown(.init())
         }
-        return gestureTree(wrapped)
+        return gestureTree(wrapped, iosMajor: iosMajor)
     }
 }
 
 @MainActor
-func gestureBinding(_ value: Any, gesture: any Gesture) -> GestureBinding {
-    let name = _typeName(type(of: value), qualified: false)
-    let priority: GesturePriority
-    if name.hasSuffix(", HighPriorityGestureCombiner>") || name.hasPrefix("HighPriorityGestureModifier<") {
-        priority = .high
-    } else if name.hasSuffix(", SimultaneousGestureCombiner>") || name.hasPrefix("SimultaneousGestureModifier<") {
-        priority = .simultaneous
-    } else if name.hasSuffix(", DefaultGestureCombiner>") {
-        priority = .default
-    } else if #unavailable(iOS 26), name.hasPrefix("AddGestureModifier<") {
-        // Before the combiner type, the modifier itself identifies priority.
-        // iOS 18 also stores a gesture name, independent of priority.
-        priority = .default
-    } else {
-        priority = .unknown
-    }
+func gestureBinding(_ value: Any, gesture: Any, iosMajor: Int) -> GestureBinding {
+    let name = SwiftUIRuntime.name(value, qualified: false)
+    let priority = gesturePriority(modifier: name, iosMajor: iosMajor)
     let mask = (SwiftUIReflection.field(value, "gestureMask") as? GestureMask)?.rawValue
-    return GestureBinding(priority: priority, mask: mask.map(Int64.init), tree: gestureTree(gesture))
+    return GestureBinding(priority: priority, mask: mask.map(Int64.init), tree: gestureTree(gesture, iosMajor: iosMajor))
 }
 #endif

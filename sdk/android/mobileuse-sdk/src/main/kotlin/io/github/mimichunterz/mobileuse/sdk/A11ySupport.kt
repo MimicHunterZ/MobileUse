@@ -17,8 +17,6 @@ import io.github.mimichunterz.mobileuse.core.SnapshotContext
 import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.core.measureOwnerMetric
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
-import io.github.mimichunterz.mobileuse.protocol.NodeActionKind
-import io.github.mimichunterz.mobileuse.protocol.NodeState
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
 import io.github.mimichunterz.mobileuse.protocol.RawNode
 import io.github.mimichunterz.mobileuse.protocol.TouchGeometry
@@ -48,16 +46,6 @@ internal class A11yVirtualNodeHandle(
         }.getOrDefault(false)
     }
 }
-
-internal data class ViewFields(
-    val text: String?,
-    val value: String?,
-    val label: String?,
-    val hint: String?,
-    val state: NodeState,
-    val actions: List<NodeActionKind>,
-    val childIds: List<Int>,
-)
 
 internal object A11ySupport {
     private val overridesNodeInfo = WeakHashMap<Class<out View>, Boolean>()
@@ -118,97 +106,50 @@ internal object A11ySupport {
         }
     }
 
-    private fun readFields(view: View?, info: AccessibilityNodeInfo?, childIds: List<Int>): ViewFields {
-        val viewState = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) view?.stateDescription?.toString()?.ifEmpty { null } else null
-        val infoState = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) info?.stateDescription?.toString()?.ifEmpty { null } else null
-        val progress = if (view is ProgressBar) "${view.progress}/${view.max}" else null
-        val value = resolveFallbackValue(viewState, infoState, formatRangeInfo(info?.rangeInfo), progress)
-        val enabled = view?.isEnabled != false && info?.isEnabled != false
-        val checked = when {
-            info?.isCheckable == true && Build.VERSION.SDK_INT >= 36 -> when (getChecked.invoke(info)) {
-                0 -> false
-                1 -> true
-                else -> null
-            }
-            view is Checkable -> view.isChecked
-            info?.isCheckable == true -> info.isChecked
-            else -> null
-        }
-        val canScroll = (view != null && (view.canScrollVertically(1) || view.canScrollVertically(-1) ||
-            view.canScrollHorizontally(1) || view.canScrollHorizontally(-1))) ||
-            info?.actionList?.any { isScrollAction(it.id, info) } == true
-        val scrollable = canScroll || view?.isScrollContainer == true || info?.isScrollable == true
-        val state = NodeState(
-            enabled = enabled,
-            checked = checked,
-            selected = true.takeIf { view?.isSelected == true || info?.isSelected == true },
-            focused = true.takeIf { view?.isFocused == true || info?.isFocused == true ||
-                (view == null && info?.isAccessibilityFocused == true) },
-            scrollable = true.takeIf { scrollable },
-        )
-        val actions = buildList {
-            if (!enabled) return@buildList
-            if (view?.isClickable == true || info?.isClickable == true || info.hasAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                add(NodeActionKind.CLICK)
-            }
-            if (view?.isLongClickable == true || info?.isLongClickable == true || info.hasAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) {
-                add(NodeActionKind.LONG_CLICK)
-            }
-            // A read-only TextView can keep an editable buffer and advertise ACTION_SET_TEXT.
-            val editable = if (view is TextView && view.editableText != null) {
-                view.onCheckIsTextEditor() && view.keyListener != null
-            } else {
-                info?.isEditable == true || info.hasAction(AccessibilityNodeInfo.ACTION_SET_TEXT) || view?.onCheckIsTextEditor() == true
-            }
-            if (editable) add(NodeActionKind.SET_TEXT)
-            if (canScroll) add(NodeActionKind.SCROLL)
-            if (info.hasAction(android.R.id.accessibilityActionSetProgress)) add(NodeActionKind.SET_PROGRESS)
-            if (info.hasAction(AccessibilityNodeInfo.ACTION_EXPAND)) add(NodeActionKind.EXPAND)
-            if (info.hasAction(AccessibilityNodeInfo.ACTION_COLLAPSE)) add(NodeActionKind.COLLAPSE)
-            if (info.hasAction(AccessibilityNodeInfo.ACTION_DISMISS)) add(NodeActionKind.DISMISS)
-        }
-        val infoText = info?.text?.toString()?.takeIf { it.isNotEmpty() }
-        val showingHint: Boolean
-        val hint: String?
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            showingHint = info?.isShowingHintText == true
-            hint = info?.hintText?.toString()?.takeIf { it.isNotEmpty() }
-        } else {
-            showingHint = infoText != null && view is TextView && view.text.isNullOrEmpty() &&
-                !view.hint.isNullOrEmpty() && infoText == view.hint.toString()
-            hint = null
-        }
-        val text = infoText?.takeIf { !showingHint }
-        val label = info?.contentDescription?.toString()?.takeIf { it.isNotEmpty() }
-        return ViewFields(text, value, label, hint, state, actions, childIds)
+    private fun readFields(view: View?, info: AccessibilityNodeInfo?, childIds: List<Int>): ViewFields =
+        ViewSemantics.read(Build.VERSION.SDK_INT, view?.let(::LiveView), info?.let(::LiveInfo), childIds)
+
+    private class LiveView(private val view: View) : ViewReading {
+        override val stateDescription get() = if (Build.VERSION.SDK_INT >= 30) view.stateDescription else null
+        override val progress get() = (view as? ProgressBar)?.progress
+        override val max get() = (view as ProgressBar).max
+        override val isEnabled get() = view.isEnabled
+        override val isChecked get() = (view as? Checkable)?.isChecked
+        override val isSelected get() = view.isSelected
+        override val isFocused get() = view.isFocused
+        override val isScrollContainer get() = view.isScrollContainer
+        override val isClickable get() = view.isClickable
+        override val isLongClickable get() = view.isLongClickable
+        override val hasEditableBuffer get() = (view as? TextView)?.editableText != null
+        override val hasKeyListener get() = (view as TextView).keyListener != null
+        override val text get() = (view as? TextView)?.text
+        override val hint get() = (view as? TextView)?.hint
+        override fun onCheckIsTextEditor() = view.onCheckIsTextEditor()
+        override fun canScrollVertically(direction: Int) = view.canScrollVertically(direction)
+        override fun canScrollHorizontally(direction: Int) = view.canScrollHorizontally(direction)
     }
 
-    private fun AccessibilityNodeInfo?.hasAction(id: Int) = this?.actionList?.any { it.id == id } == true
-
-    private fun isScrollAction(id: Int, info: AccessibilityNodeInfo): Boolean = when (id) {
-        // Range controls also use forward/backward to adjust their value.
-        AccessibilityNodeInfo.ACTION_SCROLL_FORWARD,
-        AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> info.isScrollable || info.rangeInfo == null
-        android.R.id.accessibilityActionScrollUp,
-        android.R.id.accessibilityActionScrollDown,
-        android.R.id.accessibilityActionScrollLeft,
-        android.R.id.accessibilityActionScrollRight,
-        android.R.id.accessibilityActionScrollToPosition,
-        android.R.id.accessibilityActionScrollInDirection,
-        android.R.id.accessibilityActionPageLeft,
-        android.R.id.accessibilityActionPageRight,
-        android.R.id.accessibilityActionPageUp,
-        android.R.id.accessibilityActionPageDown -> true
-        else -> false
-    }
-
-    internal fun resolveFallbackValue(
-        viewStateDescription: String?,
-        infoStateDescription: String?,
-        infoRangeValue: String?,
-        progressFallback: String?,
-    ): String? {
-        return viewStateDescription ?: infoStateDescription ?: infoRangeValue ?: progressFallback
+    private class LiveInfo(private val info: AccessibilityNodeInfo) : AccessibilityReading {
+        override val stateDescription get() = if (Build.VERSION.SDK_INT >= 30) info.stateDescription else null
+        override val rangeCurrent get() = info.rangeInfo?.current
+        override val rangeMax get() = info.rangeInfo.max
+        override val isEnabled get() = info.isEnabled
+        override val isCheckable get() = info.isCheckable
+        override val checkedState get() = getChecked.invoke(info) as Int
+        override val isChecked get() = info.isChecked
+        override val isScrollable get() = info.isScrollable
+        override val isSelected get() = info.isSelected
+        override val isFocused get() = info.isFocused
+        override val isAccessibilityFocused get() = info.isAccessibilityFocused
+        override val isClickable get() = info.isClickable
+        override val isLongClickable get() = info.isLongClickable
+        override val isEditable get() = info.isEditable
+        override val text get() = info.text
+        override val isShowingHintText get() = Build.VERSION.SDK_INT >= 26 && info.isShowingHintText
+        override val hintText get() = if (Build.VERSION.SDK_INT >= 26) info.hintText else null
+        override val contentDescription get() = info.contentDescription
+        override val actionCount get() = info.actionList.size
+        override fun actionId(index: Int) = info.actionList[index].id
     }
 
     private data class Pending(val id: Int, val destination: MutableList<RawNode>)
@@ -333,18 +274,6 @@ internal object A11ySupport {
             hiddenApiChecked = true
         }
         return getChildIdMethod
-    }
-
-    private fun formatRangeInfo(range: AccessibilityNodeInfo.RangeInfo?): String? {
-        if (range == null) return null
-        val cur = formatNumber(range.current)
-        val max = formatNumber(range.max)
-        return "$cur/$max"
-    }
-
-    private fun formatNumber(v: Float): String {
-        val asInt = v.toInt()
-        return if (v == asInt.toFloat()) asInt.toString() else v.toString()
     }
 
     @Suppress("DEPRECATION")

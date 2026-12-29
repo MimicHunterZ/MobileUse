@@ -34,7 +34,10 @@ required = {
     ("ComposeHandleTest", "capturesGesturesWithoutMovingNestedSemanticsToTheRoot"),
     ("ComposeHandleTest", "removingSemanticsAndDragInvalidatesHandlesOnPlacedLayouts"),
 }
-accessibility = {("A11yActionsTest", "readsRangeAndCustomActionsWithoutInferringScrollOrSwipe")}
+accessibility = {
+    ("A11yActionsTest", "readsRangeAndCustomActionsWithoutInferringScrollOrSwipe"),
+    ("A11yActionsTest", "readsHintsAndCheckboxStatesThroughThePlatform"),
+}
 missing = required.difference(demo) | accessibility.difference(sdk)
 if missing:
     raise ValueError(f"Missing required instrumentation tests: {sorted(missing)}")

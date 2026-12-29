@@ -323,6 +323,38 @@ func sessionObjectsWeakLifecycleAndEvalBridgeMemoryBuffer() throws {
     #expect(wireSummaryType.hasSuffix("SampleRecord"))
     #expect(wireSummaryDesc.contains("Shipped"))
 
+    // Check the synchronous bridge's bytes for the same mixed Foundation
+    // result that the simulator returns after detaching LLDB.
+    let cycle = NSMutableArray()
+    cycle.add(cycle)
+    defer { cycle.removeAllObjects() }
+    let mixed = MobileUseEvalBridge.evaluate(session: sessionId) {
+        [
+            "nsBool": NSNumber(value: true),
+            "nsOne": NSNumber(value: 1),
+            "bigInt": Int64.max,
+            "nan": Double.nan,
+            "cycle": cycle,
+            "pairs": [1: "one"] as [AnyHashable: Any],
+        ] as [String: Any]
+    }
+    let bytes = try readDescriptor(mixed, expectedTag: "OK")
+    let result = try JSONDecoder().decode(DecodedEvalValue.self, from: bytes)
+    guard case .object(let fields) = result.value,
+          case .array(let items) = fields["cycle"], items.count == 1,
+          case .object(let handle) = items[0],
+          case .string(let id) = handle["handle"] else {
+        Issue.record("Expected a single object handle at cycle[0]")
+        return
+    }
+    #expect(result.handles == [id])
+    #expect(objects.resolve(id) === cycle)
+    #expect(fields["nsBool"] == .bool(true))
+    #expect(fields["nsOne"] == .int(1))
+    #expect(fields["bigInt"] == .string("9223372036854775807"))
+    #expect(fields["nan"] == .string("NaN"))
+    #expect(fields["pairs"] == .array([.array([.int(1), .string("one")])]))
+
     struct CustomFailure: Error { let reason = "boom-42" }
     let errData = try readDescriptor(MobileUseEvalBridge.encodeFailure(CustomFailure()), expectedTag: "ERR")
     let errText = String(decoding: errData, as: UTF8.self)

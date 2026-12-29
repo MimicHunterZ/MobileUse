@@ -6,6 +6,9 @@ plugins {
 android {
     namespace = "io.github.mimichunterz.mobileuse.sdk"
     compileSdk = 35
+    // A library's test APK otherwise targets minSdk. Its compatibility
+    // dialog can keep focus even after the instrumentation process exits.
+    testOptions.targetSdk = 35
 
     defaultConfig {
         minSdk = 24

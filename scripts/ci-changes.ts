@@ -1,7 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { isAndroidTouchHelper, isDocumentation, planE2E, unmappedSuites } from "./ci-e2e.ts";
+import {
+  isAndroidTouchHelper,
+  isDocumentation,
+  isGesturePlanning,
+  planE2E,
+  unmappedSuites,
+} from "./ci-e2e.ts";
 import { devicePlan, macMatrix } from "./ci-matrix.ts";
 
 const all = [
@@ -108,6 +114,46 @@ function changedFiles(): string[] {
 
 export const flutterVersions = ["3.35.0", "3.47.6", "3.50.3"];
 
+function usesOslogReplay(path: string) {
+  return (
+    path === "demos/ios/Sources/Host/Console.swift" ||
+    /^packages\/mobileuse-daemon\/src\/logs\/(ios|ios-events|platform|query)\.ts$/.test(path) ||
+    /^packages\/mobileuse-daemon\/test\/(fixtures\/oslog\/.+|oslog-replay\.test\.ts|log-replay\.ts)$/.test(
+      path,
+    ) ||
+    /^packages\/cli\/src\/((commands|definitions)\/logs|log-pipe|execute|index|bin)\.ts$/.test(path)
+  );
+}
+
+function usesSnapshotReplay(path: string) {
+  if (isDocumentation(path) || path.endsWith(".test.ts")) return false;
+  if (
+    path === "Package.swift" ||
+    isGesturePlanning(path) ||
+    path.startsWith("sdk/ios/Sources/") ||
+    path.startsWith("sdk/ios/Tests/SnapshotReplay/")
+  )
+    return true;
+  if (
+    /^e2e\/ios\/(gestures|nodes|interactions|swiftui|layout)\.ts$/.test(path) ||
+    /^demos\/ios\/Sources\/Host\/(Demo|Interactions|SwiftUISample|SwiftUILayout)\.swift$/.test(
+      path,
+    ) ||
+    path.startsWith("packages/snapshot-test/src/") ||
+    path === "demos/ios/scenarios.json"
+  )
+    return true;
+  if (path.startsWith("packages/cli/src/"))
+    return /^(bin|index|execute|output|call-daemon|daemon-client|argv|definitions\/(commands|tree|targets|runtime|options))\.ts$/.test(
+      path.slice("packages/cli/src/".length),
+    );
+  if (!path.startsWith("packages/mobileuse-daemon/src/")) return false;
+  const file = path.slice("packages/mobileuse-daemon/src/".length);
+  return /^(server|lock-manager|discovery\/simctl-backend|session\/.+|input\/(live-resolver|input-display)|snapshot\/(find|changes|ref-space|snapshot-.+)|tree\/tree-.+)\.ts$/.test(
+    file,
+  );
+}
+
 export function workflowPlan(paths: string[]) {
   const plan = devicePlan(paths);
   const checks = selectChecks(paths, plan);
@@ -116,13 +162,15 @@ export function workflowPlan(paths: string[]) {
   const installed = matrix.filter((row) => row.tarball);
   const apk = plan.jobs.filter((job) => job.runtime === "offline").map(({ id }) => ({ id }));
   const android = plan.jobs.some((job) => job.id === "android-device");
+  const snapshotReplay = plan.full || paths.some(usesSnapshotReplay);
+  const oslogReplay = plan.full || paths.some(usesOslogReplay);
   const required = {
     changes: true,
     typescript: !checks.docs_only,
     android: checks.android,
     ios: checks.ios,
     flutter: checks.dart || checks.flutter_android,
-    "mac-host": checks.darwin || checks.tarball,
+    "mac-host": checks.darwin || checks.tarball || snapshotReplay || oslogReplay,
     "android-device": android,
     apk: apk.length > 0,
     simulator: mac.length > 0,
@@ -130,6 +178,8 @@ export function workflowPlan(paths: string[]) {
   };
   const gate = {
     required,
+    snapshotReplay,
+    oslogReplay,
     jobs: plan.jobs,
     // Reuse the Flutter SDK already installed for iOS E2E whenever possible.
     // A Swift-only change must still compile the bridge without booting iOS.
@@ -148,6 +198,8 @@ function report(paths: string[], workflow: ReturnType<typeof workflowPlan>) {
   const lines = [
     `**${scope}**`,
     "",
+    ...(workflow.gate.snapshotReplay ? ["iOS snapshot replay on `mac-host`", ""] : []),
+    ...(workflow.gate.oslogReplay ? ["iOS log replay on `mac-host`", ""] : []),
     ...(workflow.gate.iosBridge
       ? [`Swift bridge compilation: \`${workflow.gate.iosBridge}\``, ""]
       : []),

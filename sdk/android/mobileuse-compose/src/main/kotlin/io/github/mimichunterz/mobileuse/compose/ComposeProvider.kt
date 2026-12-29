@@ -7,13 +7,9 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.node.RootForTest
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsConfiguration
 import androidx.compose.ui.semantics.SemanticsNode
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
-import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.state.ToggleableState
 import io.github.mimichunterz.mobileuse.core.SourceLocatedHandle
 import io.github.mimichunterz.mobileuse.protocol.UiLocateResult
 import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
@@ -26,7 +22,6 @@ import io.github.mimichunterz.mobileuse.core.ViewGeometry
 import io.github.mimichunterz.mobileuse.core.WeakEvalHandle
 import io.github.mimichunterz.mobileuse.core.measureOwnerMetric
 import io.github.mimichunterz.mobileuse.protocol.NodeActionKind
-import io.github.mimichunterz.mobileuse.protocol.NodeState
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
 import io.github.mimichunterz.mobileuse.protocol.RawNode
 import io.github.mimichunterz.mobileuse.protocol.TouchGeometry
@@ -90,36 +85,18 @@ private class Entry(
 ) {
     val children = mutableListOf<Entry>()
     val config = node?.config ?: SemanticsConfiguration()
-    val role = config.getOrNull(SemanticsProperties.Role)?.toString()
+    val role = config.nodeRole
     val name = role?.let { "Compose.$it" } ?: "ComposeNode"
     val actions = config.actions(modifiers)
-    val intercepts = modifiers.pointerInput || actions.isNotEmpty() || config.contains(SemanticsActions.OnClick) ||
-        config.contains(SemanticsActions.OnLongClick) || config.contains(SemanticsActions.SetText) ||
-        config.contains(SemanticsActions.ScrollBy) || config.contains(SemanticsActions.ScrollToIndex)
-    val textLeaf get() = children.isEmpty() && config.contains(SemanticsProperties.Text)
+    val intercepts = config.intercepts(modifiers, actions)
+    val textLeaf get() = children.isEmpty() && config.hasText
 
     fun isHintFor(editor: Entry): Boolean {
         if (!textLeaf || actions.isNotEmpty() || NodeActionKind.SET_TEXT !in editor.actions) return false
-        if (editor.config.getOrNull(SemanticsProperties.EditableText)?.text != "") return false
+        if (!editor.config.emptyEditor) return false
         return layout.parentInfo === editor.layout.parentInfo &&
             !visible.empty && visible.intersect(editor.visible) == visible
     }
-}
-
-internal fun SemanticsConfiguration.actions(modifiers: ModifierActions) = buildList {
-    if (this@actions.contains(SemanticsProperties.Disabled)) return@buildList
-    if (getOrNull(SemanticsActions.OnClick)?.action != null) add(NodeActionKind.CLICK)
-    if (modifiers.doubleClick) add(NodeActionKind.DOUBLE_CLICK)
-    if (getOrNull(SemanticsActions.OnLongClick)?.action != null) add(NodeActionKind.LONG_CLICK)
-    if (modifiers.drag) add(NodeActionKind.DRAG)
-    if (getOrNull(SemanticsActions.SetText)?.action != null) add(NodeActionKind.SET_TEXT)
-    if (getOrNull(SemanticsActions.ScrollBy)?.action != null ||
-        getOrNull(SemanticsActions.ScrollToIndex)?.action != null
-    ) add(NodeActionKind.SCROLL)
-    if (getOrNull(SemanticsActions.SetProgress)?.action != null) add(NodeActionKind.SET_PROGRESS)
-    if (getOrNull(SemanticsActions.Expand)?.action != null) add(NodeActionKind.EXPAND)
-    if (getOrNull(SemanticsActions.Collapse)?.action != null) add(NodeActionKind.COLLAPSE)
-    if (getOrNull(SemanticsActions.Dismiss)?.action != null) add(NodeActionKind.DISMISS)
 }
 
 private class Capture(private val host: ViewGroup, private val ctx: SnapshotContext) {
@@ -225,8 +202,7 @@ private class Capture(private val host: ViewGroup, private val ctx: SnapshotCont
         if (!ctx.isActive()) return null
         val id = id(entry)
         val config = entry.config
-        val scrollable = config.contains(SemanticsProperties.VerticalScrollAxisRange) ||
-            config.contains(SemanticsProperties.HorizontalScrollAxisRange) || NodeActionKind.SCROLL in entry.actions
+        val scrollable = config.scrollable(entry.actions)
         val clip = traversal.clipRect.intersect(entry.visible)
         val current = traversal.copy(clipRect = clip)
         val visibility = if (entry.layout.width <= 0 || entry.layout.height <= 0) {
@@ -270,28 +246,13 @@ private class Capture(private val host: ViewGroup, private val ctx: SnapshotCont
         val geometry = if (clipped != null || blockers != null) {
             TouchGeometry(clip = clipped, blockerIds = blockers)
         } else null
-        val text = config.getOrNull(SemanticsProperties.EditableText)?.text
-            ?: config.getOrNull(SemanticsProperties.Text)?.joinToString("\n") { it.text }
-        val label = config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(", ")
-        val value = config.getOrNull(SemanticsProperties.StateDescription)
-            ?: config.getOrNull(SemanticsProperties.ProgressBarRangeInfo)?.let { "${it.current}/${it.range.endInclusive}" }
-        val checked = when (config.getOrNull(SemanticsProperties.ToggleableState)) {
-            ToggleableState.On -> true
-            ToggleableState.Off -> false
-            else -> null
-        }
+        val text = config.nodeText
         return RawNode(
             id = id, className = entry.name, simpleName = entry.name, role = entry.role,
-            text = text, label = label?.takeUnless { it == text }, value = value,
-            testId = config.getOrNull(SemanticsProperties.TestTag),
+            text = text, label = config.labelFor(text), value = config.nodeValue,
+            testId = config.testTag,
             bounds = entry.bounds.toRect(),
-            state = NodeState(
-                enabled = !config.contains(SemanticsProperties.Disabled),
-                checked = checked,
-                selected = config.getOrNull(SemanticsProperties.Selected),
-                focused = config.getOrNull(SemanticsProperties.Focused),
-                scrollable = scrollable.takeIf { it },
-            ),
+            state = config.nodeState(scrollable),
             visibility = visibility, actions = entry.actions, origin = ORIGIN,
             touch = geometry,
             hitPath = path,

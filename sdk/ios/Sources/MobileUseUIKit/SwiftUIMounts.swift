@@ -1,10 +1,14 @@
-#if DEBUG && os(iOS) && targetEnvironment(simulator)
+#if DEBUG && ((os(iOS) && targetEnvironment(simulator)) || MOBILEUSE_REPLAY)
 #if !MOBILEUSE_SINGLE_MODULE
 import MobileUseCore
 import MobileUseProtocol
 #endif
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#else
+import Foundation
+#endif
 
 struct StackSlot {
     let storage: ObjectIdentifier?
@@ -24,7 +28,7 @@ struct StackSlot {
               let content = SwiftUIReflection.field(current, "content") {
             storage = storage ?? SwiftUIReflection.storageKey(modifier)
             if SwiftUIReflection.field(modifier, "allowsHitTesting") as? Bool == false { allowsHit = false }
-            if String(describing: type(of: modifier)) == "_TraitWritingModifier<ZIndexTraitKey>" {
+            if SwiftUIRuntime.describedName(modifier) == "_TraitWritingModifier<ZIndexTraitKey>" {
                 guard zIndex == nil,
                       let z = SwiftUIReflection.field(modifier, "value") as? Double,
                       z.isFinite else { return nil }
@@ -38,7 +42,7 @@ struct StackSlot {
               let child = SwiftUIReflection.field(content, "content") {
             content = child
         }
-        label = (content as? Text).flatMap(SwiftUIReflection.string)
+        label = SwiftUIRuntime.text(content).flatMap { SwiftUIReflection.resolveText($0)?.text }
         self.storage = storage
         self.zIndex = zIndex ?? 0
     }
@@ -293,7 +297,7 @@ final class SwiftUIMounts {
         var result: [Candidate] = []
         var stack: [UIView] = space.subviews.reversed()
         while let view = stack.popLast() {
-            let name = String(describing: type(of: view)).prefix { $0 != "<" }
+            let name = SwiftUIRuntime.describedName(view).prefix { $0 != "<" }
             if name == "PlatformViewHost" || name == "UIKitPlatformViewHost" {
                 result.append(Candidate(
                     root: view,

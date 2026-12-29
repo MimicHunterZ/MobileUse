@@ -1,9 +1,13 @@
-#if DEBUG && os(iOS) && targetEnvironment(simulator)
+#if DEBUG && ((os(iOS) && targetEnvironment(simulator)) || MOBILEUSE_REPLAY)
 #if !MOBILEUSE_SINGLE_MODULE
 import MobileUseCore
 import MobileUseProtocol
 #endif
+#if canImport(UIKit)
 import UIKit
+#else
+import Foundation
+#endif
 
 extension Rect {
     init(_ rect: CGRect) {
@@ -199,19 +203,6 @@ final class Occlusion {
         return roots.map { $0.mapSubtree(buildAnnotated) }
     }
 
-    private func hasCustomHitTesting(_ view: UIView) -> Bool {
-        let type: AnyClass = type(of: view)
-        let framework = Bundle(for: UIView.self)
-        var base: AnyClass = type
-        while Bundle(for: base) != framework, let parent = class_getSuperclass(base) {
-            base = parent
-        }
-        guard type !== base else { return false }
-        return [#selector(UIView.point(inside:with:)), #selector(UIView.hitTest(_:with:))].contains {
-            class_getMethodImplementation(type, $0) != class_getMethodImplementation(base, $0)
-        }
-    }
-
     private func pixelCenter(_ cell: CGRect, scale: CGFloat) -> CGPoint {
         func middle(_ low: CGFloat, _ high: CGFloat) -> CGFloat {
             let start = ceil(low * scale)
@@ -226,8 +217,7 @@ final class Occlusion {
     private func refine(_ cell: CGRect, view: UIView, screen: UIScreen) -> [CGRect] {
         let scale = screen.scale
         func receives(_ x: CGFloat, _ y: CGFloat) -> Bool {
-            let point = view.convert(CGPoint(x: x, y: y), from: screen.coordinateSpace)
-            return view.hitTest(point, with: nil) != nil
+            UIKitRuntime.hitTest(view, at: CGPoint(x: x, y: y), on: screen) != nil
         }
         let point = pixelCenter(cell, scale: scale)
         let center = receives(point.x, point.y)
@@ -272,7 +262,7 @@ final class Occlusion {
             let rect = view.convert(view.bounds, to: screen)
             guard !rect.intersection(target.rect).isEmpty else { return }
             candidates.insert(ObjectIdentifier(view))
-            let custom = hasCustomHitTesting(view)
+            let custom = UIKitRuntime.overridesHitTesting(view)
             cells = cells.flatMap { cell -> [CGRect] in
                 let overlap = cell.intersection(rect)
                 guard !overlap.isEmpty else { return [cell] }
@@ -300,7 +290,7 @@ final class Occlusion {
             let center = pixelCenter(cell, scale: base.screen.scale)
             for level in ordered {
                 let hits = level.compactMap { window in
-                    window.hitTest(window.convert(center, from: screen), with: nil)
+                    UIKitRuntime.hitTest(window, at: center, on: base.screen)
                 }
                 guard let hit = hits.first else { continue }
                 guard hits.count == 1, candidates.contains(ObjectIdentifier(hit)),
@@ -310,7 +300,7 @@ final class Occlusion {
                 blockers.append(
                     Blocker(
                         id: id,
-                        name: simpleTypeName(type(of: hit)),
+                        name: nativeSimpleName(hit),
                         source: .windowHitTest,
                         rect: cell,
                         hasPath: transformed.contains(id)

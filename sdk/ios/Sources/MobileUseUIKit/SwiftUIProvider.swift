@@ -1,15 +1,21 @@
-#if DEBUG && os(iOS) && targetEnvironment(simulator)
+#if DEBUG && ((os(iOS) && targetEnvironment(simulator)) || MOBILEUSE_REPLAY)
 #if !MOBILEUSE_SINGLE_MODULE
 import MobileUseCore
 import MobileUseProtocol
 #endif
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#else
+import Foundation
+#endif
 
 @MainActor
 protocol SwiftUIDebugHost {}
 
+#if canImport(UIKit)
 extension _UIHostingView: SwiftUIDebugHost {}
+#endif
 
 @MainActor
 public final class SwiftUIProvider: NodeProvider {
@@ -28,7 +34,7 @@ public final class SwiftUIProvider: NodeProvider {
         guard let view = mount as? UIView, view is any SwiftUIDebugHost else { return nil }
         guard let reader = ctx.attachment(for: SnapshotReader.self) else { return nil }
         try Task.checkCancellation()
-        let graph = try SwiftUIAttributeGraph.shared.get()
+        let graph = try SwiftUIRuntime.graph(for: view)
         #if MOBILEUSE_PERFORMANCE
         let trace = reader.trace
         trace?.swiftuiHosts += 1
@@ -40,8 +46,8 @@ public final class SwiftUIProvider: NodeProvider {
             throw CaptureError(.unsupported, "SwiftUI debug records unavailable for mounted host")
         }
         #if MOBILEUSE_PERFORMANCE
-        let trees = try trace?.measure(\.swiftuiParseNs) { try SwiftUIParser.parse(records, trace: trace) }
-            ?? SwiftUIParser.parse(records, trace: nil)
+        let trees = try trace?.measure(\.swiftuiParseNs) { try SwiftUIParser.parse(records, iosMajor: graph.iosMajor, trace: trace) }
+            ?? SwiftUIParser.parse(records, iosMajor: graph.iosMajor, trace: nil)
         let mounts = SwiftUIMounts()
         if let trace {
             try trace.measure(\.swiftuiMountsNs) {
@@ -52,7 +58,7 @@ public final class SwiftUIProvider: NodeProvider {
             try mounts.associate(trees, in: view, pixel: 1 / reader.screen.scale)
         }
         #else
-        let trees = try SwiftUIParser.parse(records)
+        let trees = try SwiftUIParser.parse(records, iosMajor: graph.iosMajor)
         let mounts = SwiftUIMounts()
         try mounts.associate(trees, in: view, pixel: 1 / reader.screen.scale)
         #endif
@@ -400,7 +406,7 @@ private final class LayoutSpace {
             guard !layer.isHidden, layer.opacity > 0 else { continue }
             if let child = layer.delegate as? UIView, child !== view,
                child is any SwiftUIDebugHost || child is UIScrollView { continue }
-            let drawing = layer.delegate.map { String(describing: type(of: $0)) == "CGDrawingView" }
+            let drawing = layer.delegate.map { SwiftUIRuntime.describedName($0) == "CGDrawingView" }
             if drawing == true || SwiftUIReflection.field(layer, "content") != nil {
                 frames.append(layer.convert(layer.bounds, to: view.layer))
             }
@@ -440,257 +446,8 @@ enum SwiftUIReflection {
         return current
     }
 
-    static func string(_ text: Text) -> String? {
-        resolveText(text)?.text
-    }
-
-    static func resolveText(_ text: Text) -> (text: String, source: String?)? {
-        guard let storage = field(text, "storage") else { return nil }
-        for child in Mirror(reflecting: storage).children {
-            switch child.label {
-            case "verbatim":
-                if let verbatim = child.value as? String {
-                    return (verbatim, nil)
-                }
-            case "anyTextStorage":
-                return resolveAnyTextStorage(child.value)
-            default:
-                break
-            }
-        }
-        return nil
-    }
-
-    private enum ResolvedFormatArg {
-        case string(String)
-        case signedInt(Int64)
-        case unsignedInt(UInt64)
-        case floating(Double)
-
-        var textValue: String {
-            switch self {
-            case .string(let value): return value
-            case .signedInt(let value): return String(value)
-            case .unsignedInt(let value): return String(value)
-            case .floating(let value): return String(value)
-            }
-        }
-
-        var cVarArg: CVarArg {
-            switch self {
-            case .string(let value): return value as NSString
-            case .signedInt(let value): return value
-            case .unsignedInt(let value): return value
-            case .floating(let value): return value
-            }
-        }
-    }
-
-    private static func resolveAnyTextStorage(_ storage: Any) -> (text: String, source: String?)? {
-        var localizedKey: Any?
-        var table: String?
-        var bundle: Bundle?
-        var firstText: Text?
-        var secondText: Text?
-        var attributed: AttributedString?
-        var resource: Any?
-        for child in Mirror(reflecting: storage).children {
-            switch child.label {
-            case "key": localizedKey = child.value
-            case "table": table = unwrapOptional(child.value) as? String
-            case "bundle": bundle = unwrapOptional(child.value) as? Bundle
-            case "first": firstText = child.value as? Text
-            case "second": secondText = child.value as? Text
-            case "str": attributed = child.value as? AttributedString
-            case "resource": resource = child.value
-            default: break
-            }
-        }
-        if let localizedKey {
-            return resolveLocalizedStorage(localizedKey, table: table, bundle: bundle)
-        }
-        if let firstText, let secondText {
-            let lhs = resolveText(firstText)?.text ?? ""
-            let rhs = resolveText(secondText)?.text ?? ""
-            let combined = lhs + rhs
-            return combined.isEmpty ? nil : (combined, nil)
-        }
-        if let attributed {
-            return (String(attributed.characters), nil)
-        }
-        if #available(iOS 16.0, *), let localizedResource = resource as? LocalizedStringResource {
-            return (String(localized: localizedResource), "localized")
-        }
-        return nil
-    }
-
-    private static func resolveLocalizedStorage(
-        _ localizedKey: Any,
-        table: String?,
-        bundle: Bundle?
-    ) -> (text: String, source: String?)? {
-        var keyString: String?
-        var hasFormatting = false
-        var rawArguments: Any?
-        for child in Mirror(reflecting: localizedKey).children {
-            switch child.label {
-            case "key": keyString = child.value as? String
-            case "hasFormatting": hasFormatting = child.value as? Bool ?? false
-            case "arguments": rawArguments = child.value
-            default: break
-            }
-        }
-        guard let keyString else { return nil }
-        let template = (bundle ?? .main).localizedString(forKey: keyString, value: nil, table: table)
-        guard hasFormatting, let rawArguments else {
-            return (template, "localizationKey")
-        }
-        let arguments = Mirror(reflecting: rawArguments).children.compactMap { resolveFormatArgument($0.value) }
-        guard !arguments.isEmpty else {
-            return (template, "localizationKey")
-        }
-        let formatted = formatLocalized(template, arguments: arguments)
-        return (formatted, "localizationKey")
-    }
-
-    private static func resolveFormatArgument(_ argument: Any) -> ResolvedFormatArg? {
-        guard let storage = field(argument, "storage") else { return nil }
-        for child in Mirror(reflecting: storage).children {
-            switch child.label {
-            case "value":
-                let tuple = Mirror(reflecting: child.value)
-                var rawValue: Any?
-                var rawFormatter: Any?
-                for item in tuple.children {
-                    if item.label == ".0" { rawValue = item.value }
-                    if item.label == ".1" { rawFormatter = unwrapOptional(item.value) }
-                }
-                guard let value = rawValue else { return nil }
-                if let formatter = rawFormatter as? Formatter, let formatted = formatter.string(for: value) {
-                    return .string(formatted)
-                }
-                return classifyFormatValue(value)
-            case "text":
-                for item in Mirror(reflecting: child.value).children {
-                    if let nested = item.value as? Text {
-                        return .string(resolveText(nested)?.text ?? "")
-                    }
-                }
-            default:
-                break
-            }
-        }
-        return nil
-    }
-
-    private static func classifyFormatValue(_ value: Any) -> ResolvedFormatArg {
-        switch value {
-        case let str as String: return .string(str)
-        case let str as NSString: return .string(str as String)
-        case let int as Int: return .signedInt(Int64(int))
-        case let int as Int64: return .signedInt(int)
-        case let int as Int32: return .signedInt(Int64(int))
-        case let int as Int16: return .signedInt(Int64(int))
-        case let int as Int8: return .signedInt(Int64(int))
-        case let uint as UInt: return .unsignedInt(UInt64(uint))
-        case let uint as UInt64: return .unsignedInt(uint)
-        case let uint as UInt32: return .unsignedInt(UInt64(uint))
-        case let uint as UInt16: return .unsignedInt(UInt64(uint))
-        case let uint as UInt8: return .unsignedInt(UInt64(uint))
-        case let double as Double: return .floating(double)
-        case let float as Float: return .floating(Double(float))
-        case let cgFloat as CGFloat: return .floating(Double(cgFloat))
-        default: return .string(String(describing: value))
-        }
-    }
-
-    private struct FormatPlaceholder {
-        let range: Range<String.Index>
-        let argIndex: Int
-        let conversion: Character
-    }
-
-    private static func parseFormatPlaceholders(in template: String) -> [FormatPlaceholder]? {
-        func digit(_ c: Character) -> Bool { c.isASCII && c.isNumber }
-        var result: [FormatPlaceholder] = []
-        var nextSequential = 0
-        var rest = template[...]
-        while let start = rest.firstIndex(of: "%") {
-            rest = rest[start...].dropFirst()
-            if rest.first == "%" {
-                rest.removeFirst()
-                result.append(FormatPlaceholder(range: start..<rest.startIndex, argIndex: -1, conversion: "%"))
-                continue
-            }
-
-            let digits = rest.prefix(while: digit)
-            let index: Int
-            if rest[digits.endIndex...].first == "$", let position = Int(digits), position > 0 {
-                index = position - 1
-                rest = rest[digits.endIndex...].dropFirst()
-            } else {
-                index = nextSequential
-                nextSequential += 1
-            }
-
-            let conversion: Character
-            if rest.starts(with: "#@") {
-                guard let end = rest.dropFirst(2).firstIndex(of: "@") else { return nil }
-                rest = rest[end...].dropFirst()
-                conversion = "#"
-            } else {
-                rest = rest.drop(while: { "-+ #0'".contains($0) }).drop(while: digit)
-                if rest.first == "." { rest = rest.dropFirst().drop(while: digit) }
-                rest = rest.drop(while: { "hlqjzZtL".contains($0) })
-                guard let verb = rest.popFirst(), "@diouxXfFeEgGaAcC".contains(verb) else { return nil }
-                conversion = verb
-            }
-            result.append(FormatPlaceholder(range: start..<rest.startIndex, argIndex: index, conversion: conversion))
-        }
-        return result
-    }
-
-    private static func isCompatible(conversion: Character, argument: ResolvedFormatArg) -> Bool {
-        if conversion == "#" { return true }
-        switch argument {
-        case .string: return conversion == "@"
-        case .signedInt: return "diuoxX".contains(conversion)
-        case .unsignedInt: return "uoxX".contains(conversion)
-        case .floating: return "fFeEgGaA".contains(conversion)
-        }
-    }
-
-    private static func formatLocalized(_ template: String, arguments: [ResolvedFormatArg]) -> String {
-        guard let placeholders = parseFormatPlaceholders(in: template) else {
-            return template
-        }
-        let allCompatible = placeholders.allSatisfy { placeholder in
-            if placeholder.conversion == "%" { return true }
-            guard arguments.indices.contains(placeholder.argIndex) else { return false }
-            return isCompatible(conversion: placeholder.conversion, argument: arguments[placeholder.argIndex])
-        }
-        if allCompatible {
-            return String(format: template, locale: .current, arguments: arguments.map(\.cVarArg))
-        }
-        var output = ""
-        var cursor = template.startIndex
-        for placeholder in placeholders {
-            output.append(contentsOf: template[cursor..<placeholder.range.lowerBound])
-            if placeholder.conversion == "%" {
-                output.append("%")
-            } else if arguments.indices.contains(placeholder.argIndex) {
-                output.append(arguments[placeholder.argIndex].textValue)
-            } else {
-                output.append(contentsOf: template[placeholder.range])
-            }
-            cursor = placeholder.range.upperBound
-        }
-        output.append(contentsOf: template[cursor..<template.endIndex])
-        return output
-    }
-
     static func isCoordinateSpaceTagElement(_ element: Any) -> Bool {
-        let name = _typeName(Swift.type(of: element), qualified: false)
+        let name = SwiftUIRuntime.name(element, qualified: false)
         return name == "SizedSpaceElement" || name == "CoordinateSpaceElement"
     }
 
@@ -700,7 +457,7 @@ enum SwiftUIReflection {
     }
 
     static func storageKeyFromStorage(_ storage: Any) -> ObjectIdentifier? {
-        guard Swift.type(of: storage) is AnyClass else { return nil }
+        guard SwiftUIRuntime.isClass(storage) else { return nil }
         return ObjectIdentifier(storage as AnyObject)
     }
 
@@ -796,7 +553,7 @@ enum SwiftUIReflection {
         return nil
     }
 
-    private static func unwrapOptional(_ value: Any) -> Any? {
+    static func unwrapOptional(_ value: Any) -> Any? {
         let mirror = Mirror(reflecting: value)
         guard mirror.displayStyle == .optional else { return value }
         return mirror.children.first?.value

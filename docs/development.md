@@ -22,7 +22,66 @@ mobileuse devices
 
 `mobileuse` 会按需启动守护进程。Android 设备需能通过 `adb` 访问，iOS 模拟器需已启动。升级已有工作区时先看[版本与连接](../.agents/skills/mobileuse/SKILL.md#版本与连接)。
 
+## iOS 快照回放
+
+在 macOS 的仓库根目录先构建 CLI 和守护进程，再运行[主机测试](../sdk/ios/Tests/SnapshotReplay/check.mjs)。它编译当前 Swift SDK 的测试入口，读取[版本清单](../sdk/ios/Tests/SnapshotReplay/samples.json)，无需启动模拟器。单独运行 `swift test` 不会执行此链路。
+
+```sh
+pnpm run build
+node sdk/ios/Tests/SnapshotReplay/check.mjs
+```
+
+每份样本先检查 SDK 在点坐标下的结果，再通过真实 RPC、守护进程和 CLI 核对输出、像素坐标、引用和持久化快照。测试把设备发现限定在临时进程端口，使用独立目录，结束时释放锁、服务和文件。每个场景分别覆盖 iOS 18.5、26.0.1 和 26.5。采集工具链为本地 Xcode 27.3，26.0.1 是与 CI 相同的运行时版本。
+
+| Demo | 每版观测 | 独立检查 |
+|---|---|---|
+| [gestures](../e2e/ios/gestures.ts) | 初始树 1 帧 | 完整 JSON、手势组合、动作、距离和滚动挂载。13 条真实触摸仍由设备核对 |
+| [swiftui](../e2e/ios/swiftui.ts) | 完整树、YAML、四次搜索、子树共 7 帧 | 正文与标签、禁用继承、同名文本的不同引用、大小写和类名过滤、标识与按引用展开。保留系统的遍历顺序 |
+| [layout](../e2e/ios/layout.ts) | 初始、滚动、旋转缩放共 3 帧 | 可见行、裁剪、重名文字、原生挂载、窗口命中和遮挡。[差异测试](../sdk/ios/Tests/SnapshotReplay/changes.mjs)用本轮全局快照调用当前文本与 JSON 比较逻辑。真实滚动和截图像素仍由[设备用例](../e2e/ios/layout.e2e.ts)验证 |
+
+[输入规划](../sdk/ios/Tests/SnapshotReplay/input.mjs)从本轮布局快照解析目标，核对点击、拖动、滑动、双指轨迹和裁剪区外的错误。只计算屏幕像素坐标，设备的坐标量化、事件分发及回调另验。
+
+**数据边界。** 单帧为 gzip 压缩的 JSON，多帧为 gzip 压缩的 JSON Lines，每行是一帧完整观测。多帧只接受同一会话中按序采集的记录。每次刷新用上一轮的注册表续接，分别读取刷新前与校验目标时的弱属性结果。样本中没有 SDK 节点、CLI 引用、手势优先级或差异结果。读取未录制的属性、资源表、命中位置或判活信息会使测试失败。闭包、指针、环境内部存储、未安全加载的属性和超过深度限制的子项保留缺口。
+
+当前样本限定为已选定的单窗口竖屏 Demo。窗口选择、格式串和手势规则另有[手写单测](../sdk/ios/Tests/SnapshotReplay/Checks.swift)。回放不能证明私有接口仍可读取、对象实际存活或事件被正确接收。定向设备验证可用 `pnpm e2e ios --device "$UDID" --suite session --suite layout --suite pages` 和 `pnpm e2e ios --device "$UDID" --case gestures`，输入用例要求本机支持 Indigo。
+
+**按需更新。** 先检查[录制条件](design/e2e-replay.md#录制入库与更新)。选择一个场景 `gestures`、`swiftui` 或 `layout`，再传已启动的临时模拟器 UDID。下面的命令会安装和启动 Demo，在布局场景向该 Demo 自身发送两次 `SIGUSR1`。
+
+```sh
+python3 sdk/ios/Tests/SnapshotReplay/capture.py layout "$UDID"
+```
+
+[探针](../sdk/ios/Tests/SnapshotReplay/Probe.swift)只注入临时构建副本，在解包前记录主值与附加属性，按实际读取收集平台事实。私有类型名中的地址替换为样本内一致的编号。[采集脚本](../sdk/ios/Tests/SnapshotReplay/capture.py)对压缩后读回的输入执行回放，与每次同源实时查询的完整响应逐字段比较，保留数组顺序。通过后只导出候选文件与清单到 `artifacts/snapshot-replay/<场景>/`。手动核对原始输入、Demo 声明和版本后再纳入对应文件，保留其他样本。清单的 `sha256` 覆盖解压后的全部字节，`base` 为采集时源码基线，`captureSourcesSHA256` 覆盖注入后的 SDK 与 Demo 源文件。
+
+## Android 日志回放
+
+在仓库根目录执行以下命令。LogActivity 没有接入 SDK。[回放测试](../packages/mobileuse-daemon/test/logcat-replay.test.ts)使用真实 CLI、守护进程、锁与 RPC，只替换设备发现和两次 adb 读取。它检查应用退出后的日志归属、时间窗口、级别和多行消息。[解码测试](../packages/mobileuse-daemon/src/logs/android.test.ts)再按每一个字节位置切分输入，核对流式读取、时间精度、损坏的头和不完整的末帧。
+
+```sh
+pnpm run build
+pnpm exec vitest run packages/mobileuse-daemon/test/logcat-replay.test.ts packages/mobileuse-daemon/src/logs/android.test.ts
+```
+
+[采集清单](../packages/mobileuse-daemon/test/fixtures/logcat/samples.json)记录 API 24、26、37 的镜像指纹、adb 版本与实际命令。每个版本的一次查询包含两部分输入。
+
+- `api-*.txt.gz` 是设备时间、进程、进程归属和已安装包查询的完整标准输出。API 24 的包名和 UID 分行，26 和 37 在同一行。由当前代码解析。
+- `api-*.bin.gz` 从 `logcat -B -d` 保留 [LogActivity](../demos/android/src/logs/kotlin/io/github/mimichunterz/mobileuse/demo/LogActivity.kt) 启动时连续发出的三帧，含原始帧头。另有一份 API 37 [长标签截断](research/on-demand-logs.md)的单帧输入。`streamSHA256` 覆盖完整二进制流，`[start, end)` 为原始字节范围，`sha256` 和 `identitiesSHA256` 分别覆盖解压后的二进制和文本。其他应用的日志不入库。
+
+**按需重采。** 使用空白临时模拟器，安装 `:demo-app:assembleLogs` 的产物，启动 LogActivity，读取 PID，强停应用并确认进程已退出。按[设备用例](../e2e/android/logs.e2e.ts)持锁执行 `logs --since 2m --app io.github.mimichunterz.mobileuse.demo.logs --pid "$PID" --tag Login --tag Auth --level info`。在 adb 标准输出交给 Daemon 之前旁路复制实际字节。用系统的 `logcat -v raw`、Demo 源码和包清单独立核对。逐帧确认三条消息相邻且完整，截取原字节，避免重新编码。审核内容后，对比同一次采集与压缩回读后的 CLI 输出，只纳入原始输入与来源。命令或采集范围改变时须重新核实数据。不要在个人设备上采集进程和包清单。
+
+## iOS 日志回放
+
+在 macOS 构建工作区后运行 `pnpm exec vitest run packages/mobileuse-daemon/test/oslog-replay.test.ts`。各主机都检查逐条到达的事件，Mac 额外经过真实的 `plutil`、Daemon 和 CLI。[原始样本清单](../packages/mobileuse-daemon/test/fixtures/oslog/samples.json)覆盖 iOS 18.5、26.0.1、26.5。
+
+同一个无 SDK 的 [Console](../demos/ios/Sources/Host/Console.swift) 可执行文件分别用两个 Bundle ID 签名。启动并卸载第一个应用后，安装、启动并终止第二个。此时 `simctl listapps` 在两者中只列出后者，历史中的映像路径和 UUID 却相同。[回放](../packages/mobileuse-daemon/test/oslog-replay.test.ts)保留系统的原始 plist 和 NDJSON，分批送入当前[事件解析与归属判断](../packages/mobileuse-daemon/src/logs/ios-events.ts)。逐个查询时各收到自己的两条日志，合查时保留四条的顺序。详见 [ADR 0024](adr/0024-log-streaming.md)。
+
+另用[手写时序测试](../packages/mobileuse-daemon/src/logs/ios.test.ts)覆盖 PID 复用、系统重启和迟到事件。连接重新初始化时清空归属并保留重置时间，阻止更早的身份事件恢复旧应用。当前时间窗尚未观测到身份或重置时，仍可向前查询。
+
+重采时用 `simctl --set` 指向空的临时设备目录，避免记录个人路径。按[双应用用例](../e2e/ios/logs.e2e.ts)保存启动 PID，用 `dwarfdump --uuid` 独立核对映像。让系统按清单中的 `predicate` 导出这两个进程的 RunningBoard 连接事件和 Demo 日志。核对每一行事件在同次 CLI 查询的系统输出中均逐字节存在、顺序一致，保留系统原有的结束记录。清单的 `lines` 为完整流中从 1 开始的行号，`streamSHA256` 覆盖完整流，`sha256` 与 `appsSHA256` 覆盖解压后的 NDJSON 与 plist。只保留这两份输入，核对后的 CLI 输出不入库。
+
 ## CI 检查范围
+
+下文说明现行 CI。逐模块减少模拟器启动的目标、迁移条件与发布前验收见[框架原始样本与 E2E 回放设计](design/e2e-replay.md)。
 
 日常改动通过 PR 合入 `main`。[CI](../.github/workflows/ci.yml) 比较两个分支的共同祖先与 PR 最新提交。同一 PR 推送新提交时，取消上一轮检查。合入前需与最新 `main` 同步并通过 `CI result`。该检查汇总所有作业的结果。按范围跳过的平台不影响合入，任何作业失败或取消都会阻止合入。
 
@@ -45,9 +104,17 @@ iOS 矩阵按 CoreSimulator 的主版本和次版本选择唯一设备。实际�
 | 仅改 CLI Code Mode 实现 | 跑脚本、日志和输入链路，Eval 只跑各宿主的 `mobileuse run` 用例。同时修改 Eval 实现或测试时，完整运行受影响的 Eval 套件 |
 | 仅 `e2e/ios/logs.e2e.ts` | iOS 26.0 的 logs，全文件收集 |
 | `packages/mobileuse-daemon/src/logs/ios.ts` | Darwin 主机、原生 iOS 与 Flutter iOS 日志 |
+| 仅改 `logs/ios-events.ts` 或 iOS 日志样本 | 工作区事件测试和 Mac 上的 iOS 日志回放，无设备作业。日志回放与快照回放分开验收 |
+| 仅改 `logs/android-logcat.ts`、`eval/comments.ts` 或 `eval/pending.ts` | 工作区包含 Android 日志回放和 Eval 取消时序单测。改动 adb 读取、启动、调试器或 VM 连接仍需设备 |
 | 仅 `e2e/android/locate-apk.e2e.ts` | Linux 构建并核对 APK，修改构建夹具还会跑设备 XML 定位 |
-| Android Compose 采集 | JVM、Android 构建和模拟器。instrumentation 核对完整目录初态，CLI 对混排和弹窗做交互验收 |
-| iOS SDK 测试 | SwiftPM 测试。修改 SDK 源码时增加桥接编译和对应设备套件 |
+| 仅改 Android 的 `ViewSemantics.kt` 或 `ComposeSemantics.kt` | JVM 单测和 Android 构建，无设备作业。View 规则还会编译 Flutter Android 桥接 |
+| Android 平台读取或 Compose 布局采集 | JVM、Android 构建和模拟器。instrumentation 核对完整目录初态、无障碍属性与布局句柄，CLI 对混排和弹窗做交互验收 |
+| 仅改 Flutter 的 `control_semantics.dart` | 三个[指定版本](../scripts/ci-changes.ts)均跑 Dart 分析和 Widget Test。引擎和挂载改动保留设备检查 |
+| iOS SDK 测试 | SwiftPM 测试。修改快照样本时还要在 Mac 上执行全部九份回放 |
+| 仅改 [SwiftUI 手势规则](../sdk/ios/Sources/MobileUseUIKit/SwiftUIGestureRules.swift)、[文本格式化](../sdk/ios/Sources/MobileUseUIKit/SwiftUITextFormat.swift)或[窗口筛选](../sdk/ios/Sources/MobileUseUIKit/WindowSelection.swift) | SwiftPM、桥接编译和三个版本的主机回放，无设备作业 |
+| 仅改 Daemon 的 [find](../packages/mobileuse-daemon/src/snapshot/find.ts)、[文本差异](../packages/mobileuse-daemon/src/tree/tree-diff.ts)或 [JSON 差异](../packages/mobileuse-daemon/src/snapshot/changes.ts) | 工作区单测和 Mac 快照回放，无设备作业。改动 `snapshot-store.ts` 等会话或发布逻辑仍需设备 |
+| 仅改 Daemon 的 `input-gesture.ts`、`tap-point.ts`、`swipe.ts` 或 `tracks.ts` | 工作区单测和 Mac 快照回放。真实目标解析、轨迹执行进度和输入后端改动保留设备检查 |
+| SwiftUI 反射、属性读取、原生类型转换与挂载 | 主机检查、回放和原有设备套件。混合改动取并集 |
 
 [路径规则](../scripts/ci-e2e.ts)决定受影响的套件，[设备矩阵](../scripts/ci-matrix.ts)决定宿主与系统版本。直接修改整套测试优先于场景抽样。新增套件时登记[平台和设备要求](../e2e/suites.ts)。移动或删除套件时，在路径规则的 `consumers` 中将旧路径指向接手的套件。确需撤销覆盖时显式登记空列表并写明原因。
 

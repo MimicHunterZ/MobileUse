@@ -1,0 +1,54 @@
+{
+  "format": 1,
+  "scene": "LogActivity after force-stop",
+  "base": "c1d9a61c6d572ab3641c09d791f740f6388cea06",
+  "demo": "demos/android/src/logs/kotlin/io/github/mimichunterz/mobileuse/demo/LogActivity.kt",
+  "adb": "37.0.1-15733141",
+  "identities": "now=$(date +%s%3N)\ncase \"$now\" in\n  *[!0-9]*) dumpsys alarm | sed -n 's/.*nowRTC=\\([0-9]*\\).*/\\1/p' ;;\n  *) echo \"$now\" ;;\nesac\ntoybox ps -A -o PID,UID,NAME\ndumpsys activity processes | sed -n '/^  \\*.* UID /p; /^    packageList=/p'\ncmd package list packages -U 2>/dev/null | grep '^package:.* uid:' ||\ndumpsys package packages | grep -E '^  Package \\[|^    userId='",
+  "logcat": "exec logcat -B -d",
+  "samples": [
+    {
+      "api": 24,
+      "fingerprint": "Android/sdk_phone_arm64/generic_arm64:7.0/NYC/8695085:userdebug/test-keys",
+      "pid": 2077,
+      "uid": 10065,
+      "identitiesSHA256": "c11016b0bce4cafea2e44f407853c27729688b48abc2efaca70fb2b1ae2ff8ef",
+      "streamSHA256": "da62092d6b660a76cb72563aecb6b03a85e048ae3cc4d37ca1bdf0523c8dde52",
+      "start": 247039,
+      "end": 247213,
+      "sha256": "b39952efb4a4ca5f8e6531335f6e81d13acb1f98e0e1ab337663c1057921c3ab"
+    },
+    {
+      "api": 26,
+      "fingerprint": "Android/sdk_phone_arm64/generic_arm64:8.0.0/OSR1.180418.028.A2/10042266:userdebug/test-keys",
+      "pid": 2368,
+      "uid": 10064,
+      "identitiesSHA256": "4ad3a052a3a85abd507e7519a8915aa395e277b1198444aec456c8fb50f7e52d",
+      "streamSHA256": "50e4715c54273d3fa420cf85a46931358788bef40bba742732261687ce11e2a6",
+      "start": 267666,
+      "end": 267840,
+      "sha256": "ede900ce6bd25998be79f65d09073a6280aa1c91353d7ddb181ac2fd5b132094"
+    },
+    {
+      "api": 37,
+      "fingerprint": "google/sdk_gphone64_arm64/emu64a:17/CE2A.260420.019/15611780:user/release-keys",
+      "pid": 2399,
+      "uid": 10235,
+      "identitiesSHA256": "e0da9e80a5156652f9d5b064ac49eaea670d82ca8e3b68c06e18fd8ef61f8e8a",
+      "streamSHA256": "aa38536ebd22bb363e2cc2286829ee73b62e8f5455e19a16368eb7ba354f666c",
+      "start": 2483482,
+      "end": 2483656,
+      "sha256": "5a68329ac5439a80fbf80f6b878750681a1cca892dfd2a67e3cb1ee2fda5b6b4"
+    }
+  ],
+  "truncatedTag": {
+    "api": 37,
+    "fingerprint": "google/sdk_gphone64_arm64/emu64a:17/CE2A.260420.019/15611780:user/release-keys",
+    "scene": "adb shell log -p e -t MU115LongTag-<5000 X> tag-end",
+    "pid": 1861,
+    "streamSHA256": "3bc5a25d657a54e6b9de264df07e2279cf4611504670f043a18be6f376fcf3d4",
+    "start": 1954533,
+    "end": 1958629,
+    "sha256": "2a0af7cb2bc1c784afc90831d7ef42904cb42831d200005704af97fcd7a9f574"
+  }
+}
