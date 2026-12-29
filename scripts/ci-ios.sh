@@ -14,8 +14,9 @@ prepare_workspace() {
   if command -v adb >/dev/null; then adb start-server; fi
   pnpm install --frozen-lockfile
   node e2e/shared/build.ts
-  echo "[ci] cache before boot after ${SECONDS}s"
-  node --input-type=module <<'NODE'
+  if [[ -n "$CI_PREBUILD" ]]; then
+    # Populate Node's compile cache before simulator startup. Tests use their own daemon.
+    node --input-type=module <<'NODE'
 import { createMobileUse } from "./e2e/shared/cli.ts";
 const cli = createMobileUse();
 try {
@@ -24,12 +25,15 @@ try {
   cli.close();
 }
 NODE
-  echo "[ci] loaded CLI before boot after ${SECONDS}s"
+  fi
 }
 prepare_workspace &
 prepare_pid=$!
 udid=""
 cleanup() {
+  if [[ $? -ne 0 && -s "$RUNNER_TEMP/lldb-process.log" ]]; then
+    grep -E 'timed out|execution interrupted|SIGSTOP' "$RUNNER_TEMP/lldb-process.log" || true
+  fi
   if [[ -n "$prepare_pid" ]]; then wait "$prepare_pid" || true; fi
   if [[ -n "$udid" ]]; then xcrun simctl shutdown "$udid" || true; fi
 }
@@ -84,6 +88,7 @@ NODE
   export MOBILEUSE_LLDB_DAP="$debugger"
   # Each eval detaches and exits. Only the symbol index survives across processes on this runner.
   printf '\nsettings set symbols.enable-lldb-index-cache true\n' >> "$HOME/.lldbinit-lldb-dap"
+  printf 'log enable -T -p -a -f "%s" lldb process\n' "$RUNNER_TEMP/lldb-process.log" >> "$HOME/.lldbinit-lldb-dap"
   echo "[ci] LLDB ready before boot after ${SECONDS}s"
 fi
 

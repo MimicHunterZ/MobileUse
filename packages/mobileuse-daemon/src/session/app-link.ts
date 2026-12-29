@@ -1,6 +1,5 @@
 import { randomBytes } from "node:crypto";
 import { addAbortListener } from "node:events";
-import { appendFileSync as logWatch } from "node:fs";
 import { createConnection } from "node:net";
 import {
   type AppProtocolMismatch,
@@ -143,16 +142,6 @@ export class AppLink {
     await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, this.initialDevicesTimeoutMs);
       this.deviceWatch = this.backend.watchDevices((devices) => {
-        if (process.env["CI138_TRACE"])
-          logWatch(
-            process.env["CI138_TRACE"],
-            JSON.stringify({
-              source: "android-list",
-              at: Date.now(),
-              pid: process.pid,
-              count: devices.length,
-            }) + "\n",
-          );
         if (this.stopped) return;
         this.watchedDevices = devices;
         this.publishDevices();
