@@ -30,6 +30,81 @@ void main() {
         .setMessageHandler(snapshotChannelName, null);
   });
 
+  testWidgets('refreshes checkbox semantics without losing the element', (
+    tester,
+  ) async {
+    var checked = false;
+    var changes = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, update) => Checkbox(
+              key: const ValueKey('archive'),
+              value: checked,
+              onChanged: changes == 2
+                  ? null
+                  : (value) => update(() {
+                      checked = value!;
+                      changes++;
+                    }),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    int? original;
+    for (var step = 0; step <= 2; step++) {
+      if (step > 0) {
+        await tester.tap(find.byKey(const ValueKey('archive')));
+        await tester.pumpAndSettle();
+      }
+      final snapshot = await readSnapshot(tester, usePoints: true, flat: true);
+      final box = tagged(snapshot['nodes'] as List<Node>, 'archive');
+      final id = snapshot['elements']['byNode'][box['id'] - 1] as int;
+      original ??= id;
+      expect(id, original);
+      expect(changes, step);
+      expect(checked, step == 1);
+      expect(box['state']['checked'], checked);
+      expect(box['state']['enabled'], step < 2);
+      expect(box['actions'], step == 2 ? isEmpty : equals(['click']));
+    }
+  });
+
+  testWidgets('only a slider publishes its value and disabled actions clear', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Column(
+          children: [
+            for (final id in ['slider', 'button', 'disabled'])
+              Semantics(
+                key: ValueKey(id),
+                container: true,
+                slider: id == 'slider',
+                button: id != 'slider',
+                enabled: id != 'disabled',
+                value: '75%',
+                onTap: () => fail('capturing must not tap'),
+                onLongPress: () => fail('capturing must not hold'),
+                child: const SizedBox(width: 80, height: 44),
+              ),
+          ],
+        ),
+      ),
+    );
+    final nodes = await capture(tester);
+    expect(tagged(nodes, 'slider')['value'], '75%');
+    expect(tagged(nodes, 'button').containsKey('value'), isFalse);
+    expect(tagged(nodes, 'button')['actions'], ['click', 'longClick']);
+    expect(tagged(nodes, 'disabled')['state']['enabled'], isFalse);
+    expect(tagged(nodes, 'disabled')['actions'], isEmpty);
+  });
+
   testWidgets(
     'only lists with a nonzero extent own a scroll action at either edge',
     (tester) async {

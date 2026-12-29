@@ -53,7 +53,7 @@ Flutter 工具从 `src/main` 发现 [Android 插件入口](../../sdk/flutter/mob
 | 几何 | `findRenderObject()` 取得已布局的 RenderBox，用 `getTransformTo(null)` 映射布局矩形。Android 不传参数时乘 `devicePixelRatio` 后传递保留小数的局部 px，宿主变换完成后才分别向上取整四边，保留左闭右开区间内的整数像素；iOS 传入 `unit: "pt"` 直接输出局部逻辑点（`pt`）。未布局时标记 `flutter.noBox` |
 | 可见性 | `Offstage` 和透明度为零的 `Opacity` 向后代传播隐藏状态。视口和 `ClipRect` 参与裁剪，完全移出裁剪区时记录方向 |
 | 文字与状态 | 文字来自 Text。Flutter 内置和独立 Material 包各自定义 TextField，均读取输入提示和显式控制器内容，`obscureText` 为真时省略值。状态优先取自语义标志，输入框结合 RenderEditable 的只读和焦点状态。字段对应关系见 [统一节点模型](ui-snapshot.md#3-节点与页面) |
-| 语义与动作 | 读取 `RenderObject.debugSemantics` 中的点击、长按、输入和四向滚动及偏移滚动动作。勾选与开关状态共用 `checked`，混合状态省略该字段。禁用控件保留状态并清空动作 |
+| 语义与动作 | 采集器读取 `RenderObject.debugSemantics`，将 `SemanticsData` 交给[控件规则](../../sdk/flutter/mobileuse_flutter/lib/src/control_semantics.dart)判断点击、长按、输入、四向滚动及偏移滚动。勾选与开关状态共用 `checked`，混合状态省略该字段。禁用控件保留状态并清空动作 |
 | 原生挂载点 | `RenderAndroidView.controller.viewId` 与 `RenderUiKitView.viewController.id` 写入 `flutter.platformViewId`。Dart 通过通道内的 `flutter.clipRect` 传递各级视口和 `ClipRect`（含自定义矩形）相交后的裁剪区域（单位同 `bounds`），同时对可见的平台视图节点执行 `hitTestInView` 以识别 Flutter 弹层遮挡 |
 
 **动作归属。** [Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart)按语义节点身份去重，已并入父级的语义由合并边界提供。优先关联最近的本地 Widget。应用创建的控件保留本地标记，`material_ui` 和 `cupertino_ui` 包内部创建的实现节点从本地范围排除。源码位置表、业务分组和动作归属共用同一判定。独立子操作共用外层包装时，另保留其语义来源节点。路由与阻断语义的边界隔开外层应用和弹层。按钮下的 Text 仍单独保留，内部 InkWell 可通过 `find --class InkWell` 查到。设计取舍见 [ADR 0006](../adr/0006-control-capabilities.md)。
