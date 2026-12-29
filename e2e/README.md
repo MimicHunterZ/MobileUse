@@ -220,6 +220,23 @@ pnpm e2e flutter --platform android --suite release
 
 iOS 的 `multi` 需要两台已启动的 3 倍屏模拟器，会重启两台设备。`package` 只用一台，不重启。`isolation` 另需一台已安装 Android 原生示例的设备。`--full` 在日常回归之外加入当前平台的这些专项套件。Compose 版本对照见[兼容性验证](../docs/research/ui-input.md#compose-与-androidview-引用点击验证)，Flutter 链接方式见[设备验收](#flutter-双端设备与发布验收)。
 
+### 新启动的模拟器与旧协议 SDK
+
+准备两台测试模拟器。A 安装当前 SDK 的应用，B 单独安装使用旧协议的应用。B 关机时先执行 `mobileuse devices`，确认守护进程只发现 A。再启动 B 和两端应用，等待两个应用进入前台。此时保持原守护进程，在首次应用扫描前不再枚举设备。
+
+```sh
+mobileuse apps -d "$A" &
+first=$!
+mobileuse apps -d "$B" &
+second=$!
+wait "$first"
+status_b=0
+wait "$second" || status_b=$?
+test "$status_b" -eq 6
+```
+
+A 只列出当前应用。B 必须返回 `PROTOCOL_MISMATCH`，冲突记录中的 UDID、应用标识和 PID 应与 B 的启动结果一致。再单独查询 B，冲突应相同。并发查询返回空列表、将冲突归到 A 或登记被拒绝的应用都算失败。
+
 ## Flutter 双端设备与发布验收
 
 从仓库根目录运行以下测试。测试会构建并安装所选平台的 [Flutter 示例](../demos/flutter/)。使用 Node.js 24、ImageMagick 7。Android 需要 arm64 设备、JDK 21 和 Android SDK，Release 检查另需 `apkanalyzer` 和 `unzip`。Flutter 版本矩阵见 [CI](../.github/workflows/ci.yml)，其中[独立 UI 包用例](../sdk/flutter/ui_packages_test/test/snapshot_test.dart)验证应用控件的字段和动作归属。
