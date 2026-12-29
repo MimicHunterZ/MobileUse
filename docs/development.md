@@ -22,7 +22,7 @@ mobileuse devices
 
 `mobileuse` 会按需启动守护进程。Android 设备需能通过 `adb` 访问，iOS 模拟器需已启动。升级已有工作区时先看[版本与连接](../.agents/skills/mobileuse/SKILL.md#版本与连接)。
 
-首次使用 Kotlin 求值时另执行 `mobileuse setup android`。在本地用 `python3 -B sdk/android/check-maven.py` 构建并检查五个发布模块和测试宿主（需 JDK 21、GnuPG）。默认只检查依赖和 APK，指定 `ANDROID_SERIAL` 可在专用模拟器检查实际启动与连接。打包 CLI 后用 `node scripts/npm-android.ts` 验证安装和修复。
+首次使用 Kotlin 求值时另执行 `mobileuse setup android`。在本地用 `python3 -B sdk/android/check-maven.py` 构建并检查[发布模块](../sdk/android/central/bundle.py)和测试宿主（需 JDK 21、GnuPG）。默认只检查依赖和 APK，指定 `ANDROID_SERIAL` 可在专用模拟器检查实际启动与连接。打包 CLI 后用 `node scripts/npm-android.ts` 验证安装和修复。
 
 ## CI 检查范围
 
@@ -115,7 +115,9 @@ diff:
 - Android：在宿主 `settings.gradle.kts` 顶层使用 `includeBuild("/path/to/MobileUse/sdk/android")` 替代 Maven 坐标；仓库 Android Demo 与 SDK 同属一个构建，直接使用 `project(...)`。
 - XML Locate Gradle 插件：在 `pluginManagement` 中使用 `includeBuild("/path/to/MobileUse/sdk/android/xml-locate-plugin")`，此时省略插件版本。
 - iOS CocoaPods：以相对 Podfile 的 `:path => '../MobileUse'` 替换 Git 地址与标签。
-- Flutter：`flutter pub add --dev mobileuse_flutter --path=/path/to/MobileUse/sdk/flutter/mobileuse_flutter`。
+- Flutter 仓库内验证使用 `flutter pub add --dev mobileuse_flutter --path=/path/to/MobileUse/sdk/flutter/mobileuse_flutter`。让 CLI 与插件来自同一提交。外部项目使用[已发布标签](../sdk/flutter/README.md#应用接入)。
+
+目前 [Android Demo 脚本](../demos/flutter/build.sh)让宿主编译插件的 Kotlin 源码。[双 AAR 迁移](adr/0027-flutter-android-aar.md)后，仓库开发、Demo 和 CI 将自动准备当前源码对应的本地 Maven 产物，测试宿主只从该仓库解析 MobileUse。仅切换 Pub 的 `path` 无法选择 Maven 产物。分发验收须复用[候选清单](../e2e/distribution/README.md#选择候选包)中的原文件。
 
 ## 维护命令手册
 

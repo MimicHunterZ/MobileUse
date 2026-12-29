@@ -52,7 +52,9 @@ android {
 ./gradlew :app:dependencyInsight --configuration debugRuntimeClasspath --dependency org.jetbrains.kotlin:kotlin-stdlib
 ```
 
-以最终解析出的版本为准。SDK 构建使用 KGP 2.1.20，对外的 Kotlin 语言和 API 为 2.0，声明 stdlib 2.0.0。已有 2.0.0 及以上标准库的宿主应保持原版本，无需强制对齐编译器。此基线从包含 [#133](https://github.com/MimicHunterZ/MobileUse/issues/133) 的构建生效，旧发布物的依赖差异见 [ADR 0026](../../docs/adr/0026-android-kotlin-toolchain.md)。
+以最终解析出的版本为准。协议 2 的 SDK 对外使用 Kotlin 语言和 API 2.0，声明 stdlib 2.0.0。已有 2.0.0 及以上标准库的宿主应保持原版本。旧发布物的依赖差异见 [ADR 0026](../../docs/adr/0026-android-kotlin-toolchain.md)。
+
+[SDK 构建脚本](build.gradle.kts)当前使用 KGP 2.1.20。[已决定的 2.2.21 升级](../../docs/adr/0027-flutter-android-aar.md)只调整 MobileUse 自己的构建工具。宿主无需对齐该版本，原生应用也无需引入 Flutter 桥接。
 
 ### Release 隔离
 

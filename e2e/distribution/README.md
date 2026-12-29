@@ -46,4 +46,6 @@ python3 -B e2e/distribution/accept.py --commit "$sha" --digest "$digest" \
 
 [验收程序](run.py) 依次检查 Android 原生、Flutter Android、SwiftPM、CocoaPods 和 Flutter iOS。检查 Debug 接入和 Release 隔离，离线安装候选 CLI 与 Skill，验证设备发现、应用连接、锁、界面查询、源码定位、求值、点击回调、解锁及卸载。Android 还会检查 XML 定位标记和 Gradle 依赖。
 
+当前 [Flutter Android 宿主](flutter.py)从指定 Git 提交编译插件源码。按 [ADR 0027](../../docs/adr/0027-flutter-android-aar.md) 迁移后，Git 锁定的插件和 `candidate/central` 的两个 AAR 必须属于同一候选。验收应核对实际解析的 MobileUse 文件与清单摘要，禁止临时重建或从公开仓库补齐缺件。这里的提交锁定仅用于内部验收。
+
 只有五个宿主都通过[校验](evidence.py)后才会生成 `artifacts/distribution/acceptance.json`。保存候选、提交、运行 ID、清单摘要和最后一行输出的验收记录 SHA-256。原始摘要应独立保留，复验时不要从待验文件重新生成。

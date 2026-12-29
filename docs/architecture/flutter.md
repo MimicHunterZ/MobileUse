@@ -6,9 +6,11 @@ Flutter 页面从原生窗口开始采集。`FlutterProvider` 找到挂载的引
 
 [开发依赖](../../sdk/flutter/README.md)同时提供原生与 Dart 插件。原生插件按引擎创建实例，Dart 在每个根 isolate 注册一次。应用仍自行创建 Binding、选择 Zone 并调用 `runApp`。
 
-- **Android** 的[构建脚本](../../sdk/flutter/mobileuse_flutter/android/build.gradle.kts)将原生 SDK 和桥接源码编入 Debug 源集，复用 AndroidX Startup 和 ServiceLoader。Release 隔离方式见[单插件接入验证](../research/flutter.md#7-单插件接入验证)。
+- **Android** 当前的[构建脚本](../../sdk/flutter/mobileuse_flutter/android/build.gradle.kts)将原生 SDK 和桥接源码编入 Debug 源集，复用 AndroidX Startup 和 ServiceLoader。Release 隔离方式见[单插件接入验证](../research/flutter.md#7-单插件接入验证)。
 - **iOS** 的 [SwiftPM 插件](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Package.swift)通过软链接解析仓库根包。[CocoaPods](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter.podspec) 在安装阶段将 SDK 源文件以软链接引入同一 Pod target，使用 `MOBILEUSE_SINGLE_MODULE` 区分导入方式。两种构建共用桥接实现。Flutter 3.47.6 在 iOS 上仍会注册开发依赖，插件仅在 Debug 模拟器启用采集和求值。
 - 切换构建模式时需重新生成注册文件。iOS 离线构建还需注意 [Widget 创建位置配置](../../sdk/flutter/README.md#应用接入)，它会影响业务分组和外层控件的动作归属。
+
+**已决策，待实施。** [ADR 0027](../adr/0027-flutter-android-aar.md) 将 Android Debug 改为由 Git 插件同时依赖同版 `mobileuse-sdk` 和 `mobileuse-flutter`。前者装配原生服务，后者提供两个 ServiceLoader 实现并管理引擎通道。宿主只编译 Java 注册入口并提供实际 Flutter 引擎。迁移保留下述注册时序、引擎归属及解绑行为。[原型对照](../research/flutter-android-aar.md)覆盖了仅预编译 SDK 时的求值失败。
 
 ## 2. 引擎生命周期与通道
 

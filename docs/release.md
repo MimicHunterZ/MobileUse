@@ -81,7 +81,7 @@ ci_id=$(gh run list -w ci.yml --event "$ci_event" --branch main --commit "$sha" 
 test -n "$ci_id" && gh run watch "$ci_id" --exit-status
 ```
 
-**仅在确认该提交的运行摘要为 `Full CI`、检查成功且要正式发布时执行下一段。** 标签固定在已检查的提交上。推送后 SwiftPM、CocoaPods 和 Flutter 即可通过该 Git 标签引用 SDK。
+**仅在确认该提交的运行摘要为 `Full CI`、检查成功且要正式发布时执行下一段。** 标签固定在已检查的提交上。推送后 SwiftPM、CocoaPods 和 Flutter 即可拉取该 Git 标签。等待下方发布验证完成后再通知用户接入。
 
 ```bash
 test "$(gh run view "$ci_id" --json conclusion,headSha --jq 'select(.conclusion == "success") | .headSha')" = "$sha" &&
@@ -104,9 +104,11 @@ test -n "$run_id" && gh run watch "$run_id" --exit-status
 | 作业 | 成功条件 |
 |---|---|
 | `candidate` | 提交属于 `main`，标签与 `VERSION` 一致。通过检查、npm 离线安装验证，生成包含 npm 包、Maven 文件和清单的 `candidate` artifact。 |
-| `central` | 核对清单摘要、远端标签及注册表，签名上传并逐字节复验五个 Android 模块、XML Locate 插件和 Marker 的 31 个文件。 |
+| `central` | 核对清单摘要、远端标签及注册表，签名上传并逐字节复验[发布清单](../sdk/android/central/bundle.py)中的 Android 模块、XML Locate 插件和 Marker。 |
 | `npm` | 复核 Central 产物，通过 OIDC 发布并核对 tarball、SHA-512 和 dist-tag。正式版指向 `latest`，预发布指向 `beta` 或 `rc`。 |
 | `release` | 用 CHANGELOG 正文创建 GitHub Release，beta 和 rc 标为预发布。 |
+
+**Flutter Android 发布边界。** 当前清单包含五个 SDK 模块，共 31 个 Maven 文件。[ADR 0027](adr/0027-flutter-android-aar.md) 落地后将新增 `mobileuse-flutter`，变为六个模块、36 个文件。届时 Git 标签可拉取与 Debug 可构建之间存在时间差。须确认 Central 的同版 SDK 与桥接及其传递产物已可下载、与候选清单一致，并用发布标签验证实际消费后再宣布可用。缺包时按[失败恢复](#失败恢复)处理，不能用另一版本补齐。
 
 ```bash
 gh run view "$run_id" --json headSha,conclusion,url
