@@ -31,6 +31,8 @@ const consumers: Record<string, SuiteId[]> = {
   "e2e/ios/dual.ts": ["ios/multi", "ios/isolation", "ios/input", "ios/reconnect"],
   "e2e/ios/wire.ts": ["ios/mixed", "ios/lifecycle"],
   "e2e/ios/gestures.ts": ["ios/catalog", "ios/swiftui-tap"],
+  "e2e/ios/swiftui.ts": ["ios/session"],
+  "e2e/ios/layout.ts": ["ios/layout"],
   "e2e/ios/interactions.ts": ["ios/catalog", "ios/swiftui-tap"],
   "e2e/ios/catalog.ts": ["ios/catalog"],
   "e2e/ios/PathCheck.swift": ["ios/catalog"],
@@ -118,12 +120,29 @@ export function isAndroidTouchHelper(path: string) {
   );
 }
 
+// Keep the instrumentation and CLI selectors in sync. Only these rules
+// operate on JVM-readable properties, without live layout or provider access.
+export function isAndroidSemantics(path: string) {
+  return (
+    path ===
+      "sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/ViewSemantics.kt" ||
+    path ===
+      "sdk/android/mobileuse-compose/src/main/kotlin/io/github/mimichunterz/mobileuse/compose/ComposeSemantics.kt"
+  );
+}
+
+export function isGesturePlanning(path: string) {
+  return /^packages\/mobileuse-daemon\/src\/input\/(input-gesture|tap-point|swipe|tracks)\.ts$/.test(
+    path,
+  );
+}
+
 function targets(path: string): SuiteId[] | "full" {
   const suite = byFile.get(path);
   if (suite) return [suite];
   if (Object.hasOwn(consumers, path)) return consumers[path] ?? [];
   if (path.endsWith(".e2e.ts")) return "full";
-  if (isDocumentation(path)) return [];
+  if (isDocumentation(path) || isAndroidSemantics(path)) return [];
   if (
     /^(scripts\/ci-|protocol\/|packages\/protocol\/|packages\/rpc\/src\/(?!.*\.test\.ts$))/.test(
       path,
@@ -202,6 +221,7 @@ function targets(path: string): SuiteId[] | "full" {
   if (path.startsWith("demos/android/src/logs/")) return ["android/logs"];
   if (path.startsWith("demos/android/"))
     return [...android.filter((id) => id !== "android/locate-apk"), "ios/isolation"];
+  if (path === "sdk/flutter/mobileuse_flutter/lib/src/control_semantics.dart") return [];
   if (path === "sdk/flutter/mobileuse_flutter/lib/src/widget_sources.dart")
     return ["flutter/locate", "flutter/catalog", "flutter/input"];
   if (
@@ -261,8 +281,13 @@ function targets(path: string): SuiteId[] | "full" {
   if (path.startsWith("sdk/android/")) return [...android, ...flutter];
   if (/^sdk\/ios\/locate\/|\/SourceLocation\.swift$/.test(path))
     return ["ios/locate", "ios/identity"];
-  // Only priority and action projection are pure. Native gesture casts stay below.
-  if (path === "sdk/ios/Sources/MobileUseUIKit/SwiftUIGestureRules.swift") return [];
+  // Keep reflection, native casts, bundle access and live bindings on devices.
+  if (
+    /^sdk\/ios\/Sources\/MobileUseUIKit\/(SwiftUIGestureRules|SwiftUITextFormat|WindowSelection)\.swift$/.test(
+      path,
+    )
+  )
+    return [];
   if (/^sdk\/ios\/Sources\/MobileUseUIKit\/SwiftUI/.test(path))
     return [
       "ios/identity",
@@ -275,13 +300,15 @@ function targets(path: string): SuiteId[] | "full" {
       "flutter/catalog",
     ];
   if (
-    /^sdk\/ios\/Sources\/MobileUseUIKit\/(Occlusion|UIKitControl|UIKitSnapshot|AccessibilityElements)\.swift$/.test(
+    /^sdk\/ios\/Sources\/MobileUseUIKit\/(Occlusion|UIKitControl|UIKitRuntime|UIKitSnapshot|AccessibilityElements)\.swift$/.test(
       path,
     )
   )
     return [
       "ios/occlusion",
       "ios/controls",
+      "ios/layout",
+      "ios/session",
       "ios/mixed",
       "ios/pages",
       "ios/geometry",
@@ -342,6 +369,13 @@ function targets(path: string): SuiteId[] | "full" {
       "flutter/locate",
     ];
   if (path.startsWith("sdk/ios/")) return [...ios, ...flutter];
+  if (
+    isGesturePlanning(path) ||
+    /^packages\/mobileuse-daemon\/src\/(logs\/(android-logcat|ios-events)|eval\/(comments|pending))\.ts$/.test(
+      path,
+    )
+  )
+    return [];
   if (/^packages\/(cli|mobileuse-daemon)\//.test(path)) {
     const file = path.replace(/^packages\/[^/]+\/(src\/)?/, "");
     if (
@@ -402,6 +436,10 @@ function targets(path: string): SuiteId[] | "full" {
     if (/^(session\/|discovery\/|lock-manager\.|server\.)/.test(file))
       return [...session, ...evalSuites, ...logs];
     if (file === "snapshot/ios-symbols.ts") return ["ios/locate"];
+    if (
+      /^packages\/mobileuse-daemon\/src\/(snapshot\/(find|changes)|tree\/tree-diff)\.ts$/.test(path)
+    )
+      return [];
     if (file === "commands/locate.ts") return ["ios/locate", "android/locate", "flutter/locate"];
     if (/^tree\/tree-(text|compression|units|groups|actions)\.ts$/.test(file)) return [];
     if (/^(tree\/|snapshot\/|(commands|definitions)\/(tree|find)\.)/.test(file)) return tree;

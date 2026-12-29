@@ -22,6 +22,15 @@ func checkRules() {
     precondition(actions(.unknown(.init())).isEmpty)
     precondition(actions(.pinch(.init(minimumScaleDelta: 0.1))) == [.pinch])
     precondition(actions(.rotate(.init(minimumAngleDelta: 0.2))) == [.rotate])
+
+    func format(_ template: String, _ arguments: [SwiftUIReflection.ResolvedFormatArg], _ locale: String = "en_US") -> String {
+        SwiftUIReflection.formatLocalized(template, arguments: arguments, locale: Locale(identifier: locale))
+    }
+    precondition(format("%2$@ %1$lld%%", [.signedInt(4), .string("Saved")]) == "Saved 4%")
+    precondition(format("%.1f", [.floating(1.5)], "fr_FR") == "1,5")
+    precondition(format("%@ %llu", [.string("Count"), .unsignedInt(3)]) == "Count 3")
+    precondition(format("%lld / %@ %%", [.string("N/A")]) == "N/A / %@ %")
+    precondition(format("bad %", [.signedInt(1)]) == "bad %")
 }
 
 func checkReads(_ sample: Observation) throws {
@@ -59,7 +68,7 @@ func checkReads(_ sample: Observation) throws {
 func checkGraph(_ sample: Observation) throws {
     var fixture = sample
     fixture.graphs = [0: [0]]
-    fixture.values = [.init(type: "V", qualified: "Demo.V")]
+    fixture.values = [.init(type: "V", qualified: "Demo.V", typeID: 1)]
     let skipped = Observation.Property(name: "unused", read: .unrecorded("not safe to load"))
     fixture.elements = [
         .init(flags: 1, hasAttribute: true, hasMetadata: true, children: [1, 2]),
@@ -96,4 +105,45 @@ func checkGraph(_ sample: Observation) throws {
     fixture.mask = 0
     let disabled = try capture()
     precondition(disabled.isEmpty)
+}
+
+@MainActor
+func checkWindowSelection() throws {
+    struct Window: WindowReading, Equatable {
+        var windowClass = "UIWindow"
+        var sceneID: String? = "main"
+        var level: CGFloat = 0
+        var alpha: CGFloat = 1
+        var bounds = CGRect(x: 0, y: 0, width: 300, height: 480)
+        var isHidden = false
+    }
+    struct Scene: WindowSceneReading {
+        var applicationRole = true
+        var foregroundActive = true
+        var windows: [Window]
+    }
+    func reject(_ scenes: [Scene], delegate: Window? = nil, active: Bool = true, expected: CaptureError) throws {
+        do {
+            _ = try selectWindows(active: active, scenes: scenes, delegate: delegate)
+            throw CaptureError(.internal, "window selection accepted \(scenes) instead of \(expected.code)")
+        } catch let error as CaptureError where error == expected { }
+    }
+    let app = Window()
+    let editing = Window(windowClass: "UITextEffectsWindow", level: 10)
+    let legacy = Window(sceneID: nil)
+    let invisible = [Window(alpha: 0), Window(bounds: .zero), Window(isHidden: true)]
+    let absent = CaptureError(.appNotForeground, "No visible foreground application windows")
+    let overlayOnly = Scene(windows: invisible + [editing])
+    try reject([overlayOnly], delegate: legacy, expected: absent)
+    try reject([], delegate: app, expected: absent)
+    try reject([Scene(windows: [app])], active: false, expected: CaptureError(.appNotForeground, "App is not active"))
+    try reject([Scene(windows: [app]), Scene(windows: [Window(sceneID: "another")])],
+               expected: CaptureError(.ambiguous, "Multiple foreground application scenes: another, main"))
+    let ignored = [Scene(applicationRole: false, windows: [app]), Scene(foregroundActive: false, windows: [app])]
+    let fallback = try selectWindows(active: true, scenes: ignored, delegate: legacy)
+    precondition(fallback == [legacy])
+    let peer = Window(windowClass: "Peer")
+    let visible = Scene(windows: [editing, app, peer] + invisible)
+    let selected = try selectWindows(active: true, scenes: ignored + [overlayOnly, visible], delegate: legacy)
+    precondition(selected == [app, peer, editing])
 }

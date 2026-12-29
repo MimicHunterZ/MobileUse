@@ -90,9 +90,9 @@ final class ParsedSwiftUINode {
             }
             if let modifiers = SwiftUIReflection.field(textValue, "modifiers") {
                 for modifier in Mirror(reflecting: modifiers).children {
-                    if let description = SwiftUIReflection.field(
+                    if let label = SwiftUIReflection.field(
                         modifier.value, "anyTextModifier", "value", "label"
-                    ) as? Text {
+                    ), let description = SwiftUIRuntime.text(label) {
                         parsedLabel = SwiftUIReflection.resolveText(description)?.text
                     }
                 }

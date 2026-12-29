@@ -109,7 +109,7 @@ extension MobileUseUIKit {
         for id in params.targetIds ?? [] {
             guard let view = registry.resolve(id) as? UIView, !reader.mounted.contains(id) else { continue }
             let window = (view as? UIWindow) ?? view.window
-            guard windows.contains(where: { $0 === window && isVisible($0) }) else {
+            guard windows.contains(where: { $0 === window && $0.visibleForSnapshot }) else {
                 throw CaptureError(.notHittable, "View detached during capture")
             }
         }
@@ -169,37 +169,23 @@ extension MobileUseUIKit {
 
     fileprivate static func activeWindows() throws -> [UIWindow] {
         let app = UIApplication.shared
-        guard app.applicationState == .active else {
-            throw CaptureError(.appNotForeground, "App is not active")
-        }
-        let scenes = app.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .filter { $0.session.role == .windowApplication && $0.activationState == .foregroundActive }
-        // An editing overlay can outlive the last application window. Keep
-        // it in the tree for occlusion, but it cannot qualify a scene alone.
-        let candidates = scenes.map { $0.windows.filter(isVisible) }.filter { windows in
-            windows.contains { NSStringFromClass(type(of: $0)) != "UITextEffectsWindow" }
-        }
-        guard candidates.count <= 1 else {
-            let ids = candidates.compactMap { $0.first?.windowScene?.session.persistentIdentifier }.sorted()
-            throw CaptureError(.ambiguous, "Multiple foreground application scenes: \(ids.joined(separator: ", "))")
-        }
-
-        let windows: [UIWindow]
-        if let visible = candidates.first {
-            windows = visible.sorted { $0.windowLevel < $1.windowLevel }
-        } else if scenes.isEmpty, let window = app.delegate?.window ?? nil,
-                  window.windowScene == nil, isVisible(window) {
-            windows = [window]
-        } else {
-            throw CaptureError(.appNotForeground, "No visible foreground application windows")
-        }
-
-        return windows
+        return try selectWindows(
+            active: app.applicationState == .active,
+            scenes: app.connectedScenes.compactMap { $0 as? UIWindowScene },
+            delegate: app.delegate?.window ?? nil
+        )
     }
+}
 
-    private static func isVisible(_ window: UIWindow) -> Bool {
-        !window.isHidden && window.alpha > 0 && !window.bounds.isEmpty
-    }
+extension UIWindow: WindowReading {
+    var windowClass: String { NSStringFromClass(type(of: self)) }
+    var sceneID: String? { windowScene?.session.persistentIdentifier }
+    var level: CGFloat { windowLevel.rawValue }
+}
+
+extension UIWindowScene: WindowSceneReading {
+    var applicationRole: Bool { session.role == .windowApplication }
+    var foregroundActive: Bool { activationState == .foregroundActive }
 }
 
 @MainActor
@@ -333,19 +319,10 @@ final class SnapshotReader {
     }
     #endif
 
-    #if canImport(UIKit)
     func page(_ controller: UIViewController, presented: Bool) throws -> PageNode? {
         try Task.checkCancellation()
         guard controllers.insert(ObjectIdentifier(controller)).inserted else { return nil }
-        let contained: [UIViewController]
-        switch controller {
-        case let tabs as UITabBarController:
-            contained = [tabs.selectedViewController].compactMap { $0 }
-        case let navigation as UINavigationController:
-            contained = [navigation.topViewController].compactMap { $0 }
-        default:
-            contained = controller.children
-        }
+        let contained = UIKitRuntime.children(controller)
         var children = try contained.compactMap { try page($0, presented: false) }
         // UIKit also returns presentations inherited from a container.
         if let modal = controller.presentedViewController, modal.presentingViewController === controller,
@@ -354,24 +331,18 @@ final class SnapshotReader {
         }
         let root = controller.viewIfLoaded.flatMap { ctx.registry.existingIdFor($0) }
         guard root != nil || !children.isEmpty else { return nil }
-        let bundle = Bundle(for: type(of: controller))
-        let container = (bundle == Bundle(for: UIViewController.self) ||
-            bundle == Bundle(for: UIHostingController<EmptyView>.self)) &&
-            (controller is UITabBarController || controller is UINavigationController ||
-             controller is UISplitViewController || controller is UIPageViewController ||
-             controller.viewIfLoaded is any SwiftUIDebugHost)
+        let container = UIKitRuntime.isFramework(controller) &&
+            (UIKitRuntime.isContainerClass(controller) || controller.viewIfLoaded is any SwiftUIDebugHost)
         return PageNode(
             id: ctx.registry.idFor(controller),
-            className: NSStringFromClass(type(of: controller)),
-            simpleName: simpleTypeName(type(of: controller)),
+            className: nativeClassName(controller),
+            simpleName: nativeSimpleName(controller),
             rootId: root,
             isContainer: container ? true : nil,
             isPresented: presented ? true : nil,
             children: children.isEmpty ? nil : children
         )
     }
-
-    #endif
 
     func visit(
         _ object: NSObject,
@@ -707,7 +678,7 @@ final class SnapshotReader {
 
 #if canImport(UIKit)
 private func nativeClassName(_ object: NSObject) -> String { NSStringFromClass(type(of: object)) }
-private func nativeSimpleName(_ object: NSObject) -> String { simpleTypeName(type(of: object)) }
+func nativeSimpleName(_ object: NSObject) -> String { simpleTypeName(type(of: object)) }
 #endif
 
 func simpleTypeName(_ type: Any.Type) -> String {

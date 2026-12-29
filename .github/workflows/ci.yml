@@ -230,7 +230,8 @@ jobs:
     name: Darwin backends and CLI package
     needs: changes
     outputs:
-      gestureReplay: ${{ steps.gestures.outcome }}
+      snapshotReplay: ${{ steps.replay.outcome }}
+      oslogReplay: ${{ steps.oslog.outcome }}
     if: fromJSON(needs.changes.outputs.gate).required['mac-host']
     runs-on: macos-15
     timeout-minutes: 15
@@ -267,10 +268,14 @@ jobs:
           export PATH="$prefix/opt/lld/bin:$PATH"
           pnpm --filter @mimichunterz/mobileuse run pack:local
           node scripts/npm-check.ts
-      - name: Replay SwiftUI gestures through the SDK, daemon and CLI
-        id: gestures
-        if: fromJSON(needs.changes.outputs.gate).gestureReplay
-        run: node sdk/ios/Tests/GestureReplay/check.mjs
+      - name: Replay iOS snapshots through the SDK, daemon and CLI
+        id: replay
+        if: fromJSON(needs.changes.outputs.gate).snapshotReplay
+        run: node sdk/ios/Tests/SnapshotReplay/check.mjs
+      - name: Replay iOS log history through plutil, daemon and CLI
+        id: oslog
+        if: fromJSON(needs.changes.outputs.gate).oslogReplay
+        run: pnpm exec vitest run packages/mobileuse-daemon/test/oslog-replay.test.ts
       - name: Test Darwin log and input backends
         if: needs.changes.outputs.darwin == 'true'
         run: >-

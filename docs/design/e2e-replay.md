@@ -6,23 +6,43 @@
 
 ## 实施进度与下一步
 
-**SwiftUI 手势已跑通单帧回放。下一步是 SwiftUI 文本与按钮，再推进布局和 UIKit 挂载。** 旧 P1 的测试、说明和三份 RPC 录制已撤销。历史 `ui.getTree` 响应已经过 SDK 处理，只供研究。保留原有协议与异常测试。
+**已按五个阶段迁移首批可独立验证的规则。** 旧 P1 的五个试验文件已移除，保留原有协议与异常单测。历史 SDK 响应仅供研究。iOS 快照和两端的系统日志使用原始输入回放。Android View、Compose、Flutter 控件以及 Eval 的确定性规则在主机上直接测试。
 
-| 范围 | 已验证的结果 | 仍需保留的边界 |
+### iOS 快照
+
+按[开发指南](../development.md#ios-快照回放)运行[九份独立样本](../../sdk/ios/Tests/SnapshotReplay/samples.json)。iOS 18.5、26.0.1、26.5 各 11 帧，共 33 帧，均已同源比对。采集使用 Xcode 27.3，CI 的 Xcode 另行验证。
+
+| 场景 | 离线证据 | 保留在设备上的验证 |
 |---|---|---|
-| 框架输入 | [三份独立样本](../../sdk/ios/Tests/GestureReplay/samples.json)分别来自 iOS 18.5、26.0.1、26.5。每份含 217 个 SwiftUI 节点、9 个手势绑定及相关宿主。整树节点数依次为 249、226、226 | 当前只覆盖 `gestures` 单窗口竖屏初始状态。仅用本地 Xcode 27.3 采集，CI 工具链需单独验证 |
-| 读取与解析 | [三个 Swift 协议](../architecture/ui-snapshot.md#swiftui)约束运行时、环境与调试图读取。实时、回放和探针共用图遍历，版本随观测传入。改造后原样本继续通过，三个版本的新观测也分别通过同源比对 | 其他平台各自定义读取接口。访问未录制信息必须失败。[读取测试](../../sdk/ios/Tests/GestureReplay/Checks.swift)覆盖空值、缺失、截断、平台错误、掩码、顺序和弱属性复核 |
-| 离线链路 | [主机测试](../../sdk/ios/Tests/GestureReplay/check.mjs)先查 SDK 点坐标结果，再对真实 CLI 输出核对像素、引用、顺序和手势。已在无在线设备时通过，并复现 [18.5 历史误判](#应当能证明什么) | 每个场景进程只接受一次全局 `ui.getTree`。跨帧身份、`find` 与差异基线尚未在这条链路验证 |
-| CI 分流 | 只改 [SwiftUIGestureRules.swift](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIGestureRules.swift) 时设备作业为 0。与运行时读取混改时仍选中 5 个设备作业。[分流测试](../../scripts/ci-matrix.test.ts)要求回放步骤独立成功 | 上述数字来自本地计划试算。保留私有 API、真实类型转换、判活和触摸验收。单帧回放不能证明 13 条触摸记录或自定义 `gesture` 输入执行正确 |
+| `gestures` | 每份 217 个 SwiftUI 节点、9 个手势绑定。三版整树节点数依次为 249、226、226。已复现 [18.5 的历史误判](#应当能证明什么) | 私有 API、真实类型转换、手势竞争、13 条触摸记录以及自定义 `gesture` 的实际分发 |
+| [swiftui](../../demos/ios/Sources/Host/SwiftUISample.swift) | 每版 7 次查询，整树分别为 72、112、112 个节点。[共用断言](../../e2e/ios/swiftui.ts)检查正文、标签、重复文本、禁用继承、引用与顺序。18.5 先枚举标题，两版 26.x 先枚举启用的按钮。用屏幕位置核对禁用按钮在上方，搜索保留各版遍历顺序 | 端口占用、连接代次、旧进程引用失效、弱属性真实判活、控件重建和按引用操作 |
+| [layout](../../demos/ios/Sources/Host/SwiftUILayout.swift) | [共用断言](../../e2e/ios/layout.ts)检查初始、滚动和旋转缩放三态。18.5 节点数 245 → 345 → 345，两个 26.x 均为 271 → 381 → 381。两个滚动容器分别移动 198、480 pt。可见行从 0–4 变为 10–14，变换后 `Save` 解除完全遮挡 | SwiftUI 与 UIKit 的真实挂载和命中、滚动位移、[独立截图色块](../../e2e/ios/layout.e2e.ts)及设备端局部查询 |
+| 窗口筛选 | [单测](../../sdk/ios/Tests/SnapshotReplay/Checks.swift)覆盖不可见窗口、同层顺序、无业务窗口的编辑浮窗、多前台场景、旧式委托和非活跃应用。恢复 [1f4b4f9d](https://github.com/MimicHunterZ/MobileUse/commit/1f4b4f9d5848bfdf76d3e8cb003516a79ed7d94f) 前的非空判断后，浮窗独占场景会错误通过筛选 | 样本从已选中的窗口读取。这一规则单独手写输入。[Pages](../../e2e/ios/pages.e2e.ts) 继续实际隐藏、恢复窗口并核对引用 |
 
-### 下一步建议从 swiftui 场景开始
+### 回放与分流边界
 
-1. 先按[开发指南](../development.md#swiftui-手势回放)重跑入库样本。再对照 [SwiftUISample](../../demos/ios/Sources/Host/SwiftUISample.swift) 与 [session.e2e.ts](../../e2e/ios/session.e2e.ts) 的 `swiftui` 函数拆分断言。这个单宿主页面同时包含独立的正文与无障碍标签、两个同名按钮和禁用状态，适合作为下一份完整场景。
-2. 从 [SwiftUIParser](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIParser.swift) 与 [SwiftUIReflection](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIProvider.swift) 中仍直接执行的 `as? Text`、本地化资源与格式化读取开始。先确认目标版本实际暴露的输入，再补读取接口与探针。禁止录入已解析的文字、按钮归属或动作。按场景核对样本清单，保留现有三份手势样本和缺口检查。
-3. 先验证完整树。核对 `heading` 的正文 `SwiftUI page`、标签 `Page heading`、两个 `Save` 的不同引用、仅禁用按钮带 `save` 标识以及子文本继承启用状态。若加入 `find` 和子树查询，先扩展[回放进程](../../sdk/ios/Tests/GestureReplay/Replay.swift)的有序观测和请求校验，不能把同一帧无限重复返回。端口占用、重连与旧进程引用失效继续由设备验证。
-4. 再按 [layout Demo](../../demos/ios/Sources/Host/SwiftUILayout.swift) 和[布局验收](../../e2e/ios/layout.e2e.ts)推进 `initial → scrolled → transformed`。现有[探针](../../sdk/ios/Tests/GestureReplay/Probe.swift)和[主机适配器](../../sdk/ios/Tests/GestureReplay/Host.swift)尚未覆盖该场景的原生控件、子控制器和宿主变换。先补原始观测，保留截图像素、真实滚动和挂载验收。
+- [读取接口](../architecture/ui-snapshot.md#swiftui)统一 `Text` 的外层和嵌套转换。原先回放把 `Optional<Text>` 直接转为原生 `Text`，会漏掉 `Page heading`，已用 18.5 原始样本复现。主机根据 Demo 的资源清单和语言环境处理本地化键。遇到未包含的本地化资源、富文本或格式化器会报错。
+- [有序回放](../../sdk/ios/Tests/SnapshotReplay/Replay.swift)复用宿主、控制器、元类型及弱属性的样本内身份。每次请求消耗一帧，刷新前和按引用校验时分开判活。截图、框架输入和当前 SDK 输出分别核验。探针只注入临时 Demo。手势样本仍使用原来的单帧文件。
+- [差异断言](../../sdk/ios/Tests/SnapshotReplay/changes.mjs)把本轮全局查询的完整像素树交给当前 `describeChanges`，核对滚出、进入、字段清空、命中路径与遮挡。不模拟事件成功。实际操作回执、会话基线发布与断连仍按原有设备和时序测试验证。
+- 对比分支 `c1d9a61c` 的[本地计划](../../scripts/ci-changes.ts)，单改 `snapshot/find.ts`、`snapshot/changes.ts` 或 `tree/tree-diff.ts` 时设备作业由 3 个降至 0 个。混入 `snapshot/snapshot-store.ts` 仍为 3 个。仅改文本格式化、手势规则或窗口筛选时为 0 个，混入 SwiftUI 运行时读取为 5 个。[门禁](../../scripts/ci-matrix.test.ts)要求主机回放独立通过。这些数据是路径试算，未测量远端耗时或长期节省比例。
 
-每个新增场景都要完成[模块验收](#模块验收)才缩减设备作业。下一步的场景顺序是实施建议，其余平台见[推广顺序](#推广顺序)。
+### Android、Flutter 与公共模块
+
+| 模块 | 主机验证 | 设备保留项 |
+|---|---|---|
+| [Android View](../architecture/ui-snapshot.md#view-与虚拟节点) | [JVM 测试](../../sdk/android/mobileuse-sdk/src/test/kotlin/io/github/mimichunterz/mobileuse/sdk/ViewSemanticsTest.kt)提供属性及动作编号，覆盖 API 26 提示、30 状态描述、36 三态勾选的分界，核对可编辑性、动作顺序、进度与滚动 | [无障碍代理](../../sdk/android/mobileuse-sdk/src/androidTest/kotlin/io/github/mimichunterz/mobileuse/sdk/A11yActionsTest.kt)、平台 API、虚拟节点、触摸和列表复用。测试 APK 单独指定 targetSdk 35，避免老目标版本弹窗在 API 37 上占用前台 |
+| [Compose](../architecture/ui-snapshot.md#compose) | [直接构造未合并语义](../../sdk/android/mobileuse-compose/src/test/kotlin/io/github/mimichunterz/mobileuse/compose/ComposeSemanticsTest.kt)，核对正文、标签、角色、值、动作与拦截。回调只验证存在性 | 修饰符反射、布局放置、句柄失效、原生子树回挂和交互 |
+| [Flutter](../architecture/flutter.md#3-dart-子树) | [Widget Test](../../sdk/flutter/mobileuse_flutter/test/catalog_test.dart)用框架实际生成的语义检验三态切换时的身份、只读、禁用、滑块和动作归属。保留两套 Material 包的测试 | 原生混排、isolate 与引擎切换、多宿主失败时的绑定、键盘和真实输入 |
+| [Android 日志](../development.md#android-日志回放) | API 24、26、37 各一次退出后查询。设备原始输出经当前 Daemon 到真实 CLI，与采集当次输出逐字节相同。另用 API 37 的长标签原始帧验证 [7ce2245d](https://github.com/MimicHunterZ/MobileUse/commit/7ce2245d794f7a5d68c8290be489a8716172033a) 修复前的解码器会抛错，当前代码保留 4,067 字节标签和空正文 | 实时进程、冷启动、并发启动、日志流就绪、取消和资源回收 |
+| [iOS 日志](../development.md#ios-日志回放) | 三版系统的两个 Bundle ID 在历史日志中共用相同映像路径和 UUID。由 RunningBoard 事件区分，每版四条业务日志与实时 CLI 输出逐字节相同。[d69338f2](https://github.com/MimicHunterZ/MobileUse/commit/d69338f276b1cc5475333c9196bee6b2d9e1c843) 前的代码用同一安装清单会漏查已卸载应用 | 实际 `simctl` 查询、换装、监听就绪、启动竞争、双终端与管道关闭 |
+| Eval | [确定性单测](../../packages/mobileuse-daemon/src/eval/pending.test.ts)验证三种语言的嵌套注释、响应与取消同轮发生、通道同步关闭和迟到回复 | 真正附着 LLDB 或 VM、类加载、执行与取消副作用 |
+| 输入 | [用本轮布局快照规划轨迹](../../sdk/ios/Tests/SnapshotReplay/input.mjs)，检查裁剪、坐标、变换、时间轴和并发触点 | 设备坐标量化、重新定位、实际分发、操作回执和应用回调 |
+
+单改既有的四个轨迹规划文件之一，设备作业从 8 个降至 0 个。混入 Android 输入后端为 1 个，混入模拟器输入后端为 7 个。单改 `eval/comments.ts` 或 `eval/pending.ts` 从 3 个降至 0 个。新拆出的规则文件按[开发指南](../development.md#ci-检查范围)单独分流。未从设备套件中删除这些断言。
+
+**验证范围。** 本地 Android 使用 API 24、26、37，各通过 53 项 instrumentation、17 项快照和 9 项日志测试。Flutter 3.47.6 和 3.50.3 已跑主机测试，另在 API 37 验证了 `groups`、`form`、`capabilities`。CI 对应的 API 35、Flutter 3.35.0 及 Xcode 26.0.1 仍需在对应环境核对。iOS 原生输入控件、任意多宿主、动态无障碍元素和触摸仍走设备。本地 CoreSimulator 1215.3 未通过 Indigo 输入检查，离线结果不计为触摸成功。
+
+后续按实际兼容问题增补原始输入。优先观察未迁移的私有读取与真实交互，复核远端作业选择与耗时，再决定下一批要隔离的规则。完整设备验收沿用[发布前要求](#ci-与正式发布)。
 
 ## 什么值得录制
 
@@ -92,7 +112,7 @@ sequenceDiagram
 
 选用 [`gestures` 完整页面](../../demos/ios/Sources/Host/Interactions.swift)和[现有目录验收](../../e2e/ios/catalog.e2e.ts)。覆盖 iOS 18.5、CI 的 26.0.x 和本地 26.5。按实际运行时记录补丁号，历史 CI 使用过 26.0.1。26.5 不能代替 26.0.x。优先复用已有 CI 环境补采缺失版本。试点版本不改变项目支持范围。
 
-[开发指南](../development.md#swiftui-手势回放)说明离线运行、按需采集与版本核对。[真实设备用例](../../e2e/ios/catalog.e2e.ts)继续执行触摸并检查回调。测试探针只注入临时构建的 Demo。首次比对从同一次观测分出实时与回放两条路径，避免用两次独立启动产生的动态状态做直接比较。
+[开发指南](../development.md#ios-快照回放)说明离线运行、按需采集与版本核对。[真实设备用例](../../e2e/ios/catalog.e2e.ts)继续执行触摸并检查回调。测试探针只注入临时构建的 Demo。首次比对从同一次观测分出实时与回放两条路径，避免用两次独立启动产生的动态状态做直接比较。
 
 ### 读取与解析的切分点
 
@@ -103,7 +123,7 @@ sequenceDiagram
 | [SwiftUIParser](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIParser.swift) 的 `extractFields`、`read` | 保存反射可见的原始字段和顺序。由共用代码选择 `gesture`、`action` 等字段、判断按钮归属、关联宿主与布局。禁止只录筛选后的 `NodeFields` |
 | [SwiftUIInteractions](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIInteractions.swift) 的 `gestureBinding`、`gestureTree` 与[动作推导](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIGestureRules.swift) | 记录实际类型名、`gestureMask.rawValue`、包装路径、组合子项及参数。用目标系统版本判断分支。手势优先级、手势树与动作列表由当前代码推导 |
 
-主机的 `#available` 不能代表样本中的 iOS。实时路径从平台获取版本，回放路径从样本获取版本，两者传给同一判断逻辑。[平台读取](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIRuntime.swift)在模拟器中使用真实类型转换。[主机测试](../../sdk/ios/Tests/GestureReplay/build.sh)编译同一套 Swift 源码，以测试侧的运行时读取替换平台依赖。[优先级与动作规则](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIGestureRules.swift)不依赖 UIKit。只跑 [SwiftPM](../../Package.swift) 主机测试不会执行完整回放。
+主机的 `#available` 不能代表样本中的 iOS。实时路径从平台获取版本，回放路径从样本获取版本，两者传给同一判断逻辑。[平台读取](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIRuntime.swift)在模拟器中使用真实类型转换。[主机测试](../../sdk/ios/Tests/SnapshotReplay/build.sh)编译同一套 Swift 源码，以测试侧的运行时读取替换平台依赖。[优先级与动作规则](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIGestureRules.swift)不依赖 UIKit。只跑 [SwiftPM](../../Package.swift) 主机测试不会执行完整回放。
 
 反射只说明通过该接口能看到什么。保存闭包的存在性与可观察类型，无法据此执行原闭包。类型名不能证明真实的 `as? TapGesture` 转换或私有符号仍有效。保留目标系统上的读取和转换验证。对于[类型擦除后无法辨认的手势](../research/tree-output.md#swiftui-运行时类型与独立输入)，即使设备回调证明双击生效，也不能将“双击”写回输入供解析器读取。
 

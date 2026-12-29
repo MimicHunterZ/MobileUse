@@ -1,4 +1,6 @@
 // Compiled into a temporary copy of the Demo's SDK only.
+import MobileUseCore
+import MobileUseProtocol
 import SwiftUI
 import UIKit
 
@@ -60,6 +62,12 @@ package final class Probe {
     private var references: [ObjectIdentifier: (index: Int, depth: Int)] = [:]
     private var retained: [AnyObject] = []
     private var attributes: [UInt64: Int] = [:]
+    private var types: [ObjectIdentifier: Int] = [:]
+    private var implementations: [UInt: Int] = [:]
+    private let objects = NSMapTable<NSObject, NSNumber>(
+        keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory
+    )
+    private var nextObject = 0
     private var views: [ObjectIdentifier: Int] = [:]
     private var parents: [Int] = []
     private var host: Int?
@@ -68,12 +76,31 @@ package final class Probe {
         let screen = UIScreen.main
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!
         let env = ProcessInfo.processInfo.environment
+        let arguments = ProcessInfo.processInfo.arguments
         sample = Observation(
+            scenario: arguments[arguments.firstIndex(of: "-scenario")! + 1],
             bundle: Bundle.main.bundleIdentifier!, version: UIDevice.current.systemVersion, build: ProcessInfo.processInfo.operatingSystemVersionString,
             framework: Bundle(for: UIHostingController<EmptyView>.self).infoDictionary!["CFBundleVersion"] as! String,
             model: env["SIMULATOR_MODEL_IDENTIFIER"]!, scale: screen.scale, screen: screen.bounds,
             orientation: scene.interfaceOrientation.rawValue, mask: UInt32(String(cString: getenv("SWIFTUI_VIEW_DEBUG")))!
         )
+    }
+
+    private func identity(_ object: NSObject) -> Int {
+        if let id = objects.object(forKey: object) { return id.intValue }
+        nextObject += 1
+        objects.setObject(NSNumber(value: nextObject), forKey: object)
+        return nextObject
+    }
+
+    func lifetime(_ attribute: UInt64, _ alive: Bool) -> Bool {
+        let id = attributes[attribute]!
+        if sample.windows.isEmpty {
+            sample.step!.before[id] = alive
+        } else {
+            sample.step!.validation[id] = alive
+        }
+        return alive
     }
 
     private func record(_ value: Any, depth: Int = 0) -> Int {
@@ -90,6 +117,9 @@ package final class Probe {
             references[key] = (index, depth)
         }
         var entry = Observation.Value(type: _typeName(type, qualified: false), qualified: _typeName(type, qualified: true))
+        let typeKey = ObjectIdentifier(type)
+        if types[typeKey] == nil { types[typeKey] = types.count + 1 }
+        entry.typeID = types[typeKey]
         if index == sample.values.count { sample.values.append(entry) }
         defer { sample.values[index] = entry }
         if let wrapper = type as? any ModifierWrapper.Type {
@@ -146,9 +176,7 @@ package final class Probe {
         return index
     }
 
-    func begin(_ view: UIView) {
-        host = views[ObjectIdentifier(view)]!
-        sample.graphs[host!] = []
+    private func layers(in view: UIView) -> Observation.Layer {
         func observe(_ layer: CALayer) -> Observation.Layer {
             .init(name: layer.delegate.map { String(describing: type(of: $0)) }, hidden: layer.isHidden,
                   opacity: layer.opacity, frame: layer.convert(layer.bounds, to: view.layer),
@@ -156,7 +184,13 @@ package final class Probe {
                   delegate: (layer.delegate as? UIView).flatMap { views[ObjectIdentifier($0)] },
                   children: (layer.sublayers ?? []).map { observe($0) })
         }
-        sample.layers[host!] = observe(view.layer)
+        return observe(view.layer)
+    }
+
+    func begin(_ view: UIView) {
+        host = views[ObjectIdentifier(view)]!
+        sample.graphs[host!] = []
+        sample.layers[host!] = layers(in: view)
     }
 
     func push(_ flags: UInt32, _ attribute: Bool, _ metadata: Bool) {
@@ -192,18 +226,71 @@ package final class Probe {
     }
 
     func rejectVirtualElement() {
-        preconditionFailure("Unexpected virtual accessibility element in gestures")
+        preconditionFailure("Unexpected virtual accessibility element")
+    }
+
+    func hitTest(_ view: UIView, _ point: CGPoint, _ local: CGPoint, _ receiver: UIView?) -> UIView? {
+        let index = views[ObjectIdentifier(view)]!
+        let hit = receiver.map { views[ObjectIdentifier($0)]! }
+        sample.views[index].native!.hits.append(.init(projection: .init(local: local, screen: point), receiver: hit))
+        return receiver
+    }
+
+    private func native(_ view: UIView) -> Observation.Native {
+        // These scenarios have no field, editor, switch or custom control.
+        // Reject new inputs before reading or exporting their contents.
+        precondition(!(view is UIKeyInput) && (!(view is UIControl) || view is UIButton))
+        precondition((view as? UITextInputTraits)?.isSecureTextEntry != true)
+        precondition(CATransform3DIsAffine(view.layer.transform) && CATransform3DIsIdentity(view.layer.sublayerTransform))
+        var hosts: [Int: CGRect] = [:]
+        var parent = view.superview
+        while let ancestor = parent {
+            if ancestor is any SwiftUIDebugHost || ancestor is UIScrollView {
+                hosts[identity(ancestor)] = view.convert(view.bounds, to: ancestor)
+            }
+            parent = ancestor.superview
+        }
+        let button = view as? UIButton
+        let type: AnyClass = type(of: view)
+        var base: AnyClass = type
+        while Bundle(for: base) != Bundle(for: UIView.self), let parent = class_getSuperclass(base) {
+            base = parent
+        }
+        func methods(_ cls: AnyClass) -> [Int] {
+            [#selector(UIView.point(inside:with:)), #selector(UIView.hitTest(_:with:))].map {
+                let pointer = unsafeBitCast(class_getMethodImplementation(cls, $0)!, to: UInt.self)
+                if implementations[pointer] == nil { implementations[pointer] = implementations.count + 1 }
+                return implementations[pointer]!
+            }
+        }
+        let bounds = view.bounds
+        let corners = [bounds.minX, bounds.maxX].flatMap { x in
+            [bounds.minY, bounds.maxY].map { y in CGPoint(x: x, y: y) }
+        }
+        return .init(
+            element: view.isAccessibilityElement, labelText: (view as? UILabel)?.text,
+            title: button?.currentTitle, titleLabel: button?.titleLabel.map { views[ObjectIdentifier($0)]! },
+            enabled: button?.isEnabled, selected: button?.isSelected, events: button?.allControlEvents.rawValue,
+            transform: view.transform, screenOrigin: view.convert(CGPoint.zero, to: UIScreen.main.coordinateSpace),
+            projections: corners.map { .init(local: $0, screen: view.convert($0, to: UIScreen.main.coordinateSpace)) },
+            hosts: hosts, methods: methods(type), baseMethods: methods(base)
+        )
     }
 
     func windows(_ windows: [UIWindow]) {
+        sample.flags = .init(
+            button: UIAccessibilityTraits.button.rawValue, link: UIAccessibilityTraits.link.rawValue,
+            notEnabled: UIAccessibilityTraits.notEnabled.rawValue, selected: UIAccessibilityTraits.selected.rawValue,
+            primary: UIControl.Event.primaryActionTriggered.rawValue, touchUpInside: UIControl.Event.touchUpInside.rawValue
+        )
         func visit(_ view: UIView) -> Int {
             let children = view.subviews.map { visit($0) }
             let id = sample.views.count
             views[ObjectIdentifier(view)] = id
-            precondition(!(view is UIControl || view is UIKeyInput || view is UILabel))
             let scroll = view as? UIScrollView
             let window = view as? UIWindow
             sample.views.append(.init(
+                identity: identity(view), native: native(view),
                 type: NSStringFromClass(type(of: view)), name: String(describing: type(of: view)),
                 bounds: view.bounds, screenRect: view.convert(view.bounds, to: UIScreen.main.coordinateSpace),
                 z: view.layer.zPosition, hidden: view.isHidden, alpha: view.alpha, clips: view.clipsToBounds,
@@ -225,22 +312,63 @@ package final class Probe {
             return id
         }
         func inspect(_ controller: UIViewController) -> Observation.Controller {
-            precondition(controller.presentedViewController == nil)
+            precondition(controller.presentedViewController == nil && !LiveUIKitRuntime.isContainerClass(controller))
             let bundle = Bundle(for: type(of: controller))
-            return .init(type: NSStringFromClass(type(of: controller)), name: String(describing: type(of: controller)),
+            return .init(identity: identity(controller), type: NSStringFromClass(type(of: controller)), name: String(describing: type(of: controller)),
                          view: controller.viewIfLoaded.flatMap { views[ObjectIdentifier($0)] },
                          framework: bundle == Bundle(for: UIHostingController<EmptyView>.self) || bundle == Bundle(for: UIViewController.self),
                          children: controller.children.map { inspect($0) })
         }
         let ids = windows.map { visit($0) }
         sample.windows = ids
+        func visitLayers(_ view: UIView) {
+            if view is UIScrollView { sample.layers[views[ObjectIdentifier(view)]!] = layers(in: view) }
+            view.subviews.forEach(visitLayers)
+        }
+        windows.forEach(visitLayers)
         sample.controllers = windows.compactMap { $0.rootViewController }.map { inspect($0) }
     }
 
-    package func write() throws {
+    package func capture(encode: (UiGetTreeResult, Int) throws -> Data) async throws {
+        var scenario = try Scenario(sample.scenario)
+        let session = UUID().uuidString
+        let start = DispatchTime.now().uptimeNanoseconds
+        let files = try FileManager.default.subpathsOfDirectory(atPath: Bundle.main.bundlePath)
+        sample.localization = .init(locale: Locale.current.identifier, resources: files.filter {
+            ["strings", "stringsdict", "loctable", "xcstrings", "lproj"].contains(($0 as NSString).pathExtension)
+        }.sorted())
+        let empty = sample
         let encoder = JSONEncoder()
         encoder.nonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
-        let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("input.json")
-        try encoder.encode(sample).write(to: url, options: .atomic)
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory())
+        var input = Data(), live = Data()
+        var previous: NodeRegistry?
+        for (index, name) in scenario.steps.enumerated() {
+            if name == "scrolled" || name == "transformed" {
+                // Same Demo signal and settling interval as layout.e2e.ts.
+                precondition(kill(getpid(), SIGUSR1) == 0)
+                try await Task.sleep(nanoseconds: 1_000_000_000)
+            } else if index > 0 { try await Task.sleep(nanoseconds: 100_000_000) }
+            sample = empty
+            sample.step = .init(session: session, index: index, name: name,
+                                elapsedNs: DispatchTime.now().uptimeNanoseconds - start)
+            let params = try scenario.params(index)
+            let registry = NodeRegistry(continuing: previous)
+            let tree = try await UIKitUiService().getTree(params, registry: registry)
+            try registry.validate(params.targetIds ?? [], in: tree)
+            try scenario.observe(tree, at: index)
+            live.append(try encode(tree, registry.observedCount))
+            live.append(10)
+            input.append(try encoder.encode(sample))
+            input.append(10)
+            registry.releaseObservations()
+            previous = registry
+            // Do not extend the lifetime of the real objects into the next capture.
+            references.removeAll()
+            retained.removeAll()
+            views.removeAll()
+        }
+        try live.write(to: directory.appendingPathComponent("live.jsonl"))
+        try input.write(to: directory.appendingPathComponent("input.jsonl"), options: .atomic)
     }
 }

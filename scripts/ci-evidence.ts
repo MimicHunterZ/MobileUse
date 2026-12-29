@@ -79,7 +79,10 @@ export function verifyJob(job: DeviceJob, evidence: Evidence) {
 
 export function verifyCI(
   gate: Gate,
-  needs: Record<string, { result: string; outputs?: { bridge?: string; gestureReplay?: string } }>,
+  needs: Record<
+    string,
+    { result: string; outputs?: { bridge?: string; snapshotReplay?: string; oslogReplay?: string } }
+  >,
   evidence: Evidence[],
   revision: string,
 ) {
@@ -96,12 +99,15 @@ export function verifyCI(
       `Unexpected job result: ${job}`,
     );
   }
-  if (gate.gestureReplay) {
+  if (gate.snapshotReplay) {
     assert.equal(
-      needs["mac-host"]?.outputs?.gestureReplay,
+      needs["mac-host"]?.outputs?.snapshotReplay,
       "success",
-      "Missing SwiftUI gesture replay",
+      "Missing iOS snapshot replay",
     );
+  }
+  if (gate.oslogReplay) {
+    assert.equal(needs["mac-host"]?.outputs?.oslogReplay, "success", "Missing iOS log replay");
   }
   const bridgeOwners = evidence.filter((item) => item.iosBridge === true).map((item) => item.id);
   const { ios } = needs;

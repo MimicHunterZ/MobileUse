@@ -170,7 +170,7 @@ test.each([
   ["docs/cli.md", []],
   ["packages/cli/src/help.ts", ["typescript"]],
   ["packages/cli/src/output.ts", ["typescript", "mac-host"]],
-  ["packages/mobileuse-daemon/src/tree/tree-text.ts", ["typescript"]],
+  ["packages/mobileuse-daemon/src/tree/tree-text.ts", ["typescript", "mac-host"]],
   ["packages/cli/src/bin.test.ts", ["typescript"]],
   ["packages/mobileuse-daemon/src/logs/platform.test.ts", ["typescript", "mac-host"]],
   ["packages/cli/skill/SKILL.md", ["typescript", "mac-host"]],
@@ -254,7 +254,8 @@ function coverage(gate: Gate, sdkBridge = gate.iosBridge === "ios") {
         result: active ? "success" : "skipped",
         outputs: {
           bridge: name === "ios" && sdkBridge ? "success" : "skipped",
-          gestureReplay: name === "mac-host" && gate.gestureReplay ? "success" : "skipped",
+          snapshotReplay: name === "mac-host" && gate.snapshotReplay ? "success" : "skipped",
+          oslogReplay: name === "mac-host" && gate.oslogReplay ? "success" : "skipped",
         },
       },
     ]),
@@ -386,6 +387,50 @@ test("the standalone gate checks downloaded artifacts before dependencies are in
   expect(() => run(gate, needs)).toThrow();
 });
 
+test("Flutter control projection keeps all widget versions, and engine work still selects devices", () => {
+  const rules = "sdk/flutter/mobileuse_flutter/lib/src/control_semantics.dart";
+  const runtime = "sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart";
+  const { gate, checks } = workflowPlan([rules]);
+  expect(gate.jobs).toEqual([]);
+  expect(gate.required.flutter).toBe(true);
+  expect(checks.dart).toBe(true);
+  expect(gate.versions).toEqual(["3.35.0", "3.47.6", "3.50.3"]);
+  expect(runs(rules, runtime)).toEqual(runs(runtime));
+  expect(runs(runtime)).toContain("26-0 flutter/catalog");
+  expect(devicePlan([rules, runtime]).manual).toContainEqual(
+    expect.objectContaining({ id: "flutter/catalog", host: "flutter-android" }),
+  );
+});
+
+test("JVM semantics run without an emulator only for the two isolated production files", () => {
+  const source = (module: string, file: string) =>
+    `sdk/android/mobileuse-${module}/src/main/kotlin/io/github/mimichunterz/mobileuse/${module}/${file}.kt`;
+  const view = source("sdk", "ViewSemantics");
+  const compose = source("compose", "ComposeSemantics");
+  for (const paths of [[view], [compose], [view, compose]]) {
+    const { gate } = workflowPlan(paths);
+    expect(gate.jobs).toEqual([]);
+    expect(gate.required.android).toBe(true);
+    expect(gate.required["android-device"]).toBe(false);
+  }
+  for (const platform of [
+    source("sdk", "A11ySupport"),
+    source("sdk", "ViewProvider"),
+    source("compose", "ComposeProvider"),
+    source("compose", "ModifierActions"),
+    source("sdk", "OtherViewSemantics"),
+    "sdk/android/mobileuse-sdk/build.gradle.kts",
+    view.replace("/main/", "/androidTest/"),
+  ]) {
+    const current = devicePlan([platform]);
+    expect(current.jobs.find((job) => job.id === "android-device")?.instrumentation, platform).toBe(
+      true,
+    );
+    expect(devicePlan([view, compose, platform]).jobs).toEqual(current.jobs);
+  }
+  expect(devicePlan([view, "unknown/location"]).full).toBe(true);
+});
+
 test("samples only behind full Android instrumentation and lets a direct catalog edit take priority", () => {
   const source = "sdk/android/mobileuse-compose/src/main/kotlin/ComposeProvider.kt";
   const catalog = (...paths: string[]) =>
@@ -453,20 +498,120 @@ test("a removed suite still requires an explicit coverage migration even if all 
   expect(() => verifyCI(gate, needs, evidence, "sha")).toThrow(/migration/);
 });
 
-test("offline SwiftUI replay requires its own successful host step, independent of device results", () => {
-  const fixture = "sdk/ios/Tests/GestureReplay/gestures-18.5.json.gz";
+test("host-only log and Eval rules do not suppress the checks for live readers", () => {
+  const src = "packages/mobileuse-daemon/src/";
+  const rules = [
+    ...["logs/android-logcat", "eval/comments", "eval/pending"].map((name) => `${src}${name}.ts`),
+    "packages/mobileuse-daemon/test/fixtures/logcat/api-37.bin.gz",
+    "packages/mobileuse-daemon/test/fixtures/logcat/samples.json",
+  ];
+  const { gate } = workflowPlan(rules);
+  expect(gate.required.typescript).toBe(true);
+  expect(gate.jobs).toEqual([]);
+  for (const live of [
+    "logs/android",
+    "logs/ios",
+    "eval/lldb-dap",
+    "eval/flutter-vm",
+    "eval/kotlin",
+    "input/adb-input",
+    "input/simulator-input",
+    "input/track-progress",
+  ]) {
+    const path = `${src}${live}.ts`;
+    expect(runs(path).length, path).toBeGreaterThan(0);
+    expect(runs(...rules, path)).toEqual(runs(path));
+  }
+});
+
+test("iOS log replay checks the native plist on macOS without replacing live reads", () => {
+  const dir = "packages/mobileuse-daemon/";
+  const reader = `${dir}src/logs/ios.ts`;
+  for (const file of [
+    "src/logs/ios-events.ts",
+    "test/fixtures/oslog/console-26.0.1.ndjson.gz",
+    "test/fixtures/oslog/console-18.5.plist.gz",
+    "test/fixtures/oslog/samples.json",
+    "test/log-replay.ts",
+    "test/oslog-replay.test.ts",
+  ]) {
+    expect(runs(dir + file)).toEqual([]);
+    expect(runs(dir + file, reader)).toEqual(runs(reader));
+    const { gate } = workflowPlan([dir + file]);
+    expect(gate.oslogReplay, file).toBe(true);
+    expect(gate.required["mac-host"]).toBe(true);
+    expect(gate.snapshotReplay).toBe(false);
+    const { needs, evidence } = coverage(gate);
+    verifyCI(gate, needs, evidence, "sha");
+    const host = needs["mac-host"];
+    if (!host) throw new Error("Missing mac-host");
+    host.outputs.oslogReplay = "skipped";
+    expect(() => verifyCI(gate, needs, evidence, "sha")).toThrow(/iOS log replay/);
+  }
+  expect(workflowPlan([reader]).gate.oslogReplay).toBe(true);
+  expect(workflowPlan([]).gate.oslogReplay).toBe(true);
+  expect(workflowPlan([`${dir}src/logs/android-logcat.ts`]).gate.required["mac-host"]).toBe(false);
+});
+
+test("offline iOS replay requires its own successful host step, independent of device results", () => {
+  const fixture = "sdk/ios/Tests/SnapshotReplay/gestures-18.5.json.gz";
   const platform = "sdk/ios/Sources/MobileUseUIKit/SwiftUIRuntime.swift";
   const rules = "sdk/ios/Sources/MobileUseUIKit/SwiftUIGestureRules.swift";
-  expect(runs(rules)).toEqual([]);
+  const format = "sdk/ios/Sources/MobileUseUIKit/SwiftUITextFormat.swift";
+  const reader = "sdk/ios/Sources/MobileUseUIKit/SwiftUIText.swift";
+  const find = "packages/mobileuse-daemon/src/snapshot/find.ts";
+  const frames = "sdk/ios/Tests/SnapshotReplay/swiftui-26.0.1.jsonl.gz";
+  const planning = ["input-gesture", "tap-point", "swipe", "tracks"].map(
+    (name) => `packages/mobileuse-daemon/src/input/${name}.ts`,
+  );
+  const onlyPlanning = workflowPlan(planning);
+  expect(onlyPlanning.gate.iosBridge).toBeNull();
+  expect(onlyPlanning.gate.required.ios).toBe(false);
+  for (const backend of ["adb-input", "simulator-input", "track-progress"]) {
+    const path = `packages/mobileuse-daemon/src/input/${backend}.ts`;
+    expect(runs(...planning, path)).toEqual(runs(path));
+  }
+  const hostOnly = [
+    ...planning,
+    format,
+    find,
+    frames,
+    rules,
+    fixture,
+    "packages/mobileuse-daemon/src/snapshot/changes.ts",
+    "packages/mobileuse-daemon/src/tree/tree-diff.ts",
+    "sdk/ios/Sources/MobileUseUIKit/WindowSelection.swift",
+    "sdk/ios/Tests/SnapshotReplay/layout-26.5.jsonl.gz",
+  ];
+  for (const path of hostOnly) {
+    expect(runs(path)).toEqual([]);
+    expect(runs(path, reader)).toEqual(runs(reader));
+    expect(runs(path, "e2e/android/input.e2e.ts")).toContain("api-35 android/input");
+  }
+  expect(runs(reader)).toContain("26-0 ios/session");
+  expect(runs("e2e/ios/swiftui.ts")).toEqual(["26-0 ios/session"]);
+  expect(runs("e2e/ios/layout.ts")).toEqual(["26-0 ios/layout"]);
+  const uikit = "sdk/ios/Sources/MobileUseUIKit/UIKitRuntime.swift";
+  expect(runs(uikit)).toEqual(
+    expect.arrayContaining(["26-0 ios/layout", "26-0 ios/pages", "26-0 ios/controls"]),
+  );
+  expect(runs(...hostOnly)).toEqual([]);
+  expect(runs(...hostOnly, uikit)).toEqual(runs(uikit));
   expect(runs(rules, platform)).toEqual(runs(platform));
   expect(runs(rules, "unknown/location")).not.toEqual([]);
   expect(runs(rules, "packages/mobileuse-daemon/native/indigo.m")).toContain("26-0 ios/input");
-  expect(runs(fixture)).toEqual([]);
   expect(runs(fixture, platform)).toEqual(runs(platform));
   expect(runs(platform)).toEqual(expect.arrayContaining(["18-5 ios/catalog", "26-0 ios/catalog"]));
   for (const paths of [
-    [fixture],
-    [rules],
+    ...hostOnly.map((path) => [path]),
+    [uikit],
+    ["e2e/ios/layout.ts"],
+    ["demos/ios/Sources/Host/SwiftUILayout.swift"],
+    [reader],
+    [find, platform],
+    ["e2e/ios/swiftui.ts"],
+    ["demos/ios/Sources/Host/SwiftUISample.swift"],
+    ["packages/snapshot-test/src/index.ts"],
     [rules, platform],
     [fixture, platform],
     ["e2e/ios/gestures.ts"],
@@ -477,13 +622,13 @@ test("offline SwiftUI replay requires its own successful host step, independent 
     [],
   ]) {
     const { gate } = workflowPlan(paths);
-    expect(gate.gestureReplay, paths.join()).toBe(true);
+    expect(gate.snapshotReplay, paths.join()).toBe(true);
     expect(gate.required["mac-host"]).toBe(true);
     const { needs, evidence } = coverage(gate);
     verifyCI(gate, needs, evidence, "sha");
     const host = needs["mac-host"];
     if (!host) throw new Error("Missing mac-host");
-    host.outputs.gestureReplay = "skipped";
-    expect(() => verifyCI(gate, needs, evidence, "sha")).toThrow(/gesture replay/);
+    host.outputs.snapshotReplay = "skipped";
+    expect(() => verifyCI(gate, needs, evidence, "sha")).toThrow(/snapshot replay/);
   }
 });

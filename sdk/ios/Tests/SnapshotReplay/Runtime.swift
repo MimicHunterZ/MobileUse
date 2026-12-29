@@ -1,28 +1,33 @@
 import Foundation
 import SwiftUI
 
-// One observation per process. A missing read is sticky even when a caller
-// handles a reflection miss or catches CaptureError.
+// Keep the metatypes alive across the whole session. Parser caches use their
+// object identity. Reflected values and read failures belong to one frame.
 final class Recording {
+    final class Types {
+        var byID: [Int: SwiftUIRuntime.Metadata] = [:]
+        var byName: [String: SwiftUIRuntime.Metadata] = [:]
+    }
     let sample: Observation
     private var values: [Int: Reflected] = [:]
-    private var types: [String: SwiftUIRuntime.Metadata] = [:]
+    private let types: Types
     private(set) var failure: CaptureError?
 
     let iosMajor: Int
 
-    init(_ sample: Observation) throws {
+    init(_ sample: Observation, types: Types = Types()) throws {
         guard let version = Int(sample.version.prefix { $0 != "." }), version > 0 else {
             throw CaptureError(.unsupported, "Invalid iOS version in \(sample.scenario)")
         }
         self.sample = sample
+        self.types = types
         iosMajor = version
     }
 
     @discardableResult
     func missing(_ path: String, _ reason: String) -> CaptureError {
         if let failure { return failure }
-        let error = CaptureError(.unsupported, "\(sample.scenario) iOS \(sample.version) frame 0 \(path): \(reason)")
+        let error = CaptureError(.unsupported, "\(sample.scenario) iOS \(sample.version) frame \(sample.step?.index ?? 0) \(path): \(reason)")
         failure = error
         return error
     }
@@ -31,11 +36,42 @@ final class Recording {
         if let failure { throw failure }
     }
 
+    // The probe visits each view and each graph element once. Reflected
+    // values have a separate identity table where sharing and cycles are legal.
+    func checkHierarchy() throws {
+        func verify<T>(_ name: String, _ table: [T], roots: [Int], children: (T) -> [Int]) throws {
+            var pending = roots
+            var seen = Set<Int>()
+            while let id = pending.popLast() {
+                guard table.indices.contains(id), seen.insert(id).inserted else {
+                    throw missing("\(name)[\(id)]", "invalid or repeated child")
+                }
+                pending.append(contentsOf: children(table[id]))
+            }
+            if let id = table.indices.first(where: { !seen.contains($0) }) {
+                throw missing("\(name)[\(id)]", "unreachable child")
+            }
+        }
+        try verify("views", sample.views, roots: sample.windows, children: \.children)
+        try verify("elements", sample.elements, roots: sample.graphs.values.flatMap { $0 }, children: \.children)
+    }
+
     func metadata(_ value: Observation.Value) -> SwiftUIRuntime.Metadata {
-        let name = value.qualified
-        if let type = types[name] { return type }
+        if let id = value.typeID {
+            if let type = types.byID[id] {
+                if type.raw.qualified != value.qualified {
+                    missing("typeID[\(id)]", "different metatypes share an ID")
+                }
+                return type
+            }
+            let type = SwiftUIRuntime.Metadata(value)
+            types.byID[id] = type
+            return type
+        }
+        if sample.step != nil { missing(value.type, "unrecorded type identity") }
+        if let type = types.byName[value.qualified] { return type }
         let type = SwiftUIRuntime.Metadata(value)
-        types[name] = type
+        types.byName[value.qualified] = type
         return type
     }
 
@@ -144,8 +180,12 @@ enum RecordedSwiftUIRuntime: SwiftUIRuntimeReading {
 
     @MainActor static func graph(for host: UIView) throws -> Recording { host.recording }
 
+    // Each test process owns just one SDK connection. The registry reads
+    // lifetimes before getTree, then again when validating a subtree target.
+    @MainActor static var lifetime: ((UInt64) -> Bool)?
     @MainActor static func isAlive(_ weakAttribute: UInt64) -> Bool {
-        preconditionFailure("single frame has no lifetime observation")
+        guard let lifetime else { preconditionFailure("no active lifetime observation") }
+        return lifetime(weakAttribute)
     }
 
     static func name(_ value: Any, qualified: Bool) -> String {
@@ -163,7 +203,31 @@ enum RecordedSwiftUIRuntime: SwiftUIRuntimeReading {
     private static func conforms(_ value: Any?, _ type: String) -> Bool {
         (value as? Reflected)?.entry.conforms.contains(type) == true
     }
-    static func text(_ value: Any) -> Any? { conforms(value, "Text") ? value : nil }
+    static func text(_ value: Any) -> Any? {
+        guard conforms(value, "Text") else { return nil }
+        if (value as? Reflected)?.entry.style == "optional" {
+            return SwiftUIReflection.unwrapOptional(value)
+        }
+        return value
+    }
+    static func localization(_ key: String, table: String?, bundle: Any?, storage: Any) -> (template: String, locale: Locale) {
+        let box = storage as! Reflected
+        guard let facts = box.recording.sample.localization, !facts.locale.isEmpty,
+              facts.resources.isEmpty, bundle == nil, table == nil else {
+            box.recording.missing(box.path, "unrecorded localization resources or locale")
+            return ("", Locale(identifier: "und"))
+        }
+        // With no localization files in the Demo, Bundle returns the key.
+        return (key, Locale(identifier: facts.locale))
+    }
+    private static func unsupported(_ value: Any, _ name: String) -> String? {
+        let box = value as! Reflected
+        box.recording.missing(box.path, "unrecorded \(name)")
+        return nil
+    }
+    static func localizedResource(_ value: Any) -> String? { unsupported(value, "LocalizedStringResource") }
+    static func attributedCharacters(_ value: Any) -> String? { unsupported(value, "AttributedString") }
+    static func formatted(_ value: Any, using formatter: Any) -> String? { unsupported(formatter, "Formatter") }
     static func gesture(_ value: Any) -> Any? { conforms(value, "Gesture") ? value : nil }
     static func isAction(_ value: Any?) -> Bool { conforms(value, "() -> Void") }
     static func isView(_ value: Any) -> Bool { conforms(value, "View") }

@@ -144,7 +144,8 @@ Android 的静态推断标记 `inferred: true`。自定义 `onInterceptTouchEven
 - [ViewProvider](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/ViewProvider.kt) 结合 View 行为、`Checkable` 和无障碍信息采集状态与动作。输入能力来自编辑语义、设置文本动作或编辑器接口。对持有可编辑缓冲区的 TextView 还检查编辑器状态和按键监听器，排除只读字段。禁用节点不提供动作。
 - 四向滚动能力或无障碍滚动动作提供 `scroll`。仅声明为滚动容器时保留 `state.scrollable`。滑块的前进、后退动作可用于调值，不能单独据此标记滚动。遮挡判断另检查点击、长按和触摸监听器。
 - `NodeAdapter` 按具体类型、父类、接口的顺序匹配。命中后，适配器负责描述性字段与额外子对象，宿主状态和动作仍由 SDK 采集。真实子 View 照常遍历，额外子对象取自适配器的 `children`，不会同时展开无障碍虚拟子树。普通 View 的 `simpleName` 对匿名类回退到父类短名。
-- [A11ySupport](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/A11ySupport.kt) 默认直接读取 View。存在无障碍代理、虚拟节点提供方、重写的 `onInitializeAccessibilityNodeInfo` 或 `createAccessibilityNodeInfo` 时，才额外构造宿主无障碍节点。进度控件缺少自身状态描述时也读取该节点，保留系统生成的本地化描述。
+- [A11ySupport](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/A11ySupport.kt) 默认直接读取 View。存在无障碍代理、虚拟节点提供方、重写的 `onInitializeAccessibilityNodeInfo` 或 `createAccessibilityNodeInfo` 时，额外构造宿主无障碍节点。`ProgressBar` 即使已有状态描述也读取该节点，以免漏掉设置进度的动作。
+- [ViewSemantics](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/ViewSemantics.kt) 通过 `ViewReading` 和 `AccessibilityReading` 同步读取属性，按传入的 API 等级决定提示文字、状态和动作。读取器只在本次调用中借用平台对象。原生适配器负责 API 可用性、反射和节点回收。JVM 测试可直接提供属性和动作编号。
 - 方法重写情况按运行时类弱引用缓存，继承的重写同样有效。代理和提供方每次按实例检查。API 29 起直接查询代理。API 24–28 通过字段检查，字段不可访问时仍读取无障碍节点以保留代理语义。
 - 未匹配适配器时，无障碍节点可补充文字、提示和标签。API 36 起读取无障碍节点的三态勾选值，部分勾选时省略 `checked`。`value` 依次取 View 的 `stateDescription`、无障碍节点的 `stateDescription`、`rangeInfo` 或 `progress/max`。
 - 带 `AccessibilityNodeProvider` 的自绘控件通过显式栈按深度优先顺序展开 `a11y` 虚拟子树。同一宿主内按虚拟编号去重，循环引用停止展开。遍历不设固定层数，枚举子节点和出栈时检查取消与超时。已声明的子节点无法读取时整次采集失败。
@@ -156,7 +157,7 @@ Android 的静态推断标记 `inferred: true`。自定义 `onInterceptTouchEven
 
 [ComposeProvider](../../sdk/android/mobileuse-compose/src/main/kotlin/io/github/mimichunterz/mobileuse/compose/ComposeProvider.kt) 以 `compileOnly` 引入 Compose UI。外层 ComposeView 走原生遍历。实现 `RootForTest` 的 ViewGroup 由 Provider 接管，读取 `semanticsOwner.unmergedRootSemanticsNode`，保留按钮和文字各自的节点。角色明确时命名为 `Compose.<Role>`，否则为 `ComposeNode`。
 
-- 状态来自 `SemanticsProperties`。点击、长按、输入、滚动、调值、展开、收起和关闭取自可用的语义回调。
+- [ComposeSemantics](../../sdk/android/mobileuse-compose/src/main/kotlin/io/github/mimichunterz/mobileuse/compose/ComposeSemantics.kt) 直接读取未合并的 `SemanticsConfiguration`。状态来自 `SemanticsProperties`。点击、长按、输入、滚动、调值、展开、收起和关闭取自可用的语义回调。推导动作时不执行回调。布局和语义节点的实际关联仍由 Provider 负责。
 - [修饰符采集](../../sdk/android/mobileuse-compose/src/main/kotlin/io/github/mimichunterz/mobileuse/compose/ModifierActions.kt)按布局身份关联未合并语义，保留声明双击、拖动、`pointerInput` 或持有 AndroidView 的无语义布局。仅有指针处理器时只记录潜在触摸区域，不执行处理函数或推断具体手势。仅对具有手势声明字段的候选读取检查属性。同一布局以内层 combinedClickable 的双击回调为准。变换回调未说明实际消费的分量，不据此声明缩放和旋转。布局访问依赖 Compose 内部的 getZSortedChildren、getModifier 及修饰符字段，升级时需复验。
 - 几何以宿主窗口根的屏幕原点为基准。`boundsInWindow` 提供裁剪后区域，未裁剪矩形用 `localToWindow` 映射四角。旋转后的四角按边界顺序写入 `hitPath`，避免把外接框角落视为控件内部。矩形裁剪与覆盖证据见 [Android 触摸区域](#android-触摸区域)。
 - 可见区域继续与外层裁剪区相交。零尺寸节点标记隐藏。无障碍隐藏标志与视觉隐藏分开处理，单独的 `Modifier.alpha(0f)` 可能无法从语义树识别。滚动轴语义或滚动动作提供滚动范围。按布局绘制顺序组织子节点，逆序判断遮挡。与空编辑框共用布局父节点、紧邻其下且完全位于框内的无动作文本叶节点，视为占位提示，保留其他遮挡判断。跳过 `layoutInfo.isPlaced == false` 的子树，已放置但处于视口外的节点仍按裁剪范围标记。
@@ -182,9 +183,11 @@ iOS 模拟器的采集结果省略窗口焦点。[会话](../../sdk/ios/Sources/
 
 省略 `timeoutMs` 时默认采集预算为 10 秒。请求取消或超时会向整批子任务传播取消，已开始的同步解码在下一个取消检查点退出。迟到结果不会再次发送。即使初始遍历中途失败，采集退出时也会清空待回填操作、子树和上下文附件。
 
-采集器按前台应用场景筛选可见窗口。多个场景都满足条件时返回 `AMBIGUOUS` 并列出场景标识，应用不活跃或没有可见窗口时返回 `APP_NOT_FOREGROUND`。旧式宿主通过应用委托的窗口进入视图树。窗口按层级升序排列，标签页和导航控制器按选中页和栈顶关联页面，模态页面归到实际展示它的控制器。
+[窗口筛选](../../sdk/ios/Sources/MobileUseUIKit/WindowSelection.swift)只考虑前台应用场景中的可见窗口。场景必须包含至少一个可见的非 `UITextEffectsWindow` 窗口。资格成立后保留同场景可见的编辑浮窗，用于遮挡计算。多个场景都满足条件时返回 `AMBIGUOUS` 并列出场景标识，应用不活跃或没有可见窗口时返回 `APP_NOT_FOREGROUND`。仅在没有活跃的应用场景时，旧式宿主可通过应用委托中未关联场景的可见窗口进入视图树。窗口按层级升序排列，标签页和导航控制器按选中页和栈顶关联页面，模态页面归到实际展示它的控制器。
 
 视图、虚拟节点、SwiftUI 节点和控制器由 [NodeRegistry](../../sdk/ios/Sources/MobileUseCore/NodeRegistry.swift) 统一分配本地编号并按对象身份去重。遍历过程中通过 `TraversalContext` 按优先级分发已注册的 `NodeProvider`，并支持按类继承链匹配 `NodeAdapter` 补充自定义 `UIView` 的元数据与虚拟子项。控制器只通过 `viewIfLoaded` 关联已登记的根视图。列表仅采集已构建的视图，刷新后同一单元格保留编号并更新当前内容。
+
+[UIKit 读取接口](../../sdk/ios/Sources/MobileUseUIKit/UIKitRuntime.swift)提供原生控件属性、页面关系和平台命中结果。模拟器直接访问 UIKit，[主机适配器](../../sdk/ios/Tests/SnapshotReplay/UIKit.swift)按视图身份和精确屏幕坐标读取录制时的转换和命中对象。实际遮挡区域由两条路径共用的 [Occlusion](../../sdk/ios/Sources/MobileUseUIKit/Occlusion.swift) 划分和计算。
 
 [UIKitControl](../../sdk/ios/Sources/MobileUseUIKit/UIKitControl.swift) 分开记录可见文字、无障碍标签、提示、值和标识。标签与文字相同时省略标签，安全输入框及其后代省略 `text`、`label` 和 `value`。控件事件、无障碍特征和标准手势提供操作。平移需排除滚动、返回和系统弹窗的内部识别器。可编辑且启用交互的输入控件提供 `setText`。滚动容器标记 `scrollable`，只有允许滚动且内容连同边距超过视口时才提供 `scroll`。
 
@@ -198,9 +201,11 @@ iOS 模拟器的采集结果省略窗口焦点。[会话](../../sdk/ios/Sources/
 
 [MobileUseRuntime](../../sdk/ios/Sources/MobileUseRuntime/MobileUseRuntime.m) 通过 ObjC `+load` 在应用入口前启用 SwiftUI 调试记录，宿主已有设置优先。[采集器](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIAttributeGraph.swift)在主线程持有宿主的 `ViewGraph` 和根子图，按子元素迭代顺序读取 AttributeGraph。每条记录的元类型、主值、附加属性和弱属性均取自同一树元素。无独立调试记录的元素只提升其子节点，顺序不变。动态值在本次读取内复制。缺少必要接口、根子图或解析所需的属性时，整次采集失败，保留上次有效绑定。
 
-[SwiftUIRuntimeReading](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIRuntime.swift) 约定元类型、环境和原生类型转换的读取方式。模拟器构建选择 `LiveSwiftUIRuntime`，主机回放构建选择 [RecordedSwiftUIRuntime](../../sdk/ios/Tests/GestureReplay/Runtime.swift)。两个实现各自保留原生元类型或样本内的类型身份。解析器使用本次观测的 iOS 版本。
+[SwiftUIRuntimeReading](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIRuntime.swift) 约定元类型、环境和原生类型转换的读取方式。模拟器构建选择 `LiveSwiftUIRuntime`，主机回放构建选择 [RecordedSwiftUIRuntime](../../sdk/ios/Tests/SnapshotReplay/Runtime.swift)。两个实现各自保留原生元类型或样本内的类型身份。解析器使用本次观测的 iOS 版本。
 
-[SwiftUIGraphReading](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIAttributeGraph.swift) 按顺序提供根、子项、主值和附加属性。实时和回放共用一套遍历逻辑。遍历器先检查调试掩码和属性名，按需加载值，读完后代再复核弱属性。强制加载未请求的属性可能触发 AttributeGraph 断言。[采样探针](../../sdk/ios/Tests/GestureReplay/Probe.swift) 包装实时读取器，在解包前记录同一次加载的原值，未加载的键保留缺口。回放访问缺口时报告样本版本和路径，见[手势回放](../development.md#swiftui-手势回放)。
+[文字解析](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIText.swift)共用原生和回放的 `Text` 读取入口，包含无障碍修饰器中的可选标签、拼接文字和嵌套格式参数。读取器负责原生转换和资源访问，[格式化规则](../../sdk/ios/Sources/MobileUseUIKit/SwiftUITextFormat.swift)使用传入的语言环境。当前回放仅支持确认主包没有本地化资源的 Demo。遇到其他资源、Formatter 或富文本时需先补充平台输入。
+
+[SwiftUIGraphReading](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIAttributeGraph.swift) 按顺序提供根、子项、主值和附加属性。实时和回放共用一套遍历逻辑。遍历器先检查调试掩码和属性名，按需加载值，读完后代再复核弱属性。强制加载未请求的属性可能触发 AttributeGraph 断言。[采样探针](../../sdk/ios/Tests/SnapshotReplay/Probe.swift) 包装实时读取器，在解包前记录同一次加载的原值，未加载的键保留缺口。回放访问缺口时报告样本版本和路径，见[iOS 快照回放](../development.md#ios-快照回放)。
 
 [身份核对](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIIdentity.swift)使用实际输出记录的完整弱属性和精确元类型，保留泛型实参。动作归属到外层按钮时，按钮仍用自身记录的身份。[解析器](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIParser.swift)在每个宿主内记录已见的候选，遇到同键记录时给前后节点都标记冲突。仅当弱属性仍指向本次主属性且候选唯一时，才登记可复用编号。缺证据和同键冲突都保留完整节点，分别分配临时编号。引用的失效与恢复见[实时节点查询](live-node-queries.md#2-让手势读取当前几何)。
 

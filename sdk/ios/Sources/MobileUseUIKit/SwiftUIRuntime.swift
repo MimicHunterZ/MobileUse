@@ -28,6 +28,10 @@ protocol SwiftUIRuntimeReading {
     static func isViewModifier(_ value: Any) -> Bool
     static func isClass(_ value: Any) -> Bool
     static func text(_ value: Any) -> Any?
+    static func localization(_ key: String, table: String?, bundle: Any?, storage: Any) -> (template: String, locale: Locale)
+    static func localizedResource(_ value: Any) -> String?
+    static func attributedCharacters(_ value: Any) -> String?
+    static func formatted(_ value: Any, using formatter: Any) -> String?
     static func isZStack(_ value: Any?) -> Bool
     static func isRectangle(_ value: Any) -> Bool
     static func wraps(_ type: Metadata, _ modifier: Metadata) -> Bool
@@ -94,6 +98,21 @@ enum LiveSwiftUIRuntime: SwiftUIRuntimeReading {
     static func isViewModifier(_ value: Any) -> Bool { value is any ViewModifier }
     static func isClass(_ value: Any) -> Bool { type(of: value) is AnyClass }
     static func text(_ value: Any) -> Any? { value as? Text }
+    static func localization(_ key: String, table: String?, bundle: Any?, storage: Any) -> (template: String, locale: Locale) {
+        let source = bundle as? Bundle ?? .main
+        return (source.localizedString(forKey: key, value: nil, table: table), .current)
+    }
+    static func localizedResource(_ value: Any) -> String? {
+        guard #available(iOS 16.0, *), let resource = value as? LocalizedStringResource else { return nil }
+        return String(localized: resource)
+    }
+    static func attributedCharacters(_ value: Any) -> String? {
+        guard let attributed = value as? AttributedString else { return nil }
+        return String(attributed.characters)
+    }
+    static func formatted(_ value: Any, using formatter: Any) -> String? {
+        (formatter as? Formatter)?.string(for: value)
+    }
     static func isZStack(_ value: Any?) -> Bool { value is _ZStackLayout }
     static func isRectangle(_ value: Any) -> Bool { value is _ContentShapeModifier<Rectangle> }
     static func gesture(_ value: Any) -> Any? { value as? any Gesture }

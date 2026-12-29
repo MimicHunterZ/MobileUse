@@ -28,7 +28,7 @@ struct StackSlot {
               let content = SwiftUIReflection.field(current, "content") {
             storage = storage ?? SwiftUIReflection.storageKey(modifier)
             if SwiftUIReflection.field(modifier, "allowsHitTesting") as? Bool == false { allowsHit = false }
-            if String(describing: type(of: modifier)) == "_TraitWritingModifier<ZIndexTraitKey>" {
+            if SwiftUIRuntime.describedName(modifier) == "_TraitWritingModifier<ZIndexTraitKey>" {
                 guard zIndex == nil,
                       let z = SwiftUIReflection.field(modifier, "value") as? Double,
                       z.isFinite else { return nil }
@@ -42,7 +42,7 @@ struct StackSlot {
               let child = SwiftUIReflection.field(content, "content") {
             content = child
         }
-        label = (content as? Text).flatMap(SwiftUIReflection.string)
+        label = SwiftUIRuntime.text(content).flatMap { SwiftUIReflection.resolveText($0)?.text }
         self.storage = storage
         self.zIndex = zIndex ?? 0
     }
