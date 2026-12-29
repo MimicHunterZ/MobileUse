@@ -191,10 +191,7 @@ test.each([
   ["e2e/android/locate-apk.e2e.ts", ["typescript", "apk"]],
   ["e2e/android/logs.e2e.ts", ["typescript", "android-device"]],
   ["sdk/ios/Tests/MobileUseCoreTests/Case.swift", ["typescript", "ios"]],
-  [
-    "sdk/flutter/mobileuse_flutter/test/catalog_test.dart",
-    ["typescript", "flutter-aar", "flutter"],
-  ],
+  ["sdk/flutter/mobileuse_flutter/test/catalog_test.dart", ["typescript", "flutter"]],
   ["scripts/flutter-android-repo.sh", ["typescript", "flutter-aar", "flutter", "apk"]],
   [
     "sdk/android/mobileuse-flutter/build.gradle.kts",
@@ -210,6 +207,26 @@ test.each([
       .map(([name]) => name)
       .sort(),
   ).toEqual(["changes", ...jobs].sort());
+});
+
+test("widget tests keep every Flutter SDK and add the Android host for library changes", () => {
+  const tests = [
+    "sdk/flutter/mobileuse_flutter/test/catalog_test.dart",
+    "sdk/flutter/ui_packages_test/test/snapshot_test.dart",
+  ];
+  const only = workflowPlan([...tests, "docs/development.md", "packages/cli/src/bin.test.ts"]);
+  expect(only.gate.required["flutter-aar"]).toBe(false);
+  expect(only.checks.dart).toBe(true);
+  expect(only.gate.versions).toEqual(["3.35.0", "3.47.6", "3.50.3"]);
+  for (const source of [
+    "sdk/flutter/mobileuse_flutter/lib/src/eval_bridge.dart",
+    "sdk/flutter/mobileuse_flutter/pubspec.yaml",
+    "sdk/flutter/mobileuse_flutter/android/build.gradle.kts",
+    "demos/flutter/main.dart",
+    "VERSION",
+  ]) {
+    expect(workflowPlan([...tests, source]).gate.required["flutter-aar"], source).toBe(true);
+  }
 });
 
 test("full CI and Android bridge edits validate both Git and Maven consumption", () => {

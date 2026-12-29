@@ -1,5 +1,5 @@
 name: CI
-run-name: "C - Flutter iOS Eval and logs - same 13 tests before boot"
+run-name: "D - Flutter test-only change - three SDKs"
 
 on:
   # push:
@@ -47,8 +47,8 @@ jobs:
           node --input-type=module <<'NODE' | tee -a "$GITHUB_OUTPUT"
           import assert from 'node:assert/strict';
           import { workflowPlan } from './scripts/ci-changes.ts';
-          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/flutter/eval.e2e.ts","e2e/flutter/logs.e2e.ts"]);
-          assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","simulator","typescript"]);
+          const { checks, gate, mac, installed, apk } = workflowPlan(["sdk/flutter/mobileuse_flutter/test/mobileuse_flutter_test.dart"]);
+          assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","flutter","typescript"]);
           for (const [key, value] of Object.entries({ ...checks, gate, mac, installed, apk })) console.log(key + '=' + JSON.stringify(value));
           NODE
       - uses: pnpm/action-setup@v4
@@ -315,7 +315,8 @@ jobs:
   simulator:
     name: Simulator / ${{ matrix.id }}
     needs: changes
-    if: needs.changes.outputs.mac != '[]'
+    # if: needs.changes.outputs.mac != '[]'
+    if: ${{ false }}
     runs-on: macos-15
     timeout-minutes: 45
     strategy:
@@ -405,8 +406,7 @@ jobs:
   flutter-aar:
     name: Build Android SDK and Flutter bridge once for all hosts
     needs: changes
-    # if: fromJSON(needs.changes.outputs.gate).required['flutter-aar']
-    if: ${{ false }}
+    if: fromJSON(needs.changes.outputs.gate).required['flutter-aar']
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -434,8 +434,9 @@ jobs:
   flutter:
     name: Flutter ${{ matrix.flutter }} SDK & Android Bridge
     needs: [changes, flutter-aar]
-    # if: needs.changes.outputs.dart == 'true' || needs.changes.outputs.flutter_android == 'true'
-    if: ${{ false }}
+    if: >-
+      !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.gate).required.flutter &&
+      (needs.flutter-aar.result == 'success' || !fromJSON(needs.changes.outputs.gate).required['flutter-aar'])
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -456,12 +457,12 @@ jobs:
           channel: stable
           cache: true
       - uses: actions/setup-java@v4
-        if: needs.changes.outputs.flutter_android == 'true' || matrix.flutter == '3.35.0'
+        if: &android-host needs.changes.outputs.flutter_android == 'true' || (matrix.flutter == '3.35.0' && needs.flutter-aar.result == 'success')
         with:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
-        if: needs.changes.outputs.flutter_android == 'true' || matrix.flutter == '3.35.0'
+        if: *android-host
       - name: Analyze and test Flutter Dart package
         if: needs.changes.outputs.dart == 'true'
         working-directory: sdk/flutter/mobileuse_flutter
@@ -474,7 +475,7 @@ jobs:
         if: needs.changes.outputs.dart == 'true'
         run: python3 scripts/protocol-compile-probes/check.py dart
       - uses: actions/download-artifact@v4
-        if: needs.changes.outputs.flutter_android == 'true' || matrix.flutter == '3.35.0'
+        if: *android-host
         with:
           name: flutter-android-maven
           path: artifacts/flutter-android-maven
@@ -482,7 +483,7 @@ jobs:
       - name: Compare Flutter host classpaths before and after Android integration
         env:
           MOBILEUSE_ANDROID_REPO: ${{ github.workspace }}/artifacts/flutter-android-maven
-        if: needs.changes.outputs.flutter_android == 'true' || matrix.flutter == '3.35.0'
+        if: *android-host
         run: |
           case "${{ matrix.flutter }}" in
             3.35.0) bash scripts/check-flutter-bridge.sh android-host ;;
