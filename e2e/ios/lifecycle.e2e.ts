@@ -48,7 +48,7 @@ test("live queries keep references through cancellation and background until res
       assert.deepEqual(saved(previous), files.get(previous.snapshotPath));
       return current;
     }
-    async function cancel(...apps: string[]) {
+    async function cancel(...ids: string[]) {
       await wire({ path: join(mobileuse.home, "daemon.sock") }, async (send, read) => {
         async function sync(id: string, method: string, params: object) {
           send({ id, method, params });
@@ -56,10 +56,10 @@ test("live queries keep references through cancellation and background until res
           assert(response.id === id && "result" in response, JSON.stringify(response));
         }
         await sync("hello", DaemonMethod.CLI_HELLO, { protocol: PROTOCOL_VERSION });
-        for (const app of apps)
-          send({ id: app, method: DaemonMethod.TREE_GET, params: { app, lock } });
+        for (const id of ids)
+          send({ id, method: DaemonMethod.TREE_GET, params: { app: bundle, lock } });
         await sync("started", DaemonMethod.LOCK_LIST, {});
-        for (const id of apps.reverse()) send({ id });
+        for (const id of ids.reverse()) send({ id });
         await sync("cancelled", DaemonMethod.LOCK_LIST, {});
       });
     }
@@ -95,9 +95,21 @@ test("live queries keep references through cancellation and background until res
       node(initial, "marker").bounds.y - node(edited, "marker").bounds.y,
       80 * edited.screen.scale,
     );
-    await cancel(`${bundle}:0`, bundle);
+    const missing = mobileuse.error(
+      3,
+      "tree",
+      "--app",
+      `${bundle}:0`,
+      "--lock",
+      lock,
+      "--format",
+      "json",
+    );
+    assert.equal(missing.code, "NOT_FOUND");
+    // A missing app can resolve before cancellation. Hold the queue with a real pending capture.
+    await paused(() => cancel("capturing", "queued"));
     resume(edited);
-    await paused(() => cancel(bundle));
+    await paused(() => cancel("capturing"));
     const recovered = resume(edited);
     await paused(async () => assert.equal(error(7, "--timeout", "500ms"), "TIMEOUT"));
     const current = resume(recovered);
