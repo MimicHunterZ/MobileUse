@@ -7,6 +7,7 @@ import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import manifest from "../../package.json" with { type: "json" };
 import { ensureMobileUseHome, type MobileUsePaths, resolveMobileUsePaths } from "../paths.ts";
 import {
   compilerVersion,
@@ -74,17 +75,22 @@ async function prepareJar(dir: string, stage: string, jar: KotlinJar, signal: Ab
     signal.throwIfAborted();
     if (await verifyJar(path, jar, signal, { destination, optional: path !== cached })) return;
   }
-  const url = `https://repo.maven.apache.org/maven2/${jar.mavenPath}`;
+  const url = `https://repo1.maven.org/maven2/${jar.mavenPath}`;
   try {
     const stalled = new AbortController();
     using timer = setTimeout(() => stalled.abort(new Error("Download stalled")), 120_000);
     const response = await fetch(url, {
-      redirect: "error",
+      headers: {
+        "User-Agent": `MobileUse/${manifest.version} (+https://github.com/MimicHunterZ/MobileUse)`,
+      },
+      redirect: "manual",
       signal: AbortSignal.any([signal, stalled.signal]),
     });
     if (!response.ok || !response.body) {
       await response.body?.cancel();
-      throw new Error(`HTTP ${response.status}`);
+      const location = response.headers.get("location");
+      const origin = location && URL.parse(location, url)?.origin;
+      throw new Error(`HTTP ${response.status}${origin ? ` (Location origin ${origin})` : ""}`);
     }
     timer.refresh();
     await pipeline(
