@@ -275,14 +275,14 @@ jobs:
           node scripts/npm-android.ts
       - name: Compile Swift Eval snippets
         id: swiftSnippet
-        if: fromJSON(needs.changes.outputs.gate).swiftSnippet
+        if: fromJSON(needs.changes.outputs.gate).swiftSnippet == 'mac-host'
         run: node packages/mobileuse-daemon/src/eval/check-snippets.ts swift
       - uses: subosito/flutter-action@v2
-        if: fromJSON(needs.changes.outputs.gate).dartSnippet
+        if: fromJSON(needs.changes.outputs.gate).dartSnippet == 'mac-host'
         with: *flutter-toolchain
       - name: Compile Dart Eval snippets
         id: dartSnippet
-        if: fromJSON(needs.changes.outputs.gate).dartSnippet
+        if: fromJSON(needs.changes.outputs.gate).dartSnippet == 'mac-host'
         run: node packages/mobileuse-daemon/src/eval/check-snippets.ts dart
       - name: Test Darwin log and input backends
         if: needs.changes.outputs.darwin == 'true'
