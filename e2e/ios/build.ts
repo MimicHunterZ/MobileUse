@@ -148,9 +148,10 @@ export function prepareHosts(suites: ReadonlySet<string>) {
   if (suites.has("input")) build("LegacyGeometry");
   if (suites.has("occlusion")) build("Occlusion");
   if (suites.has("swipe") || suites.has("lifecycle")) build("Lifecycle");
-  if (suites.has("locate")) build("LocateScene");
-  if (suites.has("locate") || suites.has("identity")) build("Locate");
   if (["eval", "session", "catalog", "swiftui-tap", "swipe"].some((suite) => suites.has(suite)))
     build("Demo");
   if (suites.has("logs")) build("Console", "control");
+  // atos resolves UIKit creation sites through the last linked Host.o in this scratch directory.
+  if (suites.has("locate")) build("LocateScene");
+  if (suites.has("locate") || suites.has("identity")) build("Locate");
 }
