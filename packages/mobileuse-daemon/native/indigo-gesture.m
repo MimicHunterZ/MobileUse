@@ -129,7 +129,7 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
     NSMutableArray<GestureContact *> *_active;
     NSArray *_reported;
     BOOL _extended, _started;
-    HIDResult _lastEvent;
+    HIDResult _lastResult;
     id _client;
     double _boot, _expires, _lastSend;
     dispatch_time_t _deadline;
@@ -189,14 +189,14 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
     BOOL interrupted = stopping || remaining <= 0 ||
         poll(&input, 1, (int)ceil(MIN(MAX(0, delay), remaining))) != 0 ||
         stopping || nowMs() >= _expires;
-    if (interrupted) _lastEvent = HIDInterrupted;
+    if (interrupted) _lastResult = HIDInterrupted;
     return !interrupted;
 }
 
 - (BOOL)send:(NSUInteger)phase departing:(NSIndexSet *)up {
     void *message = touchMessage(_build, _active, _extended, phase, up);
     if (!message) {
-        _lastEvent = HIDFailed;
+        _lastResult = HIDFailed;
         return NO;
     }
     if (![self wait:0]) {
@@ -213,8 +213,8 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
         }
         _started = YES;
     }
-    _lastEvent = sendEvent(_client, message, _deadline);
-    if (_lastEvent != HIDAcknowledged) return NO;
+    _lastResult = sendEvent(_client, message, _deadline);
+    if (_lastResult != HIDAcknowledged) return NO;
     _lastSend = nowMs();
     if (up.count) {
         NSIndexSet *removed = [_active indexesOfObjectsPassingTest:^BOOL(GestureContact *contact, NSUInteger i, BOOL *stop) {
@@ -299,7 +299,7 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
         if (![self advanceFrom:previous to:time anchor:anchor up:up moveOnly:[frame[@"moveOnly"] boolValue]] ||
             ![self apply:frame[@"segments"] time:time screen:screen]) {
             if (!_started) {
-                if (_lastEvent == HIDInterrupted) puts("expired");
+                if (_lastResult == HIDInterrupted) puts("expired");
                 else puts("unavailable Cannot construct gesture down");
                 return NO;
             }
@@ -308,7 +308,7 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
                 dispatch_time_t cleanup = dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC);
                 if (!releasePoints(_client, _build, _extended, _reported, MAX(_deadline, cleanup))) return NO;
             }
-            reportRelease(_lastEvent);
+            reportRelease(_lastResult);
             return NO;
         }
         anchor = _lastSend;
