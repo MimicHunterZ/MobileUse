@@ -1,5 +1,5 @@
 name: CI
-run-name: 'B - Swift imports 349b4ab7 - compiler plan'
+run-name: "B - Swift imports 349b4ab7 - compiler plan"
 
 on:
   # push:
