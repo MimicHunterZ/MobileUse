@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
-import { beforeAll, test } from "vitest";
+import { test } from "vitest";
 import { loadScenarios } from "../shared/scenarios.ts";
 import {
   checkedDiff,
@@ -10,17 +10,15 @@ import {
   type Json,
   one,
   ref,
-  run,
   saved,
+  shareDevice,
   tagged,
   walk,
 } from "./fixture.ts";
-import { device, install, sim, waitApp } from "./host.ts";
+import { device, sim, waitApp } from "./host.ts";
 import { swiftuiClickTargets } from "./interactions.ts";
 
-beforeAll(() => {
-  install(device, "Demo");
-});
+const run = shareDevice("Demo");
 
 // The first simctl launch alone took 121 s on the hosted iOS 18.5 runner.
 test(
