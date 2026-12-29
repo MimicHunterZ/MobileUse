@@ -1,6 +1,8 @@
 #import "indigo-gesture.h"
 #import <malloc/malloc.h>
 #import <unistd.h>
+extern BOOL delayGestureAck;
+extern void reportGestureEvent(const char *, int, int, double);
 
 // Private Indigo records are 4-byte aligned, including the two doubles in the location.
 typedef struct {
@@ -120,7 +122,7 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
         [contacts addObject:contact];
     }
     void *up = touchMessage(touch, contacts, extended, NSEventTypeLeftMouseUp, nil);
-    return up && sendEvent(client, up, deadline);
+    return up && sendEvent(client, up, deadline) == HIDAcknowledged;
 }
 
 @implementation IndigoGesture {
@@ -207,7 +209,16 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
         }
         _started = YES;
     }
-    if (!sendEvent(_client, message, _deadline)) return NO;
+    if (phase == NSEventTypeLeftMouseDragged && _expires - nowMs() < 100 && getenv("CI138_TRACE")) {
+        NSString *flag = [@(getenv("CI138_TRACE")) stringByAppendingString:@".delay"];
+        delayGestureAck = access(flag.fileSystemRepresentation, F_OK) == 0;
+    }
+    HIDResult result = sendEvent(_client, message, _deadline);
+    if (result != HIDAcknowledged) {
+        _interrupted = result == HIDTimedOut;
+        reportGestureEvent("move-result", _interrupted, (int)phase, _expires - nowMs());
+        return NO;
+    }
     _lastSend = nowMs();
     if (up.count) {
         NSIndexSet *removed = [_active indexesOfObjectsPassingTest:^BOOL(GestureContact *contact, NSUInteger i, BOOL *stop) {
@@ -284,6 +295,7 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
     _deadline = deadline;
     double start = nowMs(), previous = 0, anchor = start;
     _expires = start + remainingMs;
+    reportGestureEvent("begin", 0, 0, remainingMs);
     NSUInteger index = 0;
     for (NSDictionary *frame in _frames) @autoreleasepool {
         double time = [frame[@"time"] doubleValue];
@@ -302,6 +314,7 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
                 if (!releasePoints(_client, _build, _extended, _reported, MAX(_deadline, cleanup))) return NO;
             }
             puts(_interrupted ? "released" : "failed_released");
+            reportGestureEvent("released", _interrupted, (int)_reported.count, _expires - nowMs());
             return NO;
         }
         anchor = _lastSend;

@@ -97,14 +97,6 @@ struct UIKitControl {
         )
 
         let secure = parent.secure || (view as? UITextInputTraits)?.isSecureTextEntry == true
-        if let toggle, toggle.accessibilityIdentifier == "toggle" {
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent("events-\(getpid())")
-            if let handle = try? FileHandle(forWritingTo: file) {
-                handle.seekToEndOfFile()
-                handle.write(Data("\(Date().timeIntervalSince1970 * 1000) snapshot \(toggle.isOn)\n".utf8))
-                handle.closeFile()
-            }
-        }
         let title = button?.currentTitle
         let content = (view as? UILabel)?.text ?? title ?? field?.text ?? editor?.text
         let name = object.accessibilityLabel

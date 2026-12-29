@@ -338,6 +338,7 @@ export class SimulatorInput implements InputBackend<IosDevice> {
       throw new RpcProtocolError(error.code, error.message, { release: "confirmed" });
     }
     if (line === "released") {
+      client.close();
       const reason =
         signal.reason instanceof RpcProtocolError
           ? signal.reason
