@@ -1,5 +1,5 @@
 name: CI
-run-name: "CI · locate and identity with one lock per suite on 18.5 and 26"
+run-name: "CI · verify real scan cancellation and measure Kotlin JVM startup"
 
 on:
   # push:
@@ -47,9 +47,9 @@ jobs:
           node --input-type=module <<'NODE' | tee -a "$GITHUB_OUTPUT"
           import assert from 'node:assert/strict';
           import { workflowPlan } from './scripts/ci-changes.ts';
-          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/ios/locate.e2e.ts","e2e/ios/identity.e2e.ts"]);
-          gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
-          assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","simulator"]);
+          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/ios/lifecycle.e2e.ts","e2e/android/eval.e2e.ts"]);
+          const {macMatrix} = await import('./scripts/ci-matrix.ts'); assert.deepEqual(gate.jobs.map(j => j.id), ['android-device','ios-26-0-native']); const native = gate.jobs[1]; native.batches[0].only = ['live queries keep references through cancellation and background until restart']; gate.jobs.unshift({ ...native, id: 'ios-18-5-native', runtime: '18-5' }); mac.splice(0, mac.length, ...macMatrix({jobs:gate.jobs})); assert.deepEqual(mac.map(m=>m.prebuild), ['Lifecycle','Lifecycle']); gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
+          assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["android-device","changes","simulator"]);
           for (const [key, value] of Object.entries({ ...checks, gate, mac, installed, apk })) console.log(key + '=' + JSON.stringify(value));
           NODE
       - uses: pnpm/action-setup@v4
@@ -189,8 +189,7 @@ jobs:
   android-device:
     name: Android emulator / SDK and CLI
     needs: changes
-    # if: fromJSON(needs.changes.outputs.gate).required['android-device']
-    if: ${{ false }}
+    if: fromJSON(needs.changes.outputs.gate).required['android-device']
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -215,10 +214,50 @@ jobs:
         with:
           packages: "platforms;android-35 build-tools;35.0.0 platform-tools emulator ${{ env.ANDROID_IMAGE }}"
       - run: pnpm install --frozen-lockfile
+      - name: Check identical Kotlin and D8 outputs with both JVM settings
+        run: |
+          node e2e/shared/build.ts
+          sdk/android/gradlew -p sdk/android :demo-app:assembleDebug
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {createMobileUse} from './e2e/shared/cli.ts';
+          import {compileKotlin} from './packages/mobileuse-daemon/src/eval/kotlin.ts';
+          import {subscribe} from 'node:diagnostics_channel';
+          import {execFileSync} from 'node:child_process';
+          console.log(execFileSync("java",["--version"],{encoding:"utf8"}));
+          const cli=createMobileUse(), timings=[];
+          const probes=['app.packageName','self is android.app.Activity','val page = requireNotNull(self)\nmapOf("app" to app.packageName, "type" to page.javaClass.name)','import kotlin.coroutines.resume\nimport kotlin.coroutines.suspendCoroutine\nsuspendCoroutine<Int>{ it.resume(42) }'];
+          try{
+           const config=cli("setup","android");console.log(config.compilerVersion,config.android);
+           subscribe("child_process",({process:child})=>{
+             const start=performance.now();
+             child.once("spawn",()=>{if(child.spawnargs[0]!=="java")return;
+             child.once("exit",(code)=>{timings.push({step:child.spawnargs[3],code,ms:Math.round(performance.now()-start)})})});
+           })
+           const flags=["","-XX:TieredStopAtLevel=1"];
+           const totals=flags.map(()=>0);
+           for(const [i,code] of probes.entries()){
+            let previous;
+            for(const index of i%2===0?[0,1]:[1,0]){
+             if(flags[index])process.env.JDK_JAVA_OPTIONS=flags[index];
+             else delete process.env.JDK_JAVA_OPTIONS;
+             timings.length=0;
+             const start=performance.now()
+             const dex=await compileKotlin(code,new AbortController().signal,cli.home)
+             const elapsed=Math.round(performance.now()-start)
+             if(previous)assert(dex.length===previous.length && dex.every((b,j)=>b===previous[j]),"Dex differed for probe "+i);
+             totals[index]+=elapsed;
+             console.log(JSON.stringify({i,setting:flags[index]||"default",elapsed,timings,byteIdentical:previous?true:undefined}));
+             previous=dex;
+            }
+           }
+           console.log("Total milliseconds",totals,"all four dex outputs identical")
+          }finally{delete process.env.JDK_JAVA_OPTIONS;cli.close()}
+          NODE
       - name: Run selected Android checks
         env:
           NODE_COMPILE_CACHE: *node-cache
-        run: bash scripts/ci-android.sh node scripts/ci-device.ts
+        run: bash scripts/ci-android.sh env JDK_JAVA_OPTIONS=-XX:TieredStopAtLevel=1 node scripts/ci-device.ts
       - *upload-proof
       - *upload-diagnostics
 

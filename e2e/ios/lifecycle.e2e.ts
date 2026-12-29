@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { readdirSync } from "node:fs";
+import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { DaemonMethod, PROTOCOL_VERSION } from "@mimichunterz/mobileuse-protocol";
+import {
+  DaemonMethod,
+  IOS_SIMULATOR_PORT_END,
+  IOS_SIMULATOR_PORT_START,
+  PROTOCOL_VERSION,
+} from "@mimichunterz/mobileuse-protocol";
 import { aroundEach, test } from "vitest";
 import { deleteAndSubmit } from "../input.ts";
 import { type Json, node, one, ref, refreshed, run, type Session, saved, walk } from "./fixture.ts";
@@ -10,6 +17,21 @@ import { device, launch, sim, waitApp } from "./host.ts";
 import { wire } from "./wire.ts";
 
 type Lifecycle = { session: Session };
+
+// A real TCP connection keeps discovery pending without sending a session hello.
+async function holdDiscovery() {
+  const server = createServer((socket) => socket.resume());
+  for (let port = IOS_SIMULATOR_PORT_END; port >= IOS_SIMULATOR_PORT_START; port--) {
+    try {
+      server.listen(port, "127.0.0.1");
+      await once(server, "listening");
+      return server;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
+    }
+  }
+  throw new Error("No free iOS discovery port");
+}
 
 aroundEach<Lifecycle>((runTest, context) =>
   run("Lifecycle", [], async (session) => {
@@ -19,6 +41,7 @@ aroundEach<Lifecycle>((runTest, context) =>
 );
 
 test<Lifecycle>("live queries keep references through cancellation and background until restart", async ({
+  signal,
   session: { mobileuse, pid, lock, bundle, tree, query, target },
 }) => {
   const files = new Map<string, Json>();
@@ -58,7 +81,7 @@ test<Lifecycle>("live queries keep references through cancellation and backgroun
     assert.deepEqual(saved(previous), files.get(previous.snapshotPath));
     return current;
   }
-  async function cancel(...ids: string[]) {
+  async function cancel(apps: string[], scanning: Promise<unknown> | undefined) {
     await wire({ path: join(mobileuse.home, "daemon.sock") }, async (send, read) => {
       async function sync(id: string, method: string, params: object) {
         send({ id, method, params });
@@ -66,10 +89,11 @@ test<Lifecycle>("live queries keep references through cancellation and backgroun
         assert(response.id === id && "result" in response, JSON.stringify(response));
       }
       await sync("hello", DaemonMethod.CLI_HELLO, { protocol: PROTOCOL_VERSION });
-      for (const id of ids)
-        send({ id, method: DaemonMethod.TREE_GET, params: { app: bundle, lock } });
+      for (const app of apps)
+        send({ id: app, method: DaemonMethod.TREE_GET, params: { app, lock } });
       await sync("started", DaemonMethod.LOCK_LIST, {});
-      for (const id of ids.reverse()) send({ id });
+      if (scanning) await scanning;
+      for (const id of apps.toReversed()) send({ id });
       await sync("cancelled", DaemonMethod.LOCK_LIST, {});
     });
   }
@@ -116,10 +140,12 @@ test<Lifecycle>("live queries keep references through cancellation and backgroun
     "json",
   );
   assert.equal(missing.code, "NOT_FOUND");
-  // A missing app can resolve before cancellation. Hold the queue with a real pending capture.
-  await paused(() => cancel("capturing", "queued"));
+  {
+    await using listener = await holdDiscovery();
+    await cancel([`${bundle}:0`, bundle], once(listener, "connection", { signal }));
+  }
   resume(edited);
-  await paused(() => cancel("capturing"));
+  await paused(() => cancel([bundle], undefined));
   const recovered = resume(edited);
   await paused(async () => assert.equal(error(7, "--timeout", "500ms"), "TIMEOUT"));
   const current = resume(recovered);
