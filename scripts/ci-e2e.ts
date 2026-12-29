@@ -174,6 +174,7 @@ function targets(path: string): SuiteId[] | "full" {
     return "full";
   if (
     isInputPlanning(path) ||
+    /^packages\/mobileuse-daemon\/src\/logs\/(android-logcat|ios-events)\.ts$/.test(path) ||
     /^packages\/cli\/src\/(commands\/find|definitions\/tree)\.ts$/.test(path) ||
     /^packages\/mobileuse-daemon\/src\/(snapshot\/(changes|find)|tree\/tree-diff)\.ts$/.test(
       path,

@@ -439,6 +439,22 @@ test("samples only behind full Android instrumentation and lets a direct catalog
   expect(catalog("e2e/ios/PathCheck.swift", "e2e/ios/catalog.ts")?.only).toBeUndefined();
 });
 
+test("replays log decoders on the host and exercises live producers on their platform", () => {
+  const dir = "packages/mobileuse-daemon/src/logs";
+  for (const [parser, producer] of [
+    ["android-logcat", "android"],
+    ["ios-events", "ios"],
+  ]) {
+    const source = `${dir}/${parser}.ts`;
+    const backend = `${dir}/${producer}.ts`;
+    const { plan, gate } = workflowPlan([source]);
+    expect(plan.jobs).toEqual([]);
+    expect(gate.required.typescript).toBe(true);
+    expect(runs(source, backend)).toEqual(runs(backend));
+    expect(runs(backend).length).toBeGreaterThan(0);
+  }
+});
+
 test("checks emitters on Linux and selects each changed output by its runtime", () => {
   const emitter = "protocol/codegen/swift/codec.ts";
   for (const file of [

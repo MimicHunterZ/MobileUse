@@ -1,0 +1,58 @@
+{
+  "format": 1,
+  "base": "c1d9a61c6d572ab3641c09d791f740f6388cea06",
+  "scene": "Console.app/Host with two Bundle IDs, first uninstalled before second launch",
+  "demo": "demos/ios/Sources/Host/Console.swift",
+  "toolchain": "Xcode 27.3\nBuild version 27C47",
+  "samples": [
+    {
+      "version": "18.5",
+      "build": "22F77",
+      "model": "iPhone 16 Pro",
+      "firstPid": 25865,
+      "secondPid": 25996,
+      "executableUUID": "37C4A227-5F4F-3C47-B331-2C2D793EBC07",
+      "predicate": "type == \"logEvent\" AND (processID == 25865 OR processID == 25996) AND (subsystem == \"org.example.console\" OR (subsystem == \"com.apple.runningboard\" AND category == \"connection\"))",
+      "appsSHA256": "002c270b4dbd234ac7b5063064c700a40bba598d8ba039790eb344e020bccb69",
+      "sha256": "550b2d293e8beeabd2d23c54a474987cb44e16b76d03bab8d1a9ad064328d900",
+      "streamSHA256": "7de47b6e2e929162ba86b1b54d5e614cf462c95049bd7b2538a7fbe93c090123",
+      "lines": [2, 4, 5, 13, 14, 79, 80, 142, 144, 146, 157, 158, 224, 225]
+    },
+    {
+      "version": "26.0.1",
+      "build": "23A8464",
+      "model": "iPhone 17 Pro",
+      "firstPid": 24103,
+      "secondPid": 24300,
+      "executableUUID": "37C4A227-5F4F-3C47-B331-2C2D793EBC07",
+      "predicate": "type == \"logEvent\" AND (processID == 24103 OR processID == 24300) AND (subsystem == \"org.example.console\" OR (subsystem == \"com.apple.runningboard\" AND category == \"connection\"))",
+      "appsSHA256": "abe62ef1fc734dd0e0cbb06c790e6ab193ad8fa01d2ab43e628e6794700e7e86",
+      "sha256": "f0f9a892d4b43719ed1ba6981cc325792db1323b33f84e1e10c798c148744bb0",
+      "streamSHA256": "6090815f4544b545369092515ba70f5a5ad0382910571397ed1cf4405f3b9c40",
+      "lines": [8, 10, 13, 18, 19, 94, 95, 167, 170, 171, 176, 177, 257, 258]
+    },
+    {
+      "version": "26.5",
+      "build": "23F77",
+      "model": "iPhone 16 Pro",
+      "firstPid": 28275,
+      "secondPid": 28392,
+      "executableUUID": "37C4A227-5F4F-3C47-B331-2C2D793EBC07",
+      "predicate": "type == \"logEvent\" AND (processID == 28275 OR processID == 28392) AND (subsystem == \"org.example.console\" OR (subsystem == \"com.apple.runningboard\" AND category == \"connection\"))",
+      "appsSHA256": "6ee8f2eba07b7338ce14ef65c9894eb20da23e39e2ac57fbc9960bbb9673a325",
+      "sha256": "bbdf82aec8702bd84ac6718b7751bf9f88f2adcc1713d2ebec2bc2839151ae3c",
+      "streamSHA256": "88e200624c3017504f0107f225290020864559192a517ea8e5291df6b3092afd",
+      "lines": [8, 11, 12, 21, 22, 94, 95, 166, 168, 170, 176, 177, 258, 259]
+    }
+  ],
+  "show": [
+    "log",
+    "show",
+    "--style",
+    "ndjson",
+    "--info",
+    "--debug",
+    "--predicate",
+    "type == \"logEvent\" AND (processImagePath CONTAINS \"/Containers/Bundle/Application/\")"
+  ]
+}
