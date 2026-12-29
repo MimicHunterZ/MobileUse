@@ -27,6 +27,16 @@ function wrapSwiftSnippet(code: string, options: FormatSwiftOptions): string {
 }
 
 describe("parseSwiftSnippet and formatSwiftSnippet", () => {
+  it.each(["nil", '"await"'])("leaves %s for Swift overload resolution", (code) => {
+    const expression = wrapSwiftSnippet(code, {
+      thread: "worker",
+      session: 2,
+      pinId: "pin-2",
+      bridgeModule: "MobileUseTransport",
+    });
+    expect(expression).toContain(`return MobileUseEvalBridge.evaluate(session: 2) {\n${code}\n  }`);
+  });
+
   it("hoists attributed top-level imports and elides redundant Foundation/UIKit imports", () => {
     const code = `/* Outer /* nested */ comment */
 // Leading line comment
