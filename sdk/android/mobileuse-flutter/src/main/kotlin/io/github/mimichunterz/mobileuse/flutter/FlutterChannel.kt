@@ -18,7 +18,7 @@ import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 internal val FlutterEngine.mobileUseBridge: MobileUseBridge?
-    get() = (plugins.get(MobileUsePlugin::class.java) as? MobileUsePlugin)?.bridge
+    get() = MobileUseBridge.forEngine(this)
 
 internal fun sendTreeRequest(
     engine: FlutterEngine,

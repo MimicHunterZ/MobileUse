@@ -2,7 +2,7 @@
 
 **Status: accepted**
 
-后续 [ADR 0027](0027-flutter-android-aar.md) 将 SDK 构建升级到 KGP 2.2.21，并决定以两个同版 AAR 替代 Flutter Android 源码接入。下文保留最初方案和实验依据。宿主基线、Kotlin 求值、协议与升级规则继续适用。
+[ADR 0027](0027-flutter-android-aar.md) 已将 SDK 构建升级到 KGP 2.2.21，并用两个同版 AAR 替代 Flutter Android 源码接入。下文保留最初方案和实验依据。宿主基线、Kotlin 求值、协议与升级规则继续适用。
 
 Android 原生 SDK、Flutter 的 Android 宿主和 Kotlin 片段以 Kotlin 2.0.0 为最低兼容目标。MobileUse 只在显式安装时准备固定版本的求值编译器。已发布的 0.1.2 沿用旧行为。[#133](https://github.com/MimicHunterZ/MobileUse/issues/133) 的实现见[运行时架构](../architecture/runtime.md#运行时与资源释放)。
 
@@ -25,7 +25,7 @@ Android 原生 SDK、Flutter 的 Android 宿主和 Kotlin 片段以 Kotlin 2.0.0
 
 最初方案由宿主 KGP 编译 [Flutter 插件](../../sdk/flutter/mobileuse_flutter/android/build.gradle.kts)的 Android 源码。只显式声明普通的 stdlib 2.0.0 依赖可以避免 KGP 自动升版，但实测 Kotlin 2.5.0 配 stdlib 2.0.0 时，依赖图正确的 APK 仍有 14 处 `TailCallAsyncStackTraceEntryKt` 调用和 256 处 `SpillingKt` 调用。只降到语言 2.4 会留下后者，API 24 上连握手消息都无法编码。
 
-因此源码方案将插件的语言和 API 限制为 2.0。Kotlin 2.5 已拒绝 API 2.0，遇到该版本时通过 [Kotlin Build Tools API](https://kotlinlang.org/docs/build-tools-api.html) 仅为插件模块选择 2.4.20 编译器。App 的编译器、语言级别和运行库仍由宿主决定。这个接口需要显式启用实验性 API，KGP 支持的编译器版本有范围限制。更新 KGP 时要重跑[宿主对照](../../scripts/check-flutter-bridge.sh)，同时检查[最终 APK 的 Kotlin 引用](../../scripts/CheckKotlinRuntime.java)和设备握手。
+第一阶段的源码方案曾将插件的语言和 API 限制为 2.0。Kotlin 2.5 已拒绝 API 2.0，遇到该版本时通过 [Kotlin Build Tools API](https://kotlinlang.org/docs/build-tools-api.html) 仅为插件模块选择 2.4.20 编译器。App 的编译器、语言级别和运行库仍由宿主决定。这个接口需要显式启用实验性 API，KGP 支持的编译器版本有范围限制。更新 KGP 时要重跑[宿主对照](../../scripts/check-flutter-bridge.sh)，同时检查[最终 APK 的 Kotlin 引用](../../scripts/CheckKotlinRuntime.java)和设备握手。
 
 旧版 Flutter 3.35 工程使用 KGP 1.8.10 或 1.9.x 的接入承诺随此次变更结束，需明确迁移提示。[Flutter 3.35 新项目模板](https://github.com/flutter/flutter/blob/3.35.0/packages/flutter_tools/lib/src/android/gradle_utils.dart#L45) 已使用 2.1.0。[AndroidX Core 1.17](https://developer.android.com/jetpack/androidx/releases/core#1.17.0) 要求 KGP 2.0.0，[Sentry Replay](https://github.com/getsentry/sentry-java/blob/8.69.1/sentry-android-replay/build.gradle.kts#L47-L51) 仍显式保留语言与 API 1.9。选择 2.0 依据本项目的消费端验证和维护范围。[ADR 0007](0007-android-coroutines-rpc-lifecycle.md) 的协程生命周期与 Debug 隔离约定保持不变。
 

@@ -39,6 +39,22 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(FileNotFoundError, "mobileuse-xml-locate"):
                 r.inventory(self.directory, self.sha)
 
+    def test_candidate_rejects_replaced_flutter_aar_even_with_an_updated_checksum(self):
+        bridge = self.directory / "central" / f"mobileuse-flutter-{r.VERSION}.aar"
+        bridge.parent.mkdir()
+        bridge.write_bytes(b"candidate")
+        checksum = Path(f"{bridge}.sha256")
+        checksum.write_text(r.sha256(bridge.read_bytes()))
+        with patch.object(r.bundle, "artifacts", return_value=[bridge]):
+            data = json.dumps(r.inventory(self.directory, self.sha)).encode()
+            (self.directory / "manifest.json").write_bytes(data)
+            bridge.write_bytes(b"unrelated build")
+            with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
+                r.verify(self.directory, self.sha, r.sha256(data))
+            checksum.write_text(r.sha256(bridge.read_bytes()))
+            with self.assertRaisesRegex(ValueError, "Candidate mismatch"):
+                r.verify(self.directory, self.sha, r.sha256(data))
+
     @patch.object(r.subprocess, "run")
     @patch.object(r.subprocess, "check_output")
     def test_commit_gate(self, output, run):

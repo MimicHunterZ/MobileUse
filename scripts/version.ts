@@ -24,7 +24,6 @@ export function releaseVersions(root: string, mode: "--check" | "--sync", reques
     "packages/cli/src/version.ts": /^export const CLI_VERSION = "([^"]*)";/dgm,
     "packages/mobileuse-daemon/src/client.ts":
       /^export const MOBILEUSE_DAEMON_VERSION = "([^"]*)";/dgm,
-    "sdk/android/build.gradle.kts": /^ +version = "([^"]*)"/dgm,
     "sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/MobileUseInitializer.kt":
       /^ +const val SDK_VERSION: String = "([^"]*)"/dgm,
     "MobileUse.podspec": /^ +s\.version += '([^']*)'/dgm,

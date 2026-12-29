@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { beforeAll, it } from "vitest";
@@ -23,5 +24,5 @@ beforeAll(() => {
   );
 }, 600000);
 it.each(["debug", "release"] as const)("verifies SDK isolation in %s APK", (mode) => {
-  checkApk(app, mode);
+  checkApk(app, mode, readFileSync(join(import.meta.dirname, "../../VERSION"), "utf8").trim());
 });

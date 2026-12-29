@@ -6,11 +6,11 @@ Flutter 页面从原生窗口开始采集。`FlutterProvider` 找到挂载的引
 
 [开发依赖](../../sdk/flutter/README.md)同时提供原生与 Dart 插件。原生插件按引擎创建实例，Dart 在每个根 isolate 注册一次。应用仍自行创建 Binding、选择 Zone 并调用 `runApp`。
 
-- **Android** 当前的[构建脚本](../../sdk/flutter/mobileuse_flutter/android/build.gradle.kts)将原生 SDK 和桥接源码编入 Debug 源集，复用 AndroidX Startup 和 ServiceLoader。Release 隔离方式见[单插件接入验证](../research/flutter.md#7-单插件接入验证)。
+- **Android** 的 [Git 插件](../../sdk/flutter/mobileuse_flutter/android/build.gradle.kts)仅在 Debug 引入两个同版 Maven AAR。AndroidX Startup 在 `mobileuse-sdk` 中初始化原生服务，`mobileuse-flutter` 通过 ServiceLoader 提供 `NodeProvider` 和 `FlutterEvalService`。桥接以 Flutter 3.35.0 的 embedding 编译，实际引擎由宿主提供。
 - **iOS** 的 [SwiftPM 插件](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Package.swift)通过软链接解析仓库根包。[CocoaPods](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter.podspec) 在安装阶段将 SDK 源文件以软链接引入同一 Pod target，使用 `MOBILEUSE_SINGLE_MODULE` 区分导入方式。两种构建共用桥接实现。Flutter 3.47.6 在 iOS 上仍会注册开发依赖，插件仅在 Debug 模拟器启用采集和求值。
 - 切换构建模式时需重新生成注册文件。iOS 离线构建还需注意 [Widget 创建位置配置](../../sdk/flutter/README.md#应用接入)，它会影响业务分组和外层控件的动作归属。
 
-**已决策，待实施。** [ADR 0027](../adr/0027-flutter-android-aar.md) 将 Android Debug 改为由 Git 插件同时依赖同版 `mobileuse-sdk` 和 `mobileuse-flutter`。前者装配原生服务，后者提供两个 ServiceLoader 实现并管理引擎通道。宿主只编译 Java 注册入口并提供实际 Flutter 引擎。迁移保留下述注册时序、引擎归属及解绑行为。[原型对照](../research/flutter-android-aar.md)覆盖了仅预编译 SDK 时的求值失败。
+两个坐标都读取插件所在提交的 [VERSION](../../VERSION)。Gradle 解析 App 的运行时依赖后，插件只检查包含本入口的依赖图。选中的 MobileUse 模块与标签不一致时，构建报告期望版本和冲突坐标。这个检查不改动宿主 KGP 或 stdlib。选型见 [ADR 0027](../adr/0027-flutter-android-aar.md)，接入方式见 [Flutter SDK](../../sdk/flutter/README.md#androidapi-24)。
 
 ## 2. 引擎生命周期与通道
 
@@ -33,7 +33,9 @@ sequenceDiagram
     D-->>P: 当前引擎的节点与创建位置表
 ```
 
-Flutter 工具从 `src/main` 发现 [Android 插件入口](../../sdk/flutter/mobileuse_flutter/android/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUsePlugin.kt)。Debug 变体委托给 [MobileUseBridge](../../sdk/flutter/mobileuse_flutter/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUseBridge.kt)，Release 和 Profile 变体使用空实现。Debug 桥接在解绑时移除处理器并重置 `ready`。Flutter 3.47.6 的 Dart 注册器在用户 `main()` 前执行。[Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart) 等待 `BindingBase.debugBindingType()` 非空，检查间隔从 16 ms 逐次翻倍至 1024 ms，之后保持该间隔。慢启动不会因固定的等待上限漏注册。
+Flutter 工具从 `src/main` 发现 [Android 插件入口](../../sdk/flutter/mobileuse_flutter/android/src/main/java/io/github/mimichunterz/mobileuse/flutter/MobileUsePlugin.java)。Debug 变体委托给 [MobileUseBridge](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUseBridge.kt)。每个入口持有独立委托，查找引擎时核对其插件注册表中的实例是否就是该委托的入口。解绑时从活跃列表移除，清空处理器、通道和 `ready`。Release 和 Profile 若编译入口则使用[空实现](../../sdk/flutter/mobileuse_flutter/android/src/noop/java/io/github/mimichunterz/mobileuse/flutter/MobileUseFlutter.java)。
+
+Flutter 3.47.6 的 Dart 注册器在用户 `main()` 前执行。[Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart) 等待 `BindingBase.debugBindingType()` 非空，检查间隔从 16 ms 逐次翻倍至 1024 ms，之后保持该间隔。慢启动不会因固定的等待上限漏注册。
 
 | 场景 | 行为 |
 |---|---|
@@ -111,7 +113,7 @@ Dart 端按 Element 身份分配编号，仅弱引用原对象。通道响应包
 
 原生 SDK 定义 `FlutterEvalService`，应用注册实现后才在握手中声明 `runtime.flutterResolve` 与 `runtime.flutterRelease`。命令参数见 [eval](../../.agents/skills/mobileuse/references/eval.md)，实验依据见 [Flutter 对象探针](../research/flutter-runtime-probe.md)。
 
-- Android 通过 `ServiceLoader` 加载 [AndroidFlutterEvalService](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/AndroidFlutterEvalService.kt)。[MobileUseBridge](../../sdk/flutter/mobileuse_flutter/android/src/debug/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUseBridge.kt) 维护进程内活跃引擎，供无绑定求值和多引擎检测使用。
+- Android 通过 `ServiceLoader` 加载 [AndroidFlutterEvalService](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/AndroidFlutterEvalService.kt)。[MobileUseBridge](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUseBridge.kt) 维护进程内活跃引擎，供无绑定求值和多引擎检测使用。
 - iOS 的 [MobileUsePlugin](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/MobileUsePlugin.swift) 注册 [FlutterEvalBridge](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/FlutterEvalBridge.swift)。若首次注册晚于连接建立，[SimulatorServer](../../sdk/ios/Sources/MobileUseTransport/SimulatorServer.swift) 会关闭原会话，重连时重新声明能力。此时需要重新查询节点引用。
 
 ### 目标复核与临时引用

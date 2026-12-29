@@ -9,7 +9,7 @@ from urllib.parse import unquote, urlparse
 from probe import ROOT, VERSION
 
 
-def build(root, url, revision, evidence, platform):
+def build(root, url, revision, evidence, platform, repo):
     android = platform == "android"
     app = root / ("snapshot_demo" if android else "p5host")
     env = dict(os.environ, PUB_CACHE=str(root / "pub"))
@@ -22,6 +22,7 @@ def build(root, url, revision, evidence, platform):
     flutter("--version")
     flutter("create", "--org", "dev.mobileuse" if android else "org.example", "--platforms", platform, "--empty", "--no-pub", app)
     if platform == "android":
+        subprocess.run(["bash", ROOT / "scripts/flutter-android-repo.sh", app, repo.resolve(strict=True)], check=True)
         gradle = app / "android/app/build.gradle.kts"
         gradle.write_text(gradle.read_text().replace("minSdk = flutter.minSdkVersion", "minSdk = 24"))
     else:
@@ -69,9 +70,10 @@ class _ProbeState extends State<Probe> {
     checkout = directory.parents[2]
     assert directory == checkout / "sdk/flutter/mobileuse_flutter"
     assert checkout.is_relative_to((root / "pub/git").resolve())
+    assert (checkout / "VERSION").read_text().strip() == VERSION
     assert subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=checkout, text=True).strip() == revision
     shutil.copy(lock, evidence)
-    for mode in ("release", "debug"):
+    for mode in (("debug", "release", "debug") if android else ("release", "debug")):
         target = ["apk", "--target-platform=android-arm64"] if android else [
             "ios", "--simulator" if mode == "debug" else "--no-codesign"]
         if mode == "release":
@@ -90,7 +92,7 @@ assert.equal(dep.dependency,"direct dev");
 assert.equal(dep.version,version);
 assert.deepEqual(dep.description,{url,ref,"resolved-ref":ref,path:"sdk/flutter/mobileuse_flutter"});
 if (platform === "ios") checkIos(app,mode,"spm");
-else checkApk(app,mode);
+else checkApk(app,mode,version);
 """, app, mode, platform, url, revision, VERSION], cwd=ROOT, check=True,
                        env=dict(os.environ, PUB_CACHE=env["PUB_CACHE"]))
         print("PASS Flutter", platform, mode, revision)

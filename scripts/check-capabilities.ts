@@ -8,10 +8,7 @@ import { createParser } from "./native-parser.ts";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const sources = {
-  kotlin: [
-    "sdk/android/mobileuse-*/src/main/**/*.kt",
-    "sdk/flutter/mobileuse_flutter/android/src/*/kotlin/**/*.kt",
-  ],
+  kotlin: "sdk/android/mobileuse-*/src/main/**/*.kt",
   swift: [
     "sdk/ios/Sources/{MobileUse,MobileUseUIKit,MobileUseCore}/**/*.swift",
     "sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/**/*.swift",

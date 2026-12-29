@@ -191,7 +191,16 @@ test.each([
   ["e2e/android/locate-apk.e2e.ts", ["typescript", "apk"]],
   ["e2e/android/logs.e2e.ts", ["typescript", "android-device"]],
   ["sdk/ios/Tests/MobileUseCoreTests/Case.swift", ["typescript", "ios"]],
-  ["sdk/flutter/mobileuse_flutter/test/catalog_test.dart", ["typescript", "flutter"]],
+  [
+    "sdk/flutter/mobileuse_flutter/test/catalog_test.dart",
+    ["typescript", "flutter-aar", "flutter"],
+  ],
+  ["scripts/flutter-android-repo.sh", ["typescript", "flutter-aar", "flutter", "apk"]],
+  [
+    "sdk/android/mobileuse-flutter/build.gradle.kts",
+    ["typescript", "android", "flutter-aar", "flutter", "apk"],
+  ],
+  ["e2e/flutter/git-release.ts", ["typescript", "apk"]],
   ["sdk/android/mobileuse-compose/src/test/kotlin/Foo.kt", ["typescript", "android"]],
 ] as const)("requires only the affected jobs for %s", (path, jobs) => {
   const { gate } = workflowPlan([path]);
@@ -201,6 +210,19 @@ test.each([
       .map(([name]) => name)
       .sort(),
   ).toEqual(["changes", ...jobs].sort());
+});
+
+test("full CI and Android bridge edits validate both Git and Maven consumption", () => {
+  for (const files of [
+    [],
+    ["VERSION"],
+    ["sdk/android/mobileuse-flutter/src/main/kotlin/Bridge.kt"],
+  ]) {
+    const { gate, apk } = workflowPlan(files);
+    expect(gate.required).toMatchObject({ android: true, "flutter-aar": true, flutter: true });
+    expect(apk).toContainEqual({ id: "flutter-apk" });
+    expect(gate.versions).toEqual(["3.35.0", "3.47.6", "3.50.3"]);
+  }
 });
 
 test("the Apple host tests the decoder without a simulator and object handles target Eval", () => {

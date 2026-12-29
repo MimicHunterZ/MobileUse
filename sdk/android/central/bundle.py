@@ -36,6 +36,7 @@ DEPS = {
     "core": {"protocol": "compile"},
     "transport": {"protocol": "runtime", "core": "runtime"},
     "compose": {"core": "compile"},
+    "flutter": {"core": "compile"},
     "protocol": {},
 }
 
@@ -46,7 +47,7 @@ def artifacts(repo):
 
 
 def check_metadata(jar):
-    # These five modules are Kotlin-only, including nested and synthetic classes.
+    # All SDK modules are Kotlin-only, including nested and synthetic classes.
     with ZipFile(jar) as archive:
         classes = [name.removesuffix(".class").replace("/", ".") for name in archive.namelist() if name.endswith(".class")]
     if not classes:
@@ -61,14 +62,43 @@ def check_metadata(jar):
     return len(classes)
 
 
-def check_kotlin(base, kind, pom):
+def check_flutter(aar, jar):
+    if any(n.startswith(("libs/", "jni/", "io/flutter/")) for n in aar.namelist()):
+        raise ValueError(f"{aar.filename}: unexpected embedded library")
+    package = GROUP + ".mobileuse"
+    with ZipFile(jar) as classes:
+        names = set(classes.namelist())
+        if any(n.startswith("io/flutter/") for n in names):
+            raise ValueError(f"{jar}: bundled Flutter embedding")
+        for service, provider in [("NodeProvider", "FlutterProvider"), ("FlutterEvalService", "AndroidFlutterEvalService")]:
+            name = f"META-INF/services/{package}.core.{service}"
+            expected = f"{package}.flutter.{provider}"
+            if (name not in names or classes.read(name).decode().strip() != expected
+                    or expected.replace(".", "/") + ".class" not in names):
+                raise ValueError(f"{jar}: invalid service {name}")
+
+
+def check_dependencies(base, pom, edges):
     kotlin = "org.jetbrains.kotlin"
+    dependencies = pom.findall("dependencies/dependency")
+    if any(d.findtext("groupId") == "io.flutter" for d in dependencies):
+        raise ValueError(f"{base}: published Flutter embedding in POM")
+    actual = {d.findtext("artifactId"): (d.findtext("scope"), d.findtext("version"))
+              for d in dependencies if d.findtext("groupId") == GROUP}
+    if actual != {f"mobileuse-{k}": (v, VERSION) for k, v in edges.items()}:
+        raise ValueError(f"{base}: incorrect POM dependencies {actual}")
     deps = [(d.findtext("version"), d.findtext("scope"))
-            for d in pom.findall("dependencies/dependency")
+            for d in dependencies
             if d.findtext("groupId") == kotlin and d.findtext("artifactId") == "kotlin-stdlib"]
     if deps != [(STDLIB, "compile")]:
         raise ValueError(f"{base}: unexpected POM stdlib {deps}")
-    variants = json.loads(Path(f"{base}.module").read_text())["variants"]
+    metadata = json.loads(Path(f"{base}.module").read_text())
+    component = metadata["component"]
+    if (component["group"], component["module"], component["version"]) != (GROUP, pom.findtext("artifactId"), VERSION):
+        raise ValueError(f"{base}: incorrect Gradle coordinates")
+    variants = metadata["variants"]
+    if any(d["group"] == "io.flutter" for v in variants for d in v.get("dependencies", [])):
+        raise ValueError(f"{base}: published Flutter embedding in module metadata")
     for usage in ("java-api", "java-runtime"):
         variant, = (v for v in variants if v["attributes"].get("org.gradle.usage") == usage
                     and v["attributes"].get("org.gradle.category") == "library")
@@ -76,15 +106,22 @@ def check_kotlin(base, kind, pom):
                     if d["group"] == kotlin and d["module"] == "kotlin-stdlib"]
         if versions != [{"requires": STDLIB}]:
             raise ValueError(f"{base}: unexpected {usage} stdlib {versions}")
+        actual = {d["module"]: d["version"] for d in variant["dependencies"] if d["group"] == GROUP}
+        expected = {f"mobileuse-{k}": {"requires": VERSION} for k, scope in edges.items()
+                    if usage == "java-runtime" or scope == "compile"}
+        if actual != expected:
+            raise ValueError(f"{base}: incorrect {usage} dependencies {actual}")
 
-    with tempfile.TemporaryDirectory() as tmp:
-        jar = Path(f"{base}.{kind}")
-        if kind == "aar":
-            with ZipFile(jar) as aar:
-                jar = Path(tmp) / f"{base.name}.jar"
-                jar.write_bytes(aar.read("classes.jar"))
-        count = check_metadata(jar)
-    print(f"{base.name}: Kotlin metadata 2.0.0 ({count} classes) and stdlib {STDLIB} (POM, java-api, java-runtime)")
+
+def check_classes(path):
+    if path.suffix == ".jar":
+        return check_metadata(path)
+    with tempfile.TemporaryDirectory() as tmp, ZipFile(path) as aar:
+        jar = Path(tmp) / f"{path.stem}.jar"
+        jar.write_bytes(aar.read("classes.jar"))
+        if path.name.startswith("mobileuse-flutter-"):
+            check_flutter(aar, jar)
+        return check_metadata(jar)
 
 
 def sdk_artifacts(repo):
@@ -104,11 +141,9 @@ def sdk_artifacts(repo):
         for field in ("name", "description", "url", "licenses/license/url", "developers/developer/name", "scm/url"):
             if not pom.findtext(field):
                 raise ValueError(f"{name}: missing {field}")
-        actual = {d.findtext("artifactId"): (d.findtext("scope"), d.findtext("version"))
-                  for d in pom.findall("dependencies/dependency") if d.findtext("groupId") == GROUP}
-        if actual != {f"mobileuse-{k}": (v, VERSION) for k, v in edges.items()}:
-            raise ValueError(f"{name}: incorrect dependencies {actual}")
-        check_kotlin(base, kind, pom)
+        check_dependencies(base, pom, edges)
+        count = check_classes(Path(f"{base}.{kind}"))
+        print(f"{base.name}: Kotlin metadata 2.0.0 ({count} classes) and stdlib {STDLIB} (POM, java-api, java-runtime)")
         for suffix in (f".{kind}", ".module", ".pom", "-sources.jar", "-javadoc.jar"):
             path = Path(f"{base}{suffix}")
             if suffix.endswith(("jar", "aar")):

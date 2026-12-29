@@ -591,8 +591,12 @@ class FlutterChannelTest {
 
     @Test
     fun `object resolution reports an attached engine whose channel is not ready`() = runBlocking {
+        val channel = object : FlutterEvalChannel {
+            override val ready = false
+            override fun invoke(call: FlutterEvalCall<*>, result: MethodChannel.Result?) = error("Channel is not ready")
+        }
         val service = AndroidFlutterEvalService(
-            activeChannels = { listOf(MobileUseBridge()) },
+            activeChannels = { listOf(channel) },
             runOnMain = { it() },
         )
         val target = EvalObject("obj_0123456789abcdef0123456789abcdef")

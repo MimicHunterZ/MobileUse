@@ -54,7 +54,7 @@ android {
 
 以最终解析出的版本为准。协议 2 的 SDK 对外使用 Kotlin 语言和 API 2.0，声明 stdlib 2.0.0。已有 2.0.0 及以上标准库的宿主应保持原版本。旧发布物的依赖差异见 [ADR 0026](../../docs/adr/0026-android-kotlin-toolchain.md)。
 
-[SDK 构建脚本](build.gradle.kts)当前使用 KGP 2.1.20。[已决定的 2.2.21 升级](../../docs/adr/0027-flutter-android-aar.md)只调整 MobileUse 自己的构建工具。宿主无需对齐该版本，原生应用也无需引入 Flutter 桥接。
+[SDK 构建脚本](build.gradle.kts)使用 KGP 2.2.21 构建发布物。宿主无需对齐该版本，原生应用也无需引入 Flutter 桥接。版本选择见 [ADR 0027](../../docs/adr/0027-flutter-android-aar.md)。
 
 ### Release 隔离
 

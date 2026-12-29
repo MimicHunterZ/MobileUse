@@ -265,6 +265,8 @@ function productionDependencyConfig(project: Node): string | null {
   return null;
 }
 
+const flutterAndroid = "sdk/flutter/mobileuse_flutter/android";
+
 export function checkNative(parser: Parser, file: string, source: string): string[] {
   const tree = parser.parse(source);
   if (!tree) throw new Error(`Cannot parse ${file}`);
@@ -275,6 +277,15 @@ export function checkNative(parser: Parser, file: string, source: string): strin
       const where = `${file}:${call.startPosition.row + 1}`;
       const name = call.firstNamedChild?.text;
       if (file.endsWith(".kts")) {
+        // The host compiles only a Java entry. Check resolved Maven dependencies in the host build.
+        if (
+          file === `${flutterAndroid}/build.gradle.kts` &&
+          (name === "kotlin" ||
+            ((name === "apply" || name === "id") && /"[^"]*kotlin/.test(call.text)) ||
+            /(?:^|\.)(?:kotlin|resources|manifest)\.src/.test(name ?? ""))
+        ) {
+          errors.push(`${where}: keep Kotlin and SDK resources in the published Android modules.`);
+        }
         if (name !== "project") continue;
         const configuration = productionDependencyConfig(call);
         if (!configuration) continue;
@@ -320,124 +331,6 @@ export function checkNative(parser: Parser, file: string, source: string): strin
   } finally {
     tree.delete();
   }
-}
-
-function kotlinString(expr: Node | undefined | null) {
-  return expr?.type === "string_literal" &&
-    expr.namedChildCount === 1 &&
-    expr.firstNamedChild?.type === "string_content"
-    ? expr.firstNamedChild.text
-    : undefined;
-}
-
-function kotlinArgs(call: Node) {
-  const args = call.namedChildren.find((child) => child.type === "call_suffix")?.firstNamedChild;
-  return (
-    args?.namedChildren
-      .filter((child) => child.type === "value_argument")
-      .map((arg) => arg.lastNamedChild) ?? []
-  );
-}
-
-export function flutterAndroidModules(parser: Parser, file: string, source: string): string[] {
-  const tree = parser.parse(source);
-  if (!tree) throw new Error(`Cannot parse ${file}`);
-  try {
-    if (tree.rootNode.hasError) throw new Error(`Invalid syntax in ${file}`);
-    const modules = new Set<string>();
-    for (const loop of tree.rootNode.descendantsOfType("for_statement")) {
-      const [variable, iterable, body] = loop.namedChildren;
-      if (!variable || !body) continue;
-      const path = `"mobileuse-$${variable.text}/src/main"`;
-      if (!body.descendantsOfType("string_literal").some((node) => node.text === path)) continue;
-      if (iterable?.firstNamedChild?.text !== "listOf")
-        throw new Error(`${file}: unresolved Android source modules`);
-      for (const arg of kotlinArgs(iterable)) {
-        const name = kotlinString(arg);
-        if (!name) throw new Error(`${file}: unresolved Android module ${arg?.text}`);
-        modules.add(`mobileuse-${name}`);
-      }
-    }
-    if (!modules.size) throw new Error(`${file}: cannot determine Android source modules`);
-    return [...modules];
-  } finally {
-    tree.delete();
-  }
-}
-
-function extractGradleExternalDeps(
-  parser: Parser,
-  file: string,
-  source: string,
-  configurations: ReadonlySet<string>,
-  errors: string[],
-): Array<{ coord: string; line: number }> {
-  const tree = parser.parse(source);
-  if (!tree) throw new Error(`Cannot parse ${file}`);
-  try {
-    if (tree.rootNode.hasError) throw new Error(`Invalid syntax in ${file}`);
-    const deps: Array<{ coord: string; line: number }> = [];
-    for (const call of tree.rootNode.descendantsOfType("call_expression")) {
-      const name = call.firstNamedChild?.text;
-      if (!name) continue;
-      let inDeps = name.startsWith("dependencies.");
-      for (let node = call.parent; node && !inDeps; node = node.parent) {
-        inDeps = node.type === "call_expression" && node.firstNamedChild?.text === "dependencies";
-      }
-      if (!inDeps) continue;
-      const line = call.startPosition.row + 1;
-      const args = kotlinArgs(call);
-      const method = name.replace(/^dependencies\./, "").replaceAll('"', "");
-      const config = method === "add" ? kotlinString(args.shift()) : method;
-      if (config && !configurations.has(config)) continue;
-      const expr = args[0];
-      if (expr?.type === "call_expression" && expr.firstNamedChild?.text === "project") continue;
-      const coord = kotlinString(expr);
-      if (!config || !coord) {
-        errors.push(
-          `${file}:${line}: cannot verify dependency ${call.text}. Use a literal configuration and dependency coordinate.`,
-        );
-        continue;
-      }
-      deps.push({ coord, line });
-    }
-    return deps;
-  } finally {
-    tree.delete();
-  }
-}
-
-export function checkFlutterAndroidDeps(
-  parser: Parser,
-  sdkFiles: ReadonlyArray<{ file: string; source: string }>,
-  flutterFile: { file: string; source: string },
-): string[] {
-  const errors: string[] = [];
-  const flutterDeps = new Set(
-    extractGradleExternalDeps(
-      parser,
-      flutterFile.file,
-      flutterFile.source,
-      new Set(["debugImplementation"]),
-      errors,
-    ).map((dep) => dep.coord),
-  );
-  for (const { file, source } of sdkFiles) {
-    for (const { coord, line } of extractGradleExternalDeps(
-      parser,
-      file,
-      source,
-      new Set(["implementation", "api", "debugImplementation", "debugApi"]),
-      errors,
-    )) {
-      if (!flutterDeps.has(coord)) {
-        errors.push(
-          `${file}:${line}: dependency "${coord}" must be mirrored in ${flutterFile.file} as debugImplementation("${coord}").`,
-        );
-      }
-    }
-  }
-  return errors;
 }
 
 const internalSwiftModuleRe =
@@ -581,24 +474,13 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     for (const file of gradleFiles) {
       errors.push(...checkNative(kotlin, file, readFileSync(resolve(repoRoot, file), "utf8")));
     }
-    const flutterGradlePath = "sdk/flutter/mobileuse_flutter/android/build.gradle.kts";
-    const source = readFileSync(resolve(repoRoot, flutterGradlePath), "utf8");
-    const flutterSdkGradleFiles = flutterAndroidModules(kotlin, flutterGradlePath, source).map(
-      (module) => `sdk/android/${module}/build.gradle.kts`,
-    );
-    errors.push(
-      ...checkFlutterAndroidDeps(
-        kotlin,
-        flutterSdkGradleFiles.map((file) => ({
-          file,
-          source: readFileSync(resolve(repoRoot, file), "utf8"),
-        })),
-        {
-          file: flutterGradlePath,
-          source,
-        },
-      ),
-    );
+    const entry = `${flutterAndroid}/build.gradle.kts`;
+    errors.push(...checkNative(kotlin, entry, readFileSync(resolve(repoRoot, entry), "utf8")));
+    for (const file of globSync(`${flutterAndroid}/src/{main,debug,noop,profile,release}/**/*.kt`, {
+      cwd: repoRoot,
+    })) {
+      errors.push(`${file}: move Android Kotlin sources to mobileuse-flutter.`);
+    }
   } finally {
     kotlin.delete();
   }

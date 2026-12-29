@@ -1,11 +1,14 @@
 package io.github.mimichunterz.mobileuse.flutter
 
+import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodChannel
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import java.util.concurrent.CopyOnWriteArrayList
 
-internal class MobileUseBridge : FlutterPlugin, FlutterEvalChannel {
+public class MobileUseFlutter(owner: FlutterPlugin) : FlutterPlugin by MobileUseBridge(owner)
+
+internal class MobileUseBridge(private val owner: FlutterPlugin) : FlutterPlugin, FlutterEvalChannel {
     @Volatile
     private var channel: MethodChannel? = null
     @Volatile
@@ -41,6 +44,10 @@ internal class MobileUseBridge : FlutterPlugin, FlutterEvalChannel {
 
     internal companion object {
         private val attached = CopyOnWriteArrayList<MobileUseBridge>()
+
+        // The registry holds the Git entry, not its delegate. Match that exact instance.
+        internal fun forEngine(engine: FlutterEngine): MobileUseBridge? =
+            attached.firstOrNull { engine.plugins.get(it.owner.javaClass) === it.owner }
 
         internal fun activePlugins(): List<MobileUseBridge> =
             attached.filter { it.channel != null }

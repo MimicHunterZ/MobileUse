@@ -5,6 +5,8 @@
 AndroidX Startup initializes MobileUse in the debuggable main process.
 The SDK pulls in core, transport and protocol transitively.</p>
 <pre>debugImplementation("io.github.mimichunterz:mobileuse-sdk:VERSION")</pre>
+<p>Flutter apps use the <a href="https://github.com/MimicHunterZ/MobileUse/tree/vVERSION/sdk/flutter">mobileuse_flutter Git plugin</a>.
+It adds mobileuse-sdk and mobileuse-flutter at the same version for Debug only.</p>
 <p>Compose apps also add the following, matching tooling data to the host Compose UI version.</p>
 <pre>debugImplementation("io.github.mimichunterz:mobileuse-compose:VERSION")
 debugImplementation("androidx.compose.ui:ui-tooling-data:1.7.8")</pre>

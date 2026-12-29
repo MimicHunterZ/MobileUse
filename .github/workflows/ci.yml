@@ -118,6 +118,9 @@ jobs:
           cache: true
       - run: pnpm install --frozen-lockfile
       - run: node scripts/ci-device.ts
+      - name: Verify Android registration and isolation from a fresh Pub Git checkout
+        if: matrix.id == 'flutter-apk'
+        run: node e2e/flutter/git-release.ts "file://$PWD" "$GITHUB_SHA" android
       - &upload-proof
         uses: actions/upload-artifact@v4
         with:
@@ -366,9 +369,37 @@ jobs:
     env: *simulator-env
     steps: *simulator-steps
 
+  flutter-aar:
+    name: Build Android SDK and Flutter bridge once for all hosts
+    needs: changes
+    if: fromJSON(needs.changes.outputs.gate).required['flutter-aar']
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0"
+      - run: sdk/android/gradlew -p sdk/android stageSdk
+      - name: Test bridge and Kotlin protocol visibility
+        if: needs.changes.outputs.flutter_android == 'true'
+        run: bash scripts/check-flutter-bridge.sh android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flutter-android-maven
+          path: sdk/android/build/central/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
   flutter:
     name: Flutter ${{ matrix.flutter }} SDK & Android Bridge
-    needs: changes
+    needs: [changes, flutter-aar]
     if: needs.changes.outputs.dart == 'true' || needs.changes.outputs.flutter_android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -407,11 +438,15 @@ jobs:
       - name: Check Dart protocol compile-time boundaries
         if: needs.changes.outputs.dart == 'true'
         run: python3 scripts/protocol-compile-probes/check.py dart
-      - name: Test and compile Android Flutter bridge and check Kotlin protocol boundaries
-        if: needs.changes.outputs.flutter_android == 'true'
-        run: bash scripts/check-flutter-bridge.sh android
+      - uses: actions/download-artifact@v4
+        if: needs.changes.outputs.flutter_android == 'true' || matrix.flutter == '3.35.0'
+        with:
+          name: flutter-android-maven
+          path: artifacts/flutter-android-maven
       # The generated plugin registrant also calls the Dart entry point.
       - name: Compare Flutter host classpaths before and after Android integration
+        env:
+          MOBILEUSE_ANDROID_REPO: ${{ github.workspace }}/artifacts/flutter-android-maven
         if: needs.changes.outputs.flutter_android == 'true' || matrix.flutter == '3.35.0'
         run: |
           case "${{ matrix.flutter }}" in
@@ -439,6 +474,7 @@ jobs:
       - mac-host
       - simulator
       - installed
+      - flutter-aar
       - flutter
     runs-on: ubuntu-latest
     timeout-minutes: 5

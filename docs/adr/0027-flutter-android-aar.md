@@ -2,7 +2,7 @@
 
 **Status: accepted**
 
-本决定已采纳，待 [#133](https://github.com/MimicHunterZ/MobileUse/issues/133) 第二阶段实施。[当前源码实现](../architecture/flutter.md#1-构建与注册)仍由宿主编译插件的 Kotlin 代码。本文替代 [ADR 0026](0026-android-kotlin-toolchain.md#版本与职责) 中的 SDK 构建版本与 Flutter Android 源码接入方式。宿主下限、求值工具链、协议 2 和 iOS 接入保持不变。
+[#133](https://github.com/MimicHunterZ/MobileUse/issues/133) 第二阶段已在[构建与注册](../architecture/flutter.md#1-构建与注册)中实现。本文替代 [ADR 0026](0026-android-kotlin-toolchain.md#版本与职责) 中的 SDK 构建版本与 Flutter Android 源码接入方式。宿主下限、求值工具链、协议 2 和 iOS 接入保持不变。
 
 ## 为什么连桥接也要预编译
 
@@ -41,7 +41,7 @@ mobileuse_flutter（Git 插件，MobileUsePlugin.java）
 
 ## 版本来源与失败边界
 
-外部项目只支持已发布的 Git 标签。两个坐标读取同一份 [VERSION](../../VERSION)，经 Maven Central 解析，核对最终选中的 MobileUse 模块同版。普通用户无需再添加原生依赖、导入 Dart 包或修改应用入口。对 `main` 和任意未发布提交不承诺直接可用。
+外部项目只支持已发布的 Git 标签。两个坐标读取同一份 [VERSION](../../VERSION)，经 Maven Central 解析。App 直接声明的严格版本或强制选择可能覆盖传递约束，因此在包含插件的 App 运行时依赖图上核对最终选中的 MobileUse 版本。普通用户无需再添加原生依赖、导入 Dart 包或修改应用入口。对 `main` 和任意未发布提交不承诺直接可用。
 
 仓库开发、Demo 和 CI 自动从当前源码生成隔离的本地 Maven 仓库。分发验收直接使用同一候选清单中的 Maven 文件。两者都限定 MobileUse 的解析来源，避免命中公开同版本的旧文件。缺包或版本不一致时明确报告失败，不回退到源码、其他仓库或旧版本。Release 和 Profile 应能在缺少这两个 AAR 时构建。
 
