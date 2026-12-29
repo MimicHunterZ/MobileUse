@@ -23,6 +23,12 @@ final class Lifecycle: UIResponder, UIApplicationDelegate {
         let root = UIViewController()
         root.view.backgroundColor = .systemBackground
         toggle.accessibilityIdentifier = "toggle"
+        var changes: [String] = []
+        toggle.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            changes.append(toggle.isOn ? "on" : "off")
+            saveCallbacks(changes)
+        }, for: .valueChanged)
         field.accessibilityIdentifier = "field"
         field.text = "Draft"
         field.borderStyle = .roundedRect

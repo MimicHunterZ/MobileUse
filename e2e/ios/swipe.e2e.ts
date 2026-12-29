@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { beforeAll, test } from "vitest";
@@ -13,6 +14,7 @@ import {
   one,
   ref,
   run,
+  saved,
   walk,
 } from "./fixture.ts";
 import { device, install } from "./host.ts";
@@ -55,6 +57,9 @@ test.each(["swipe", "gesture"])("UIKit %s interruption, lock expiry and recovery
   run("Lifecycle", [], async (session) => {
     const { tree, mobileuse, bundle, pid, query, expand } = session;
     const pan = dataFile(device, bundle, `pan-${pid}`);
+    const callbacks = join(dirname(pan), `callbacks-${pid}`);
+    const expected: string[] = [];
+    rmSync(callbacks, { force: true });
     rmSync(pan, { force: true });
     let view = tree();
     const scroll = () =>
@@ -132,12 +137,25 @@ test.each(["swipe", "gesture"])("UIKit %s interruption, lock expiry and recovery
         if (proc.exitCode === null && !proc.killed) proc.kill();
       }
       const toggle = node(view, "toggle");
-      const delta = checkedDiff(query("tap", ref(toggle)), baseline);
-      assert.notEqual(delta.changed[ref(toggle)].state.checked, toggle.state.checked);
+      const next = !toggle.state.checked;
+      const tap = query("tap", ref(toggle));
+      assert.equal(tap.delivery, "sent", action);
+      const delta = checkedDiff(tap, baseline);
+      const captured = node(saved(delta), "toggle");
       if (action === "disconnect") assert.notEqual(helperPid(mobileuse, device), helper);
       view = tree();
-      assert.notEqual(node(view, "toggle").state.checked, toggle.state.checked);
+      const current = node(view, "toggle");
+      const events = existsSync(callbacks) ? readFileSync(callbacks, "utf8") : "";
+      expected.push(next ? "on" : "off");
+      const detail = `${kind} after ${action}: frame=${captured.state.checked} tree=${current.state.checked} callbacks=${events}`;
+      assert.equal(events, expected.join("、"), detail);
+      assert.equal(current.id, toggle.id, detail);
+      assert.equal(current.state.checked, next, detail);
+      assert.equal(captured.id, toggle.id, detail);
+      assert.equal(captured.state.checked, next, detail);
+      assert.equal(delta.changed[ref(toggle)]?.state?.checked, next, detail);
     }
     rmSync(pan);
+    rmSync(callbacks);
   }),
 );

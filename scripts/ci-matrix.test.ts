@@ -26,6 +26,12 @@ function runs(...paths: string[]) {
     .sort();
 }
 
+test("the Lifecycle host also drives swipe recovery on both systems and the two-device check", () => {
+  const host = "demos/ios/Sources/Host/Lifecycle.swift";
+  expect(runs(host)).toEqual(runs("e2e/ios/lifecycle.e2e.ts", "e2e/ios/swipe.e2e.ts"));
+  expect(devicePlan([host]).manual.map((item) => item.id)).toContain("ios/multi");
+});
+
 test("all registered files select their own suite on every applicable host", () => {
   for (const id of suiteIds) {
     const [app, name] = id.split("/");
