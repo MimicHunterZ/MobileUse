@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync } from "node:fs";
-import { beforeAll, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import {
   checkedDiff,
   dataFile,
@@ -8,17 +8,15 @@ import {
   type Json,
   one,
   ref,
-  run,
   type Session,
   saved,
+  shareDevice,
   tagged,
   walk,
 } from "./fixture.ts";
-import { device, install } from "./host.ts";
+import { device } from "./host.ts";
 
-beforeAll(() => {
-  install(device, "Locate");
-});
+const run = shareDevice("Locate");
 
 function frame(view: Json) {
   const nodes = walk(saved(view).tree);
