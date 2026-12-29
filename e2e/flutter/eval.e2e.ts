@@ -8,6 +8,7 @@ import { copyKotlin } from "../shared/kotlin.ts";
 import { projectDir, shell, simctl } from "./build.ts";
 import {
   app,
+  appTempFile,
   catalog,
   device,
   flatten,
@@ -41,14 +42,10 @@ function scenario(id: string): Scenario {
 
 function resumeSignal(pid: number) {
   const signal = `resume-${pid}`;
-  // Locate the container before eval so releasing a blocked isolate never
-  // waits for simctl while the daemon is waiting for the pin release.
-  const file = ios
-    ? join(simctl("get_app_container", device, app, "data"), "tmp", signal)
-    : undefined;
+  const file = appTempFile(signal);
   function resume() {
-    if (file) writeFileSync(file, "");
-    else shell("run-as", app, "touch", `code_cache/${signal}`);
+    if (ios) writeFileSync(file, "");
+    else shell("run-as", app, "touch", file);
   }
   return { signal, resume };
 }
