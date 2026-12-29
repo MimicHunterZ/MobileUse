@@ -32,17 +32,24 @@ mobileuse devices
 
 ```sh
 node scripts/ci-changes.ts --dry-run e2e/ios/logs.e2e.ts e2e/input.ts
+node scripts/ci-changes.ts --dry-run packages/mobileuse-daemon/src/eval/swift-parser.ts
+node scripts/ci-changes.ts --dry-run packages/mobileuse-daemon/src/eval/lldb-dap.ts
 ```
 
 排查 Mac 耗时先看 `CI result` 的[时间表](../scripts/ci-timing.ts)。从本轮启动到作业创建且依赖完成为前置等待，之后到作业开始为排队和调度，再到作业结束为执行。表格按完成时间从晚到早排序，重跑只计本轮实际执行的任务。并行任务的执行时长相加得到 Mac 占用时间。判断 PR 等了多久要看整个工作流的起止时间。统计使用只读的 Actions 元数据，读取失败不影响测试判定。
 
 iOS 矩阵按 CoreSimulator 的主版本和次版本选择唯一设备。实际镜像可能包含补丁版本，例如 `iOS-26-0` 对应 `26.0.1`。每批验收记录设备报告的完整版本，同一任务中必须保持一致。
 
-需要编译 Swift 与 Flutter 桥接代码时，优先复用 Flutter iOS 作业已安装的工具链，在开机前编译。未选中 Flutter iOS 时由 Swift SDK 作业编译。SwiftPM 测试和协议边界检查仍在 Swift SDK 作业上运行。汇总会校验桥接编译的执行位置和成功状态。
+Swift 桥接编译和 [Eval 片段编译](../packages/mobileuse-daemon/src/eval/check-snippets.ts)优先复用已选中的 Flutter iOS 作业。没有该作业时，前者在 Swift SDK 作业执行，后者在 `mac-host` 执行。SwiftPM 测试和协议边界检查仍在 Swift SDK 作业执行。汇总核对每项编译恰好在计划的作业成功一次。
 
 | 改动示例 | 工作区检查之外的验证 |
 |---|---|
 | CLI 帮助、树文本格式或普通 TypeScript 单测 | 无需模拟器。Darwin 专有用例在 Mac 上运行 |
+| 仅改查找、树差异或手势轨迹计算 | 主机运行查询、快照和输入测试。输入命令和轨迹规则保留 CLI 打包检查。改到实际采集、坐标分发或回调时仍运行对应平台 |
+| 仅改 Swift 或 Dart 片段解析 | 主机测试与对应编译器检查。改到包装或运行时则验证对应设备入口 |
+| LLDB 通道 | 运行原生 iOS Eval，另在 Flutter iOS 验证原生混排求值和原生日志。共用会话代码变更会选回完整 Flutter Eval |
+| 仅改 SwiftUI 手势规则、文本格式或 Swift JSON 写入 | SwiftPM 测试、协议检查和桥接编译。实际 SwiftUI 读取仍在两版系统验证 |
+| 仅改 Flutter 包的 Dart 测试 | 运行三个版本的 Flutter 检查，跳过无关的 AAR 和宿主 APK 构建 |
 | CLI Skill 源文、生成物 | 在 Mac 上打包并离线安装，校验入口和二进制 |
 | 仅改 CLI Code Mode 实现 | 跑脚本、日志和输入链路，Eval 只跑各宿主的 `mobileuse run` 用例。同时修改 Eval 实现或测试时，完整运行受影响的 Eval 套件 |
 | 仅 `e2e/ios/logs.e2e.ts` | iOS 26.0 的 logs，全文件收集 |
@@ -54,11 +61,13 @@ iOS 矩阵按 CoreSimulator 的主版本和次版本选择唯一设备。实际�
 
 [路径规则](../scripts/ci-e2e.ts)决定受影响的套件，[设备矩阵](../scripts/ci-matrix.ts)决定宿主与系统版本。直接修改整套测试优先于场景抽样。新增套件时登记[平台和设备要求](../e2e/suites.ts)。移动或删除套件时，在路径规则的 `consumers` 中将旧路径指向接手的套件。确需撤销覆盖时显式登记空列表并写明原因。
 
-原生 Android 使用临时 API 35 x86_64 模拟器。Mac 上并行构建工作区并查找模拟器，构建完成后再开机，避免编译原生工具与系统启动争用资源。只有安装包验收等待正式 tarball。iOS 26.0 前两次启动若连续 60 秒停在 BackBoard，回收该次启动。其余情况保留 150 秒上限，最多启动 3 次。已进入用例后不会自动重发操作。
+原生 Android 使用临时 API 35 x86_64 模拟器。Mac 上并行构建工作区并查找模拟器，构建完成后再开机。Flutter iOS 在开机前构建宿主，同一作业的各批次复用本次构建，仍需安装、启动和核对应用回调。只有安装包验收等待正式 tarball。iOS 26.0 前两次启动若连续 60 秒停在 BackBoard，回收该次启动。其余情况保留 150 秒上限，最多启动 3 次。已进入用例后不会自动重发操作。
 
 每个任务按[验收计划](../e2e/README.md#定向执行)运行，`CI result` 核对必跑作业、Flutter 工具链版本、实际用例和提交。Flutter Android 的 ARM64、双 iPhone 与跨端隔离在摘要中单列待验项和命令。
 
-共享协议、`VERSION`、工作流、选择器、未识别路径、空改动或无法可靠比较时执行 `Full CI`。它保留所有主机检查、原生和 Flutter Android APK、原生 Android 模拟器、iOS 18.5 与 26.0 的定位、身份、安装包、输入及重连，以及 iOS 26.0 差异链、会话和 Flutter iOS 冒烟。明确命中的其他套件仍会执行。完整设备回归见[验收入口](../e2e/README.md)，正式候选包另做[分发验收](../e2e/distribution/README.md)。
+协议生成器的实现和模板由 `pnpm run codegen:check` 逐字比较全部生成文件。生成结果发生变化时，按变更的 SDK 选择验证。生成入口、目标清单、共享协议、`VERSION`、工作流、选择器实现、未识别路径、空改动或无法可靠比较时执行 `Full CI`。
+
+`Full CI` 保留所有主机检查、原生和 Flutter Android APK、原生 Android 模拟器、iOS 18.5 与 26.0 的定位、身份、安装包、输入及重连，以及 iOS 26.0 差异链、会话和 Flutter iOS 冒烟。明确命中的其他套件仍会执行。完整设备回归见[验收入口](../e2e/README.md)，正式候选包另做[分发验收](../e2e/distribution/README.md)。
 
 普通 PR 合入后不再触发 CI。`main` 上修改 `VERSION` 时，自动对[待发布提交](release.md#等待-ci-并正式发布)执行全量检查。需要手动跑全量时，在 Actions 选择 **CI → Run workflow**，或执行 `gh workflow run ci.yml --ref main`。这不会发布软件包。
 
