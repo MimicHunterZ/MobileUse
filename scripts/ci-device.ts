@@ -64,6 +64,9 @@ if (!job) {
       stdio: "inherit",
       env: {
         ...process.env,
+        // Each snippet starts fresh Kotlin and D8 JVMs, which exit before C2 pays off.
+        ...(batch.app === "android" &&
+          batch.suites.includes("eval") && { JDK_JAVA_OPTIONS: "-XX:TieredStopAtLevel=1" }),
         MOBILEUSE_E2E_RECEIPT: receipt,
         MOBILEUSE_E2E_IOS_RUNTIME: batch.platform === "ios" ? runtime : undefined,
       },

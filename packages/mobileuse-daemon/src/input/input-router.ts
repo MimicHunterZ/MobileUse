@@ -4,6 +4,7 @@ import {
   inputReferences,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { record } from "../ci138.ts";
 import type { DiscoveredDevice } from "../discovery/device.ts";
 import type { AppLink } from "../session/app-link.ts";
 import { type ConnectedApp, type Registry, requireForeground } from "../session/registry.ts";
@@ -75,7 +76,9 @@ export class InputRouter {
     };
     const { ref, endRef } = inputReferences(params);
     const hasReference = ref !== undefined || endRef !== undefined;
+    record("route-bind", { action: params.action });
     const app = await this.bind(params.app, hasReference, deviceId, signal, check);
+    record("route-bound", { action: params.action });
     const targets =
       app && hasReference
         ? await this.resolver.resolve(
@@ -105,7 +108,9 @@ export class InputRouter {
     if (params.action === "key") {
       return { checkBeforeSend, key: params.key, ...(app && { app }) };
     }
+    record("targets-resolved", { action: params.action });
     const initial = await display.screen(app, hasReference);
+    record("initial-screen", { action: params.action });
     check();
     if (targets) checkScreen(targets.screen, initial);
     const gesture = prepareGesture(params, initial, targets ?? {}, display.quantize);
@@ -117,6 +122,7 @@ export class InputRouter {
       return current;
     };
     const current = await verifyScreen();
+    record("screen-confirmed", { action: params.action });
     return {
       gesture,
       screen: current,

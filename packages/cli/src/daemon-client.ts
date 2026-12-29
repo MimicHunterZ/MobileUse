@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { appendFileSync, closeSync, openSync, statSync, unlinkSync } from "node:fs";
+import { closeSync, openSync, statSync, unlinkSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -126,8 +126,6 @@ export async function connectOrStartDaemon(
         } catch {
           signal.throwIfAborted();
           const binPath = options.daemonBinPath ?? resolveDaemonBinPath();
-          const trace = process.env["CI138_TRACE"];
-          const started = Date.now();
           const child = spawn(process.execPath, [binPath], {
             detached: true,
             stdio: "ignore",
@@ -137,17 +135,6 @@ export async function connectOrStartDaemon(
             },
           });
           child.unref();
-          if (trace)
-            appendFileSync(
-              trace,
-              JSON.stringify({
-                source: "spawn",
-                command: process.argv[2],
-                pid: child.pid,
-                at: Date.now(),
-                started,
-              }) + "\n",
-            );
           socket = await waitForSocket(paths.socketPath, signal);
         }
       } finally {
