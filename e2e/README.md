@@ -228,7 +228,11 @@ iOS 的 `multi` 需要两台已启动的 3 倍屏模拟器，会重启两台设�
 
 ### Flutter 双引擎切换
 
-[双引擎输入](flutter/input.e2e.ts)在点击 A 后销毁 B，创建延迟 11 秒初始化的 C。要复现采集与解绑重叠，可在 `dual` 页面通过 `eval --library main.dart` 让 B 持续调度帧，同时读取界面并由 A 调用 `channel.invokeMethod<void>('restart')`。当 B 尚未回复就离开窗口，采集应报告 `Flutter host changed during capture`。C 未就绪时检查 `NOT_FOUND`，就绪后核对 A 的引用保持不变、B 的旧引用失效。
+[双引擎输入](flutter/input.e2e.ts)在点击 A 后销毁 B，创建延迟 11 秒初始化的 C。要单独验证采集与解绑重叠，在 iOS 的 `dual` 页面用 `tree` 取得 `dual-A` 和 `dual-B` 各自的文本引用。同一设备的命令串行执行，两次 `eval` 都在安排好回调后立即返回。
+
+1. 用 `eval --library main.dart @B` 绑定 B 的引用。用 `addPersistentFrameCallback` 在接下来的 15 秒持续调用 `WidgetsBinding.instance.scheduleFrame()`，并主动调度第一帧。
+2. 用 `eval --library main.dart @A` 绑定 A 的引用。注册定时器，等到应用临时目录出现约定的信号文件，再取消定时器并调用一次 `channel.invokeMethod<void>('restart')`。
+3. 发送 `tree` 请求，在客户端写出请求后创建信号文件。若 B 在回复前离开窗口，采集应立即报告 `Flutter host changed during capture`。C 未就绪时检查 `NOT_FOUND`，就绪后核对 A 的引用保持不变、B 的旧引用失效。
 
 ### 新启动的模拟器与旧协议 SDK
 
