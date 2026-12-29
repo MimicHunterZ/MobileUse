@@ -974,6 +974,7 @@ it("rejects unknown commands and invalid args before connecting or auto-starting
     ["locate", "@1", "@2"],
     ["locate", "@1", "--id", "login"],
     ["locate", "@1", "--full"],
+    ["find"],
     ["find", ""],
     ["find", "--exact"],
     ["tree", "--depth", "2", "--depth", "5"],

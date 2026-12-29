@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import {
   isAndroidTouchHelper,
   isDocumentation,
+  isInputPlanning,
   isKotlinToolchain,
   planE2E,
   unmappedSuites,
@@ -33,6 +34,7 @@ function affected(path: string): readonly Check[] {
       "scripts/skills",
       "packages/cli/native",
     ) ||
+    isInputPlanning(path) ||
     isKotlinToolchain(path) ||
     ["packages/cli/src/skill.ts", "scripts/npm-check.ts", "scripts/npm-android.ts"].includes(path)
   )

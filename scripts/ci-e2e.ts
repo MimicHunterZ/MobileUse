@@ -111,6 +111,15 @@ export function isCodeMode(path: string) {
   return /^packages\/cli\/src\/(code-mode\/|(commands|definitions)\/run\.ts$)/.test(path);
 }
 
+export function isInputPlanning(path: string) {
+  return (
+    /^packages\/cli\/src\/(commands\/input|definitions\/(gestures|input))\.ts$/.test(path) ||
+    /^packages\/mobileuse-daemon\/src\/input\/(input-display|input-gesture|swipe|tap-point|tracks)\.ts$/.test(
+      path,
+    )
+  );
+}
+
 export function isSwiftEval(path: string) {
   return /^packages\/mobileuse-daemon\/src\/eval\/(ios|swift|lldb-dap)\.ts$/.test(path);
 }
@@ -160,6 +169,11 @@ function targets(path: string): SuiteId[] | "full" {
     return "full";
   if (
     /^(packages|scripts|e2e)\/.*\.test\.ts$/.test(path) ||
+    isInputPlanning(path) ||
+    /^packages\/cli\/src\/(commands\/find|definitions\/tree)\.ts$/.test(path) ||
+    /^packages\/mobileuse-daemon\/src\/(snapshot\/(changes|find)|tree\/tree-diff)\.ts$/.test(
+      path,
+    ) ||
     /^packages\/cli\/src\/(argv|help|exit-codes|output|skill|(commands|definitions)\/eval)\.ts$/.test(
       path,
     ) ||

@@ -439,6 +439,38 @@ test("samples only behind full Android instrumentation and lets a direct catalog
   expect(catalog("e2e/ios/PathCheck.swift", "e2e/ios/catalog.ts")?.only).toBeUndefined();
 });
 
+test("runs query and gesture rules without devices, preserving package and platform checks", () => {
+  const daemon = "packages/mobileuse-daemon/src";
+  const cli = "packages/cli/src";
+  for (const file of [
+    `${cli}/commands/find.ts`,
+    `${cli}/definitions/tree.ts`,
+    `${daemon}/snapshot/find.ts`,
+    `${daemon}/snapshot/changes.ts`,
+    `${daemon}/tree/tree-diff.ts`,
+  ]) {
+    expect(workflowPlan([file]).plan.jobs, file).toEqual([]);
+    expect(runs(file, `${daemon}/snapshot/snapshot-store.ts`)).toContain("api-35 android/input");
+  }
+  for (const file of [
+    `${cli}/commands/input.ts`,
+    `${cli}/definitions/input.ts`,
+    `${cli}/definitions/gestures.ts`,
+    ...["tracks", "input-display", "input-gesture", "swipe", "tap-point"].map(
+      (name) => `${daemon}/input/${name}.ts`,
+    ),
+  ]) {
+    const plan = workflowPlan([file]);
+    expect(plan.plan.jobs, file).toEqual([]);
+    expect(plan.checks.tarball).toBe(true);
+    for (const host of ["adb-input", "simulator-input", "track-progress"]) {
+      const platform = `${daemon}/input/${host}.ts`;
+      expect(runs(file, platform)).toEqual(runs(platform));
+      expect(runs(platform).length).toBeGreaterThan(0);
+    }
+  }
+});
+
 test("checks Eval arguments locally and keeps the platform checks for mixed changes", () => {
   const cli = "packages/cli/src/commands/eval.ts";
   const parser = "packages/mobileuse-daemon/src/eval/comments.ts";

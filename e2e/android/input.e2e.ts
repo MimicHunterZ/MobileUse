@@ -83,22 +83,41 @@ it("dismisses the foreground dialog with BACK", async () => {
   expect(texts()).toContain("alice");
 });
 
-it("refreshes script queries after an ordinary CLI tap without changing the saved snapshot", async () => {
+it("refreshes script queries without changing the saved snapshot or advancing the CLI diff baseline", async () => {
   await launch(["--es", "scene", "state/counter"], ".debug.CaseScenarioActivity");
+  const nodes = flatten(fullSnapshot().tree);
+  const increment = requireNode(
+    nodes.find((node) => node.testId === "state-counter-increment"),
+    "increment",
+  );
+  const target = `@${increment.id}`;
   const counter = () =>
     mobileuseJson("run", 'return await mobileuse.find({ testId: "state-counter-current-value" })')
       .body.data;
   const first = counter();
   expect(first.matches).toMatchObject([{ text: "当前值：0" }]);
   const saved = readFileSync(first.snapshotPath, "utf8");
-  const increment = mobileuseJson("find", "--id", "state-counter-increment").body.data.matches;
-  expect(increment).toHaveLength(1);
-  expect(mobileuseJson("tap", increment[0].ref).body.data.delivery).toBe("sent");
+  const matches = mobileuseJson("find", "--id", "state-counter-increment").body.data.matches;
+  expect(matches).toMatchObject([{ ref: target }]);
+  const result = mobileuse("tap", target);
+  expect(result.code, result.stdout).toBe(0);
+  expect(result.stdout).toContain(`tap ${target} sent\n`);
+  expect(result.stdout).toMatch(/^diff:$/m);
+  expect(result.stdout).toContain("当前值：1");
+  const snapshotId = result.stdout.match(/^snapshotId: (.+)$/m)?.[1];
+  assert.isDefined(snapshotId);
   await expect.poll(counter).toMatchObject({
     snapshotId: expect.not.stringMatching(new RegExp(`^${first.snapshotId}$`)),
     matches: [{ ref: first.matches[0].ref, text: "当前值：1" }],
   });
   expect(readFileSync(first.snapshotPath, "utf8")).toBe(saved);
+  const next = mobileuseJson("tap", target, "--format", "json");
+  expect(next.body.data).toMatchObject({
+    delivery: "sent",
+    ui: { kind: "diff", baseSnapshotId: snapshotId },
+  });
+  assert.isDefined(next.snapshot);
+  expect(flatten(next.snapshot.tree).some((node) => node.text === "当前值：2")).toBe(true);
 });
 
 function counterDowns(pid: number) {
@@ -203,27 +222,6 @@ it("delivers tap and doubletap and reads live counter updates through the same r
   });
   await launch();
   expect(mobileuseJson("tree", ref).body.error?.code).toBe("STALE_REF");
-});
-
-it("compact input diff and JSON share the last observed baseline", async () => {
-  await launch(["--es", "scene", "state/counter"], ".debug.CaseScenarioActivity");
-  const nodes = flatten(fullSnapshot().tree);
-  const increment = requireNode(
-    nodes.find((node) => node.testId === "state-counter-increment"),
-    "increment",
-  );
-  const target = `@${increment.id}`;
-  const result = mobileuse("tap", target);
-  expect(result.code, result.stdout).toBe(0);
-  expect(result.stdout).toContain(`tap ${target} sent\n`);
-  expect(result.stdout).toMatch(/^diff:$/m);
-  expect(result.stdout).toContain("当前值：1");
-  const snapshotId = result.stdout.match(/^snapshotId: (.+)$/m)?.[1];
-  assert.isDefined(snapshotId);
-  const next = mobileuseJson("tap", target, "--format", "json");
-  expect(next.body.data.ui).toMatchObject({ kind: "diff", baseSnapshotId: snapshotId });
-  assert.isDefined(next.snapshot);
-  expect(flatten(next.snapshot.tree).some((node) => node.text === "当前值：2")).toBe(true);
 });
 
 it("returns the full UI on the first action after find and a diff on the next action", async () => {
