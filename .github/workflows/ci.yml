@@ -360,6 +360,7 @@ jobs:
           NODE_COMPILE_CACHE: *node-cache
           CI_IOS_BRIDGE: ${{ steps.bridge.outcome }}
           CI_LLDB: ${{ matrix.lldb }}
+          CI_PREBUILD: ${{ matrix.prebuild }}
           MOBILEUSE_SKIP_FLUTTER_IOS_BUILD: ${{ steps.flutter-host.outcome == 'success' && '1' || '' }}
         run: |
           if [[ "${{ matrix.tarball }}" == "true" ]]; then

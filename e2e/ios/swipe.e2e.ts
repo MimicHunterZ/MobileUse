@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
-import { test } from "vitest";
+import { beforeAll, test } from "vitest";
 import { parseMobileUseJson } from "../shared/cli.ts";
 import {
   checkedDiff,
@@ -15,7 +15,12 @@ import {
   run,
   walk,
 } from "./fixture.ts";
-import { device } from "./host.ts";
+import { device, install } from "./host.ts";
+
+beforeAll(() => {
+  install(device, "Demo");
+  install(device, "Lifecycle");
+});
 
 test("SwiftUI horizontal drag and vertical scroll", () =>
   run("Demo", ["-scenario", "gestures"], async ({ tree, pid, bundle, query }) => {
