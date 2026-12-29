@@ -21,19 +21,17 @@ beforeAll(() => {
 
 async function startEvalSession() {
   const bundle = demoBundle;
-  const pid = launch(device, bundle, ["-scenario", "eval"]);
   const cli = createMobileUse();
-  let closed = false;
+  let pid: number | undefined;
   onTestFinished(() => {
-    if (closed) return;
-    closed = true;
     try {
-      sim("terminate", device, bundle);
+      if (pid !== undefined) sim("terminate", device, bundle);
     } catch {}
     cli.close();
   });
   const lockId = cli("lock", "-d", device).lockId;
   cli.env.MOBILEUSE_LOCK = lockId;
+  pid = launch(device, bundle, ["-scenario", "eval"]);
   await waitApp(cli, device, bundle, pid);
   return { cli, bundle, pid, lockId };
 }
