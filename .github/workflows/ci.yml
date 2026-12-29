@@ -1,5 +1,5 @@
 name: CI
-run-name: "E - Dart parser 03120e5b - final plan"
+run-name: "Trace F - Flutter iOS 26 - xcrun and swipe"
 
 on:
   # push:
@@ -47,8 +47,9 @@ jobs:
           node --input-type=module <<'NODE' | tee -a "$GITHUB_OUTPUT"
           import assert from 'node:assert/strict';
           import { workflowPlan } from './scripts/ci-changes.ts';
-          const { checks, gate, mac, installed, apk } = workflowPlan(["packages/mobileuse-daemon/src/eval/dart-parser.ts"]);
-          assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","mac-host","typescript"]);
+          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/flutter/fixture.ts","packages/mobileuse-daemon/src/eval/check-snippets.ts","sdk/ios/Sources/MobileUseUIKit/GestureRules.swift"]);
+          gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
+          assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","simulator"]);
           for (const [key, value] of Object.entries({ ...checks, gate, mac, installed, apk })) console.log(key + '=' + JSON.stringify(value));
           NODE
       - uses: pnpm/action-setup@v4
@@ -63,7 +64,8 @@ jobs:
   typescript:
     name: TypeScript & Codegen
     needs: changes
-    if: needs.changes.outputs.docs_only == 'false'
+    # if: needs.changes.outputs.docs_only == 'false'
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -248,7 +250,8 @@ jobs:
     outputs:
       swiftSnippet: ${{ steps.swiftSnippet.outcome }}
       dartSnippet: ${{ steps.dartSnippet.outcome }}
-    if: fromJSON(needs.changes.outputs.gate).required['mac-host']
+    # if: fromJSON(needs.changes.outputs.gate).required['mac-host']
+    if: ${{ false }}
     runs-on: macos-15
     timeout-minutes: 45
     env:
@@ -314,8 +317,7 @@ jobs:
   simulator:
     name: Simulator / ${{ matrix.id }}
     needs: changes
-    # if: needs.changes.outputs.mac != '[]'
-    if: ${{ false }}
+    if: needs.changes.outputs.mac != '[]'
     runs-on: macos-15
     timeout-minutes: 45
     strategy:
@@ -376,6 +378,7 @@ jobs:
           path: artifacts/npm
       - name: Run selected simulator checks
         env:
+          CI138_TRACE: ${{ runner.temp }}/ci138.jsonl
           CI_IOS_BRIDGE: ${{ steps.bridge.outcome }}
           MOBILEUSE_SKIP_FLUTTER_IOS_BUILD: ${{ steps.flutter-host.outcome == 'success' && '1' || '' }}
         run: |
@@ -384,6 +387,30 @@ jobs:
             test -f "$MOBILEUSE_E2E_TARBALL"
           fi
           bash scripts/ci-ios.sh
+      - name: Trace simulator input and developer tool lookup
+        if: always()
+        run: |
+          if [[ -s "$RUNNER_TEMP/ci138.jsonl" ]]; then
+            python3 - "$RUNNER_TEMP/ci138.jsonl" <<'PY'
+          import json,sys,collections
+          counts=collections.Counter()
+          for line in open(sys.argv[1]):
+            item=json.loads(line)
+            k=item["source"]
+            counts[k]+=1
+            if k=="xcrun" and item["ms"]<1000 and item["tool"]!="--find" and item['code']==0:continue
+            if k=="scan" and item["at"]-item["start"]<1000:continue
+            print("[DEBUG-ci138] "+line.rstrip())
+          print("[DEBUG-ci138] counts",counts)
+          PY
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: debug-ci138
+          path: ${{ runner.temp }}/ci138.jsonl*
+          if-no-files-found: warn
+          retention-days: 2
       - *upload-proof
       - *upload-diagnostics
 

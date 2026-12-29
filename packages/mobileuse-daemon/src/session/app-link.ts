@@ -17,6 +17,7 @@ import {
   type SessionWelcomeParams,
 } from "@mimichunterz/mobileuse-protocol";
 import { type HeartbeatOptions, RpcConnection } from "@mimichunterz/mobileuse-rpc";
+import { record } from "../ci138.ts";
 import type { DeviceDiscoveryBackend } from "../discovery/adb-backend.ts";
 import type {
   AndroidDevice,
@@ -203,24 +204,34 @@ export class AppLink {
     deviceId: string | undefined,
     signal: AbortSignal,
   ): Promise<AppProtocolMismatch[]> {
-    await this.refreshDevices(deviceId, signal);
-    signal.throwIfAborted();
-    if (this.stopped) return [];
-    const platform = deviceId ? this.registry.getDevice(deviceId)?.platform : undefined;
-    const scans: Promise<AppProtocolMismatch[]>[] = [];
-    if (!deviceId || platform === "android") {
-      const android: Promise<AppProtocolMismatch[]>[] = [];
-      for (const dev of this.watchedDevices) {
-        if (dev.state === "online" && (!deviceId || dev.id === deviceId)) {
-          android.push(this.scanAndroid(dev.id));
+    const start = Date.now();
+    const abort = () => record("scan-aborted", { start });
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      await this.refreshDevices(deviceId, signal);
+      const refreshed = Date.now();
+      signal.throwIfAborted();
+      if (this.stopped) return [];
+      const platform = deviceId ? this.registry.getDevice(deviceId)?.platform : undefined;
+      const scans: Promise<AppProtocolMismatch[]>[] = [];
+      if (!deviceId || platform === "android") {
+        const android: Promise<AppProtocolMismatch[]>[] = [];
+        for (const dev of this.watchedDevices) {
+          if (dev.state === "online" && (!deviceId || dev.id === deviceId)) {
+            android.push(this.scanAndroid(dev.id));
+          }
         }
+        if (android.length > 0) scans.push(waitForAndroid(signal, android));
       }
-      if (android.length > 0) scans.push(waitForAndroid(signal, android));
+      if (this.simulators && this.bootedSimulators.length && (!deviceId || platform === "ios")) {
+        scans.push(this.scanSimulatorPorts(this.simulators, deviceId, signal));
+      }
+      const result = (await Promise.all(scans)).flat();
+      record("scan", { start, refreshed, count: scans.length });
+      return result;
+    } finally {
+      signal.removeEventListener("abort", abort);
     }
-    if (this.simulators && this.bootedSimulators.length && (!deviceId || platform === "ios")) {
-      scans.push(this.scanSimulatorPorts(this.simulators, deviceId, signal));
-    }
-    return (await Promise.all(scans)).flat();
   }
 
   public async scanInputApps(
