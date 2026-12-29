@@ -692,6 +692,20 @@ testScene("drag", async (entry) => {
     });
     await check(receipt, "dragged");
   }
+  const holding = background("drag", start, end, "--hold", "4000");
+  await waitFor("down");
+  await holding.stop();
+  const held = await trace();
+  expect(held.length).toBe(2);
+  expect(held.at(-1).t - held.at(0).t).toBeLessThan(2000);
+  near(held.at(-1), result.point);
+  const moving = background("drag", start, end, "--duration", "4000");
+  await waitFor("move");
+  await moving.stop();
+  const moved = await trace();
+  expect(moved.at(-1).y).toBeGreaterThan(result.point.y);
+  expect(moved.at(-1).y).toBeLessThan(result.end.y);
+  // Interrupting a drag closes Indigo. Reopen it before timing out during the final pause.
   const short = mobileuse("drag", from, to, "--duration", "1", ...target);
   const fast = await trace();
   expect(fast.length).toBeGreaterThanOrEqual(3);
@@ -717,19 +731,6 @@ testScene("drag", async (entry) => {
     expect(error.data).toEqual({ delivery: "not_sent" });
   }
   expect(read()).toEqual(events);
-  const holding = background("drag", start, end, "--hold", "4000");
-  await waitFor("down");
-  await holding.stop();
-  const held = await trace();
-  expect(held.length).toBe(2);
-  expect(held.at(-1).t - held.at(0).t).toBeLessThan(2000);
-  near(held.at(-1), result.point);
-  const moving = background("drag", start, end, "--duration", "4000");
-  await waitFor("move");
-  await moving.stop();
-  const moved = await trace();
-  expect(moved.at(-1).y).toBeGreaterThan(result.point.y);
-  expect(moved.at(-1).y).toBeLessThan(result.end.y);
   const error = mobileuse.error(
     7,
     "drag",

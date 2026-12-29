@@ -190,6 +190,23 @@ export function devicePlan(paths: string[], release = false): DevicePlan {
       add("locate", "session");
       buckets.delete("native");
     }
+    // A full Swift Eval already spans the shorter checks. Share one boot
+    // without putting the release tarball or another debugger on that path.
+    const locate = buckets.get("locate");
+    if (locate && ios.has("eval") && !subsets.has("ios/eval")) {
+      const candidate = ["logs", "startup", "native"].find((key) => buckets.has(key));
+      const extra = candidate && buckets.get(candidate);
+      if (
+        candidate &&
+        extra &&
+        (candidate !== "native" ||
+          (runtime === "18-5" &&
+            extra.every((name) => ["geometry", "occlusion", "swipe"].includes(name))))
+      ) {
+        locate.push(...extra);
+        buckets.delete(candidate);
+      }
+    }
     for (const [group, names] of buckets) {
       const regular = names.filter((n) => n !== "reconnect");
       const batches = batchesFor("ios", "ios", regular);
@@ -216,7 +233,7 @@ export function devicePlan(paths: string[], release = false): DevicePlan {
 }
 
 export function macMatrix(plan: DevicePlan) {
-  return plan.jobs.flatMap(({ id, runtime, batches }) => {
+  const matrix = plan.jobs.flatMap(({ id, runtime, batches }) => {
     if (runtime === "offline" || runtime === "api-35") return [];
     const suites = batches.flatMap((batch) => batch.suites);
     return [
@@ -235,4 +252,6 @@ export function macMatrix(plan: DevicePlan) {
       },
     ];
   });
+  // Submit debugger jobs first. The runner pool still controls start order.
+  return matrix.sort((a, b) => Number(b.lldb) - Number(a.lldb));
 }

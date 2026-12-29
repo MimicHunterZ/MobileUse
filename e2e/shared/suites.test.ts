@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { globSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parseSync } from "rolldown/utils";
@@ -7,6 +7,7 @@ import { expect, onTestFinished, test } from "vitest";
 import { workflowPlan } from "../../scripts/ci-changes.ts";
 import { planE2E, suiteIds } from "../../scripts/ci-e2e.ts";
 import { suitePlan } from "../suites.ts";
+import { iosBatchSetup, oncePerRun } from "./run.ts";
 import { measure } from "./timing.ts";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -100,6 +101,54 @@ test("failed phases leave their duration and do not swallow the cause", () => {
     { name: "build", ok: true, ms: expect.any(Number) },
     { name: "install", ok: false, ms: expect.any(Number) },
   ]);
+});
+
+test("Code Mode rebuilds Demo after Pages, while reconnect can reuse Geometry", () => {
+  function setup(paths: string[]) {
+    const { gate } = workflowPlan(paths);
+    const native = gate.jobs.find((job) => job.runtime === "26-0" && job.batches[0]?.app === "ios");
+    return native?.batches.map(({ suites }, index) => ({
+      suites,
+      directory: iosBatchSetup("job", index, suites),
+    }));
+  }
+  const script = "packages/cli/src/code-mode/runner.ts";
+  expect(setup([script, "e2e/ios/pages.e2e.ts"])?.slice(0, 2)).toEqual([
+    { suites: ["pages"], directory: "job" },
+    { suites: ["eval"], directory: undefined },
+  ]);
+  expect(setup(["e2e/ios/input.e2e.ts", "e2e/ios/reconnect.e2e.ts"])).toEqual([
+    { suites: ["input"], directory: "job" },
+    { suites: ["reconnect"], directory: "job" },
+  ]);
+});
+
+test("only completed setup is reused across batches in the same job", () => {
+  const root = mkdtempSync(join(tmpdir(), "mobileuse-setup-"));
+  const key = "MOBILEUSE_E2E_RUN_DIR";
+  const previous = process.env[key];
+  onTestFinished(() => {
+    if (previous === undefined) delete process.env[key];
+    else process.env[key] = previous;
+    rmSync(root, { recursive: true, force: true });
+  });
+  const source = join(root, "source");
+  const job = mkdtempSync(join(root, "job-"));
+  function batch(shared?: string) {
+    const run = mkdtempSync(join(root, "run-"));
+    process.env[key] = run;
+    const prepare = () => copyFileSync(source, join(root, "product"));
+    oncePerRun("build", prepare, shared);
+    oncePerRun("build", prepare, shared);
+    return JSON.parse(readFileSync(join(run, "timings.jsonl"), "utf8"));
+  }
+  expect(() => batch(job)).toThrow(/ENOENT/);
+  writeFileSync(source, "product");
+  expect(batch(job)).toMatchObject({ name: "build", ok: true });
+  rmSync(source);
+  expect(batch(job)).toMatchObject({ name: "build", ok: true, detail: "reused" });
+  expect(() => batch(mkdtempSync(join(root, "job-")))).toThrow(/ENOENT/);
+  expect(() => batch()).toThrow(/ENOENT/);
 });
 
 test("shared fixtures require their consumers and replayed assertions require the replay entry", () => {

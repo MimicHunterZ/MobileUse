@@ -7,6 +7,7 @@ import { observeSuspendedEval, relock } from "../shared/eval.ts";
 import { projectDir, shell, simctl } from "./build.ts";
 import {
   app,
+  appTempFile,
   catalog,
   device,
   flatten,
@@ -42,12 +43,10 @@ function resumeSignal(pid: number) {
   const signal = `resume-${pid}`;
   // Locate the container before eval so releasing a blocked isolate never
   // waits for simctl while the daemon is waiting for the pin release.
-  const file = ios
-    ? join(simctl("get_app_container", device, app, "data"), "tmp", signal)
-    : undefined;
+  const file = appTempFile(signal);
   function resume() {
-    if (file) writeFileSync(file, "");
-    else shell("run-as", app, "touch", `code_cache/${signal}`);
+    if (ios) writeFileSync(file, "");
+    else shell("run-as", app, "touch", file);
   }
   return { signal, resume };
 }
@@ -71,6 +70,13 @@ async function bringToForeground(pid: number) {
   }
   await waitForForeground(pid, true);
 }
+
+// Start the native debugger before the long-running Dart compiler and cancellation scenarios.
+it(
+  "enforces native vs Flutter routing, cross-platform file suffixes, and disambiguates multiple Flutter engines",
+  checkRuntimeRouting,
+  300_000,
+);
 
 it("binds Stateful/Stateless @ref with 4 variables, mutates UI while preserving snapshot file, and enforces platform background semantics", async () => {
   const pid = await launch(evalScene);
@@ -482,7 +488,7 @@ it("supports --library cross-library access, obj_ handle chaining across short c
   });
 }, 300_000);
 
-it("enforces native vs Flutter routing, cross-platform file suffixes, and disambiguates multiple Flutter engines", async () => {
+async function checkRuntimeRouting() {
   const hybridSnap = await open(scenario("hybrid"));
   const swiftFile = join(mobileuse.home, "probe.swift");
   writeFileSync(swiftFile, "await Task.yield()\nreturn Bundle.main.bundleIdentifier\n");
@@ -605,7 +611,7 @@ suspendCoroutine<Int> { reply ->
     thread: "main",
     value: dualFlutterNode.simpleName,
   });
-}, 300_000);
+}
 
 function stripFlutterFromPath(pathEnv: string | undefined): string {
   const launcher = process.platform === "win32" ? "flutter.bat" : "flutter";

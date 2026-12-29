@@ -1,19 +1,43 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { prepareHosts } from "../e2e/ios/build.ts";
+import { iosBatchSetup, oncePerRun } from "../e2e/shared/run.ts";
 import type { Gate } from "./ci-changes.ts";
 import { type Evidence, saveEvidence, verifyJob } from "./ci-evidence.ts";
 
-const { CI_GATE, CI_JOB, CI_IOS_BRIDGE, GITHUB_SHA, MOBILEUSE_E2E_DEVICE: device } = process.env;
+const {
+  CI_GATE,
+  CI_JOB,
+  CI_IOS_BRIDGE,
+  GITHUB_SHA,
+  MOBILEUSE_E2E_DEVICE: device,
+  MOBILEUSE_E2E_IOS_SETUP: setup,
+} = process.env;
 assert(CI_GATE && CI_JOB && GITHUB_SHA, "Missing CI plan, job or revision");
 const revision = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
 assert.equal(revision, GITHUB_SHA, "CI is testing a different checkout");
 const gate: Gate = JSON.parse(CI_GATE);
 const job = gate.jobs.find((row) => row.id === CI_JOB);
 
-if (!job) {
+if (process.argv[2] === "--prepare-ios") {
+  assert(job && setup && job.batches.every((batch) => batch.platform === "ios"));
+  if (job.batches.some((batch) => batch.app === "flutter")) {
+    oncePerRun(
+      "flutter-built",
+      () => {
+        execFileSync("bash", ["demos/flutter/build-ios.sh"], { stdio: "inherit" });
+      },
+      setup,
+    );
+  } else {
+    const first = job.batches[0];
+    assert(first);
+    prepareHosts(new Set(first.suites));
+  }
+} else if (!job) {
   const version = gate.versions.find((v) => CI_JOB === `flutter-${v}`);
   assert(version, `Unknown CI job: ${CI_JOB}`);
   const installed = JSON.parse(
@@ -64,11 +88,14 @@ if (!job) {
         ...process.env,
         MOBILEUSE_E2E_RECEIPT: receipt,
         MOBILEUSE_E2E_IOS_RUNTIME: batch.platform === "ios" ? runtime : undefined,
-        // Only reuse the host built by a completed batch in this very job.
+        MOBILEUSE_E2E_IOS_SETUP:
+          batch.app === "ios" ? iosBatchSetup(setup, index, batch.suites) : setup,
+        // The marker is created only after this runner finishes building the app.
         MOBILEUSE_SKIP_FLUTTER_IOS_BUILD:
           batch.app === "flutter" &&
           batch.platform === "ios" &&
-          job.batches[index - 1]?.app === "flutter"
+          ((setup && existsSync(join(setup, "flutter-built"))) ||
+            job.batches[index - 1]?.app === "flutter")
             ? "1"
             : undefined,
       },

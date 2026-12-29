@@ -16,8 +16,10 @@ import { one, ref, walk } from "./nodes.ts";
 const evalTimeout = "90s";
 const evalArgs = ["eval", "--timeout", evalTimeout];
 let demoBundle: string;
+let demoTracePath: string | undefined;
 beforeAll(() => {
   demoBundle = install(device, "Demo").bundle;
+  demoTracePath = undefined;
 });
 
 async function startEvalSession() {
@@ -40,7 +42,8 @@ async function startEvalSession() {
 
 function makeTrace(bundle: string) {
   const id = randomUUID();
-  const tracePath = join(sim("get_app_container", device, bundle, "data"), "tmp", "eval-trace.log");
+  demoTracePath ??= join(sim("get_app_container", device, bundle, "data"), "tmp", "eval-trace.log");
+  const tracePath = demoTracePath;
   return {
     write: `EvalInbox.shared.trace("${id}")`,
     count: () => {
