@@ -1,5 +1,5 @@
 name: CI
-run-name: "AL - iOS 26 interrupted pan, one recovery tap and independent UIKit event order"
+run-name: "AM - iOS 26 measure identical case discovery before and after simulator boot"
 
 on:
   # push:
