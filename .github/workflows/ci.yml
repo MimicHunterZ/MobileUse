@@ -1,5 +1,5 @@
 name: CI
-run-name: "CI · lifecycle cancellation on 18.5 and 26"
+run-name: "CI · lifecycle restart and app readiness on 18.5"
 
 on:
   # push:
@@ -48,7 +48,7 @@ jobs:
           import assert from 'node:assert/strict';
           import { workflowPlan } from './scripts/ci-changes.ts';
           const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/ios/lifecycle.e2e.ts"]);
-          const {macMatrix} = await import('./scripts/ci-matrix.ts'); assert.deepEqual(gate.jobs.map(j => j.id), ['ios-26-0-native']); const native = gate.jobs[0]; native.batches[0].only = ['live queries keep references through cancellation and background until restart']; gate.jobs.unshift({ ...native, id: 'ios-18-5-native', runtime: '18-5' }); mac.splice(0, mac.length, ...macMatrix({jobs:gate.jobs})); assert.deepEqual(mac.map(m=>m.prebuild), ['Lifecycle','Lifecycle']); gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
+          const {macMatrix} = await import('./scripts/ci-matrix.ts'); assert.deepEqual(gate.jobs.map(j => j.id), ['ios-26-0-native']); const native = gate.jobs[0]; native.batches[0].only = ['live queries keep references through cancellation and background until restart']; native.id = 'ios-18-5-native'; native.runtime = '18-5'; mac.splice(0, mac.length, ...macMatrix({jobs:gate.jobs})); assert.deepEqual(mac.map(m=>m.prebuild), ['Lifecycle']); gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
           assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","simulator"]);
           for (const [key, value] of Object.entries({ ...checks, gate, mac, installed, apk })) console.log(key + '=' + JSON.stringify(value));
           NODE
@@ -372,6 +372,7 @@ jobs:
           path: artifacts/npm
       - name: Run selected simulator checks
         env:
+          CI138_TRACE: ${{ runner.temp }}/ci138.jsonl
           NODE_COMPILE_CACHE: *node-cache
           CI_IOS_BRIDGE: ${{ steps.bridge.outcome }}
           CI_LLDB: ${{ matrix.lldb }}
@@ -383,6 +384,10 @@ jobs:
             test -f "$MOBILEUSE_E2E_TARBALL"
           fi
           bash scripts/ci-ios.sh
+      - name: Report simulator queries and readiness
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/ci138.jsonl" ]]; then cat "$RUNNER_TEMP/ci138.jsonl"; fi
       - *upload-proof
       - *upload-diagnostics
 

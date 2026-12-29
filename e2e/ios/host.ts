@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { MobileUse } from "../shared/cli.ts";
@@ -218,8 +218,31 @@ async function discoverApp(
   pid: number | null,
   foreground: boolean,
 ) {
+  const { CI138_TRACE: trace } = process.env;
+  function observed(source: string, data: object) {
+    if (trace)
+      appendFileSync(
+        trace,
+        `${JSON.stringify({ source, at: Date.now(), pid, foreground, ...data })}\n`,
+      );
+  }
   for (const deadline = Date.now() + 60000; ; ) {
+    const from = Date.now();
+    observed("apps-start", { deadline });
     const result = mobileuse.raw("apps", "-d", device, "--timeout", "30s");
+    let alive = false;
+    if (pid) {
+      try {
+        process.kill(pid, 0);
+        alive = true;
+      } catch {}
+    }
+    observed("apps-result", {
+      alive,
+      ms: Date.now() - from,
+      status: result.code,
+      body: result.stdout,
+    });
     let apps: AppEntry[] = [];
     if (result.code === 0) {
       const body = JSON.parse(result.stdout) as { ok: boolean; data: { apps: AppEntry[] } };

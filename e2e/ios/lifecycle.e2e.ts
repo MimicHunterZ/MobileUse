@@ -3,11 +3,15 @@ import { readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { DaemonMethod, PROTOCOL_VERSION } from "@mimichunterz/mobileuse-protocol";
-import { test } from "vitest";
+import { beforeAll, test } from "vitest";
 import { deleteAndSubmit } from "../input.ts";
 import { type Json, node, one, ref, refreshed, run, saved, walk } from "./fixture.ts";
-import { device, launch, sim, waitApp } from "./host.ts";
+import { device, install, launch, sim, waitApp } from "./host.ts";
 import { wire } from "./wire.ts";
+
+beforeAll(() => {
+  install(device, "Lifecycle");
+});
 
 test("live queries keep references through cancellation and background until restart", () =>
   run("Lifecycle", [], async ({ mobileuse, pid, lock, bundle, tree, query, target }) => {
