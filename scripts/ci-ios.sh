@@ -15,6 +15,11 @@ prepare_workspace() {
 }
 prepare_workspace &
 prepare_pid=$!
+if command -v adb; then
+  pgrep -x adb || echo "[ci] no active adb server"
+  time adb start-server
+  pgrep -x adb
+fi
 udid=""
 cleanup() {
   if [[ -n "$prepare_pid" ]]; then wait "$prepare_pid" || true; fi

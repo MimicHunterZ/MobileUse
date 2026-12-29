@@ -133,7 +133,18 @@ export class MobileUseDaemonServer {
     }
 
     this.startedAt = Date.now();
+    const trace = process.env["CI138_TRACE"];
+    const mark = (source: string) => {
+      if (trace)
+        appendFileSync(
+          trace,
+          JSON.stringify({ source, pid: process.pid, at: Date.now(), uptime: process.uptime() }) +
+            "\n",
+        );
+    };
+    mark("before-watch");
     await this.appLink.start();
+    mark("after-watch");
 
     await new Promise<void>((resolve, reject) => {
       const srv = createServer((socket) => this.handleCliSocket(socket));
@@ -146,6 +157,7 @@ export class MobileUseDaemonServer {
           // Ignore on non-POSIX filesystems
         }
         this.server = srv;
+        mark("listening");
         resolve();
       });
     });
@@ -301,7 +313,13 @@ export class MobileUseDaemonServer {
     },
 
     [DaemonMethod.LOCK_ACQUIRE]: async (params, _timeoutMs, signal) => {
+      const since = Date.now();
       await this.appLink.refreshDevices(params.device, signal);
+      if (process.env["CI138_TRACE"])
+        appendFileSync(
+          process.env["CI138_TRACE"],
+          JSON.stringify({ source: "acquire", pid: process.pid, at: Date.now(), since }) + "\n",
+        );
       signal.throwIfAborted();
       const dev = this.registry.resolveSingleDevice(params.device);
       const ttlMs = params.ttl !== undefined ? parseDurationMs(params.ttl, "ttl") : undefined;
