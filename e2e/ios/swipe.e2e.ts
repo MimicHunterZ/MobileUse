@@ -3,7 +3,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
-import { beforeAll, test } from "vitest";
+import { beforeEach, test } from "vitest";
 import { parseMobileUseJson } from "../shared/cli.ts";
 import {
   checkedDiff,
@@ -13,21 +13,32 @@ import {
   node,
   one,
   ref,
-  run,
+  type Session,
   saved,
+  shareDevice,
   walk,
 } from "./fixture.ts";
-import { device, install } from "./host.ts";
+import { device } from "./host.ts";
 
-beforeAll(() => {
-  install(device, "Demo");
-  install(device, "Lifecycle");
-});
+const run = shareDevice("Demo", "Lifecycle");
 
-test("SwiftUI horizontal drag and vertical scroll", () =>
-  run("Demo", ["-scenario", "gestures"], async ({ tree, pid, bundle, query }) => {
-    const file = dataFile(device, bundle, `callbacks-${pid}`);
-    rmSync(file, { force: true });
+function appTest(host: string, args: string[]) {
+  return test.extend<{ session: Session; callbacks: string }>({
+    session: async ({ signal }, use) =>
+      run(host, args, (session) => {
+        signal.throwIfAborted();
+        return use(session);
+      }),
+    callbacks: async ({ session }, use) =>
+      use(dataFile(device, session.bundle, `callbacks-${session.pid}`)),
+  });
+}
+
+beforeEach<{ callbacks: string }>(({ callbacks }) => rmSync(callbacks, { force: true }));
+
+appTest("Demo", ["-scenario", "gestures"])(
+  "SwiftUI horizontal drag and vertical scroll",
+  async ({ session: { tree, query }, callbacks: file }) => {
     const firstRow = (view: Json) =>
       one(walk(view.tree).filter((n) => n.text === "内容 0")).bounds.y;
     const view = tree(),
@@ -52,14 +63,15 @@ test("SwiftUI horizontal drag and vertical scroll", () =>
     assert(["横拖", "横拖、纵拖"].includes(events) && after <= initial);
     assert(events.includes("纵拖") || after < initial);
     rmSync(file);
-  }));
-test.each(["swipe", "gesture"])("UIKit %s interruption, lock expiry and recovery", (kind) =>
-  run("Lifecycle", [], async (session) => {
-    const { tree, mobileuse, bundle, pid, query, expand } = session;
-    const pan = dataFile(device, bundle, `pan-${pid}`);
-    const callbacks = join(dirname(pan), `callbacks-${pid}`);
+  },
+);
+
+appTest("Lifecycle", []).for(["swipe", "gesture"])(
+  "UIKit %s interruption, lock expiry and recovery",
+  async (kind, { session, callbacks }) => {
+    const { tree, mobileuse, pid, query, expand } = session;
+    const pan = join(dirname(callbacks), `pan-${pid}`);
     const expected: string[] = [];
-    rmSync(callbacks, { force: true });
     rmSync(pan, { force: true });
     let view = tree();
     const scroll = () =>
@@ -157,5 +169,5 @@ test.each(["swipe", "gesture"])("UIKit %s interruption, lock expiry and recovery
     }
     rmSync(pan);
     rmSync(callbacks);
-  }),
+  },
 );

@@ -119,7 +119,7 @@ function release(mobileuse: MobileUse, lockId: string) {
   assert(result.released && result.lockId === lockId && result.deviceId === device);
 }
 
-// Only for suites that keep the same lock. Each launch still owns a fresh SDK connection.
+// Each launch owns a fresh SDK connection. An interruption test can replace the lock.
 export function shareDevice(...hosts: string[]) {
   let mobileuse: MobileUse;
   let lock: string;
@@ -138,10 +138,12 @@ export function shareDevice(...hosts: string[]) {
   return async (host: string, args: string[], verify: Verify) => {
     const { bundle } = install(device, host);
     const pid = launch(device, bundle, args);
+    const active = session(mobileuse, pid, bundle, lock);
     try {
       await waitApp(mobileuse, device, bundle, pid);
-      await verify(session(mobileuse, pid, bundle, lock));
+      await verify(active);
     } finally {
+      lock = active.lock;
       sim("terminate", device, bundle);
       await waitApp(mobileuse, device, bundle, null);
     }
