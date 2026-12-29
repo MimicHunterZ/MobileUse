@@ -23,10 +23,16 @@ log="$RUNNER_TEMP/emulator.log"
 "$ANDROID_HOME/emulator/emulator" -avd mobileuse -port 5554 -no-snapshot -no-window \
   -no-audio -no-boot-anim -gpu swiftshader_indirect -no-metrics > "$log" 2>&1 &
 emulator_pid=$!
+report_android_transport() {
+  timeout 5 adb devices -l || true
+  timeout 5 adb -s "$ANDROID_SERIAL" shell 'cat /proc/uptime; pidof adbd' || true
+}
 cleanup() {
-  if [[ $? -ne 0 ]]; then
+  local status=$?
+  report_android_transport
+  if [[ $status -ne 0 ]]; then
     tail -30 "$log"
-    # Collect only input routing, power state and demo touches on this disposable AVD.
+    timeout 5 adb -s "$ANDROID_SERIAL" logcat -b all -d -v epoch -s adbd:W || true
     timeout 5 adb -s "$ANDROID_SERIAL" shell dumpsys power | grep -E 'mWakefulness=|mStayOn=' || true
     timeout 5 adb -s "$ANDROID_SERIAL" shell dumpsys window | grep -E 'mCurrentFocus=|mFocusedApp=|mShowingLockscreen=' || true
     timeout 5 adb -s "$ANDROID_SERIAL" shell dumpsys input | grep -A 3 'FocusedWindows:' || true
@@ -46,6 +52,7 @@ until [[ $(timeout 5 adb -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2
   sleep 2
 done
 echo "Android ready after ${SECONDS}s"
+report_android_transport
 # Google Messages' ANR dialog can take focus from the demo on this image.
 # Isolate only that preinstalled app and keep Android error dialogs visible.
 messaging=com.google.android.apps.messaging

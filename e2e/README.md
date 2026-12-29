@@ -213,6 +213,8 @@ pnpm e2e flutter --platform ios --device "$UDID" --suite input --test drag
 
 iOS 日常回归使用原生 Demo 和独立的无 SDK 日志宿主，覆盖会话、控件、混排、布局、手势和目录场景。依赖独立启动方式、窗口配置或进程生命周期的套件单独执行。单机可选 `--suite startup`、`geometry`、`occlusion`、`pages`、`lifecycle` 或 `swipe`。其中 `swipe` 同时验证 SwiftUI 和传统 AppDelegate 的中断处理。Flutter Android 的 `release` 只检查构建产物，无需设备。
 
+[生命周期套件](ios/lifecycle.e2e.ts)每条用例单独准备和清理宿主。应用发现取消测试在模拟器发现范围内临时监听一个空闲的本机端口，收到连接后再取消排队请求和正在执行的发现。采集中取消通过暂停并恢复当前应用验证。用例内的前后台切换、重启、旧引用拒绝仍受测试时限约束。
+
 ```sh
 pnpm e2e ios --suite input --device "$UDID"
 pnpm e2e ios --suite reconnect --device "$UDID"

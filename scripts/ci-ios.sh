@@ -10,6 +10,8 @@ fi
 # Overlap the workspace build with Xcode and device discovery. Booting iOS
 # while compiling native helpers was much slower on the hosted Macs.
 prepare_workspace() {
+  # Daemon startup waits for the first adb device list, even on an iOS-only runner.
+  if command -v adb >/dev/null; then adb start-server; fi
   pnpm install --frozen-lockfile
   node e2e/shared/build.ts
 }
