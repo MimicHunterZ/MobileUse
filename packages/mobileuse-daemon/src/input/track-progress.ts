@@ -1,9 +1,6 @@
-import { appendFileSync } from "node:fs";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { ActiveInput } from "./input-execution.ts";
 import type { PreparedTracks } from "./tracks.ts";
-
-const { CI138_TRACE } = process.env;
 
 export class TrackProgress {
   private readonly frames: PreparedTracks["frames"];
@@ -62,17 +59,6 @@ export class TrackProgress {
     deadlineMs: number,
     release: (contacts: string, timeoutMs: number) => Promise<boolean>,
   ): Promise<never> {
-    if (CI138_TRACE)
-      appendFileSync(
-        CI138_TRACE,
-        JSON.stringify({
-          source: "recover",
-          at: Date.now(),
-          deadlineMs,
-          message: error instanceof Error ? error.message : String(error),
-          contacts: !!this.contacts,
-        }) + "\n",
-      );
     if (!this.active || !this.contacts) throw error;
     const timeout = Math.max(200, deadlineMs - Date.now());
     const confirmed = await release(this.contacts, timeout).catch(() => false);
@@ -88,18 +74,6 @@ export class TrackProgress {
 
   finish(line: string, signal: AbortSignal, cleanup?: Promise<unknown>) {
     const reason = signal.reason instanceof RpcProtocolError ? signal.reason : undefined;
-    if (CI138_TRACE)
-      appendFileSync(
-        CI138_TRACE,
-        JSON.stringify({
-          source: "finish",
-          at: Date.now(),
-          line,
-          aborted: signal.aborted,
-          code: reason?.code,
-          time: this.elapsed,
-        }) + "\n",
-      );
     if (line === "expired" && this.next === 0) {
       this.contacts = undefined;
       this.input.report({ delivery: "not_sent" });
