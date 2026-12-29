@@ -1,8 +1,10 @@
+import { execFile } from "node:child_process";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { duplexPair } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
+import { promisify } from "node:util";
 import {
   IOS_EVAL_WORKER_THREAD_NAME,
   type JsonValue,
@@ -19,9 +21,17 @@ import { AppLink } from "../session/app-link.ts";
 import { type ConnectedApp, Registry } from "../session/registry.ts";
 import { executeEval } from "./execute.ts";
 import { executeIosEval, isMobileUseSdkSource, selectTargetFrame } from "./ios.ts";
-import { LldbDapClient } from "./lldb-dap.ts";
+import { LldbDapClient, lldbLookupError } from "./lldb-dap.ts";
 import { type FormatSwiftOptions, formatSwiftSnippet } from "./swift.ts";
 import { parseSwiftSnippet } from "./swift-parser.ts";
+
+it("distinguishes a timed-out debugger lookup from a tool that exits with an error", async () => {
+  const run = promisify(execFile);
+  const delayed = run(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { timeout: 50 });
+  await expect(delayed.catch(lldbLookupError)).resolves.toMatchObject({ code: "TIMEOUT" });
+  const failed = run(process.execPath, ["-e", "process.exit(1)"]);
+  await expect(failed.catch(lldbLookupError)).resolves.toMatchObject({ code: "UNSUPPORTED" });
+});
 
 function wrapSwiftSnippet(code: string, options: FormatSwiftOptions): string {
   return formatSwiftSnippet(parseSwiftSnippet(code), options, undefined);

@@ -11,6 +11,16 @@ const KILL_GRACE_MS = 500;
 
 let cachedLldbDap: Promise<string> | undefined;
 
+export function lldbLookupError(error: unknown): RpcProtocolError {
+  if (error instanceof Error && "killed" in error && error.killed) {
+    return new RpcProtocolError("TIMEOUT", "xcrun --find lldb-dap timed out");
+  }
+  return new RpcProtocolError(
+    "UNSUPPORTED",
+    `Failed to resolve lldb-dap (${error instanceof Error ? error.message : String(error)})`,
+  );
+}
+
 export async function resolveLldbDap(
   overridePath: string | undefined,
   signal: AbortSignal,
@@ -38,13 +48,7 @@ export async function resolveLldbDap(
     })
     .catch((err: unknown) => {
       cachedLldbDap = undefined;
-      if (err instanceof Error && "killed" in err && err.killed) {
-        throw new RpcProtocolError("TIMEOUT", "xcrun --find lldb-dap timed out");
-      }
-      throw new RpcProtocolError(
-        "UNSUPPORTED",
-        `Failed to resolve lldb-dap (${err instanceof Error ? err.message : String(err)})`,
-      );
+      throw lldbLookupError(err);
     });
   const wait = pendingReply<string>(signal, undefined);
   void cachedLldbDap.then(wait.resolve, wait.reject);

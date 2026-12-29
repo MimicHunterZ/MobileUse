@@ -30,6 +30,24 @@ selected_at=$SECONDS
 wait "$prepare_pid"
 prepare_pid=""
 
+# The pinned Xcode wrapper calls xcodebuild -runFirstLaunch on every version mismatch.
+# The successful device listing above already ran it. Keep the exact simctl it execs.
+simctl_bin=/Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Resources/bin/simctl
+if [[ -x "$simctl_bin" ]] && grep -Fqx 'exec "'"$simctl_bin"'" "${@}"' "$(xcrun --find simctl)"; then
+  tools=$(mktemp -d)
+  cat > "$tools/xcrun" <<'SH'
+#!/bin/bash
+if [[ "$1" != simctl ]]; then exec /usr/bin/xcrun "$@"; fi
+shift
+exec "$CI_SIMCTL" "$@"
+SH
+  chmod +x "$tools/xcrun"
+  export CI_SIMCTL="$simctl_bin" PATH="$tools:$PATH"
+  echo "[ci] using initialized $simctl_bin"
+else
+  echo "[ci] using Xcode's simctl launcher"
+fi
+
 # Use the daemon's own lookup once, before simulator startup can stall xcrun.
 if [[ "$CI_LLDB" == true ]]; then
   debugger=$(node --input-type=module <<'NODE'
