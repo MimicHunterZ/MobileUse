@@ -6,6 +6,7 @@
 #if DEBUG && TARGET_OS_IOS && TARGET_OS_SIMULATOR
 
 static char mountKey;
+NSNotificationName const MobileUseFlutterMountInvalidatedNotification = @"MobileUseFlutterMountInvalidated";
 
 // UIKit does not publish window changes through KVO. Replace only the Flutter class's implementation.
 static void trackAttachment(Class cls, SEL selector) {
@@ -14,7 +15,11 @@ static void trackAttachment(Class cls, SEL selector) {
     typedef void (*Setter)(id, SEL, id);
     Setter original = (Setter)method_getImplementation(method);
     IMP replacement = imp_implementationWithBlock(^(id object, id next) {
+        NSObject *token = objc_getAssociatedObject(object, &mountKey);
         objc_setAssociatedObject(object, &mountKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (token) {
+            [NSNotificationCenter.defaultCenter postNotificationName:MobileUseFlutterMountInvalidatedNotification object:token];
+        }
         original(object, selector, next);
     });
     class_replaceMethod(cls, selector, replacement, method_getTypeEncoding(method));

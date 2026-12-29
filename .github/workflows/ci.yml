@@ -1,5 +1,5 @@
 name: CI
-run-name: "AD - assess LLDB thread plans for Swift worker and UIView reattachment"
+run-name: "AE - Flutter iOS focus, two engines and remount with first-tap trace"
 
 on:
   # push:
@@ -47,8 +47,8 @@ jobs:
           node --input-type=module <<'NODE' | tee -a "$GITHUB_OUTPUT"
           import assert from 'node:assert/strict';
           import { workflowPlan } from './scripts/ci-changes.ts';
-          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/ios/eval.e2e.ts"]);
-          assert.deepEqual(gate.jobs.map(j=>j.id),['ios-26-0-eval']); const native=gate.jobs[0]; native.batches[0].only=['evaluates on worker and main threads without snapshots, accesses internal/private Swift state, and preserves handles across captures','mutates a live UIView while keeping frozen snapshot files intact, preserves writes before thrown errors, and tracks detach/reattach']; assert.deepEqual(mac.map(m=>m.prebuild),['Demo']); gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
+          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/flutter/catalog.e2e.ts","e2e/flutter/input.e2e.ts"]);
+          assert.deepEqual(gate.jobs.map(j=>j.id),['flutter-ios-26-0']); const f=gate.jobs[0]; const batch=f.batches[0]; assert.deepEqual(batch.suites,['catalog','input']); f.batches=[{...batch,suites:['catalog'],only:['groups 商品卡片与动作','form 表单与焦点','rebuild 引擎重建']},{...batch,suites:['input'],only:['capabilities 标准控件与自定义语义','dual 双引擎坐标','remount 重新挂载视图']}]; assert.equal(mac[0].flutter,true); gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
           assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","simulator"]);
           for (const [key, value] of Object.entries({ ...checks, gate, mac, installed, apk })) console.log(key + '=' + JSON.stringify(value));
           NODE
@@ -375,6 +375,7 @@ jobs:
           NODE_COMPILE_CACHE: *node-cache
           CI_IOS_BRIDGE: ${{ steps.bridge.outcome }}
           CI_LLDB: ${{ matrix.lldb }}
+          CI138_TRACE: ${{ runner.temp }}/ci138.jsonl
           CI_PREBUILD: ${{ matrix.prebuild }}
           MOBILEUSE_SKIP_FLUTTER_IOS_BUILD: ${{ steps.flutter-host.outcome == 'success' && '1' || '' }}
         run: |
@@ -382,15 +383,11 @@ jobs:
             export MOBILEUSE_E2E_TARBALL="$PWD/artifacts/npm/mimichunterz-mobileuse-$(cat VERSION).tgz"
             test -f "$MOBILEUSE_E2E_TARBALL"
           fi
-          printf '\nlog enable -T -p -a -f "%s" lldb process\n' "$RUNNER_TEMP/thread-plan.log" >> "$HOME/.lldbinit-lldb-dap"
           bash scripts/ci-ios.sh
-      - name: Inspect execution stops and expression thread plans
+      - name: Show input and subprocess activity
         if: always()
         run: |
-          file="$RUNNER_TEMP/thread-plan.log"
-          test -s "$file"
-          wc -l "$file"
-          grep -Ei 'RunThreadPlan|timed out|timeout|interrupt|SIGSTOP|running all threads' "$file" | cut -c1-300 || true
+          if [[ -s "$RUNNER_TEMP/ci138.jsonl" ]]; then cat "$RUNNER_TEMP/ci138.jsonl"; fi
       - *upload-proof
       - *upload-diagnostics
 

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { DeviceKey, Point } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { record } from "../ci138.ts";
 import type { IosDevice } from "../discovery/device.ts";
 import type { ConnectedApp } from "../session/registry.ts";
 import { DoubleTap } from "./doubletap.ts";
@@ -100,6 +101,7 @@ class Indigo {
     signal.throwIfAborted();
     if (this.closed) throw unavailable();
     const abort = () => {
+      record("helper-abort", { submitted: !!submission, pid: this.child.pid });
       if (submission) {
         // EOF interrupts the hold. Leave stdout open for the release receipt.
         this.child.stdin.end();
@@ -156,12 +158,16 @@ export class SimulatorInput implements InputBackend<IosDevice> {
     let client = this.clients.get(device.id);
     try {
       if (!client) {
+        record("xcode-select", {});
         const launch = await this.getLauncher(signal);
+        record("launch", {});
         signal.throwIfAborted();
         client = new Indigo(launch(device.id), () => this.clients.delete(device.id));
+        record("spawned", {});
         this.clients.set(device.id, client);
       }
       const line = await client.request(command, signal);
+      record("helper-complete", { command });
       return { client, line };
     } catch (error) {
       client?.close();
