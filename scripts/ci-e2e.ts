@@ -126,9 +126,7 @@ export function isInputPlanning(path: string) {
 export function isSwiftEval(path: string) {
   return (
     /^packages\/mobileuse-daemon\/src\/eval\/(ios|swift|lldb-dap)\.ts$/.test(path) ||
-    /^sdk\/ios\/Sources\/MobileUseTransport\/(MobileUseEvalBridge|EvalEncoder|SessionObjects)\.swift$/.test(
-      path,
-    )
+    path === "sdk/ios/Sources/MobileUseTransport/EvalEncoder.swift"
   );
 }
 
@@ -350,7 +348,13 @@ function targets(path: string): SuiteId[] | "full" {
       "flutter/input",
       "flutter/catalog",
     ];
-  if (isSwiftEval(path)) return ["ios/eval", "flutter/eval", "flutter/logs"];
+  if (
+    isSwiftEval(path) ||
+    /^sdk\/ios\/Sources\/MobileUseTransport\/(MobileUseEvalBridge|SessionObjects)\.swift$/.test(
+      path,
+    )
+  )
+    return ["ios/eval", "flutter/eval", "flutter/logs"];
   if (/^sdk\/ios\/Sources\/MobileUseTransport\/(JsonTree|JsonStreamWriter)\.swift$/.test(path))
     return [];
   // Console has no SDK. The startup probe only observes the link and launch mask, without RPC.

@@ -601,9 +601,12 @@ test("selects the Flutter consumers of each Eval runtime, including the Dart con
     { suites: ["eval"], only: [expect.stringMatching(/^enforces native vs Flutter/)] },
     { suites: ["logs"], only: [expect.stringMatching(/^reads a Flutter host/)] },
   ]);
-  for (const name of ["MobileUseEvalBridge", "EvalEncoder", "SessionObjects"]) {
+  expect(flutter("sdk/ios/Sources/MobileUseTransport/EvalEncoder.swift")).toEqual(flutter(swift));
+  for (const name of ["MobileUseEvalBridge", "SessionObjects"]) {
     const source = `sdk/ios/Sources/MobileUseTransport/${name}.swift`;
-    expect(flutter(source), name).toEqual(flutter(swift));
+    expect(flutter(source, swift), name).toEqual([
+      { app: "flutter", platform: "ios", suites: ["eval", "logs"] },
+    ]);
     expect(workflowPlan([source]).gate.iosBridge).toBe("flutter-ios-26-0");
   }
   expect(flutter(dart)).toMatchObject([

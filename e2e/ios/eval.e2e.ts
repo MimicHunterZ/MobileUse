@@ -273,6 +273,8 @@ return [before, after, app.applicationState == .active, first, second, inbox] as
     ),
   ).toEqual({ target: handle.handle, thread: "worker", value: [handle, true] });
   expect(cli(...evalArgs, "await Task.yield()")).toEqual({ thread: "worker", value: null });
+  expect(cli(...evalArgs, "nil").value).toBeNull();
+  expect(cli(...evalArgs, '"await"').value).toBe("await");
 }, 360_000);
 
 it("preserves async Swift nil, explicit Void returns, generic values, and multiple return paths", async () => {
