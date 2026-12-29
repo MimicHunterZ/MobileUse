@@ -54,11 +54,14 @@ test("all registered files select their own suite on every applicable host", () 
 test("prebuilds only Swift hosts that will be installed by this job", () => {
   const prebuild = (suite: string) =>
     macMatrix(devicePlan([`e2e/${suite}.e2e.ts`])).map((job) => job.prebuild);
-  expect(prebuild("ios/swipe")).toEqual(["Demo", "Demo"]);
+  expect(prebuild("ios/swipe")).toEqual(["Demo Lifecycle", "Demo Lifecycle"]);
   expect(prebuild("ios/eval")).toEqual(["Demo"]);
   expect(prebuild("ios/package")).toEqual(["Geometry", "Geometry"]);
+  expect(prebuild("ios/input")).toEqual(["Geometry LegacyGeometry", "Geometry LegacyGeometry"]);
   expect(prebuild("ios/identity")).toEqual(["Locate", "Locate"]);
-  expect(prebuild("ios/locate")).toEqual(["LocateScene", "LocateScene"]);
+  expect(prebuild("ios/locate")).toEqual(["LocateScene Locate", "LocateScene Locate"]);
+  const both = devicePlan(["e2e/ios/identity.e2e.ts", "e2e/ios/locate.e2e.ts"]);
+  expect(macMatrix(both).map((job) => job.prebuild)).toEqual(prebuild("ios/locate"));
   for (const suite of ["controls", "heartbeat", "layout", "mixed"])
     expect(prebuild(`ios/${suite}`)).toEqual(["Demo"]);
   expect(prebuild("ios/lifecycle")).toEqual(["Lifecycle"]);

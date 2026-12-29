@@ -35,7 +35,7 @@ if [[ -n "$CI_PREBUILD" ]]; then
   export MOBILEUSE_E2E_IOS_BUILDS="$builds"
   MOBILEUSE_E2E_DEVICE="$selected" node --input-type=module <<'NODE'
 import { build } from "./e2e/ios/host.ts";
-build(process.env.CI_PREBUILD);
+for (const host of process.env.CI_PREBUILD.split(" ")) build(host);
 NODE
 fi
 wait "$prepare_pid"
