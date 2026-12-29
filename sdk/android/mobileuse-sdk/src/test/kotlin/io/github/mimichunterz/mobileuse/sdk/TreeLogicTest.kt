@@ -121,22 +121,22 @@ class TreeLogicTest {
         // view.stateDescription > info.stateDescription > info.rangeInfo > ProgressBar default
         assertEquals(
             "view-state",
-            A11ySupport.resolveFallbackValue("view-state", "info-state", "5/10", "50/100"),
+            ViewSemantics.resolveFallbackValue("view-state", "info-state", "5/10", "50/100"),
         )
         assertEquals(
             "info-state",
-            A11ySupport.resolveFallbackValue(null, "info-state", "5/10", "50/100"),
+            ViewSemantics.resolveFallbackValue(null, "info-state", "5/10", "50/100"),
         )
         assertEquals(
             "5/10",
-            A11ySupport.resolveFallbackValue(null, null, "5/10", "50/100"),
+            ViewSemantics.resolveFallbackValue(null, null, "5/10", "50/100"),
         )
         assertEquals(
             "50/100",
-            A11ySupport.resolveFallbackValue(null, null, null, "50/100"),
+            ViewSemantics.resolveFallbackValue(null, null, null, "50/100"),
         )
         assertNull(
-            A11ySupport.resolveFallbackValue(null, null, null, null),
+            ViewSemantics.resolveFallbackValue(null, null, null, null),
         )
     }
 }
