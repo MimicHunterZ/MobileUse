@@ -23,6 +23,19 @@ final class Lifecycle: UIResponder, UIApplicationDelegate {
         let root = UIViewController()
         root.view.backgroundColor = .systemBackground
         toggle.accessibilityIdentifier = "toggle"
+        let trace = FileManager.default.temporaryDirectory.appendingPathComponent("events-\(getpid())")
+        try! Data().write(to: trace)
+        func track(_ event: String) {
+            let handle = try! FileHandle(forWritingTo: trace)
+            handle.seekToEndOfFile()
+            handle.write(Data("\(Date().timeIntervalSince1970 * 1000) \(event)\n".utf8))
+            handle.closeFile()
+        }
+        for (name, event) in [("down", UIControl.Event.touchDown), ("up", .touchUpInside), ("change", .valueChanged)] {
+            toggle.addAction(UIAction { [weak self] _ in
+                track("\(name) \(self?.toggle.isOn == true)")
+            }, for: event)
+        }
         field.accessibilityIdentifier = "field"
         field.text = "Draft"
         field.borderStyle = .roundedRect
@@ -37,6 +50,15 @@ final class Lifecycle: UIResponder, UIApplicationDelegate {
         }, for: .editingDidEndOnExit)
         scroll.addSubview(marker)
         root.view.addSubview(toggle)
+        if CommandLine.arguments.contains("-competingDoubleTap") {
+            let twice = UITapGestureRecognizer()
+            twice.numberOfTapsRequired = 2
+            twice.delaysTouchesBegan = true
+            twice.delaysTouchesEnded = true
+            root.view.addGestureRecognizer(twice)
+            toggle.gestureRecognizers?.forEach { $0.require(toFail: twice) }
+            track("competing \(toggle.gestureRecognizers?.count ?? 0)")
+        }
         root.view.addSubview(field)
         root.view.addSubview(scroll)
         window.rootViewController = root

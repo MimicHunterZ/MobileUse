@@ -113,34 +113,15 @@ CGPoint normalizedPoint(Viewport screen, double x, double y) {
     }
 }
 
-BOOL delayGestureAck;
-void reportGestureEvent(const char *event, int result, int marker, double remaining) {
-    const char *path = getenv("CI138_TRACE");
-    if (!path) return;
-    FILE *f = fopen(path, "a");
-    if (!f) return;
-    fprintf(f, "{\"source\":\"%s\",\"pid\":%d,\"at\":%.3f,\"result\":%d,\"marker\":%d,\"remaining\":%.3f}\n",
-            event, getpid(), NSDate.date.timeIntervalSince1970 * 1000, result, marker, remaining);
-    fclose(f);
-}
-
 HIDResult sendEvent(id client, void *message, dispatch_time_t deadline) {
-    BOOL lag = delayGestureAck;
-    delayGestureAck = NO;
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     __block BOOL success = NO;
     [client sendWithMessage:message freeWhenDone:YES completionQueue:dispatch_get_global_queue(0, 0)
                 completion:^(NSError *error) {
-        if (lag) {
-            reportGestureEvent("delay-ack", error == nil, 0, 0);
-            usleep(180000);
-        }
         success = error == nil;
         dispatch_semaphore_signal(done);
     }];
-    long waited = dispatch_semaphore_wait(done, deadline);
-    if (waited || !success) reportGestureEvent("hid-failed", waited != 0, lag, 0);
-    if (waited) return HIDTimedOut;
+    if (dispatch_semaphore_wait(done, deadline) != 0) return HIDTimedOut;
     return success ? HIDAcknowledged : HIDFailed;
 }
 

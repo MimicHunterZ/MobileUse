@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
-import { beforeAll, test } from "vitest";
+import { beforeAll, expect, test } from "vitest";
 import { parseMobileUseJson } from "../shared/cli.ts";
 import {
   checkedDiff,
@@ -13,11 +13,10 @@ import {
   one,
   ref,
   run,
+  saved,
   walk,
 } from "./fixture.ts";
 import { device, install } from "./host.ts";
-
-const { CI138_TRACE } = process.env;
 
 beforeAll(() => {
   install(device, "Demo");
@@ -53,12 +52,13 @@ test("SwiftUI horizontal drag and vertical scroll", () =>
     assert(events.includes("纵拖") || after < initial);
     rmSync(file);
   }));
-test.each(["swipe", "gesture", "gestureAck"])(
+test.each(["swipe", "gesture", "competing"])(
   "UIKit %s interruption, lock expiry and recovery",
   (kind) =>
-    run("Lifecycle", [], async (session) => {
+    run("Lifecycle", kind === "competing" ? ["-competingDoubleTap"] : [], async (session) => {
       const { tree, mobileuse, bundle, pid, query, expand } = session;
       const pan = dataFile(device, bundle, `pan-${pid}`);
+      const events = dataFile(device, bundle, `events-${pid}`);
       rmSync(pan, { force: true });
       let view = tree();
       const scroll = () =>
@@ -78,10 +78,7 @@ test.each(["swipe", "gesture", "gestureAck"])(
       view = tree();
       assert(node(view, "marker").bounds.y < marker.bounds.y);
       for (const action of ["cancel", "timeout", "unlock", "expiry", "disconnect"] as const) {
-        if (kind === "gestureAck") {
-          if (action !== "timeout") continue;
-          writeFileSync(`${CI138_TRACE}.delay`, "yes");
-        }
+        if (kind === "competing" && action !== "cancel") break;
         const lock = (...args: string[]) => {
           session.lock = mobileuse("lock", "-d", device, ...args).lockId;
         };
@@ -92,7 +89,7 @@ test.each(["swipe", "gesture", "gestureAck"])(
         const helper = action === "disconnect" ? helperPid(mobileuse, device) : 0;
         rmSync(pan, { force: true });
         const args =
-          kind === "swipe"
+          kind !== "gesture"
             ? [
                 "swipe",
                 scroll(),
@@ -139,7 +136,7 @@ test.each(["swipe", "gesture", "gestureAck"])(
             baseline = checkedDiff(data, view);
           } else if (action !== "cancel") {
             const { error } = JSON.parse(body);
-            console.log("diagnostic", kind, action, body);
+            console.log("interrupt", kind, action, body);
             assert.equal(
               error.code,
               { timeout: "TIMEOUT", unlock: "LOCK_REQUIRED", disconnect: "DISCONNECTED" }[action],
@@ -150,12 +147,46 @@ test.each(["swipe", "gesture", "gestureAck"])(
           if (proc.exitCode === null && !proc.killed) proc.kill();
         }
         const toggle = node(view, "toggle");
+        const started = Date.now();
         const delta = checkedDiff(query("tap", ref(toggle)), baseline);
-        assert.notEqual(delta.changed[ref(toggle)].state.checked, toggle.state.checked);
+        const changed = delta.changed[ref(toggle)];
+        const captured = node(saved(delta), "toggle");
+        console.log(
+          "recovery",
+          JSON.stringify({
+            kind,
+            action,
+            started,
+            replied: Date.now(),
+            ref: ref(toggle),
+            previous: toggle.state.checked,
+            captured: captured.state.checked,
+            current: changed?.state?.checked,
+            changes: Object.keys(delta.changed),
+          }),
+        );
+        if (!changed?.state) {
+          const actual = node(tree(), "toggle");
+          console.log(
+            "observed",
+            ref(actual),
+            actual.state.checked,
+            Date.now(),
+            readFileSync(events, "utf8"),
+          );
+        }
+        if (kind === "competing") {
+          assert.equal(ref(captured), ref(toggle));
+          assert.equal(changed?.state?.checked ?? toggle.state.checked, captured.state.checked);
+          await expect.poll(() => readFileSync(events, "utf8").includes(" change ")).toBe(true);
+        } else {
+          assert.notEqual(delta.changed[ref(toggle)].state.checked, toggle.state.checked);
+        }
         if (action === "disconnect") assert.notEqual(helperPid(mobileuse, device), helper);
         view = tree();
         assert.notEqual(node(view, "toggle").state.checked, toggle.state.checked);
       }
       rmSync(pan);
+      console.log("trace", kind, readFileSync(events, "utf8"));
     }),
 );
