@@ -22,7 +22,8 @@ import {
   sessionClosedError,
   throwIfEvalSessionClosed,
 } from "./control.ts";
-import { formatDartSnippet, parseDartSnippet } from "./dart.ts";
+import { formatDartSnippet } from "./dart.ts";
+import { parseDartSnippet } from "./dart-parser.ts";
 import { resolveBridgeContext } from "./flutter-bridge.ts";
 import type { FrontendLease, FrontendServerPool } from "./flutter-frontend.ts";
 import {

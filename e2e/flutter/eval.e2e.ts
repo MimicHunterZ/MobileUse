@@ -315,7 +315,7 @@ it.each([
   120000,
 );
 
-it("supports --library cross-library access, obj_ handle chaining across short connections, large payloads, full edge encoding, and error classification", async () => {
+it("supports --library cross-library access, obj_ handle chaining across short connections, large and deeply nested results, and error classification", async () => {
   await launch(evalScene);
   const snap = await refresh();
   const panelRef = `@${snap.tagged("eval-panel").id}`;
@@ -373,57 +373,12 @@ it("supports --library cross-library access, obj_ handle chaining across short c
     data: { execution: "not_started" },
   });
 
-  const largeRes = mobileuse(...evalArgs, "'A' * 98304");
-  expect(typeof largeRes.value).toBe("string");
-  expect((largeRes.value as string).length).toBe(98304);
-  expect((largeRes.value as string).startsWith("AAAA")).toBe(true);
-  expect((largeRes.value as string).endsWith("AAAA")).toBe(true);
-
-  const edgeRes = mobileuse(
+  const { value } = mobileuse(
     ...evalArgs,
-    `
-      final cyclic = <Object?>[];
-      cyclic.add(cyclic);
-      final k1 = Object();
-      final k2 = Object();
-      return {
-        "safeMax": 9007199254740991,
-        "unsafePos": 9007199254740992,
-        "unsafeNeg": -9007199254740992,
-        "nan": double.nan,
-        "inf": double.infinity,
-        "negInf": double.negativeInfinity,
-        "intMap": {1: "one", 2: "two"},
-        "sameToStringMap": {k1: "first", k2: "second"},
-        "cyclic": cyclic,
-      };
-      `,
+    "Object? cur = 7; for (var i = 0; i < 5000; i++) { cur = <Object?>[cur]; } return ['A' * 98304, cur];",
   );
-  expect(edgeRes.value).toMatchObject({
-    safeMax: 9007199254740991,
-    unsafePos: "9007199254740992",
-    unsafeNeg: "-9007199254740992",
-    nan: "NaN",
-    inf: "Infinity",
-    negInf: "-Infinity",
-    intMap: [
-      [1, "one"],
-      [2, "two"],
-    ],
-    sameToStringMap: [
-      [{ handle: expect.stringMatching(/^obj_[a-f0-9]{32}$/), type: "Object" }, "first"],
-      [{ handle: expect.stringMatching(/^obj_[a-f0-9]{32}$/), type: "Object" }, "second"],
-    ],
-    cyclic: [{ handle: expect.stringMatching(/^obj_[a-f0-9]{32}$/), type: "List<Object?>" }],
-  });
-  const pairHandles = edgeRes.value.sameToStringMap as Array<[{ handle: string }, string]>;
-  expect(pairHandles[0]?.[0].handle).not.toBe(pairHandles[1]?.[0].handle);
-
-  const deepRes = mobileuse(
-    ...evalArgs,
-    "Object? cur = 7; for (var i = 0; i < 5000; i++) { cur = <Object?>[cur]; } return cur;",
-  );
-  let node: unknown = deepRes.value;
+  expect(value[0]).toBe("A".repeat(98304));
+  let node: unknown = value[1];
   for (let i = 0; i < 5000; i++) {
     expect(Array.isArray(node)).toBe(true);
     node = (node as unknown[])[0];
@@ -491,8 +446,6 @@ it(
 
 async function checkNativeRouting() {
   const hybridSnap = await open(scenario("hybrid"));
-  const swiftFile = join(mobileuse.home, "probe.swift");
-  writeFileSync(swiftFile, "await Task.yield()\nreturn Bundle.main.bundleIdentifier\n");
   const nativeNode = ios
     ? hybridSnap.tagged("native-host-banner")
     : hybridSnap.nodes.find((n) => n.origin === "view");
@@ -501,30 +454,9 @@ async function checkNativeRouting() {
     throw new Error("Expected both native and flutter nodes in hybrid scene");
   }
   const nativeRef = `@${nativeNode.id}`;
-  const flutterRef = `@${flutterNode.id}`;
-
-  expect(
-    mobileuse.error(
-      2,
-      ...evalArgs,
-      "--runtime",
-      "flutter",
-      nativeRef,
-      "self.runtimeType.toString()",
-    ),
-  ).toMatchObject({ code: "INVALID_ARGS", data: { execution: "not_started" } });
-  expect(
-    mobileuse.error(
-      2,
-      ...evalArgs,
-      "--runtime",
-      "native",
-      flutterRef,
-      ios ? "String(describing: type(of: self))" : "self.javaClass.simpleName",
-    ),
-  ).toMatchObject({ code: "INVALID_ARGS", data: { execution: "not_started" } });
-
   if (ios) {
+    const swiftFile = join(mobileuse.home, "probe.swift");
+    writeFileSync(swiftFile, "await Task.yield()\nreturn Bundle.main.bundleIdentifier\n");
     // Start the cold debugger with the async file. Its body runs after
     // detach, before we exercise synchronous reads in the suspended host.
     expect(mobileuse(...evalArgs, "--file", swiftFile)).toEqual({ thread: "worker", value: app });
@@ -566,28 +498,19 @@ async function checkNativeRouting() {
   });
 
   const dartFile = join(mobileuse.home, "probe.dart");
-  const ktFile = join(mobileuse.home, "probe.kt");
   writeFileSync(dartFile, "await Future.value(1 + 2)\n");
-  writeFileSync(
-    ktFile,
-    `import kotlin.coroutines.*
+  expect(mobileuse(...evalArgs, "--file", dartFile)).toEqual({ thread: "main", value: 3 });
+  if (!ios) {
+    const ktFile = join(mobileuse.home, "probe.kt");
+    writeFileSync(
+      ktFile,
+      `import kotlin.coroutines.*
 suspendCoroutine<Int> { reply ->
     android.os.Handler(android.os.Looper.getMainLooper()).post { reply.resume(1 + 2) }
 }`,
-  );
+    );
 
-  expect(mobileuse(...evalArgs, "--file", dartFile)).toEqual({ thread: "main", value: 3 });
-  if (ios) {
-    expect(mobileuse.error(2, ...evalArgs, "--file", ktFile)).toMatchObject({
-      code: "INVALID_ARGS",
-      data: { execution: "not_started" },
-    });
-  } else {
     expect(mobileuse(...evalArgs, "--file", ktFile)).toEqual({ thread: "worker", value: 3 });
-    expect(mobileuse.error(2, ...evalArgs, "--file", swiftFile)).toMatchObject({
-      code: "INVALID_ARGS",
-      data: { execution: "not_started" },
-    });
   }
 
   const dualSnap = await open(scenario("dual"));

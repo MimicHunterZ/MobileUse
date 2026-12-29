@@ -79,7 +79,10 @@ export function verifyJob(job: DeviceJob, evidence: Evidence) {
 
 export function verifyCI(
   gate: Gate,
-  needs: Record<string, { result: string; outputs?: { bridge?: string } }>,
+  needs: Record<
+    string,
+    { result: string; outputs?: { bridge?: string; swiftSnippet?: string; dartSnippet?: string } }
+  >,
   evidence: Evidence[],
   revision: string,
 ) {
@@ -95,6 +98,10 @@ export function verifyCI(
       required ? "success" : "skipped",
       `Unexpected job result: ${job}`,
     );
+  }
+  for (const step of ["swiftSnippet", "dartSnippet"] as const) {
+    if (gate[step])
+      assert.equal(needs["mac-host"]?.outputs?.[step], "success", `Missing ${step} compilation`);
   }
   const bridgeOwners = evidence.filter((item) => item.iosBridge === true).map((item) => item.id);
   const { ios } = needs;

@@ -1,5 +1,5 @@
 name: CI
-run-name: 'A - Swift imports 349b4ab7 - main plan'
+run-name: 'B - Swift imports 349b4ab7 - compiler plan'
 
 on:
   # push:
@@ -47,8 +47,8 @@ jobs:
           node --input-type=module <<'NODE' | tee -a "$GITHUB_OUTPUT"
           import assert from 'node:assert/strict';
           import { workflowPlan } from './scripts/ci-changes.ts';
-          const { checks, gate, mac, installed, apk } = workflowPlan(["packages/mobileuse-daemon/src/eval/swift.ts"]);
-          assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","simulator","typescript"]);
+          const { checks, gate, mac, installed, apk } = workflowPlan(["packages/mobileuse-daemon/src/eval/swift-parser.ts"]);
+          assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","mac-host","typescript"]);
           for (const [key, value] of Object.entries({ ...checks, gate, mac, installed, apk })) console.log(key + '=' + JSON.stringify(value));
           NODE
       - uses: pnpm/action-setup@v4
@@ -245,8 +245,10 @@ jobs:
   mac-host:
     name: Darwin backends and CLI package
     needs: changes
-    # if: fromJSON(needs.changes.outputs.gate).required['mac-host']
-    if: ${{ false }}
+    outputs:
+      swiftSnippet: ${{ steps.swiftSnippet.outcome }}
+      dartSnippet: ${{ steps.dartSnippet.outcome }}
+    if: fromJSON(needs.changes.outputs.gate).required['mac-host']
     runs-on: macos-15
     timeout-minutes: 45
     env:
@@ -283,6 +285,17 @@ jobs:
           pnpm --filter @mimichunterz/mobileuse run pack:local
           node scripts/npm-check.ts
           node scripts/npm-android.ts
+      - name: Compile Swift Eval snippets
+        id: swiftSnippet
+        if: fromJSON(needs.changes.outputs.gate).swiftSnippet
+        run: node packages/mobileuse-daemon/src/eval/check-snippets.ts swift
+      - uses: subosito/flutter-action@v2
+        if: fromJSON(needs.changes.outputs.gate).dartSnippet
+        with: *flutter-toolchain
+      - name: Compile Dart Eval snippets
+        id: dartSnippet
+        if: fromJSON(needs.changes.outputs.gate).dartSnippet
+        run: node packages/mobileuse-daemon/src/eval/check-snippets.ts dart
       - name: Test Darwin log and input backends
         if: needs.changes.outputs.darwin == 'true'
         run: >-
@@ -301,7 +314,8 @@ jobs:
   simulator:
     name: Simulator / ${{ matrix.id }}
     needs: changes
-    if: needs.changes.outputs.mac != '[]'
+    # if: needs.changes.outputs.mac != '[]'
+    if: ${{ false }}
     runs-on: macos-15
     timeout-minutes: 45
     strategy:

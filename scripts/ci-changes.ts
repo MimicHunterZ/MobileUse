@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import {
   isAndroidTouchHelper,
   isDocumentation,
+  isInputPlanning,
   isKotlinToolchain,
   planE2E,
   unmappedSuites,
@@ -33,6 +34,7 @@ function affected(path: string): readonly Check[] {
       "scripts/skills",
       "packages/cli/native",
     ) ||
+    isInputPlanning(path) ||
     isKotlinToolchain(path) ||
     ["packages/cli/src/skill.ts", "scripts/npm-check.ts", "scripts/npm-android.ts"].includes(path)
   )
@@ -133,6 +135,17 @@ export function workflowPlan(paths: string[]) {
   const apk = plan.jobs.filter((job) => job.runtime === "offline").map(({ id }) => ({ id }));
   const android = plan.jobs.some((job) => job.id === "android-device");
   const flutter = checks.dart || checks.flutter_android;
+  const both =
+    plan.full ||
+    paths.some((path) =>
+      /^packages\/mobileuse-daemon\/src\/eval\/(check-snippets|comments)\.ts$/.test(path),
+    );
+  const swiftSnippet =
+    both ||
+    paths.some((path) => /^packages\/mobileuse-daemon\/src\/eval\/swift(-parser)?\.ts$/.test(path));
+  const dartSnippet =
+    both ||
+    paths.some((path) => /^packages\/mobileuse-daemon\/src\/eval\/dart(-parser)?\.ts$/.test(path));
   const required = {
     changes: true,
     typescript: !checks.docs_only,
@@ -140,7 +153,7 @@ export function workflowPlan(paths: string[]) {
     ios: checks.ios,
     "flutter-aar": flutter,
     flutter,
-    "mac-host": checks.darwin || checks.tarball,
+    "mac-host": checks.darwin || checks.tarball || swiftSnippet || dartSnippet,
     "android-device": android,
     apk: apk.length > 0,
     simulator: mac.length > 0,
@@ -148,6 +161,8 @@ export function workflowPlan(paths: string[]) {
   };
   const gate = {
     required,
+    swiftSnippet,
+    dartSnippet,
     jobs: plan.jobs,
     // Reuse the Flutter SDK already installed for iOS E2E whenever possible.
     // A Swift-only change must still compile the bridge without booting iOS.
@@ -166,6 +181,8 @@ function report(paths: string[], workflow: ReturnType<typeof workflowPlan>) {
   const lines = [
     `**${scope}**`,
     "",
+    ...(workflow.gate.swiftSnippet ? ["Swift Eval compilation on `mac-host`", ""] : []),
+    ...(workflow.gate.dartSnippet ? ["Dart Eval compilation on `mac-host`", ""] : []),
     ...(workflow.gate.iosBridge
       ? [`Swift bridge compilation: \`${workflow.gate.iosBridge}\``, ""]
       : []),

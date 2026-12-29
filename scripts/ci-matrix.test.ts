@@ -287,7 +287,10 @@ function coverage(gate: Gate, sdkBridge = gate.iosBridge === "ios") {
       name,
       {
         result: active ? "success" : "skipped",
-        outputs: { bridge: name === "ios" && sdkBridge ? "success" : "skipped" },
+        outputs: {
+          bridge: name === "ios" && sdkBridge ? "success" : "skipped",
+          ...(name === "mac-host" && { swiftSnippet: "success", dartSnippet: "success" }),
+        },
       },
     ]),
   );
@@ -436,6 +439,139 @@ test("samples only behind full Android instrumentation and lets a direct catalog
   expect(catalog("e2e/ios/PathCheck.swift", "e2e/ios/catalog.ts")?.only).toBeUndefined();
 });
 
+test("checks emitters on Linux and selects each changed output by its runtime", () => {
+  const emitter = "protocol/codegen/swift/codec.ts";
+  for (const file of [
+    emitter,
+    "protocol/codegen/plan.ts",
+    "protocol/codegen/templates/kotlin/JsonParser.kt",
+    "protocol/codegen/generation.test.ts",
+    "packages/protocol/src/protocol.test.ts",
+    "scripts/ci-matrix.test.ts",
+  ]) {
+    const { gate, plan } = workflowPlan([file]);
+    expect(plan.jobs, file).toEqual([]);
+    expect(
+      Object.entries(gate.required)
+        .filter(([, required]) => required)
+        .map(([name]) => name),
+    ).toEqual(["changes", "typescript"]);
+  }
+  for (const output of [
+    "sdk/ios/Sources/MobileUseTransport/GeneratedTransport.swift",
+    "sdk/android/mobileuse-transport/src/main/kotlin/GeneratedTransport.kt",
+    "sdk/flutter/mobileuse_flutter/lib/src/generated_protocol.dart",
+  ]) {
+    const expected = workflowPlan([output]);
+    expect(expected.plan.jobs.length).toBeGreaterThan(0);
+    expect(workflowPlan([emitter, output])).toEqual(expected);
+  }
+  for (const shared of [
+    "protocol/schema/ui.ts",
+    "protocol/codegen/generate.ts",
+    "protocol/codegen/targets.ts",
+    "scripts/ci-matrix.ts",
+    "unmapped",
+  ]) {
+    expect(workflowPlan([emitter, shared]).plan.full, shared).toBe(true);
+  }
+});
+
+test("runs query and gesture rules without devices, preserving package and platform checks", () => {
+  const daemon = "packages/mobileuse-daemon/src";
+  const cli = "packages/cli/src";
+  for (const file of [
+    `${cli}/commands/find.ts`,
+    `${cli}/definitions/tree.ts`,
+    `${daemon}/snapshot/find.ts`,
+    `${daemon}/snapshot/changes.ts`,
+    `${daemon}/tree/tree-diff.ts`,
+  ]) {
+    expect(workflowPlan([file]).plan.jobs, file).toEqual([]);
+    expect(runs(file, `${daemon}/snapshot/snapshot-store.ts`)).toContain("api-35 android/input");
+  }
+  for (const file of [
+    `${cli}/commands/input.ts`,
+    `${cli}/definitions/input.ts`,
+    `${cli}/definitions/gestures.ts`,
+    ...["tracks", "input-display", "input-gesture", "swipe", "tap-point"].map(
+      (name) => `${daemon}/input/${name}.ts`,
+    ),
+  ]) {
+    const plan = workflowPlan([file]);
+    expect(plan.plan.jobs, file).toEqual([]);
+    expect(plan.checks.tarball).toBe(true);
+    for (const host of ["adb-input", "simulator-input", "track-progress"]) {
+      const platform = `${daemon}/input/${host}.ts`;
+      expect(runs(file, platform)).toEqual(runs(platform));
+      expect(runs(platform).length).toBeGreaterThan(0);
+    }
+  }
+});
+
+test("checks Eval arguments locally and keeps the platform checks for mixed changes", () => {
+  const cli = "packages/cli/src/commands/eval.ts";
+  const parser = "packages/mobileuse-daemon/src/eval/comments.ts";
+  for (const file of [cli, "packages/cli/src/definitions/eval.ts", parser]) {
+    const { gate, plan } = workflowPlan([file]);
+    expect(gate.required.typescript).toBe(true);
+    expect(plan.jobs, file).toEqual([]);
+    expect(runs(file, "e2e/ios/eval.e2e.ts")).toEqual(["26-0 ios/eval"]);
+  }
+  expect(runs(cli, "packages/mobileuse-daemon/src/eval/execute.ts")).toEqual([
+    "26-0 flutter/eval",
+    "26-0 ios/eval",
+    "api-35 android/eval",
+  ]);
+});
+
+test("selects the Flutter consumers of each Eval runtime, including the Dart console", () => {
+  const swift = "packages/mobileuse-daemon/src/eval/lldb-dap.ts";
+  const dart = "packages/mobileuse-daemon/src/eval/dart.ts";
+  const flutter = (...files: string[]) =>
+    devicePlan(files).jobs.find((j) => j.id === "flutter-ios-26-0")?.batches;
+  expect(flutter(swift)).toMatchObject([
+    { suites: ["eval"], only: [expect.stringMatching(/^enforces native vs Flutter/)] },
+    { suites: ["logs"], only: [expect.stringMatching(/^reads a Flutter host/)] },
+  ]);
+  expect(flutter(dart)).toMatchObject([
+    { suites: ["eval"] },
+    { suites: ["input"], only: ["dual 双引擎坐标", "remount 重新挂载视图"] },
+    { suites: ["logs"], only: [expect.stringMatching(/^captures Dart standard streams/)] },
+  ]);
+  expect(flutter(dart)?.[0]?.only).toBeUndefined();
+  expect(flutter(swift, dart)?.[0]).toEqual({
+    app: "flutter",
+    platform: "ios",
+    suites: ["eval", "logs"],
+  });
+  for (const file of ["VERSION", "e2e/flutter/logs.e2e.ts"])
+    expect(flutter(dart, file)?.find((b) => b.suites.includes("logs"))?.only).toBeUndefined();
+});
+
+test.each(["swift", "dart"])(
+  "checks pure %s parsing on the host and requires compiler evidence",
+  (language) => {
+    const file = `packages/mobileuse-daemon/src/eval/${language}-parser.ts`;
+    const { gate } = workflowPlan([file]);
+    expect(gate.jobs).toEqual([]);
+    expect(gate.required["mac-host"]).toBe(true);
+    const { needs, evidence } = coverage(gate);
+    const key = `${language}Snippet`;
+    const missing = { ...needs, "mac-host": { result: "success", outputs: {} } };
+    expect(() => verifyCI(gate, missing, evidence, "sha")).toThrow(key);
+    verifyCI(
+      gate,
+      { ...needs, "mac-host": { result: "success", outputs: { [key]: "success" } } },
+      evidence,
+      "sha",
+    );
+    const wrapper = file.replace("-parser", "");
+    expect(runs(file, wrapper)).toEqual(runs(wrapper));
+    expect(runs(wrapper).length).toBeGreaterThan(0);
+  },
+);
+
 test("script-only edits cover each language while an Eval change takes priority per host", () => {
   const script = "packages/cli/src/code-mode/execution.ts";
   function evalBatches(...paths: string[]) {
@@ -468,7 +604,12 @@ test("script-only edits cover each language while an Eval change takes priority 
   expect(runs(script, "e2e/shared/logs.ts")).toContain("26-0 flutter/logs");
   const ios = evalBatches("e2e/ios/eval.e2e.ts");
   expect(ios.filter((b) => !b.only).map((b) => b.app)).toEqual(["ios"]);
-  for (const path of ["packages/cli/src/commands/eval.ts", "e2e/shared/eval.ts", "VERSION"]) {
+  expect(evalBatches("packages/cli/src/commands/eval.ts")).toEqual(scoped);
+  for (const path of [
+    "packages/mobileuse-daemon/src/eval/execute.ts",
+    "e2e/shared/eval.ts",
+    "VERSION",
+  ]) {
     const complete = evalBatches(path);
     expect(complete).toHaveLength(3);
     expect(

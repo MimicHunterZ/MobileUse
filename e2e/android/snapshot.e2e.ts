@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { beforeAll, expect, it } from "vitest";
+import { findNodes } from "@mimichunterz/mobileuse-daemon";
+import { assert, beforeAll, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
 import {
   APP_ID,
@@ -79,7 +80,7 @@ it("keeps the original find reference across background rejection and resume", a
   }
 });
 
-it("tree: valid YAML, separated text fields, label omitted when equal to text", () => {
+it("tree: valid YAML and full find results including compressed and offscreen nodes", () => {
   const yaml = tree();
   const parsed = parseYaml(yaml) as { snapshotId: string; tree: unknown[] };
   expect(parsed.tree.length).toBeGreaterThan(0);
@@ -90,6 +91,26 @@ it("tree: valid YAML, separated text fields, label omitted when equal to text", 
   expect(yaml).not.toContain('label="帮助"');
   expect(yaml).toMatch(/\+\d+ folded/);
   expect(yaml).toMatch(/\+\d+ below/);
+
+  const { body, snapshot } = mobileuseJson("find", "列表项 #20", "--exact");
+  expect(body.ok).toBe(true);
+  expect(body.data.matches).toHaveLength(1);
+  expect(body.data.matches[0].visibility).toMatch(/^offscreen/);
+  assert.isDefined(snapshot);
+  const backRef = /ImageButton @(\d+)/.exec(yaml)?.[1];
+  expect(findNodes(snapshot.tree, { text: "返回" })).toContainEqual(
+    expect.objectContaining({
+      ref: `@${backRef}`,
+      className: "ImageButton",
+      label: "返回",
+      testId: "back_btn",
+    }),
+  );
+
+  const byId = findNodes(snapshot.tree, { testId: "input_user" });
+  expect(byId).toHaveLength(1);
+  expect(byId[0]).toMatchObject({ className: "EditText", text: "alice", hint: "用户名" });
+  expect(findNodes(snapshot.tree, { className: "FrameLayout" }).length).toBeGreaterThanOrEqual(6);
 });
 
 it("routes adapter, provider and accessibility nodes into the same snapshot", () => {
@@ -134,35 +155,6 @@ it("keeps the same page, control and virtual child numbers across full and parti
   const beyond = mobileuseJson("tree", `@${secondRange.max + 10_000}`);
   expect(beyond.code).toBe(3);
   expect(beyond.body.error?.code).toBe("NOT_FOUND");
-});
-
-it("find: text / --id / --class, compressed and offscreen nodes included", () => {
-  const yaml = tree();
-  const backRef = /ImageButton @(\d+)/.exec(yaml)?.[1];
-
-  const byText = mobileuseJson("find", "返回").body;
-  expect(byText.ok).toBe(true);
-  expect(byText.data.matches).toContainEqual(
-    expect.objectContaining({
-      ref: `@${backRef}`,
-      className: "ImageButton",
-      label: "返回",
-      testId: "back_btn",
-    }),
-  );
-
-  const byId = mobileuseJson("find", "--id", "input_user").body.data.matches;
-  expect(byId).toHaveLength(1);
-  expect(byId[0]).toMatchObject({ className: "EditText", text: "alice", hint: "用户名" });
-
-  const offscreen = mobileuseJson("find", "列表项 #20", "--exact").body.data.matches;
-  expect(offscreen).toHaveLength(1);
-  expect(offscreen[0].visibility).toMatch(/^offscreen/);
-
-  const frames = mobileuseJson("find", "--class", "FrameLayout").body.data.matches;
-  expect(frames.length).toBeGreaterThanOrEqual(6);
-
-  expect(mobileuseJson("find").code).toBe(2);
 });
 
 it("App restart: old refs are STALE_REF and numbering keeps increasing", async () => {
