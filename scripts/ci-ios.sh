@@ -29,6 +29,33 @@ selected=$(xcrun simctl list devices available --json |
 selected_at=$SECONDS
 wait "$prepare_pid"
 prepare_pid=""
+
+# Use the daemon's own lookup once, before simulator startup can stall xcrun.
+if [[ "$CI_LLDB" == true ]]; then
+  debugger=$(node --input-type=module <<'NODE'
+import { execFileSync } from "node:child_process";
+import { resolveLldbDap } from "./packages/mobileuse-daemon/src/eval/lldb-dap.ts";
+const path = await resolveLldbDap(undefined, new AbortController().signal);
+execFileSync(path, ["--help"], { timeout: 180_000 });
+console.log(path);
+NODE
+  )
+  test -x "$debugger"
+  export MOBILEUSE_LLDB_DAP="$debugger"
+  echo "[ci] LLDB ready before boot after ${SECONDS}s"
+fi
+
+compile_eval_snippet() {
+  local language=$1 output=$2 owner started
+  owner=$(jq -r ".${language}Snippet" <<< "$CI_GATE")
+  if [[ "$owner" != "$CI_JOB" ]]; then return; fi
+  started=$SECONDS
+  node packages/mobileuse-daemon/src/eval/check-snippets.ts "$language"
+  export "$output=success"
+  echo "[ci] compiled $language before boot in $((SECONDS - started))s"
+}
+compile_eval_snippet swift CI_SWIFT_SNIPPET
+compile_eval_snippet dart CI_DART_SNIPPET
 udid=$selected
 export MOBILEUSE_E2E_DEVICE="$udid"
 echo "[ci] simulator selected after ${selected_at}s, starting boot after ${SECONDS}s"

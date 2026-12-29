@@ -51,19 +51,7 @@ if (!job) {
     );
     execFileSync("python3", ["-B", "scripts/ci-instrumentation.py"], { stdio: "inherit" });
   }
-  const compiled: Pick<Evidence, "swiftSnippet" | "dartSnippet"> = {};
-  for (const language of ["swift", "dart"] as const) {
-    const step = `${language}Snippet` as const;
-    if (gate[step] !== id) continue;
-    execFileSync(
-      process.execPath,
-      ["packages/mobileuse-daemon/src/eval/check-snippets.ts", language],
-      {
-        stdio: "inherit",
-      },
-    );
-    compiled[step] = true;
-  }
+  const { CI_SWIFT_SNIPPET, CI_DART_SNIPPET } = process.env;
   const runs = [];
   for (const [index, batch] of job.batches.entries()) {
     const plan = join(directory, `batch-${index}.json`);
@@ -83,7 +71,8 @@ if (!job) {
   }
   const evidence: Evidence = {
     id,
-    ...compiled,
+    ...(CI_SWIFT_SNIPPET === "success" && { swiftSnippet: true }),
+    ...(CI_DART_SNIPPET === "success" && { dartSnippet: true }),
     revision,
     runtime,
     ...(CI_IOS_BRIDGE === "success" && { iosBridge: true }),

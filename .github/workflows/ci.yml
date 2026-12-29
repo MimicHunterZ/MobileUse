@@ -339,16 +339,6 @@ jobs:
         id: bridge
         if: matrix.id == fromJSON(needs.changes.outputs.gate).iosBridge
         run: *check-ios-bridge
-      # The first tool lookup right after boot can stall for over a minute.
-      # Resolve and launch the debugger before starting CoreSimulator.
-      - name: Check LLDB before simulator boot
-        if: matrix.lldb
-        timeout-minutes: 3
-        run: |
-          debugger=$(xcrun --find lldb-dap)
-          test -x "$debugger"
-          "$debugger" --help > /dev/null
-          echo "[ci] LLDB ready after ${SECONDS}s"
       - name: Prepare pixel checks
         if: matrix.pixels
         run: command -v magick || brew install imagemagick
@@ -364,6 +354,7 @@ jobs:
       - name: Run selected simulator checks
         env:
           CI_IOS_BRIDGE: ${{ steps.bridge.outcome }}
+          CI_LLDB: ${{ matrix.lldb }}
           MOBILEUSE_SKIP_FLUTTER_IOS_BUILD: ${{ steps.flutter-host.outcome == 'success' && '1' || '' }}
         run: |
           if [[ "${{ matrix.tarball }}" == "true" ]]; then
