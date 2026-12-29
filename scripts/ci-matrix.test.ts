@@ -59,6 +59,12 @@ test("prebuilds only Swift hosts that will be installed by this job", () => {
   expect(prebuild("ios/package")).toEqual(["Geometry", "Geometry"]);
   expect(prebuild("ios/identity")).toEqual(["Locate", "Locate"]);
   expect(prebuild("ios/locate")).toEqual(["LocateScene", "LocateScene"]);
+  for (const suite of ["controls", "heartbeat", "layout", "mixed"])
+    expect(prebuild(`ios/${suite}`)).toEqual(["Demo"]);
+  expect(prebuild("ios/lifecycle")).toEqual(["Lifecycle"]);
+  expect(prebuild("ios/pages")).toEqual(["Pages"]);
+  expect(prebuild("ios/occlusion")).toEqual(["Occlusion", "Occlusion"]);
+  expect(prebuild("ios/startup")).toEqual(["", ""]);
   expect(prebuild("ios/logs")).toEqual([""]);
   expect(prebuild("flutter/eval")).toEqual([""]);
 });

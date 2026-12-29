@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readTimings } from "../e2e/shared/timing.ts";
 import type { Gate } from "./ci-changes.ts";
 import { type Evidence, saveEvidence, verifyJob } from "./ci-evidence.ts";
 
@@ -69,8 +70,10 @@ if (!job) {
     });
     runs.push(JSON.parse(readFileSync(receipt, "utf8")));
   }
+  const { MOBILEUSE_E2E_IOS_BUILDS: builds } = process.env;
   const evidence: Evidence = {
     id,
+    ...(builds && { buildTimings: readTimings(builds) }),
     ...(CI_SWIFT_SNIPPET === "success" && { swiftSnippet: true }),
     ...(CI_DART_SNIPPET === "success" && { dartSnippet: true }),
     revision,

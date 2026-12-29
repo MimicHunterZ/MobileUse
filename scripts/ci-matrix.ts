@@ -234,8 +234,21 @@ function firstSwiftHost(batches: Batch[]) {
   if (suites.includes("identity")) return "Locate";
   if (suites.some((s) => ["input", "package", "geometry", "reconnect"].includes(s)))
     return "Geometry";
-  if (suites.some((s) => ["catalog", "eval", "session", "swipe", "swiftui-tap"].includes(s)))
-    return "Demo";
+  const demo = [
+    "catalog",
+    "controls",
+    "eval",
+    "heartbeat",
+    "layout",
+    "mixed",
+    "session",
+    "swipe",
+    "swiftui-tap",
+  ];
+  if (suites.some((s) => demo.includes(s))) return "Demo";
+  if (suites.includes("lifecycle")) return "Lifecycle";
+  if (suites.includes("occlusion")) return "Occlusion";
+  if (suites.includes("pages")) return "Pages";
   return "";
 }
 

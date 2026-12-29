@@ -62,7 +62,9 @@ Swift 桥接编译和 [Eval 片段编译](../packages/mobileuse-daemon/src/eval/
 
 [路径规则](../scripts/ci-e2e.ts)决定受影响的套件，[设备矩阵](../scripts/ci-matrix.ts)决定宿主与系统版本。直接修改整套测试优先于场景抽样。新增套件时登记[平台和设备要求](../e2e/suites.ts)。移动或删除套件时，在路径规则的 `consumers` 中将旧路径指向接手的套件。确需撤销覆盖时显式登记空列表并写明原因。
 
-原生 Android 使用临时 API 35 x86_64 模拟器。Mac 上并行构建工作区并查找模拟器。首次枚举通过 Xcode 完成初始化。[准备脚本](../scripts/ci-ios.sh)确认启动脚本指向同一份 Apple `simctl` 后，本作业通过 `PATH` 查找的 `xcrun simctl` 直接运行该工具，避免每次调用都执行 `xcodebuild -runFirstLaunch`。
+原生 Android 使用临时 API 35 x86_64 模拟器。Mac 上并行构建工作区并查找模拟器。原生 iOS 作业在开机前编译[所选套件](../scripts/ci-matrix.ts)需要的一个 Debug 宿主。日志和启动套件使用各自的构建流程。编译结果在作业内跨批次复用，回执的 `buildTimings` 仅记录实际构建。安装和启动仍按批次进行。
+
+首次枚举通过 Xcode 完成初始化。[准备脚本](../scripts/ci-ios.sh)确认启动脚本指向同一份 Apple `simctl` 后，本作业通过 `PATH` 查找的 `xcrun simctl` 直接运行该工具，避免每次调用都执行 `xcodebuild -runFirstLaunch`。
 
 Flutter iOS 在开机前构建宿主并编译分配给该作业的片段。各批次复用本次构建，仍需安装、启动和核对应用回调。需要 LLDB 时提前查找调试器并运行 `--help`。同一作业内复用路径和符号索引，每次原生求值仍独立附加和断开。
 

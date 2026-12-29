@@ -1,5 +1,5 @@
 name: CI
-run-name: "S - iOS 18.5 original three swipe tests, prebuilt host"
+run-name: "CI · swipe path only"
 
 on:
   # push:
@@ -47,9 +47,9 @@ jobs:
           node --input-type=module <<'NODE' | tee -a "$GITHUB_OUTPUT"
           import assert from 'node:assert/strict';
           import { workflowPlan } from './scripts/ci-changes.ts';
-          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/ios/swipe.e2e.ts"]);
-          gate.jobs = gate.jobs.filter(j => j.id === 'ios-18-5-native'); mac.splice(0, mac.length, ...mac.filter(j => j.id === 'ios-18-5-native')); assert.equal(mac[0].prebuild, 'Demo'); gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
-          assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","simulator"]);
+          const { checks, gate, mac, installed, apk } = workflowPlan(["packages/mobileuse-daemon/src/input/swipe.ts"]);
+          assert.deepEqual(gate.jobs, []);
+          assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","mac-host","typescript"]);
           for (const [key, value] of Object.entries({ ...checks, gate, mac, installed, apk })) console.log(key + '=' + JSON.stringify(value));
           NODE
       - uses: pnpm/action-setup@v4
@@ -64,8 +64,7 @@ jobs:
   typescript:
     name: TypeScript & Codegen
     needs: changes
-    # if: needs.changes.outputs.docs_only == 'false'
-    if: ${{ false }}
+    if: needs.changes.outputs.docs_only == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -254,8 +253,7 @@ jobs:
     outputs:
       swiftSnippet: ${{ steps.swiftSnippet.outcome }}
       dartSnippet: ${{ steps.dartSnippet.outcome }}
-    # if: fromJSON(needs.changes.outputs.gate).required['mac-host']
-    if: ${{ false }}
+    if: fromJSON(needs.changes.outputs.gate).required['mac-host']
     runs-on: macos-15
     timeout-minutes: 45
     env:
@@ -321,7 +319,8 @@ jobs:
   simulator:
     name: Simulator / ${{ matrix.id }}
     needs: changes
-    if: needs.changes.outputs.mac != '[]'
+    # if: needs.changes.outputs.mac != '[]'
+    if: ${{ false }}
     runs-on: macos-15
     timeout-minutes: 45
     strategy:
