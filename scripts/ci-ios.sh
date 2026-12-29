@@ -12,6 +12,8 @@ fi
 prepare_workspace() {
   pnpm install --frozen-lockfile
   node e2e/shared/build.ts
+  # The daemon subscribes to adb before it opens its CLI socket, even on iOS.
+  if [[ "$CI_JOB" != *-startup ]]; then adb start-server; fi
 }
 mkdir -p artifacts
 MOBILEUSE_E2E_IOS_SETUP=$(mktemp -d "$PWD/artifacts/ios-setup.XXXXXX")
