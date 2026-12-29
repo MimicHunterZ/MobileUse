@@ -32,11 +32,12 @@ def inspect(host, variant):
                 for marker in ("mobileuse", "MobileUse", "MOBILEUSE_XML_2", "hiddenapibypass"):
                     assert marker not in name and not contains(data, marker), (apk, name, marker)
         else:
+            assert any(contains(data, "Lkotlin/KotlinVersion;") for data in dex), apk
             assert contains(manifest, "io.github.mimichunterz.mobileuse.sdk.MobileUseInitializer")
             assert any(contains(data, "Lio/github/mimichunterz/mobileuse/sdk/MobileUseSdk;") for data in dex)
             if host == "compose":
                 assert b"mobileuse.compose.ComposeProvider" in archive.read(PROVIDER)
-            elif variant == "debug":
+            elif host == "view" and variant == "debug":
                 assert contains(archive.read("resources.arsc"), "mobileuse_locate_xml_source")
                 assert any(contains(archive.read(n), "MOBILEUSE_XML_2|") for n in archive.namelist()
                            if n.startswith("res/") and n.endswith(".xml"))
@@ -66,6 +67,7 @@ def nodes(roots):
 
 def query(port, package, host):
     label = host.title() + " fixture"
+    origin = "view" if host == "kotlin" else host
     with socket.create_connection(("127.0.0.1", port), timeout=15) as conn, conn.makefile("rb") as stream:
         event = receive(stream)
         assert event["method"] == "session.hello"
@@ -81,7 +83,7 @@ def query(port, package, host):
             while response.get("method") == "session.foreground":
                 response = receive(stream)
             assert response["id"] == str(i) and "result" in response, response
-            if any(n["origin"] == host and label in (n.get("text"), n.get("label"))
+            if any(n["origin"] == origin and label in (n.get("text"), n.get("label"))
                    for n in nodes(response["result"]["roots"])):
                 print(f"{package}: automatic hello {VERSION}, ui.getTree found {label}, runtime.eval registered")
                 return
@@ -117,7 +119,7 @@ def probe(host, variant, apk):
 
 if not __debug__:
     raise RuntimeError("Python assertions must be enabled")
-for app in ("view", "compose"):
+for app in ("view", "kotlin", "compose"):
     inspect(app, "release")
     for build in (("debug", "misuse") if app == "view" else ("debug",)):
         path = inspect(app, build)

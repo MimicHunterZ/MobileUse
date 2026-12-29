@@ -2,7 +2,7 @@
 
 **Status: accepted**
 
-Android 原生 SDK、Flutter 的 Android 宿主和 Kotlin 片段以 Kotlin 2.0.0 为最低兼容目标。MobileUse 只在显式安装时准备固定版本的求值编译器。SDK 0.1.2 和当前守护进程仍沿用旧行为，实施与验收由 [#133](https://github.com/MimicHunterZ/MobileUse/issues/133) 跟踪。
+Android 原生 SDK、Flutter 的 Android 宿主和 Kotlin 片段以 Kotlin 2.0.0 为最低兼容目标。MobileUse 只在显式安装时准备固定版本的求值编译器。已发布的 0.1.2 沿用旧行为。[#133](https://github.com/MimicHunterZ/MobileUse/issues/133) 的实现见[运行时架构](../architecture/runtime.md#运行时与资源释放)。
 
 ## 为什么要分开管理
 
@@ -21,6 +21,10 @@ Android 原生 SDK、Flutter 的 Android 宿主和 Kotlin 片段以 Kotlin 2.0.0
 | 求值编译器 | 固定 Kotlin/JVM 2.0.21 及其运行依赖，包括编译器自身的 stdlib 2.0.21。使用 2.0 系列的修复版，避免依赖新编译器模拟旧语言模式 |
 | 片段编译与执行 | 语言和 API 2.0，编译类路径只有本机 Android 平台与 stdlib 2.0.0。D8 以同一份标准库作类路径，只发送片段及辅助代码的 DEX。宿主类加载器提供实际运行库 |
 
+[Flutter 插件](../../sdk/flutter/mobileuse_flutter/android/build.gradle.kts)由宿主 KGP 从源码构建。插件显式声明普通的 stdlib 2.0.0 依赖，避免 KGP 自动加入更高版本，并限制插件的语言和 API 为 2.0。实测 Kotlin 2.5.0 配 stdlib 2.0.0 时，依赖图正确的 APK 仍有 14 处 `TailCallAsyncStackTraceEntryKt` 调用和 256 处 `SpillingKt` 调用。只降到语言 2.4 会留下后者，API 24 上连握手消息都无法编码。
+
+Kotlin 2.5 已拒绝 API 2.0。从该版本起，通过 [Kotlin Build Tools API](https://kotlinlang.org/docs/build-tools-api.html) 仅为插件模块选择 2.4.20 编译器。App 的编译器、语言级别和运行库仍由宿主决定。这个接口需要显式启用实验性 API，KGP 支持的编译器版本有范围限制。更新 KGP 时要重跑[宿主对照](../../scripts/check-flutter-bridge.sh)，同时检查[最终 APK 的 Kotlin 引用](../../scripts/CheckKotlinRuntime.java)和设备握手。
+
 旧版 Flutter 3.35 工程使用 KGP 1.8.10 或 1.9.x 的接入承诺随此次变更结束，需明确迁移提示。[Flutter 3.35 新项目模板](https://github.com/flutter/flutter/blob/3.35.0/packages/flutter_tools/lib/src/android/gradle_utils.dart#L45) 已使用 2.1.0。[AndroidX Core 1.17](https://developer.android.com/jetpack/androidx/releases/core#1.17.0) 要求 KGP 2.0.0，[Sentry Replay](https://github.com/getsentry/sentry-java/blob/8.69.1/sentry-android-replay/build.gradle.kts#L47-L51) 仍显式保留语言与 API 1.9。选择 2.0 依据本项目的消费端验证和维护范围。[ADR 0007](0007-android-coroutines-rpc-lifecycle.md) 的协程生命周期与 Debug 隔离约定保持不变。
 
 ## 安装与执行
@@ -31,6 +35,12 @@ Android 原生 SDK、Flutter 的 Android 宿主和 Kotlin 片段以 Kotlin 2.0.0
 
 JDK、Android SDK 与 D8 由开发机提供。沿用[平台类路径与反射](0016-android-eval-platform-classpath.md)，无需读取宿主工程。继续选择本机已安装的最高可用数字版本平台和 Build Tools，JVM 目标为 17，D8 使用 `--min-api 24`。脱糖不补齐任意 Framework API。片段在 API 24 调用 API 26 才有的 `NotificationChannel` 时，保留实际异常和执行状态，由 Agent 核对副作用后选择替代办法。失败不回滚，执行结果未知时不得自动重放。
 
+## 升级边界
+
+已发布的 0.1.2 使用协议 1。异步求值和本次 Kotlin 工具链变更随协议 2 一起交付。CLI、守护进程和 SDK 沿用[统一协议握手](../architecture.md#协议与扩展边界)，只接受相同的协议号。
+
+不同提交的开发构建可能共用协议 2。早期开发版守护进程会继续使用系统 Kotlin，安装文件不会改变运行中的进程。切换源码构建时按[升级步骤](../../.agents/skills/mobileuse/references/daemon-stop.md)重启守护进程，同版补装文件只需重跑安装命令。
+
 ## 验证边界
 
-用真实片段模板、JDK 17、Android 37.1 平台和 D8 36.0.0 验证过所选组合。无需内部开关，`42`、`suspendCoroutine`、`callSuspend` 均生成面向 API 24 的 DEX。在 JVM 上用替身 Application、真实 Continuation 和 stdlib 2.0.0 验证了返回值与挂起恢复，`Uuid.generateV7()` 在编译期被拒绝。仍需用新发布产物、真实安装入口、Flutter 宿主和 Android ART 验收。
+用真实片段模板、JDK 17、Android 37.1 平台和 D8 36.0.0 验证过所选组合。无需内部开关，`42`、`suspendCoroutine`、`callSuspend` 均生成面向 API 24 的 DEX。在 JVM 上用替身 Application、真实 Continuation 和 stdlib 2.0.0 验证了返回值与挂起恢复，`Uuid.generateV7()` 在编译期被拒绝。集成验收见[发布消费测试](../../sdk/android/check-maven.py)、[安装包测试](../../scripts/npm-android.ts)和[设备求值套件](../../e2e/README.md#应用内求值)。

@@ -1,28 +1,26 @@
-import { existsSync, realpathSync } from "node:fs";
-import { readdir } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
+import { promisify } from "node:util";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { resolveMobileUsePaths } from "../paths.ts";
+import { compilerVersion, missingFile, verifiedKotlin } from "./kotlin-jars.ts";
 
-function kotlinHomes(): string[] {
-  const { KOTLIN_HOME, PATH, ProgramFiles } = process.env;
-  if (KOTLIN_HOME) return [KOTLIN_HOME];
-  const homes: string[] = [];
-  for (const dir of PATH?.split(delimiter) ?? []) {
-    if (!isAbsolute(dir)) continue;
-    const launcher = join(dir, process.platform === "win32" ? "kotlinc.bat" : "kotlinc");
-    if (!existsSync(launcher)) continue;
-    const home = dirname(dirname(realpathSync(launcher)));
-    homes.push(home, join(home, "libexec"));
-  }
-  const studio =
-    process.platform === "darwin"
-      ? "/Applications/Android Studio.app/Contents"
-      : process.platform === "win32"
-        ? join(ProgramFiles ?? "C:\\Program Files", "Android", "Android Studio")
-        : "/opt/android-studio";
-  homes.push(join(studio, "plugins", "Kotlin", "kotlinc"));
-  return homes;
+const run = promisify(execFile);
+
+function classpathRoot(root: string, setting: string) {
+  const path = resolve(root);
+  if (path.includes(delimiter))
+    throw new RpcProtocolError(
+      "COMPILE_ERROR",
+      `Set ${setting} to a directory without the Java classpath separator "${delimiter}". Current path: ${path}`,
+    );
+  return path;
+}
+
+export function kotlinDirectory(home: string) {
+  return join(classpathRoot(home, "MOBILEUSE_HOME"), "toolchains", "kotlin", compilerVersion);
 }
 
 function sdkHome() {
@@ -36,39 +34,60 @@ function sdkHome() {
 }
 
 async function latestJar(folder: string, name: string, pattern: RegExp) {
-  const versions = await readdir(folder).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") return [];
-    throw error;
-  });
-  const jar = versions
-    .filter((version) => pattern.test(version))
-    .sort((a, b) => b.localeCompare(a, "en", { numeric: true }))
-    .map((version) => join(folder, version, name))
-    .find((path) => existsSync(path));
-  if (!jar)
+  let failure: NodeJS.ErrnoException | undefined;
+  function unavailable(error: NodeJS.ErrnoException) {
+    if (!missingFile(error)) failure ??= error;
+    return undefined;
+  }
+  const versions = (await readdir(folder).catch(unavailable)) ?? [];
+  for (const version of versions
+    .filter((v) => pattern.test(v))
+    .sort((a, b) => b.localeCompare(a, "en", { numeric: true }))) {
+    const path = join(folder, version, name);
+    if ((await stat(path).catch(unavailable))?.isFile()) return path;
+  }
+  if (failure)
     throw new RpcProtocolError(
       "COMPILE_ERROR",
-      `Missing ${name} in ${folder}. Check ANDROID_HOME and the installed Android SDK.`,
+      `Check ANDROID_HOME and SDK permissions. ${failure.message}`,
     );
-  return jar;
+  throw new RpcProtocolError(
+    "COMPILE_ERROR",
+    `Missing ${name} in ${folder}. Check ANDROID_HOME and install Android SDK Platform and Build Tools.`,
+  );
 }
 
-export async function androidToolchain() {
-  const kotlin = kotlinHomes()
-    .map((home) => ({
-      compiler: join(home, "lib", "kotlin-compiler.jar"),
-      stdlib: join(home, "lib", "kotlin-stdlib.jar"),
-    }))
-    .find(({ compiler, stdlib }) => existsSync(compiler) && existsSync(stdlib));
-  if (!kotlin)
-    throw new RpcProtocolError(
-      "COMPILE_ERROR",
-      "Kotlin compiler not found. Set KOTLIN_HOME to the kotlinc installation directory.",
-    );
-  const sdk = sdkHome();
+export async function androidPlatformIssue(android: string, signal?: AbortSignal) {
+  const entry = "android/app/Application.class";
+  try {
+    const { stdout } = await run("jar", ["tf", android, entry], { signal, timeout: 15_000 });
+    if (!stdout.split(/\r?\n/).includes(entry)) throw new Error("Missing android.app.Application");
+    return "";
+  } catch (error) {
+    signal?.throwIfAborted();
+    return `Check jar on PATH, ANDROID_HOME and permissions, or reinstall the Android SDK Platform (${android}). ${error}`;
+  }
+}
+
+export async function androidSdk() {
+  const sdk = classpathRoot(sdkHome(), "ANDROID_HOME (Android SDK Platform and D8)");
   const [android, d8] = await Promise.all([
     latestJar(join(sdk, "platforms"), "android.jar", /^android-\d+(?:\.\d+)*$/),
     latestJar(join(sdk, "build-tools"), "lib/d8.jar", /^\d+(?:\.\d+)*$/),
   ]);
-  return { ...kotlin, android, d8 };
+  return { android, d8 };
+}
+
+export async function androidToolchain(
+  signal: AbortSignal,
+  home = resolveMobileUsePaths().homeDir,
+) {
+  const kotlin = await verifiedKotlin(kotlinDirectory(home), signal);
+  if (!kotlin) {
+    throw new RpcProtocolError(
+      "COMPILE_ERROR",
+      `Kotlin ${compilerVersion} toolchain missing or damaged. Run mobileuse setup android.`,
+    );
+  }
+  return { ...kotlin, ...(await androidSdk()) };
 }

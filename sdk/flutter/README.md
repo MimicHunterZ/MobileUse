@@ -34,8 +34,13 @@ Git 依赖应保留原 URL、固定 ref 和子目录 path。覆盖会影响整�
 
 ### Android（API 24+）
 
-- 安装 Android SDK Platform 35；插件以 JVM 17 为目标，JDK 需同时满足宿主 Gradle/AGP 要求。
-- AGP 8 或关闭内置 Kotlin 的 AGP 9 需在宿主应用 `org.jetbrains.kotlin.android`；标准 Flutter 模板已配置。Flutter 3.35 最低 Kotlin Gradle Plugin 1.8.10，已有 1.8.22 或 1.9.x 无需为接入升级。AGP 9 内置 Kotlin 无需额外应用 Kotlin 插件。
+以下 Kotlin 构建和求值规则从协议 2 起生效。用 `mobileuse --version` 核对协议。使用开发构建时，请让 CLI 和插件指向同一提交。
+
+- 安装 Android SDK Platform 35。插件以 JVM 17 为目标，JDK 需同时满足宿主 Gradle/AGP 要求。
+- 插件使用宿主工具链编译源码。AGP 8 或关闭内置 Kotlin 的 AGP 9 需在宿主应用 `org.jetbrains.kotlin.android`，最低 Kotlin Gradle Plugin（KGP）2.0.0。AGP 9 内置 Kotlin 无需额外应用插件。具体 Flutter、AGP 或业务依赖有更高要求时沿用更高下限。
+- 插件以 Kotlin 语言和 API 2.0 为基线。使用 KGP 2.5 时，Gradle 会为插件单独解析 [Kotlin 编译器 2.4.20](../../docs/adr/0026-android-kotlin-toolchain.md#版本与职责)，首次构建可能需要下载。App 仍用自己的编译器和标准库。
+- **旧工程迁移**。Flutter 3.35 仍受支持。使用 KGP 1.8.10、1.9.x 等 Kotlin 1.x 的项目需自行升级，检查 `android/settings.gradle(.kts)`、版本目录或旧工程的 `ext.kotlin_version`，在 `android/` 下[核对接入前后的 stdlib](../android/README.md#核对-kotlin-依赖)。无需因此提高 Android API 下限。
+- 仅在 Android 宿主执行 Kotlin 时需[安装求值工具链](../android/README.md#kotlin-片段编译)。无目标的 Dart 求值仍走 Flutter，主动选择 Kotlin 时用 `--runtime native`。
 - 若曾手动接入旧版 AAR、JAR、Dart 导入或 `installMobileUse()`，先移除旧接入，执行 `flutter clean` 后重新构建。
 
 ### iOS 模拟器（iOS 16+，SwiftPM / CocoaPods）

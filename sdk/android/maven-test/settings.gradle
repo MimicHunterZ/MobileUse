@@ -1,5 +1,8 @@
 pluginManagement {
     plugins {
+        def kotlinVersion = providers.gradleProperty('hostKotlin').getOrElse('2.1.20')
+        id 'org.jetbrains.kotlin.android' version kotlinVersion
+        id 'org.jetbrains.kotlin.plugin.compose' version kotlinVersion
         id 'io.github.mimichunterz.mobileuse.xml-locate' version providers.gradleProperty('sdkVersion').get()
     }
     repositories {
@@ -22,7 +25,9 @@ dependencyResolutionManagement {
             forRepository {
                 maven {
                     url = uri(providers.gradleProperty('repository').get())
-                    metadataSources { mavenPom(); ignoreGradleMetadataRedirection() }
+                    if (!providers.gradleProperty('moduleMetadata').isPresent()) {
+                        metadataSources { mavenPom(); ignoreGradleMetadataRedirection() }
+                    }
                 }
             }
             filter { includeGroup('io.github.mimichunterz') }
@@ -32,4 +37,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = 'maven-hosts'
-include ':view', ':compose'
+include ':view', ':kotlin', ':compose'

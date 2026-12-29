@@ -57,6 +57,16 @@ it.skipIf(process.platform === "win32")("times out while waiting for eval file E
   }
 });
 
+it("rejects a protocol 1 daemon before submitting Kotlin eval", async () => {
+  const { paths, requests } = await listen(() => ({ ...hello, protocol: 1 }));
+  const result = await runCli(["eval", "--runtime", "native", "42"], { paths, env: {} });
+  expect(JSON.parse(result.stdout).error).toMatchObject({
+    code: "PROTOCOL_MISMATCH",
+    data: { execution: "not_started" },
+  });
+  expect(requests.map(({ method }) => method)).toEqual([DaemonMethod.CLI_HELLO]);
+});
+
 it("treats contradictory eval receipts as unknown after sending", async () => {
   const { paths } = await listen((_rpc, request) => {
     if (request.method === DaemonMethod.CLI_HELLO) return hello;

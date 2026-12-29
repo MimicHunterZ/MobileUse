@@ -1,7 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { isAndroidTouchHelper, isDocumentation, planE2E, unmappedSuites } from "./ci-e2e.ts";
+import {
+  isAndroidTouchHelper,
+  isDocumentation,
+  isKotlinToolchain,
+  planE2E,
+  unmappedSuites,
+} from "./ci-e2e.ts";
 import { devicePlan, macMatrix } from "./ci-matrix.ts";
 
 const all = [
@@ -27,10 +33,14 @@ function affected(path: string): readonly Check[] {
       "scripts/skills",
       "packages/cli/native",
     ) ||
-    ["packages/cli/src/skill.ts", "scripts/npm-check.ts"].includes(path)
+    isKotlinToolchain(path) ||
+    ["packages/cli/src/skill.ts", "scripts/npm-check.ts", "scripts/npm-android.ts"].includes(path)
   )
     return ["tarball"];
-  if (under("sdk/android/mobileuse-flutter", "sdk/flutter/mobileuse_flutter/android"))
+  if (
+    path === "scripts/CheckKotlinRuntime.java" ||
+    under("sdk/android/mobileuse-flutter", "sdk/flutter/mobileuse_flutter/android")
+  )
     return ["flutter_android"];
   if (
     under(

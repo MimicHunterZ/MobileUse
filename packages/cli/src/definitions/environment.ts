@@ -156,6 +156,23 @@ export const environmentCommands = {
       } satisfies Record<keyof LockReleaseResult, string>,
     },
   },
+  "setup android": {
+    summary: "检查本机 Android 编译环境，安装或修复 Kotlin 求值工具链。",
+    options: [prettyOption],
+    usages: noOperands,
+    conditions: [
+      "仅在开发机运行，无需设备或守护进程。需要 JDK（java、jar）、Android SDK Platform 和 Build Tools。",
+    ],
+    constraints: [
+      "在当前 MOBILEUSE_HOME（默认 ~/.mobileuse）下校验配套版本。依次复用已有安装、Gradle 与 Maven 缓存、KOTLIN_HOME 和 Android Studio 的匹配文件，缺件从 Maven Central 下载。",
+    ],
+    output: {
+      format: "dynamic",
+      result: "setup android",
+      description:
+        "成功时 `data.path` 为工具链目录，`data.compilerVersion` 为编译器版本，`data.snippetVersion` 为片段标准库版本。`data.android` 和 `data.d8` 为选用的 Android 平台和 D8 JAR 路径。",
+    },
+  },
   "skill install": {
     summary: "安装或更新当前 CLI 随附的 mobileuse Skill。",
     options: [

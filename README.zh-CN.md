@@ -73,6 +73,8 @@ Flutter: https://github.com/MimicHunterZ/MobileUse/blob/main/sdk/flutter/README.
 
 ### 检查运行中的界面
 
+如需 [Kotlin 求值](sdk/android/README.md#kotlin-片段编译)，先用 `mobileuse --version` 核对协议版本。从协议 2 起，请在申请设备锁前运行 `mobileuse setup android`。安装时可能从 Maven Central 下载文件，期间不会续锁。
+
 选择设备和已连接的目标应用，再申请设备锁。
 
 ```bash
@@ -182,6 +184,8 @@ unset MOBILEUSE_LOCK
 | **UIKit** | iOS 15+ 模拟器 | SwiftPM 或 Git CocoaPods | 创建栈、Storyboard/XIB |
 | **SwiftUI** | iOS 16+ 模拟器 | SwiftPM 或 Git CocoaPods | Debug 源码标记 |
 | **Flutter** | Flutter 3.35+、Dart 3.9+；Android API 24+ / iOS 16+ 模拟器 | 固定版本 Git 开发依赖 | Widget 创建位置 |
+
+Android 和 Flutter Android 的 Kotlin 工程要求 Kotlin 2.0.0+。纯 Java 宿主无需引入 Kotlin 插件。
 
 Android 通过 ADB 支持真机和模拟器。iOS 调试与输入范围限于模拟器，需要兼容的 macOS 和 Xcode 环境；原生求值依赖 LLDB-DAP，已有调试器附加时应先解除。
 

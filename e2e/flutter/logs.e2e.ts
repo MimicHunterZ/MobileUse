@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, expect, it } from "vitest";
+import { copyKotlin } from "../shared/kotlin.ts";
 import { history, listen } from "../shared/logs.ts";
 import { runDirectory } from "../shared/run.ts";
 import { startPhase } from "../shared/timing.ts";
@@ -32,6 +33,7 @@ it(
 async function readHostLogs() {
   const scene = catalog.find((entry) => entry.id === "hybrid");
   if (!scene) throw new Error("Missing hybrid scene");
+  if (!ios) copyKotlin(mobileuse);
   const pid = await phase("flutter launch", () => launch(scene));
   const text = randomUUID();
   const stream = listen(mobileuse, ...target, "--text", text, "--timeout", ios ? "120s" : "45s");

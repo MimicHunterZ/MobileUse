@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { InputResult, RawNode } from "@mimichunterz/mobileuse-protocol";
 import { checkJson, checkSnapshotView, type JsonView } from "@mimichunterz/mobileuse-snapshot-test";
-import { afterEach, beforeAll, expect, it } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { createMobileUse } from "../shared/cli.ts";
 import { flatten, requireNode } from "../shared/nodes.ts";
@@ -76,7 +76,8 @@ export async function launch(entry: Scenario) {
     file = join(simctl("get_app_container", device, app, "data"), "tmp", `taps-${pid}`);
   } else {
     shell("am", "start", "-S", "-W", "--es", "scene", scene, "-n", `${app}/.MainActivity`);
-    pid = Number(shell("pidof", app));
+    // API 24 can return from am start -W before pidof sees the new process.
+    pid = Number(await vi.waitFor(() => shell("pidof", app), { timeout: 3000 }));
     file = `code_cache/taps-${pid}`;
   }
   // PIDs can be reused across launches. Only this process's callbacks count.

@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, expect, it, onTestFinished } from "vitest";
 import { createMobileUse } from "../shared/cli.ts";
 import { observeSuspendedEval, relock } from "../shared/eval.ts";
+import { copyKotlin, externalKotlin, setupOffline } from "../shared/kotlin.ts";
 import { APP_ID, installDemo } from "./demo.ts";
 import { adb, device, flatten, requireNode, startActivity } from "./device.ts";
 
@@ -17,10 +18,11 @@ val rename = page.javaClass.getMethod("renameUser", String::class.java, Long::cl
 
 beforeAll(installDemo);
 
-function session() {
+function session(prepare = copyKotlin) {
   const cli = createMobileUse({ android: { device, app: APP_ID } });
   cli.env.TMPDIR = cli.home;
   onTestFinished(() => cli.close());
+  prepare(cli);
   cli.env.MOBILEUSE_LOCK = cli("lock", "-d", device).lockId;
   return cli;
 }
@@ -56,6 +58,59 @@ function trace() {
         .filter((line) => line === id).length,
   };
 }
+
+it("requires a verified installation and recovers in the same daemon without replay", async () => {
+  const cli = session(externalKotlin);
+  await startActivity(cli, APP_ID, ".MainActivity");
+  const pid = cli("daemon", "status").pid;
+  const receipt = trace();
+  const expression = `${receipt.write}\n42`;
+  const rejected = () => {
+    expect(cli.error(2, ...evalArgs, expression)).toMatchObject({
+      code: "COMPILE_ERROR",
+      message: expect.stringContaining("mobileuse setup android"),
+      data: { execution: "not_started" },
+    });
+    expect(receipt.count()).toBe(0);
+  };
+  rejected();
+  const installed = setupOffline(cli);
+  expect(cli(...evalArgs, "42").value).toBe(42);
+  const stdlib = join(installed.path, "snippet", `kotlin-stdlib-${installed.snippetVersion}.jar`);
+  const corrupt = readFileSync(stdlib);
+  corrupt[0] = 0;
+  writeFileSync(stdlib, corrupt);
+  rejected();
+  setupOffline(cli);
+  rmSync(join(cli.home, "external"), { recursive: true });
+  expect(cli("daemon", "status").pid).toBe(pid);
+  expect(cli(...evalArgs, expression)).toEqual({ thread: "worker", value: 42 });
+  expect(receipt.count()).toBe(1);
+});
+
+it("rejects newer stdlib APIs before writes and reports missing Android APIs after entry", async () => {
+  const cli = await launch(".MainActivity");
+  const receipt = trace();
+  expect(
+    cli.error(2, ...evalArgs, `${receipt.write}\nkotlin.uuid.Uuid.generateV7()`),
+  ).toMatchObject({
+    code: "COMPILE_ERROR",
+    message: expect.stringMatching(/unresolved reference/i),
+    data: { execution: "not_started" },
+  });
+  expect(receipt.count()).toBe(0);
+  const code = `${receipt.write}\nandroid.app.NotificationChannel("example", "Example", 3).id`;
+  if (Number(adb(device, "shell", "getprop", "ro.build.version.sdk")) < 26) {
+    expect(cli.error(1, ...evalArgs, code)).toMatchObject({
+      code: "EVAL_FAILED",
+      message: expect.stringMatching(/NotificationChannel/),
+      data: { execution: "failed" },
+    });
+  } else {
+    expect(cli(...evalArgs, code).value).toBe("example");
+  }
+  expect(receipt.count()).toBe(1);
+});
 
 it("queries the running host without a snapshot and binds a returned singleton across captures", async () => {
   const cli = await launch(".MainActivity");

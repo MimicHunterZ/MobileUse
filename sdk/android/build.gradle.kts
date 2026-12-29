@@ -2,6 +2,8 @@ import com.android.build.api.artifact.SingleArtifact
 import com.android.build.api.dsl.LibraryExtension
 import com.android.build.api.variant.LibraryAndroidComponentsExtension
 import org.gradle.jvm.tasks.Jar
+import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
+import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
 
 plugins {
     id("com.android.library") version "8.11.1" apply false
@@ -50,8 +52,18 @@ val stageCentral by tasks.registering {
     group = "publishing"
 }
 configure(listOf("sdk", "core", "transport", "compose", "protocol").map { project(":mobileuse-$it") }) {
+    // Keep published metadata and dependencies readable by Kotlin 2.0 hosts.
+    tasks.withType<KotlinJvmCompile>().configureEach {
+        compilerOptions {
+            languageVersion.set(KotlinVersion.KOTLIN_2_0)
+            apiVersion.set(KotlinVersion.KOTLIN_2_0)
+        }
+    }
     apply(plugin = "maven-publish")
     val protocol = name == "mobileuse-protocol"
+    plugins.withId(if (protocol) "org.jetbrains.kotlin.jvm" else "org.jetbrains.kotlin.android") {
+        dependencies.add("api", "org.jetbrains.kotlin:kotlin-stdlib:2.0.0")
+    }
     if (protocol) {
         plugins.withId("org.jetbrains.kotlin.jvm") {
             extensions.configure<JavaPluginExtension> {

@@ -1,12 +1,13 @@
 import { EventEmitter } from "node:events";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { compileKotlin } from "./kotlin.ts";
 
 const spawn = vi.hoisted(() => vi.fn());
 vi.mock("node:child_process", () => ({ spawn }));
 vi.mock("./toolchain.ts", () => ({
+  androidPlatformIssue: () => "Check ANDROID_HOME.",
   androidToolchain: () => ({
     compiler: "kotlin.jar",
     android: "android.jar",
@@ -34,8 +35,23 @@ import android.os.Build as String; import kotlin.coroutines.*
   spawn
     .mockImplementationOnce((command, args: string[]) => {
       expect(command).toBe("java");
-      expect(args).toContain("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler");
-      expect(args).toContain("-XXLanguage:-WrapContinuationForTailCallFunctions");
+      expect(args.slice(0, -3)).toEqual([
+        "-cp",
+        "kotlin.jar",
+        "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
+        "-no-jdk",
+        "-no-stdlib",
+        "-no-reflect",
+        "-language-version",
+        "2.0",
+        "-api-version",
+        "2.0",
+        "-jvm-target",
+        "17",
+        "-classpath",
+        ["android.jar", "stdlib.jar"].join(delimiter),
+        "-d",
+      ]);
       const source = args.at(-2);
       const helper = args.at(-1);
       if (!source || !helper) throw new Error("Missing compiler source");
@@ -47,8 +63,20 @@ import android.os.Build as String; import kotlin.coroutines.*
       return child;
     })
     .mockImplementationOnce((_, args: string[]) => {
-      expect(args).toContain("com.android.tools.r8.D8");
-      expect(args).toContain(join(dir, "snippet.jar"));
+      expect(args).toEqual([
+        "-cp",
+        "d8.jar",
+        "com.android.tools.r8.D8",
+        "--min-api",
+        "24",
+        "--output",
+        dir,
+        "--lib",
+        "android.jar",
+        "--classpath",
+        "stdlib.jar",
+        join(dir, "snippet.jar"),
+      ]);
       writeFileSync(join(dir, "classes2.dex"), "second");
       writeFileSync(join(dir, "classes.dex"), "first");
       const child = processStub();
@@ -97,3 +125,42 @@ it("waits for compiler close after abort, removes late output, and never runs D8
   expect(spawn).toHaveBeenCalledTimes(1);
   expect(existsSync(dir)).toBe(false);
 });
+
+it.each([
+  ["UnsupportedClassVersionError: unsupported bytecode", "JDK 17+"],
+  ["The operation couldn’t be completed. Unable to locate a Java Runtime.", "JDK 17+"],
+  ["WARN: Error while reading zip file: sdk/android.jar", "ANDROID_HOME"],
+  [
+    "exception: java.io.FileNotFoundException: /Java Runtime/android.jar (Permission denied)",
+    "ANDROID_HOME",
+  ],
+  ["exception: org.jetbrains.kotlin.util.FileAnalysisException", "ANDROID_HOME"],
+  [
+    "Snippet.kt:3:29: error: unresolved reference 'Application'.\nfun create(app: android.app.Application, self: kotlin.Any?): suspend () -> kotlin.Any? {",
+    "ANDROID_HOME",
+  ],
+  [
+    "Snippet.kt:6:1: error: unresolved reference 'noSuchMethod'.\nnoSuchMethod(\"Java Runtime\")",
+    "",
+  ],
+  ["Snippet.kt:6:1: error: unresolved reference 'UnsupportedClassVersionError'.", ""],
+])(
+  "preserves compiler diagnostics and only adds relevant remedies: %s",
+  async (message, remedy) => {
+    spawn.mockClear().mockImplementationOnce(() => {
+      const child = processStub();
+      queueMicrotask(() => {
+        child.stderr.emit("data", Buffer.from(message));
+        child.emit("close", 1);
+      });
+      return child;
+    });
+    const result = compileKotlin("42", new AbortController().signal);
+    await expect(result).rejects.toMatchObject({
+      code: "COMPILE_ERROR",
+      message: remedy ? expect.stringContaining(remedy) : message,
+    });
+    await expect(result).rejects.toThrow(message);
+    expect(spawn).toHaveBeenCalledTimes(1);
+  },
+);

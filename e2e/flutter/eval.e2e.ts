@@ -4,6 +4,7 @@ import { delimiter, join } from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { createMobileUse } from "../shared/cli.ts";
 import { observeSuspendedEval, relock } from "../shared/eval.ts";
+import { copyKotlin, flutterNativeEval } from "../shared/kotlin.ts";
 import { projectDir, shell, simctl } from "./build.ts";
 import {
   app,
@@ -482,7 +483,7 @@ it("supports --library cross-library access, obj_ handle chaining across short c
   });
 }, 300_000);
 
-it("enforces native vs Flutter routing, cross-platform file suffixes, and disambiguates multiple Flutter engines", async () => {
+it(flutterNativeEval, async () => {
   const hybridSnap = await open(scenario("hybrid"));
   const swiftFile = join(mobileuse.home, "probe.swift");
   writeFileSync(swiftFile, "await Task.yield()\nreturn Bundle.main.bundleIdentifier\n");
@@ -531,6 +532,13 @@ it("enforces native vs Flutter routing, cross-platform file suffixes, and disamb
       value: app,
     });
   } else {
+    expect(mobileuse.error(2, ...evalArgs, nativeRef, "42")).toMatchObject({
+      code: "COMPILE_ERROR",
+      message: expect.stringContaining("mobileuse setup android"),
+      data: { execution: "not_started" },
+    });
+    expect(mobileuse(...evalArgs, "--runtime", "flutter", "40 + 2").value).toBe(42);
+    copyKotlin(mobileuse);
     const nativeEval = mobileuse(...evalArgs, nativeRef, "self?.javaClass?.simpleName");
     expect(nativeEval.target).toBe(nativeRef);
     expect(nativeEval.thread).toBe("main");

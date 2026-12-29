@@ -18,12 +18,15 @@ export async function executeAndroidEval(
   target: EvalTarget,
   params: { code: string; thread: EvalThread },
   control: EvalControl,
+  home?: string,
 ): Promise<EvalValue> {
   const session = createEvalSession(app, target, control);
-  const dex = await compileKotlin(params.code, session.sessionSignal).catch((error: unknown) => {
-    checkPreSendAbort(app, control.signal, session.bound, "Session closed during compilation");
-    throw error;
-  });
+  const dex = await compileKotlin(params.code, session.sessionSignal, home).catch(
+    (error: unknown) => {
+      checkPreSendAbort(app, control.signal, session.bound, "Session closed during compilation");
+      throw error;
+    },
+  );
   return requestNativeEval(session, {
     method: SdkMethod.RUNTIME_EVAL,
     params: { dex, thread: params.thread, target },

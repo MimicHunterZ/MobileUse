@@ -23,7 +23,7 @@
 
 ### Android 原生
 
-开发机需有 Java、Kotlin 编译器和 Android SDK，非标准安装位置可在启动守护进程前设置 `KOTLIN_HOME` 和 `ANDROID_HOME`。Kotlin 片段可在开头逐行 `import` 平台类型，返回最后一个表达式或显式 `return` 的值。
+按 [setup android](setup-android.md) 准备工具链。编译只使用 Kotlin 2.0 语言与 API、stdlib 2.0.0 和本机最高可用数字版本的 Android 平台。调用新平台 API 前核对设备版本，例如先读取 `android.os.Build.VERSION.SDK_INT`。Kotlin 片段可在开头逐行 `import` 平台类型，返回最后一个表达式或显式 `return` 的值。
 
 `app` 是进程的 `Application`。`self` 的类型为 `Any?`，省略目标时为 `null`。可绑定仍挂载的 View、Compose LayoutInfo、适配器子对象和存活的 Activity 或 Fragment。访问界面用主线程，切换到工作线程后界面可能变化。
 
@@ -33,7 +33,7 @@ mobileuse eval --runtime native -- '-1 - 2'
 mobileuse eval @12 '(self as android.widget.TextView).text.toString()'
 ```
 
-编译时仅提供 Android 平台 API 和 Kotlin 标准库。业务类或第三方类型需通过反射访问。以下 `query.kt` 以示例应用的 `CaseScenarioActivity` 为例，按实际应用替换类名、方法和参数。
+高版本标准库 API 编译失败时改用基线支持的写法。设备缺少平台 API 时可能已执行部分代码，先检查副作用再选替代实现。业务类或第三方类型需通过反射访问。以下 `query.kt` 以示例应用的 `CaseScenarioActivity` 为例，按实际应用替换类名、方法和参数。
 
 ```kotlin
 import android.content.Context

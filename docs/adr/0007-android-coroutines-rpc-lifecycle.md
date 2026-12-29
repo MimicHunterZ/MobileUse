@@ -23,6 +23,8 @@ Android SDK 在采集 UI 快照时需要并发请求多个 Flutter 引擎、按�
 
 ## 依赖与兼容策略
 
+后续 [ADR 0026](0026-android-kotlin-toolchain.md) 将宿主 Kotlin 下限调整为 2.0.0。以下保留当时选用协程版本的依据。
+
 - `mobileuse-core` 以 `implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")` 声明协程依赖，不作为 `api` 传递到宿主编译期 classpath。
 - 声明 `1.7.3`（由 Kotlin 1.8 编译）避免 Gradle 版本解析将 Kotlin 1.8 / 1.9 宿主的协程强行拉升到需要 Kotlin 2.0+ metadata 的高版本；高版本宿主可自然选用自身更高版本的协程运行时。
 - Android SDK 仅接入 Debug 变体（见 [ADR 0004](0004-build-only-integration.md)），不增加 Release 产物依赖。

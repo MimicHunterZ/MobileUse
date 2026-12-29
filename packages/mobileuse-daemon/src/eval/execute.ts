@@ -20,6 +20,7 @@ import { executeFlutterEval, type FlutterEvalHost } from "./flutter.ts";
 import { executeIosEval } from "./ios.ts";
 
 export interface ExecuteEvalOptions {
+  homeDir?: string;
   lldbDapPath?: string;
   flutter?: FlutterEvalHost;
 }
@@ -179,7 +180,8 @@ function bindEvaluation(
     runtime,
     thread,
     execute(control) {
-      if (platform === "android") return executeAndroidEval(app, evalTarget, source, control);
+      if (platform === "android")
+        return executeAndroidEval(app, evalTarget, source, control, options?.homeDir);
       return executeIosEval(app, evalTarget, source, control, {
         suspendHeartbeat: () => link.suspendHeartbeat(app),
         ...(options?.lldbDapPath !== undefined && { lldbDapPath: options.lldbDapPath }),

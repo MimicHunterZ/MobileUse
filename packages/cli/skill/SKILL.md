@@ -39,7 +39,7 @@ CLI、`mobileuse-daemon` 和目标应用的 SDK 必须使用相同的协议版�
 
 用 `mobileuse locate` 查询控件的创建位置。需检查运行时对象或执行代码时，按 [eval 参考页](references/eval.md)选择运行时与目标。求值失败时检查 `error.data.execution`，写入状态不明时先核实业务结果。
 
-在开发机执行 TypeScript 脚本时使用 [run](references/run.md)，通过 `return` 选择需要保留的 JSON 数据。
+首次使用 Android 原生 Kotlin 求值时先执行 [setup android](references/setup-android.md)。在开发机执行 TypeScript 脚本时使用 [run](references/run.md)，通过 `return` 选择需要保留的 JSON 数据。
 
 ## 调用与结果
 

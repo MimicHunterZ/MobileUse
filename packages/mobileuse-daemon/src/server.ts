@@ -368,6 +368,7 @@ export class MobileUseDaemonServer {
         timeoutMs,
         signal,
         {
+          homeDir: this.paths.homeDir,
           flutter: this.flutterEvalHost,
         },
       );

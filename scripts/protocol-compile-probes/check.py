@@ -71,10 +71,17 @@ def main():
     elif args.platform == "swift":
         # The preceding swift test builds the real modules, including MobileUseRuntime's module map.
         build = Path(subprocess.check_output(["swift", "build", "--show-bin-path"], cwd=ROOT, text=True).strip())
+        # Swift Build puts modules beside the products. Native SwiftPM uses Modules/.
+        if (build / "MobileUseProtocol.swiftmodule").exists():
+            modules = build
+            runtime = build.parents[1] / "Intermediates.noindex/GeneratedModuleMaps/MobileUseRuntime.modulemap"
+        else:
+            modules = build / "Modules"
+            runtime = build / "MobileUseRuntime.build/module.modulemap"
         bridge = FLUTTER / "ios/mobileuse_flutter/Sources/mobileuse_flutter"
         def command(src):
             return ["swiftc", "-typecheck", "-DDEBUG", "-swift-version", "6", "-package-name", "MobileUse",
-                    "-I", build / "Modules", "-I", build / "MobileUseRuntime.build",
+                    "-I", modules, "-Xcc", f"-fmodule-map-file={runtime}",
                     bridge / "GeneratedFlutterBridge.swift", bridge / "FlutterEvalBridge.swift", src]
         parent, filename, code = build, "Probe.swift", 1
     else:

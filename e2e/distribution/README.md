@@ -30,7 +30,7 @@ python3 -B scripts/release.py candidate --commit "$sha"
 
 ## 运行验收
 
-用 `adb devices` 和 `xcrun simctl list devices booted` 查询设备，分别设置 `ANDROID_SERIAL` 和 `IOS_UDID`。以下 Git 地址须能拉取 `sha`。Android 宿主使用 Gradle 离线构建，首次运行前可用下面的命令准备依赖缓存。
+用 `adb devices` 和 `xcrun simctl list devices booted` 查询设备，分别设置 `ANDROID_SERIAL` 和 `IOS_UDID`。以下 Git 地址须能拉取 `sha`。Android 原生宿主在申请设备锁前用隔离目录执行 `mobileuse setup android`，本地缺少的工具链 JAR 需从 Maven Central 获取。宿主 APK 使用 Gradle 离线构建，首次运行前可用下面的命令准备依赖缓存。
 
 ```bash
 sdk/android/gradlew -p sdk/android/maven-test --max-workers=3 \

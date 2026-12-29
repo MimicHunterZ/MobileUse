@@ -17,7 +17,7 @@ import { connectOrStartDaemon, type DaemonClient } from "./daemon-client.ts";
 
 export type RemotePath = Exclude<
   CommandArgs["path"],
-  "daemon status" | "daemon stop" | "skill install" | "run"
+  "daemon status" | "daemon stop" | "skill install" | "setup android" | "run"
 >;
 export type ConnectionOptions = NonNullable<Parameters<typeof connectOrStartDaemon>[0]>;
 
