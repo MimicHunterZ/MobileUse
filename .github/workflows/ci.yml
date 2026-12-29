@@ -1,5 +1,5 @@
 name: CI
-run-name: "AE - Flutter iOS focus, two engines and remount with first-tap trace"
+run-name: "AF - iOS 26.0 SwiftUI input, Node startup and lock lifetime"
 
 on:
   # push:
@@ -47,8 +47,8 @@ jobs:
           node --input-type=module <<'NODE' | tee -a "$GITHUB_OUTPUT"
           import assert from 'node:assert/strict';
           import { workflowPlan } from './scripts/ci-changes.ts';
-          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/flutter/catalog.e2e.ts","e2e/flutter/input.e2e.ts"]);
-          assert.deepEqual(gate.jobs.map(j=>j.id),['flutter-ios-26-0']); const f=gate.jobs[0]; const batch=f.batches[0]; assert.deepEqual(batch.suites,['catalog','input']); f.batches=[{...batch,suites:['catalog'],only:['groups 商品卡片与动作','form 表单与焦点','rebuild 引擎重建']},{...batch,suites:['input'],only:['capabilities 标准控件与自定义语义','dual 双引擎坐标','remount 重新挂载视图']}]; assert.equal(mac[0].flutter,true); gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
+          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/ios/swiftui-tap.e2e.ts"]);
+          gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
           assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","simulator"]);
           for (const [key, value] of Object.entries({ ...checks, gate, mac, installed, apk })) console.log(key + '=' + JSON.stringify(value));
           NODE

@@ -1,7 +1,6 @@
 import { addAbortListener } from "node:events";
 import type { InputErrorData } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { record } from "../ci138.ts";
 import type { LockManager } from "../lock-manager.ts";
 
 interface InputRequest {
@@ -50,7 +49,6 @@ export async function executeInput<T>(
   prepare: (context: InputExecutionContext) => Promise<PreparedInput<T>>,
 ): Promise<T> {
   const deadline = Math.min(params.deadlineMs, Date.now() + timeoutMs);
-  record("input", { deadline, timeoutMs });
   let submitted = false;
   let progress: InputErrorData | undefined;
   const interrupted = new AbortController();
@@ -66,7 +64,6 @@ export async function executeInput<T>(
   const disconnect = () => interrupted.abort(appSignal?.reason);
   const reply = Promise.withResolvers<T>();
   const cancel = () => {
-    record("cancel", { submitted });
     // Use half the CLI receipt margin for release confirmation. The queue still awaits the backend.
     clearTimeout(timer);
     if (!submitted) reply.reject(active.reason);
@@ -94,7 +91,6 @@ export async function executeInput<T>(
         deadlineMs: deadline,
         signal: active,
         onSubmit() {
-          record("submit", {});
           submitted = true;
           return {
             checkBeforeSend,
@@ -106,7 +102,6 @@ export async function executeInput<T>(
         },
       });
       try {
-        record("sent", {});
         if (!confirmed && (active.aborted || Date.now() >= deadline)) {
           const reason = active.reason instanceof RpcProtocolError ? active.reason : timeout;
           throw new RpcProtocolError(reason.code, reason.message, { release: "confirmed" });
@@ -115,7 +110,6 @@ export async function executeInput<T>(
         appSignal?.removeEventListener("abort", disconnect);
         if (active.aborted) clearTimeout(timer);
         reply.resolve(input.afterSend ? await input.afterSend(result) : result);
-        record("receipt", {});
       } finally {
         // Keep the device queue occupied without extending the caller's receipt deadline.
         if (confirmed?.cleanup) await confirmed.cleanup;
@@ -124,7 +118,6 @@ export async function executeInput<T>(
     task.catch(reply.reject);
     return await reply.promise;
   } catch (error) {
-    record("input-error", { submitted });
     const cause =
       error instanceof RpcProtocolError
         ? error

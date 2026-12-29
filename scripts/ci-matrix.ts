@@ -228,13 +228,12 @@ export function devicePlan(paths: string[]): DevicePlan {
   return { full, jobs, manual };
 }
 
-function firstSwiftHost(batches: Batch[]) {
-  const suites = batches.filter((batch) => batch.app === "ios").flatMap((batch) => batch.suites);
-  if (suites.includes("locate")) return "LocateScene";
-  if (suites.includes("identity")) return "Locate";
-  if (suites.some((s) => ["input", "package", "geometry", "reconnect"].includes(s)))
-    return "Geometry";
-  const demo = [
+const swiftHosts = {
+  LocateScene: ["locate"],
+  Locate: ["locate", "identity"],
+  Geometry: ["input", "package", "geometry", "reconnect"],
+  LegacyGeometry: ["input"],
+  Demo: [
     "catalog",
     "controls",
     "eval",
@@ -244,24 +243,26 @@ function firstSwiftHost(batches: Batch[]) {
     "session",
     "swipe",
     "swiftui-tap",
-  ];
-  if (suites.some((s) => demo.includes(s))) return "Demo";
-  if (suites.includes("lifecycle")) return "Lifecycle";
-  if (suites.includes("occlusion")) return "Occlusion";
-  if (suites.includes("pages")) return "Pages";
-  return "";
-}
+  ],
+  Lifecycle: ["lifecycle", "swipe"],
+  Occlusion: ["occlusion"],
+  Pages: ["pages"],
+};
 
 export function macMatrix(plan: DevicePlan) {
   return plan.jobs.flatMap(({ id, runtime, batches }) => {
     if (runtime === "offline" || runtime === "api-35") return [];
     const suites = batches.flatMap((batch) => batch.suites);
+    const ios = batches.filter((batch) => batch.app === "ios").flatMap((batch) => batch.suites);
     return [
       {
         id,
         runtime,
         device: runtimes[runtime],
-        prebuild: firstSwiftHost(batches),
+        prebuild: Object.entries(swiftHosts)
+          .filter(([, owners]) => owners.some((name) => ios.includes(name)))
+          .map(([host]) => host)
+          .join(" "),
         flutter: batches.some((batch) => batch.app === "flutter"),
         lldb: batches.some(
           (batch) =>

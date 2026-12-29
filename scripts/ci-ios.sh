@@ -14,6 +14,17 @@ prepare_workspace() {
   if command -v adb >/dev/null; then adb start-server; fi
   pnpm install --frozen-lockfile
   node e2e/shared/build.ts
+  echo "[ci] cache before boot after ${SECONDS}s"
+  node --input-type=module <<'NODE'
+import { createMobileUse } from "./e2e/shared/cli.ts";
+const cli = createMobileUse();
+try {
+  cli("locks");
+} finally {
+  cli.close();
+}
+NODE
+  echo "[ci] loaded CLI before boot after ${SECONDS}s"
 }
 prepare_workspace &
 prepare_pid=$!
@@ -35,7 +46,7 @@ if [[ -n "$CI_PREBUILD" ]]; then
   export MOBILEUSE_E2E_IOS_BUILDS="$builds"
   MOBILEUSE_E2E_DEVICE="$selected" node --input-type=module <<'NODE'
 import { build } from "./e2e/ios/host.ts";
-build(process.env.CI_PREBUILD);
+for (const host of process.env.CI_PREBUILD.split(" ")) build(host);
 NODE
 fi
 wait "$prepare_pid"
