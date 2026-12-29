@@ -161,14 +161,18 @@ function targets(path: string): SuiteId[] | "full" {
   if (Object.hasOwn(consumers, path)) return consumers[path] ?? [];
   if (path.endsWith(".e2e.ts")) return "full";
   if (isDocumentation(path)) return [];
+  // codegen:check compares every generated file byte for byte. Changed outputs
+  // select their own SDK checks. The target list and check entry point stay full.
   if (
-    /^(scripts\/ci-|protocol\/|packages\/protocol\/|packages\/rpc\/src\/(?!.*\.test\.ts$))/.test(
+    /^(packages|scripts|e2e|protocol)\/.*\.test\.ts$/.test(path) ||
+    /^protocol\/codegen\/((swift|kotlin|templates)\/|(check-method-names|emit-dart|ir|plan|stream|templates)\.ts$)/.test(
       path,
     )
   )
+    return [];
+  if (/^(scripts\/ci-|protocol\/|packages\/protocol\/|packages\/rpc\/src\/)/.test(path))
     return "full";
   if (
-    /^(packages|scripts|e2e)\/.*\.test\.ts$/.test(path) ||
     isInputPlanning(path) ||
     /^packages\/cli\/src\/(commands\/find|definitions\/tree)\.ts$/.test(path) ||
     /^packages\/mobileuse-daemon\/src\/(snapshot\/(changes|find)|tree\/tree-diff)\.ts$/.test(

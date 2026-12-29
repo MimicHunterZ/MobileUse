@@ -439,6 +439,44 @@ test("samples only behind full Android instrumentation and lets a direct catalog
   expect(catalog("e2e/ios/PathCheck.swift", "e2e/ios/catalog.ts")?.only).toBeUndefined();
 });
 
+test("checks emitters on Linux and selects each changed output by its runtime", () => {
+  const emitter = "protocol/codegen/swift/codec.ts";
+  for (const file of [
+    emitter,
+    "protocol/codegen/plan.ts",
+    "protocol/codegen/templates/kotlin/JsonParser.kt",
+    "protocol/codegen/generation.test.ts",
+    "packages/protocol/src/protocol.test.ts",
+    "scripts/ci-matrix.test.ts",
+  ]) {
+    const { gate, plan } = workflowPlan([file]);
+    expect(plan.jobs, file).toEqual([]);
+    expect(
+      Object.entries(gate.required)
+        .filter(([, required]) => required)
+        .map(([name]) => name),
+    ).toEqual(["changes", "typescript"]);
+  }
+  for (const output of [
+    "sdk/ios/Sources/MobileUseTransport/GeneratedTransport.swift",
+    "sdk/android/mobileuse-transport/src/main/kotlin/GeneratedTransport.kt",
+    "sdk/flutter/mobileuse_flutter/lib/src/generated_protocol.dart",
+  ]) {
+    const expected = workflowPlan([output]);
+    expect(expected.plan.jobs.length).toBeGreaterThan(0);
+    expect(workflowPlan([emitter, output])).toEqual(expected);
+  }
+  for (const shared of [
+    "protocol/schema/ui.ts",
+    "protocol/codegen/generate.ts",
+    "protocol/codegen/targets.ts",
+    "scripts/ci-matrix.ts",
+    "unmapped",
+  ]) {
+    expect(workflowPlan([emitter, shared]).plan.full, shared).toBe(true);
+  }
+});
+
 test("runs query and gesture rules without devices, preserving package and platform checks", () => {
   const daemon = "packages/mobileuse-daemon/src";
   const cli = "packages/cli/src";
