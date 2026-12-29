@@ -13,6 +13,7 @@ import {
   one,
   ref,
   run,
+  saved,
   walk,
 } from "./fixture.ts";
 import { device, install } from "./host.ts";
@@ -74,7 +75,12 @@ test.each(["swipe", "gesture"])("UIKit %s interruption, lock expiry and recovery
     assert(expand(view, marker).tree[0].bounds.y < marker.bounds.y);
     view = tree();
     assert(node(view, "marker").bounds.y < marker.bounds.y);
-    for (const action of ["cancel", "timeout", "unlock", "expiry", "disconnect"] as const) {
+    const actions = ["cancel", "timeout", "unlock", "expiry", "disconnect"] as const;
+    const sequence =
+      kind === "swipe"
+        ? [...actions, ...Array.from({ length: 16 }, () => "cancel" as const)]
+        : actions;
+    for (const [i, action] of sequence.entries()) {
       const lock = (...args: string[]) => {
         session.lock = mobileuse("lock", "-d", device, ...args).lockId;
       };
@@ -134,6 +140,8 @@ test.each(["swipe", "gesture"])("UIKit %s interruption, lock expiry and recovery
         if (proc.exitCode === null && !proc.killed) proc.kill();
       }
       const toggle = node(view, "toggle");
+      const offset = Math.max(0, i - actions.length + 1);
+      if (offset) await sleep(offset);
       const started = Date.now();
       const delta = checkedDiff(query("tap", ref(toggle)), baseline);
       const changed = delta.changed[ref(toggle)];
@@ -146,6 +154,8 @@ test.each(["swipe", "gesture"])("UIKit %s interruption, lock expiry and recovery
           replied: Date.now(),
           ref: ref(toggle),
           previous: toggle.state.checked,
+          offset,
+          captured: node(saved(delta), "toggle").state.checked,
           current: changed?.state?.checked,
           changes: Object.keys(delta.changed),
         }),
@@ -160,7 +170,11 @@ test.each(["swipe", "gesture"])("UIKit %s interruption, lock expiry and recovery
           readFileSync(events, "utf8"),
         );
       }
-      assert.notEqual(delta.changed[ref(toggle)].state.checked, toggle.state.checked);
+      assert.notEqual(
+        delta.changed[ref(toggle)]?.state?.checked ?? toggle.state.checked,
+        toggle.state.checked,
+        "no toggle transition in recovery snapshot",
+      );
       if (action === "disconnect") assert.notEqual(helperPid(mobileuse, device), helper);
       view = tree();
       assert.notEqual(node(view, "toggle").state.checked, toggle.state.checked);

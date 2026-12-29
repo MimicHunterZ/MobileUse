@@ -1,5 +1,5 @@
 name: CI
-run-name: "AI - iOS 26.0 switch value, interrupted pan, callback and first snapshot timing"
+run-name: "AJ - vary recovery timing over one iOS 26.0 display interval after interrupted swipe"
 
 on:
   # push:
