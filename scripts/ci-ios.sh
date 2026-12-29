@@ -31,9 +31,10 @@ cleanup() {
 trap cleanup EXIT
 xcodebuild -version
 /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' /Library/Developer/PrivateFrameworks/CoreSimulator.framework/Resources/Info.plist
-selected=$(xcrun simctl list devices available --json |
+# Read the runtime and device type tables used by the first lock request before boot.
+selected=$(xcrun simctl list --json |
   jq -er --arg runtime "com.apple.CoreSimulator.SimRuntime.iOS-$IOS_RUNTIME" --arg name "$IOS_MODEL" \
-    '[.devices[$runtime][] | select(.name == $name)] | if length == 1 then .[0].udid else error("Expected one simulator") end')
+    '[.devices[$runtime][] | select(.isAvailable == true and .name == $name)] | if length == 1 then .[0].udid else error("Expected one simulator") end')
 selected_at=$SECONDS
 wait "$prepare_pid"
 prepare_pid=""
