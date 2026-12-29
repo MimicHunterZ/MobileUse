@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { InputResult, RawNode } from "@mimichunterz/mobileuse-protocol";
@@ -8,10 +8,9 @@ import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { createMobileUse } from "../shared/cli.ts";
 import { flatten, requireNode } from "../shared/nodes.ts";
-import { runDirectory, runEnv, selectedDevice } from "../shared/run.ts";
+import { runEnv, selectedDevice } from "../shared/run.ts";
 import { loadScenarios } from "../shared/scenarios.ts";
-import { measure } from "../shared/timing.ts";
-import { app, build, install, ios, shell, simctl, via } from "./build.ts";
+import { app, install, ios, shell, simctl, via } from "./build.ts";
 import { captureFlutterTree } from "./wait.ts";
 
 export { api, app, ios, linkage, output, pm, via } from "./build.ts";
@@ -23,35 +22,16 @@ let file: string;
 let tempDirectory: string;
 
 beforeAll(() => {
-  build();
-  mobileuse = createMobileUse(ios ? {} : { android: { device, app } });
-  mobileuse.env.MOBILEUSE_LOCK = measure(
-    runDirectory(),
-    "acquire device",
-    () => mobileuse("lock", "-d", device).lockId,
-  );
   install();
   tempDirectory = ios
-    ? measure(runDirectory(), "Flutter data", () =>
-        join(simctl("get_app_container", device, app, "data"), "tmp"),
-      )
+    ? join(simctl("get_app_container", device, app, "data"), "tmp")
     : "code_cache";
+  mobileuse = createMobileUse(ios ? {} : { android: { device, app } });
+  mobileuse.env.MOBILEUSE_LOCK = mobileuse("lock", "-d", device).lockId;
 }, 600000);
 afterEach(async () => {
   if (!pid) return;
   if (ios) {
-    const path = appTempFile(`ci138-${pid}`);
-    const { CI138_TRACE: trace } = process.env;
-    if (trace && existsSync(path)) {
-      const events = readFileSync(path, "utf8")
-        .trimEnd()
-        .split("\n")
-        .map((s) => JSON.parse(s));
-      appendFileSync(
-        trace,
-        `${JSON.stringify({ source: "flutter", pid, events, received: read() })}\n`,
-      );
-    }
     simctl("terminate", device, app);
     await expect
       .poll(() => mobileuse("apps", "-d", device).apps, { timeout: 30000, interval: 200 })
@@ -108,7 +88,6 @@ export async function launch(entry: Scenario) {
   }
   // PIDs can be reused across launches. Only this process's callbacks count.
   file = appTempFile(`taps-${pid}`);
-  if (ios && scene === "swipe") writeFileSync(appTempFile(`ci138-${pid}`), "");
   if (ios) writeFileSync(file, "");
   else shell("run-as", app, "truncate", "-s", "0", file);
   await expect
