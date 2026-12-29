@@ -68,6 +68,8 @@ Android SDK 依次按 `ANDROID_HOME`、`ANDROID_SDK_ROOT`、系统默认目录�
 
 **iOS 模拟器原生。** 以下以绑定目标的求值为例。调试器附着后会暂停应用，SDK 此时无法正常响应 RPC。[短调试会话](../../packages/mobileuse-daemon/src/eval/ios.ts)将需要 SDK 配合的步骤安排在附着前后。
 
+[调试器查找](../../packages/mobileuse-daemon/src/eval/lldb-dap.ts)默认调用 `xcrun --find lldb-dap`。进程超时返回 `TIMEOUT`，保留 `execution=not_started`。在守护进程启动前设置 `MOBILEUSE_LLDB_DAP` 可指定调试器的绝对路径。
+
 ```mermaid
 sequenceDiagram
     participant D as mobileuse-daemon

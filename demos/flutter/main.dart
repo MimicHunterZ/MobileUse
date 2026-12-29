@@ -19,7 +19,11 @@ final password = TextEditingController(text: 'hidden-password-42');
 final defaultFocus = FocusNode();
 final explicitFocus = FocusNode();
 
+final diagnosticRows = <List<Object>>[];
+var diagnoseSwipe = false;
+
 void record(String event) {
+  if (diagnoseSwipe) diagnosticRows.add([DateTime.now().microsecondsSinceEpoch, event]);
   File('${Directory.systemTemp.path}/taps-$pid').writeAsStringSync(
     '$event\n',
     mode: FileMode.append,
@@ -89,6 +93,26 @@ Future<Widget> menu() async {
 
 Future<void> start() async {
   final scene = await channel.invokeMethod<String>('scene');
+  if (scene == 'swipe') {
+    diagnoseSwipe = true;
+    GestureBinding.instance.pointerRouter.addGlobalRoute((event) {
+      diagnosticRows.add([
+        DateTime.now().microsecondsSinceEpoch,
+        event.runtimeType.toString(),
+        event.timeStamp.inMicroseconds,
+        event.pointer,
+        event.position.dx,
+        event.position.dy,
+      ]);
+      if (event is PointerUpEvent || event is PointerCancelEvent) {
+        File('${Directory.systemTemp.path}/ci138-$pid').writeAsStringSync(
+          '${jsonEncode(diagnosticRows)}\n',
+          mode: FileMode.append,
+        );
+        diagnosticRows.clear();
+      }
+    });
+  }
   if (scene == 'regression') {
     Future<UiKitViewController> create(int id) =>
         PlatformViewsService.initUiKitView(

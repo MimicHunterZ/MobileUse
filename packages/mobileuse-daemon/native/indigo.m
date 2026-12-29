@@ -186,7 +186,13 @@ static PressResult pressGesture(id client, TouchBuilder touch, NSDate *boot, Vie
     if (!down) return PressFailed;
     // A timed-out caller may terminate the helper between down and up.
     signal(SIGTERM, stopAfterRelease);
+    const char *trace = getenv("CI138_TRACE");
+    BOOL measure = trace && !timing.drag && from.y == to.y;
+    NSMutableString *marks = measure ? [NSMutableString stringWithFormat:@"{\"source\":\"hid\",\"duration\":%d,\"start\":%.3f,\"from\":%.3f,\"to\":%.3f,\"events\":[",
+        timing.durationMs, NSDate.date.timeIntervalSince1970 * 1000, from.x, to.x] : nil;
+    double downAt = NSProcessInfo.processInfo.systemUptime;
     BOOL pressed = sendEvent(client, down, deadline);
+    if (measure) [marks appendFormat:@"[\"down\",0,%.3f,%.3f]", (NSProcessInfo.processInfo.systemUptime - downAt) * 1000, from.x];
     BOOL complete = NO;
     BOOL moving = from.x != to.x || from.y != to.y;
     if (moving && pressed) printf("contact %.17g %.17g %.17g\n", boot.timeIntervalSince1970, point.x, point.y);
@@ -209,8 +215,10 @@ static PressResult pressGesture(id client, TouchBuilder touch, NSDate *boot, Vie
             : normalizedPoint(screen, from.x + (to.x - from.x) * fraction,
                               from.y + (to.y - from.y) * fraction);
         if (moving && (fraction < 1 || timing.drag)) {
+            double beforeMove = NSProcessInfo.processInfo.systemUptime;
             void *move = touch(&next, NULL, 0x32, NSEventTypeLeftMouseDragged, CGSizeMake(1, 1), 0);
             pressed = move && sendEvent(client, move, deadline);
+            if (measure) [marks appendFormat:@",[\"move\",%.3f,%.3f,%.3f]", (beforeMove - downAt) * 1000, (NSProcessInfo.processInfo.systemUptime - downAt) * 1000, next.x * screen.width];
             if (!pressed) break;
             printf("contact %.17g %.17g %.17g\n", boot.timeIntervalSince1970, next.x, next.y);
         }
@@ -221,7 +229,17 @@ static PressResult pressGesture(id client, TouchBuilder touch, NSDate *boot, Vie
         }
     }
     void *up = touch(&point, NULL, 0x32, NSEventTypeLeftMouseUp, CGSizeMake(1, 1), 0);
-    return finishPress(client, up, deadline, pressed, complete);
+    double beforeUp = NSProcessInfo.processInfo.systemUptime;
+    PressResult result = finishPress(client, up, deadline, pressed, complete);
+    if (measure) {
+        [marks appendFormat:@",[\"up\",%.3f,%.3f,%.3f]]}", (beforeUp - downAt) * 1000, (NSProcessInfo.processInfo.systemUptime - downAt) * 1000, point.x * screen.width];
+        FILE *out = fopen(trace, "a");
+        if (out) {
+            fprintf(out, "%s\n", marks.UTF8String);
+            fclose(out);
+        }
+    }
+    return result;
 }
 
 static void reportPress(PressResult result, int index, int count) {

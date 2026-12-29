@@ -1,5 +1,5 @@
 name: CI
-run-name: "K - iOS Eval 12 tests, job-local LLDB index"
+run-name: "L - lock before install, iOS short swipe with pointer timings"
 
 on:
   # push:
@@ -47,8 +47,8 @@ jobs:
           node --input-type=module <<'NODE' | tee -a "$GITHUB_OUTPUT"
           import assert from 'node:assert/strict';
           import { workflowPlan } from './scripts/ci-changes.ts';
-          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/ios/eval.e2e.ts"]);
-          gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
+          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/flutter/input.e2e.ts"]);
+          gate.jobs[0].batches[0].only = ["swipe 滑动"]; gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
           assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","simulator"]);
           for (const [key, value] of Object.entries({ ...checks, gate, mac, installed, apk })) console.log(key + '=' + JSON.stringify(value));
           NODE
@@ -368,6 +368,7 @@ jobs:
           path: artifacts/npm
       - name: Run selected simulator checks
         env:
+          CI138_TRACE: ${{ runner.temp }}/ci138.jsonl
           CI_IOS_BRIDGE: ${{ steps.bridge.outcome }}
           CI_LLDB: ${{ matrix.lldb }}
           MOBILEUSE_SKIP_FLUTTER_IOS_BUILD: ${{ steps.flutter-host.outcome == 'success' && '1' || '' }}
@@ -377,11 +378,26 @@ jobs:
             test -f "$MOBILEUSE_E2E_TARBALL"
           fi
           type -a xcrun
-          cache="$(getconf DARWIN_USER_CACHE_DIR)lldb/IndexCache"
-          if [[ -d "$cache" ]]; then du -sk "$cache"; fi
+          (while true; do
+            date +%s
+            ps -Arc -o pid,%cpu,rss,comm | sed -n '1,13p'
+            sleep 5
+          done) > "$CI138_TRACE.ps" &
+          probe=$!
+          trap 'kill "$probe" || true' EXIT
           bash scripts/ci-ios.sh
-          du -sk "$cache"
-          find "$cache" -type f | wc -l
+      - name: Timings and pointer events
+        if: always()
+        run: |
+          if [[ -s "$RUNNER_TEMP/ci138.jsonl" ]]; then cat "$RUNNER_TEMP/ci138.jsonl"; fi
+          cat "$RUNNER_TEMP/ci138.jsonl.ps"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: debug-ci138
+          path: ${{ runner.temp }}/ci138.jsonl*
+          if-no-files-found: warn
+          retention-days: 2
       - *upload-proof
       - *upload-diagnostics
 
