@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { RawNode } from "@mimichunterz/mobileuse-protocol";
 import { afterAll, expect } from "vitest";
@@ -309,6 +310,17 @@ testScene("swipe", async (entry) => {
   const reverse = mobileuse("swipe", xy(horizontal.end), xy(point), "--duration", "400", ...target);
   expect(checkDiff(reverse)).toMatchObject({ point: horizontal.end, end: point });
   const expected = ["tap 1", "long 1", "horizontal 1", "horizontal 1"];
+  await received(expected);
+  const { CI138_TRACE: trace } = process.env;
+  if (!ios || !trace) throw new Error("Requires an iOS diagnostic run");
+  checkDiff(mobileuse("tap", id, ...target));
+  checkDiff(mobileuse("longpress", id, "--duration", "800", ...target));
+  writeFileSync(`${trace}.pause`, "after-down", { flag: "wx" });
+  const delayed = mobileuse("swipe", xy(point), "right", "--distance", "0.25", ...target);
+  expect(checkDiff(delayed)).toEqual(checkDiff(horizontal));
+  const back = mobileuse("swipe", xy(delayed.end), xy(point), "--duration", "400", ...target);
+  expect(checkDiff(back)).toEqual(checkDiff(reverse));
+  expected.push("tap 1", "long 1", "long 1", "horizontal 1");
   await received(expected);
   const vertical = mobileuse("swipe", id, "up", ...target);
   expect(checkDiff(vertical)).toMatchObject({

@@ -1,4 +1,5 @@
 import { type ChildProcessWithoutNullStreams, execFile, spawn } from "node:child_process";
+import { appendFileSync, existsSync, unlinkSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -65,6 +66,19 @@ class Indigo {
     const lines = createInterface({ input: child.stdout });
     lines.on("line", (line) => {
       if (line.startsWith("contact ")) {
+        const { CI138_TRACE: file } = process.env;
+        if (file && !this.contact && existsSync(`${file}.pause`)) {
+          unlinkSync(`${file}.pause`);
+          const at = Date.now();
+          const stopped = child.kill("SIGSTOP");
+          setTimeout(() => {
+            const resumed = child.kill("SIGCONT");
+            appendFileSync(
+              file,
+              `${JSON.stringify({ source: "pause", pid: child.pid, at, ms: Date.now() - at, stopped, resumed })}\n`,
+            );
+          }, 650);
+        }
         this.contact = line.slice("contact ".length);
         return;
       }

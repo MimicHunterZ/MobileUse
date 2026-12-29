@@ -2,7 +2,6 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import {
-  inputCommand,
   isAndroidTouchHelper,
   isDocumentation,
   isInputPlanning,
@@ -90,10 +89,7 @@ function affected(path: string): readonly Check[] {
 
 export function selectChecks(paths: string[], plan = devicePlan(paths)) {
   const checks = new Set(plan.full ? all : paths.flatMap(affected));
-  if (
-    paths.some(inputCommand) ||
-    plan.jobs.some((job) => job.batches.some((b) => b.suites.includes("package")))
-  )
+  if (plan.jobs.some((job) => job.batches.some((b) => b.suites.includes("package"))))
     checks.add("tarball");
   return {
     docs_only: paths.length > 0 && paths.every(isDocumentation),

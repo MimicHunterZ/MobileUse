@@ -1,5 +1,5 @@
 name: CI
-run-name: "O - Native double tap, multi-touch and interruption batches only"
+run-name: "P - iOS 300 ms swipe under a controlled helper pause"
 
 on:
   # push:
@@ -47,8 +47,8 @@ jobs:
           node --input-type=module <<'NODE' | tee -a "$GITHUB_OUTPUT"
           import assert from 'node:assert/strict';
           import { workflowPlan } from './scripts/ci-changes.ts';
-          const { checks, gate, mac, installed, apk } = workflowPlan(["packages/mobileuse-daemon/src/input/doubletap.ts","packages/mobileuse-daemon/src/input/track-progress.ts"]);
-          gate.jobs = gate.jobs.filter(j => j.id.startsWith('ios-')); mac.splice(0, mac.length, ...mac.filter(j => j.id.startsWith('ios-'))); gate.required['mac-host'] = gate.required['android-device'] = checks.tarball = checks.darwin = false; gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
+          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/flutter/input.e2e.ts"]);
+          gate.jobs[0].batches[0].only = ["swipe 滑动"]; gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
           assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","simulator"]);
           for (const [key, value] of Object.entries({ ...checks, gate, mac, installed, apk })) console.log(key + '=' + JSON.stringify(value));
           NODE
@@ -368,6 +368,7 @@ jobs:
           path: artifacts/npm
       - name: Run selected simulator checks
         env:
+          CI138_TRACE: ${{ runner.temp }}/ci138.jsonl
           CI_IOS_BRIDGE: ${{ steps.bridge.outcome }}
           CI_LLDB: ${{ matrix.lldb }}
           MOBILEUSE_SKIP_FLUTTER_IOS_BUILD: ${{ steps.flutter-host.outcome == 'success' && '1' || '' }}
@@ -377,6 +378,33 @@ jobs:
             test -f "$MOBILEUSE_E2E_TARBALL"
           fi
           bash scripts/ci-ios.sh
+      - name: Inspect the control and scheduled pause
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/ci138.jsonl"
+          python3 - "$RUNNER_TEMP/ci138.jsonl" <<'PY'
+          import json, sys
+          events = [json.loads(line) for line in open(sys.argv[1])]
+          pause, = (e for e in events if e['source']=='pause')
+          assert pause['stopped'] and pause['resumed'] and pause['ms']>=640
+          app, = (e for e in events if e['source']=='flutter')
+          assert app['received'][:8] == ['tap 1', 'long 1', 'horizontal 1', 'horizontal 1', 'tap 1', 'long 1', 'long 1', 'horizontal 1']
+          hids = [e for e in events if e['source']=='hid']
+          for i in (2,6):
+              assert hids[i]['duration']==300
+              frames = app['events'][i]
+              down = next(e for e in frames if 'PointerDownEvent' in e[1])
+              crossing = next(e for e in frames if 'PointerMoveEvent' in e[1] and abs(e[4]-down[4])>18)
+              receipt = next(e for e in frames if len(e)==2)
+              print('contact',i+1,'first crossing ms',(crossing[0]-down[0])/1000,'platform ms',(crossing[2]-down[2])/1000,'callback',receipt[1],'ms',(receipt[0]-down[0])/1000)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: debug-ci138
+          path: ${{ runner.temp }}/ci138.jsonl
+          if-no-files-found: warn
+          retention-days: 2
       - *upload-proof
       - *upload-diagnostics
 
