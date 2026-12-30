@@ -152,7 +152,7 @@ export function createCommands(
       usages: [
         {
           args: [deviceKey(protocol)],
-          note: "BACK Android only, DELETE is backspace; iOS simulator requires Indigo",
+          note: "BACK Android only, DELETE is backspace",
           options: [],
         },
       ],

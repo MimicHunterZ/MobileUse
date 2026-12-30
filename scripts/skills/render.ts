@@ -225,7 +225,11 @@ function inputOutput({ result, fields }: Extract<CommandSpec["output"], { format
     const field = schemas.get(name);
     if (!field) throw new Error(`Missing input result field for ${result}: ${name}`);
     const type = field.anyOf
-      ? [...new Set(field.anyOf.map((item) => item.const ?? item.type))].join(" | ")
+      ? [
+          ...new Set(
+            field.anyOf.map((item) => (name === "via" ? item.type : (item.const ?? item.type))),
+          ),
+        ].join(" | ")
       : field.properties
         ? `{ ${Object.entries(field.properties)
             .map(([key, value]) => `${key}: ${value.type}`)

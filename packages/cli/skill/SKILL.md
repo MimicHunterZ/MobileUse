@@ -21,7 +21,7 @@ metadata: { version: "{{CLI_VERSION}}", protocol-version: "{{PROTOCOL_VERSION}}"
 
 已有任务锁时沿用原锁和释放约定。需要新锁时执行 `mobileuse lock`，成功后将 `data.lockId` 设为 `MOBILEUSE_LOCK`。
 
-`logs` 不进入设备操作队列。开始采集时校验设备锁并续期一次，监听期间不持续续期。其他持锁命令在入队时续期。锁自然到期后，已开始的操作继续执行，尚未开始或后续操作需重新申请锁。
+监听 `logs` 时可继续操作设备。开始监听只续期一次，持续监听期间需留意锁的有效期。其他持锁命令在排队时续期。锁自然到期后，已开始的操作继续执行，尚未开始或后续操作需重新申请锁。
 
 任务结束后用 `mobileuse unlock` 释放本次申请的锁。归属不明时先用 `mobileuse locks` 核对，避免用 `unlock --force` 中断其他持有者的操作。
 
@@ -47,25 +47,19 @@ CLI、`mobileuse-daemon` 和目标应用的 SDK 必须使用相同的协议版�
 
 显式选项优先于环境变量。除 [logs](references/logs.md) 的多值筛选项外，重复选项（包括长短别名并用）、不适用的选项和多余的位置参数会触发 `INVALID_ARGS`。值与选项名冲突时可写成 `--id=--help`。
 
-`tree` 和输入命令成功时默认输出紧凑文本，可用 `--format json` 获取 JSON 信封。`tree --format yaml` 输出裸 YAML。`logs` 逐行输出 JSON，错误写入 stderr。其他命令成功时返回 JSON。退出码 5 和 9 为预留映射。
-
-## iOS 模拟器输入条件
-
-触摸和按键使用的主机辅助程序以 macOS 15.6 为最低部署目标，开发机还需满足所选 Xcode 的系统要求。触摸回执的 `via` 由宿主共享的 CoreSimulator 决定。1155.4 及以上使用 `dtuhid`，旧版使用 `indigo`。遇到 `UNSUPPORTED` 时检查对应服务和手势能力。模拟器按键仍需 Indigo。
-
-触摸还要确认屏幕方向。CoreSimulator 无法报告方向时，需在 Apple Silicon 的 iOS 15.0 或更高版本模拟器中运行随包提供的方向查询程序。方向仍未知时停止发送。
+`tree` 和输入命令成功时默认输出紧凑文本，可用 `--format json` 获取 JSON 信封。`tree --format yaml` 输出裸 YAML。`logs` 逐行输出 JSON，错误写入 stderr。其他命令成功时返回 JSON。
 
 ## 判断输入结果
 
 `tap`、`doubletap`、`longpress`、`swipe`、`drag`、`gesture` 和 `key` 都需持锁。自定义路径或同时操作多个触点时，用 [gesture](references/gesture.md#选择坐标系) 一次提交全部轨迹。操作前确定要核实的页面变化或应用回调。脚本用 `--format json` 读取回执，`--pretty` 只缩进 JSON，单独使用仍按默认格式输出。
 
-| 发送状态                                | 处理                                                                                                               |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| 文本首行 `sent` 或 `data.delivery=sent` | 设备后端已完成发送。核实目标页面、计数或其他业务状态。                                                             |
-| `error.data.delivery=not_sent`          | 确认未发送。修正参数、设备锁或操作目标后再执行。                                                                   |
-| `error.data.delivery=unknown`           | 输入可能已生效，例如请求写出后本地超时、断连或回执异常。保留错误和退出码，先独立查询界面或业务记录，避免自动重发。 |
+| 发送状态                                | 处理                                                                   |
+| --------------------------------------- | ---------------------------------------------------------------------- |
+| 文本首行 `sent` 或 `data.delivery=sent` | 输入已发送。核实目标页面、计数或其他业务状态。                         |
+| `error.data.delivery=not_sent`          | 确认未发送。修正参数、设备锁或操作目标后再执行。                       |
+| `error.data.delivery=unknown`           | 输入可能已生效。保留错误和退出码，先查询界面或业务记录，避免自动重发。 |
 
-发送未知时，`error.data.release=confirmed` 表示后端已确认触点抬起、取消或按键释放。已处理的动作仍可能生效。`release=unknown` 时释放也未经确认，先检查设备状态。业务结果仍不明确时停止后续提交。
+输入中断后，`error.data.release=confirmed` 表示触点或按键已释放，已经触发的操作仍可能生效。`release=unknown` 时先检查设备是否仍在按压。业务结果仍不明确时停止后续提交。
 
 ### 操作后的界面
 
