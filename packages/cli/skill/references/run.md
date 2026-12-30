@@ -139,28 +139,102 @@ TS
 
 ## 一次采集，多次本地查询
 
-用 `const snapshot = await mobileuse.tree()` 取得完整界面。`snapshot.tree` 是根节点数组，可沿 `children` 遍历，包括隐藏、视口外和压缩展示时折叠的节点。`snapshot.snapshotId` 和 `snapshot.snapshotPath` 标识这次采集及其完整文件。传入 `mobileuse.tree({ ref, device, app, lock })` 时各项可选，指定 `ref` 后仅返回原节点或页面的当前子树。查询全局树时省略 `ref`，显式传入 `ref: undefined` 会报 `INVALID_ARGS`。
+用 `const snapshot = await mobileuse.tree()` 取得冻结快照。`snapshot.tree` 是根节点数组，包含隐藏、视口外和压缩展示时折叠的节点。`snapshot.snapshotId` 和 `snapshot.snapshotPath` 标识这次采集及其完整文件。传入 `mobileuse.tree({ ref, device, app, lock })` 时各项可选，指定 `ref` 后仅返回原节点或页面的当前子树；局部子树根的 `parent` 为 `undefined`，向上查询不会越界到外部祖先。查询全局树时省略 `ref`，显式传入 `ref: undefined` 会报 `INVALID_ARGS`。
 
-`snapshot.find({ text, className, testId, exact })` 按 [find](find.md) 的规则同步返回匹配数组，仅搜索已取得的节点，无需连接设备。页面变化后，旧快照仍保留原值。需要观察变化时用 `await mobileuse.find(...)` 重新采集，读取结果的 `matches`。
+本地查询不发 RPC、不落盘、不发布新引用、不推进差异基线，全部支持结构化条件 `{ text, className, testId, exact }`（沿用 [find](find.md) 匹配规则）和同步谓词 `node => boolean`：
 
-已持锁并选定 Android Demo 计数器页面时，以下脚本在同一快照上搜索三次，只在唯一匹配递增按钮时点击一次。
+- `snapshot.find(criteria)`：按先序遍历搜索整份快照中的全部节点，返回节点数组。
+- `node.find(criteria)`：按先序遍历搜索该节点的全部后代（不含自身），返回节点数组。
+- `node.closest(criteria)`：沿 `node` 到当前根的路径由近到远查找，返回首个命中节点或 `undefined`。
+- `node.parent` 与 `node.children`：读取同一快照内的直接父节点（根为 `undefined`）和直接子节点数组（叶子为 `[]`）。
+
+本地查询返回的节点直接保留快照节点的全部自身字段（`bounds`、`state`、`actions`、`visibility`、平台元数据及 `ext` 等），并补充 `ref`、`parent`、`children` 与查询方法。脚本通过 `return node` 或数组/对象返回节点时，保留全部自身字段与 `ref`，并将 `parent` 序列化为 `"@id"`（根省略）、`children` 序列化为 `["@id", ...]`（叶子为 `[]`），避免循环引用和带出整棵子树；`return snapshot` 和 `return snapshot.tree` 仍保留原始嵌套树结构。
+
+从旧脚本迁移本地查询时，注意字段变化：父引用改读 `node.parent?.ref`，短类名用 `node.simpleName`（`node.className` 保留完整类名），可用性读 `node.state.enabled`，可见性读结构化 `node.visibility`。传给输入、定位或求值的仍是 `node.ref`。实时 `await mobileuse.find(...)` 仍返回精简 `matches` 契约。
+
+在重复列表中按业务内容限定行范围，缺失装饰时返回空数组、重名时保留全部候选，不向上跨行猜测目标。下面的示例先确认唯一标题，再限定在所属行容器内读取文字与勾选图标。
 
 ```sh
 mobileuse run <<'TS'
-const snapshot = await mobileuse.tree()
-const buttons = snapshot.find({ testId: "state-counter-increment" })
-const counter = { testId: "state-counter-current-value" }
-const before = snapshot.find(counter)
-const labels = snapshot.find({ text: "递增", exact: true })
-const [button] = buttons
-if (buttons.length !== 1 || !button) return { buttons, before, labels }
-await mobileuse.input.tap(button.ref)
-const after = await mobileuse.find(counter)
-return { before: before[0]?.text, after: after.matches[0]?.text }
+const s = await mobileuse.tree()
+const titles = s.find({ className: "UILabel", text: "大马简体", exact: true })
+if (titles.length !== 1) return { titles }
+const row = titles[0].closest({ className: "WMFLanguageCell" })
+if (!row) return { titles }
+return {
+  row,
+  labels: row.find({ className: "UILabel" }).map(n => n.text).filter(Boolean),
+  checks: row.find({ testId: "checkmark" })
+}
 TS
 ```
 
-界面刷新可能晚于点击回执。若计数尚未变化，重新查询并核对应用状态，避免重复点击。即使脚本只返回数量，成功取得的全局树也会更新下一次输入的差异基线。`mobileuse.tree({ ref })`、`mobileuse.find()` 和本地搜索均保留原基线。
+列表容器发生滚动或复用后，旧 `@ref` 可能已被同一控件复用来显示另一条数据。滚动后应重新采集并按业务文字或标识重新定位目标行，不要沿用滚动前的行引用。
+
+## 等待条件（waitFor）
+
+用 `await mobileuse.waitFor(resolve, options?)` 在开发机按轮询等待页面或应用内状态变化。首轮立即采集新快照并执行 `resolve(snapshot)`，支持同步与异步回调；上一轮回调完全结束后才经过轮询间隔开始下一轮，轮次不重入。轮询间隔与执行回调期间会释放设备队列，因此可在回调内调用同一设备的只读 `mobileuse.eval(...)`。
+
+- 返回值判定：回调最终结果为 `undefined`、`null`、`false` 或空数组 `[]` 时继续轮询；为 `true`、非空数组、节点或业务对象时立即原样返回（节点仍保留 `.find()`、`.closest()` 等本地查询能力）。
+- 失败传播：回调同步抛错、Promise 拒绝或采集失败（如 `DISCONNECTED`、`APP_NOT_FOREGROUND`）时立即向上传播；总截止时间到期未满足条件时抛出 `TIMEOUT`。
+- 选项：`options` 可透传 `device`、`app`、`lock`、`ref`，并支持：
+  - `timeout`：总截止时间时长字符串（如 `"15s"`），默认继承 `run --timeout`（未传时为 `"10s"`）；单轮采集超时同时受剩余时间截断。
+  - `interval`：两轮之间的等待间隔时长字符串（如 `"250ms"`），默认 `"250ms"`。
+  - `signal`：可选 `AbortSignal`，取消时立即中止当前等待或采集并抛出 `signal.reason`（默认 `AbortError`），不再发起新一轮。
+
+每次成功返回的全局采集都会推进同一会话的差异基线（传入 `ref` 做局部子树等待时保留原基线）。旧快照的值不会随页面刷新改变。
+
+已持锁并选定 Android Demo 计数器页面时，先采集旧快照并点击一次，再用 `waitFor` 等待计数更新：
+
+```sh
+mobileuse run <<'TS'
+const before = await mobileuse.tree()
+const buttons = before.find({ testId: "state-counter-increment" })
+const [button] = buttons
+if (buttons.length !== 1 || !button) return { buttons }
+const beforeText = before.find({ testId: "state-counter-current-value" })[0]?.text
+await mobileuse.input.tap(button.ref)
+const updated = await mobileuse.waitFor(
+  s => s.find({ testId: "state-counter-current-value" }).find(n => n.text !== beforeText),
+  { timeout: "5s", interval: "200ms" }
+)
+return { before: beforeText, after: updated.text, ref: updated.ref }
+TS
+```
+
+同一组件内等待多个条件成立，或等待加载节点消失：
+
+```sh
+mobileuse run <<'TS'
+const cards = await mobileuse.waitFor(s =>
+  s.find({ className: "ProductCard" }).filter(card =>
+    card.find({ text: "键盘", exact: true }).length > 0 &&
+    card.find(n => n.text === "加入购物车").length > 0
+  )
+)
+await mobileuse.waitFor(s => s.find({ testId: "loading" }).length === 0)
+return cards.map(card => card.ref)
+TS
+```
+
+结合应用内只读求值等待业务状态就绪：
+
+```sh
+mobileuse run <<'TS'
+return await mobileuse.waitFor(async s => {
+  const fields = s.find({ testId: "input_user" })
+  if (fields.length !== 1) return false
+  const [field] = fields
+  const result = await mobileuse.eval({
+    target: field.ref,
+    code: "(self as android.widget.TextView).text.toString()"
+  })
+  return result.value === "alice" ? field : false
+})
+TS
+```
+
+`waitFor` 的回调会重复执行，应只在回调内做只读观察。点击、滑动、输入、提交等有副作用的命令应放在 `waitFor` 之外显式编排；等待超时或取消不会撤销已发出的命令，也禁止在结果未知时自动重放。
 
 ## 实时查询与源码定位
 

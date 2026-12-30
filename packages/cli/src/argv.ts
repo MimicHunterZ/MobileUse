@@ -320,7 +320,7 @@ export function commandArgs(
 
 export type ScriptOptions = readonly (Record<string, unknown> | undefined)[];
 
-export function scriptOptions(path: Path, parameters: ScriptOptions) {
+export function scriptOptions(path: string, parameters: readonly unknown[]) {
   if (parameters.length > 1)
     throw new RpcProtocolError("INVALID_ARGS", `Unexpected argument for ${path}`);
   const [options = {}] = parameters;
@@ -331,7 +331,7 @@ export function scriptOptions(path: Path, parameters: ScriptOptions) {
     throw new RpcProtocolError("INVALID_ARGS", `Expected plain ${path} options object`);
   // Copy own options once so eval's object rest also includes non-enumerable targets.
   return Object.fromEntries(
-    Object.getOwnPropertyNames(options).map((name) => [name, options[name]]),
+    Object.getOwnPropertyNames(options).map((name) => [name, Reflect.get(options, name)]),
   );
 }
 

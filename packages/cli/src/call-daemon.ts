@@ -18,10 +18,12 @@ export function bindDaemon(rpc: RpcConnection) {
     timeoutMs: number,
     onSent?: () => void,
     logs?: LogSubscription,
+    signal?: AbortSignal,
   ): Promise<DaemonResult<M>> {
     const { requestId, response } = rpc.startRequest(method, params, {
       timeoutMs,
       ...(onSent && { onSent }),
+      ...(signal && { signal }),
     });
     const unsubscribe = logs && subscribe(requestId, logs);
     const result = await response.finally(unsubscribe);
