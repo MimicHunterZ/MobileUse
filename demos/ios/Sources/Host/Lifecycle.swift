@@ -71,6 +71,17 @@ final class Lifecycle: UIResponder, UIApplicationDelegate {
             traceInput("toggle \(toggle.isOn)")
             saveCallbacks(changes)
         }, for: .valueChanged)
+        let button = UIButton(type: .system)
+        button.frame = CGRect(x: 142, y: 80, width: 100, height: 28)
+        button.accessibilityIdentifier = "toggle-button"
+        button.setTitle("Toggle", for: .normal)
+        button.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            toggle.isOn.toggle()
+            changes.append("button")
+            traceInput("toggle button")
+            saveCallbacks(changes)
+        }, for: .touchUpInside)
         field.accessibilityIdentifier = "field"
         field.text = "Draft"
         field.borderStyle = .roundedRect
@@ -85,17 +96,6 @@ final class Lifecycle: UIResponder, UIApplicationDelegate {
         }, for: .editingDidEndOnExit)
         scroll.addSubview(marker)
         root.view.addSubview(toggle)
-        let button = UIButton(type: .system)
-        button.frame = CGRect(x: 142, y: 80, width: 100, height: 28)
-        button.accessibilityIdentifier = "toggle-button"
-        button.setTitle("Toggle", for: .normal)
-        button.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            toggle.isOn.toggle()
-            changes.append("button")
-            traceInput("toggle button")
-            saveCallbacks(changes)
-        }, for: .touchUpInside)
         root.view.addSubview(button)
         root.view.addSubview(field)
         root.view.addSubview(scroll)

@@ -35,10 +35,24 @@ async function holdDiscovery() {
 
 aroundEach<Lifecycle>((runTest, context) =>
   run("Lifecycle", [], async (session) => {
-    console.log("prior-app", session.pid, session.bundle, context.task.name, Date.now());
+    const describe = (stage: string) =>
+      console.log(
+        "prior-app",
+        JSON.stringify({
+          pid: session.pid,
+          bundle: session.bundle,
+          stage,
+          test: context.task.name,
+          at: Date.now(),
+          explicitLock: Boolean(session.lock),
+          target: session.target[1],
+          device,
+        }),
+      );
+    describe("start");
     context.session = session;
     await runTest();
-    console.log("prior-app-finished", session.pid, session.bundle, context.task.name, Date.now());
+    describe("done");
   }),
 );
 
@@ -174,6 +188,10 @@ test<Lifecycle>("live queries keep references through cancellation and backgroun
   await waitApp(mobileuse, device, bundle, pid);
   const resumed = resume(current);
   const restarted = launch(device, bundle, []);
+  console.log(
+    "prior-restart",
+    JSON.stringify({ at: Date.now(), previous: pid, current: restarted, bundle }),
+  );
   assert.notEqual(restarted, pid);
   await waitApp(mobileuse, device, bundle, restarted);
   assert.equal(error(3, ref(field(resumed))), "STALE_REF");
@@ -193,6 +211,7 @@ test<Lifecycle>("script rejects BACK and submits edited text with DELETE and ENT
   assert.equal(error.code, "UNSUPPORTED");
   assert.equal(error.data.delivery, "not_sent");
   const keys = query("run", deleteAndSubmit);
+  console.log("prior-key-events", JSON.stringify({ pid, at: Date.now(), keys }));
   assert.deepEqual(keys, [
     { key: "DELETE", delivery: "sent", via: "indigo", ui: "diff" },
     { key: "ENTER", delivery: "sent", via: "indigo", ui: "diff" },

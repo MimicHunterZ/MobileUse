@@ -1,5 +1,5 @@
 name: CI
-run-name: "AR - iOS 26 first tap without preceding pan, control, hit position and event delivery"
+run-name: "AS - iOS 26 the same cancellation, touch backlog and switch callbacks"
 
 on:
   # push:
@@ -150,7 +150,6 @@ jobs:
           path: |
             artifacts/*/expected.json
             artifacts/*/coverage.json
-            artifacts/*/miss-*.png
             artifacts/*/timings.jsonl
           if-no-files-found: ignore
           overwrite: true
