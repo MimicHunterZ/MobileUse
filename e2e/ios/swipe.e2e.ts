@@ -66,13 +66,28 @@ appTest("Demo", ["-scenario", "gestures"])(
   },
 );
 
+const timeoutMs = 1500;
+const interruptions = { timeout: "TIMEOUT", unlock: "LOCK_REQUIRED", disconnect: "DISCONNECTED" };
+
+function checkInterruption(action: keyof typeof interruptions, body: string) {
+  const { error, meta } = JSON.parse(body);
+  assert.equal(error.code, interruptions[action], body);
+  assert.equal(error.data.delivery, "unknown", body);
+  if (action !== "timeout" || error.data.release !== "unknown") {
+    assert.equal(error.data.release, "confirmed", body);
+    return;
+  }
+  // A local RPC timeout also reports unknown but carries no device receipt.
+  assert.equal(error.message, "Input deadline exceeded while awaiting the device receipt", body);
+  assert(meta.ms >= timeoutMs + 100, body);
+}
+
 appTest("Lifecycle", []).for(["swipe", "gesture"])(
   "UIKit %s interruption, lock expiry and recovery",
   async (kind, { session, callbacks }) => {
     const { tree, mobileuse, pid, query, expand } = session;
     const pan = join(dirname(callbacks), `pan-${pid}`);
     const expected = ["ended"];
-    const timeoutMs = 1500;
     const readEvents = () => readFileSync(callbacks, "utf8");
     rmSync(pan, { force: true });
     let view = tree();
@@ -163,23 +178,7 @@ appTest("Lifecycle", []).for(["swipe", "gesture"])(
           assert(data.delivery === "sent" && data.target === scroll());
           baseline = checkedDiff(data, view);
         } else if (action !== "cancel") {
-          const { error, meta } = JSON.parse(body);
-          assert.equal(
-            error.code,
-            { timeout: "TIMEOUT", unlock: "LOCK_REQUIRED", disconnect: "DISCONNECTED" }[action],
-          );
-          assert.equal(error.data.delivery, "unknown", body);
-          if (action === "timeout" && error.data.release === "unknown") {
-            // A local RPC timeout also reports unknown but carries no device receipt.
-            assert.equal(
-              error.message,
-              "Input deadline exceeded while awaiting the device receipt",
-              body,
-            );
-            assert(meta.ms >= timeoutMs + 100, body);
-          } else {
-            assert.equal(error.data.release, "confirmed", body);
-          }
+          checkInterruption(action, body);
         }
       } finally {
         if (proc.exitCode === null && !proc.killed) proc.kill();
