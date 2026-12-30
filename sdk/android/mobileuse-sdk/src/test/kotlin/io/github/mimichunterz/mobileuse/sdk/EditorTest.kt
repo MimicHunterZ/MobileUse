@@ -4,6 +4,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnectionWrapper
 import io.github.mimichunterz.mobileuse.core.InputEditException
 import io.github.mimichunterz.mobileuse.core.MobileUseException
+import io.github.mimichunterz.mobileuse.core.ensureRequestActive
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.InputEditFailure
 import io.github.mimichunterz.mobileuse.protocol.InputEditResult
@@ -52,10 +53,14 @@ class EditorTest {
             current: () -> Boolean = { true },
             command: suspend Editor.() -> Unit,
         ) = runEditorRequest(active) { write ->
-            Editor(this) {
-                if (!current()) throw MobileUseException(ErrorCode.NOT_FOUND, "Changed")
-                write()
-            }.command()
+            Editor(
+                connection = this,
+                checkCurrent = {
+                    ensureRequestActive(active)
+                    if (!current()) throw MobileUseException(ErrorCode.NOT_FOUND, "Changed")
+                },
+                markWrite = write,
+            ).command()
         }
     }
 
@@ -138,6 +143,12 @@ class EditorTest {
             assertEquals(ErrorCode.UNSUPPORTED, failure.code)
             assertEquals(InputEditFailure.NOT_SENT, failure.data.delivery)
         }
+        info.imeOptions = EditorInfo.IME_ACTION_NONE
+        val stale = assertFailsWith<InputEditException> {
+            connection.edit(current = { false }) { action(info) }
+        }
+        assertEquals(ErrorCode.NOT_FOUND, stale.code)
+        assertEquals(InputEditFailure.NOT_SENT, stale.data.delivery)
         assertTrue(connection.calls.isEmpty())
     }
 }

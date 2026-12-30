@@ -38,12 +38,16 @@ internal class InputModule(context: MobileUseContext) : InputService {
         runEditorRequest(isActive) { beforeWrite ->
             MainThread.runSuspending {
                 ensureRequestActive(isActive)
-                val target = ServedEditor.focused(tracker)
+                val target = ServedEditor.focused(tracker, guards)
                 withContext(target.handler.asCoroutineDispatcher().immediate) {
-                    val editor = Editor(target.connection) {
-                        MainThread.run { target.checkCurrent(tracker, guards) }
-                        beforeWrite()
-                    }
+                    val editor = Editor(
+                        connection = target.connection,
+                        checkCurrent = {
+                            ensureRequestActive(isActive)
+                            MainThread.run { target.checkCurrent(tracker, guards) }
+                        },
+                        markWrite = beforeWrite,
+                    )
                     editor.operation(target.info)
                 }
             }
@@ -75,7 +79,8 @@ internal suspend fun runEditorRequest(
 
 internal class Editor(
     private val connection: InputConnection,
-    private val beforeWrite: suspend () -> Unit,
+    private val checkCurrent: suspend () -> Unit,
+    private val markWrite: () -> Unit,
 ) {
     suspend fun type(text: String) {
         finishComposition()
@@ -97,11 +102,17 @@ internal class Editor(
     }
 
     suspend fun action(info: EditorInfo) {
+        checkCurrent()
         val id = editorAction(info.actionLabel, info.actionId, info.imeOptions)
-        beforeWrite()
+        markWrite()
         if (!connection.performEditorAction(id)) {
             throw MobileUseException(ErrorCode.NOT_DELIVERED, "Editor did not accept the action")
         }
+    }
+
+    private suspend fun beforeWrite() {
+        checkCurrent()
+        markWrite()
     }
 
     private suspend fun finishComposition() {

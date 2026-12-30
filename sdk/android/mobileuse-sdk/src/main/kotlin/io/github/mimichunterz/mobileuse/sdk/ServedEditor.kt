@@ -35,7 +35,7 @@ internal class ServedEditor private constructor(
     }
 
     companion object {
-        fun focused(tracker: ForegroundTracker): ServedEditor {
+        fun focused(tracker: ForegroundTracker, guards: List<InputConnectionGuard>): ServedEditor {
             requireForeground(tracker)
             val windows = WindowRoots.activeWindowRoots(tracker).filter {
                 it.display?.displayId == Display.DEFAULT_DISPLAY && it.hasWindowFocus()
@@ -48,6 +48,7 @@ internal class ServedEditor private constructor(
             val connection = ServedConnection.current(wrapper) ?: missingEditor()
             val info = ServedConnection.info(manager) ?: missingEditor()
             val handler = connection.handler ?: view.handler ?: missingEditor()
+            for (guard in guards) guard.checkInputConnection(view, connection)
             return ServedEditor(view, manager, wrapper, connection, info, handler)
         }
 
