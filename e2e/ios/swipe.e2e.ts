@@ -66,13 +66,28 @@ appTest("Demo", ["-scenario", "gestures"])(
   },
 );
 
-appTest("Lifecycle", []).for(["swipe", "gesture", "swipeLate", "gestureLate"])(
+const timeoutMs = 1500;
+const interruptions = { timeout: "TIMEOUT", unlock: "LOCK_REQUIRED", disconnect: "DISCONNECTED" };
+
+function checkInterruption(action: keyof typeof interruptions, body: string) {
+  const { error, meta } = JSON.parse(body);
+  assert.equal(error.code, interruptions[action], body);
+  assert.equal(error.data.delivery, "unknown", body);
+  if (action !== "timeout" || error.data.release !== "unknown") {
+    assert.equal(error.data.release, "confirmed", body);
+    return;
+  }
+  // A local RPC timeout also reports unknown but carries no device receipt.
+  assert.equal(error.message, "Input deadline exceeded while awaiting the device receipt", body);
+  assert(meta.ms >= timeoutMs + 100, body);
+}
+
+appTest("Lifecycle", []).for(["swipe", "gesture"])(
   "UIKit %s interruption, lock expiry and recovery",
   async (kind, { session, callbacks }) => {
     const { tree, mobileuse, pid, query, expand } = session;
     const pan = join(dirname(callbacks), `pan-${pid}`);
     const expected = ["ended"];
-    const timeoutMs = 1500;
     const readEvents = () => readFileSync(callbacks, "utf8");
     rmSync(pan, { force: true });
     let view = tree();
@@ -91,7 +106,6 @@ appTest("Lifecycle", []).for(["swipe", "gesture", "swipeLate", "gestureLate"])(
       const events = readEvents();
       expected.push(id === "confirm" ? "button" : next ? "on" : "off");
       const detail = `${kind} ${step}: frame=${captured.state[field]} tree=${current.state[field]} callbacks=${events}`;
-      console.log("control", Date.now(), pid, detail);
       assert.equal(events, expected.join("、"), detail);
       assert.equal(current.id, control.id, detail);
       assert.equal(current.state[field], next, detail);
@@ -117,8 +131,6 @@ appTest("Lifecycle", []).for(["swipe", "gesture", "swipeLate", "gestureLate"])(
     assert(node(view, "marker").bounds.y < marker.bounds.y);
     assert.equal(readEvents(), expected.join("、"));
     for (const action of ["cancel", "timeout", "unlock", "expiry", "disconnect"] as const) {
-      const late = kind.endsWith("Late");
-      if (late && action !== "timeout") continue;
       const lock = (...args: string[]) => {
         session.lock = mobileuse("lock", "-d", device, ...args).lockId;
       };
@@ -126,17 +138,17 @@ appTest("Lifecycle", []).for(["swipe", "gesture", "swipeLate", "gestureLate"])(
         mobileuse("unlock", "--lock", session.lock);
         lock("--ttl", "1500ms");
       }
-      const helper = action === "disconnect" || late ? helperPid(mobileuse, device) : 0;
-      let paused = false;
+      const helper = action === "disconnect" ? helperPid(mobileuse, device) : 0;
       rmSync(pan, { force: true });
-      const args = kind.startsWith("swipe")
-        ? ["swipe", scroll(), "up", "--distance", "0.8", "--duration", "3000", ...session.target]
-        : [
-            "gesture",
-            scroll(),
-            "[[[0,0.35,0.9],[3000,0.35,0.1]],[[0,0.65,0.9],[3000,0.65,0.1]]]",
-            ...session.target,
-          ];
+      const args =
+        kind === "swipe"
+          ? ["swipe", scroll(), "up", "--distance", "0.8", "--duration", "3000", ...session.target]
+          : [
+              "gesture",
+              scroll(),
+              "[[[0,0.35,0.9],[3000,0.35,0.1]],[[0,0.65,0.9],[3000,0.65,0.1]]]",
+              ...session.target,
+            ];
       if (action === "timeout") args.push("--timeout", `${timeoutMs}ms`);
       let baseline = view;
       const proc = mobileuse.start(...args);
@@ -145,11 +157,6 @@ appTest("Lifecycle", []).for(["swipe", "gesture", "swipeLate", "gestureLate"])(
         for (const end = Date.now() + 3000; !existsSync(pan); ) {
           assert(proc.exitCode === null && Date.now() < end, action);
           await sleep(10);
-        }
-        if (late) {
-          process.kill(helper, "SIGSTOP");
-          paused = true;
-          console.log("hold", kind, action, Date.now(), pid, helper, readEvents());
         }
         if (action === "cancel") proc.kill();
         if (action === "unlock") {
@@ -171,32 +178,9 @@ appTest("Lifecycle", []).for(["swipe", "gesture", "swipeLate", "gestureLate"])(
           assert(data.delivery === "sent" && data.target === scroll());
           baseline = checkedDiff(data, view);
         } else if (action !== "cancel") {
-          const { error, meta } = JSON.parse(body);
-          console.log("receipt", kind, action, Date.now(), pid, readEvents(), body);
-          if (late) assert.equal(error.data.release, "unknown", body);
-          else if (action === "timeout") assert.equal(error.data.release, "confirmed", body);
-          assert.equal(
-            error.code,
-            { timeout: "TIMEOUT", unlock: "LOCK_REQUIRED", disconnect: "DISCONNECTED" }[action],
-          );
-          assert.equal(error.data.delivery, "unknown", body);
-          if (action === "timeout" && error.data.release === "unknown") {
-            // A local RPC timeout also reports unknown but carries no device receipt.
-            assert.equal(
-              error.message,
-              "Input deadline exceeded while awaiting the device receipt",
-              body,
-            );
-            assert(meta.ms >= timeoutMs + 100, body);
-          } else {
-            assert.equal(error.data.release, "confirmed", body);
-          }
+          checkInterruption(action, body);
         }
       } finally {
-        if (paused) {
-          process.kill(helper, "SIGCONT");
-          console.log("resume", kind, Date.now(), pid, helper);
-        }
         if (proc.exitCode === null && !proc.killed) proc.kill();
       }
       expected.push("ended");

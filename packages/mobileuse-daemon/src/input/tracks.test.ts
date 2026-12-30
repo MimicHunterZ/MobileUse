@@ -65,7 +65,7 @@ it.each(["confirmed", "unknown"])(
     const { lockId: lock } = locks.acquire("device");
     const params = { lock, deadlineMs: Date.now() + 5000 };
     const signal = new AbortController().signal;
-    const reply = Promise.withResolvers<void>();
+    const allowRelease = Promise.withResolvers<void>();
     const order: string[] = [];
     const result = executeInput(locks, params, 100, signal, async () => ({
       checkBeforeSend: () => locks.authorize(lock, "device"),
@@ -73,7 +73,7 @@ it.each(["confirmed", "unknown"])(
         const progress = new TrackProgress(hold).start(onSubmit());
         progress.receive("contacts [80788,[0,320,810]]");
         await once(signal, "abort");
-        if (release === "unknown") await reply.promise;
+        if (release === "unknown") await allowRelease.promise;
         order.push("released");
         return progress.finish("released", signal);
       },
@@ -90,7 +90,7 @@ it.each(["confirmed", "unknown"])(
       });
       if (release === "unknown") expect(order).toEqual([]);
     } finally {
-      reply.resolve();
+      allowRelease.resolve();
       await next;
     }
     expect(order).toEqual(["released", "next"]);
