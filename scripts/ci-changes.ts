@@ -145,8 +145,9 @@ function workflowPlan(paths: string[]) {
     changes: true,
     typescript: !checks.docs_only,
     android: checks.android,
+    "android-maven": checks.android,
     ios: checks.ios,
-    "flutter-aar": flutter,
+    "android-artifacts": checks.android || flutter,
     flutter,
     "mac-host": checks.darwin || checks.tarball,
   };
