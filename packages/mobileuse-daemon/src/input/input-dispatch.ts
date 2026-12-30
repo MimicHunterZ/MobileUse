@@ -88,13 +88,13 @@ async function prepareSubmission<D extends DiscoveredDevice>(
   const { gesture, screen, revalidate, checkBeforeSend, app, refs } = input;
   return {
     ...(app && { sessionSignal: app.connection.closedSignal }),
+    ...(device.platform === "android" &&
+      (refs.target || refs.endTarget) && { checkOnDisconnect: checkBeforeSend }),
     checkBeforeSend,
-    async send(submission): Promise<InputResult> {
+    async send(submission, reject): Promise<InputResult> {
+      const options = { ...submission, revalidate, reject };
       if (gesture.action === "gesture") {
-        const sent = await backend.sendTracks(device, gesture, screen, {
-          ...submission,
-          revalidate,
-        });
+        const sent = await backend.sendTracks(device, gesture, screen, options);
         return {
           deviceId,
           ...sent,
@@ -112,10 +112,7 @@ async function prepareSubmission<D extends DiscoveredDevice>(
           `Point outside ${screen.width}x${screen.height} display`,
         );
       }
-      const via = await backend.sendPointGesture(device, gesture, screen, {
-        ...submission,
-        revalidate,
-      });
+      const via = await backend.sendPointGesture(device, gesture, screen, options);
       return { deviceId, via, delivery: "sent", point, ...(end && { end }), ...refs };
     },
   };

@@ -32,7 +32,10 @@ for (;;) {
   for (const [index, frame] of plan.frames.entries()) {
     if (plan.action === "doubletap" && index === 2) {
       reply("next");
-      if ((await lines.next()).value !== `${sequence} next`) process.exit(0);
+      if ((await lines.next()).value !== `${sequence} next`) {
+        while (existsSync("exit")) await sleep(10);
+        process.exit(0);
+      }
       log("next");
       if (existsSync("lost-second")) process.exit(0);
     }

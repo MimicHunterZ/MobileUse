@@ -24,6 +24,10 @@ export class TrackProgress {
     return this.active;
   }
 
+  get hasContacts() {
+    return this.contacts !== undefined;
+  }
+
   receive(line: string): "progress" | "terminal" {
     if (line.startsWith("contacts ")) {
       this.contacts = line.slice("contacts ".length);

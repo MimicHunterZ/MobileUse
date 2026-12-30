@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { AdbInput } from "./adb-input.ts";
+import { quantizeAndroidPoint as quantize } from "./adb-input.ts";
 import { pointPlan } from "./adb-plan.ts";
 import { adbError } from "./adb-shell.ts";
 import { prepareGesture } from "./input-gesture.ts";
@@ -19,7 +19,6 @@ const drag = {
   pauseMs: 0,
   deadlineMs: 1000,
 } as const;
-const { quantize } = new AdbInput("adb");
 
 it.each(["swipe", "drag"] as const)(
   "keeps an omitted %s distance on screen and rejects explicit overflow",

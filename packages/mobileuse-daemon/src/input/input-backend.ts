@@ -8,6 +8,7 @@ import type { PreparedTracks } from "./tracks.ts";
 
 export interface GestureSubmission extends InputSubmission {
   revalidate(): Promise<void>;
+  reject(error: unknown): void;
 }
 
 export type SendKey = (options: InputSubmission) => Promise<InputResult["via"]>;

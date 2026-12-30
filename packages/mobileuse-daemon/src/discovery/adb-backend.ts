@@ -107,7 +107,7 @@ export class AdbBackend implements DeviceDiscoveryBackend {
   constructor(adbPath: string, home: string) {
     this.adbPath = adbPath;
     this.forwards = new AdbForwards(home, this.runAdb.bind(this));
-    this.input = new AdbInput(adbPath);
+    this.input = new AdbInput(adbPath, new URL("./mobileuse-touch.jar", import.meta.url));
   }
 
   /** Runs `adb track-devices -l` for the daemon's lifetime, restarting it with backoff if it exits. */
