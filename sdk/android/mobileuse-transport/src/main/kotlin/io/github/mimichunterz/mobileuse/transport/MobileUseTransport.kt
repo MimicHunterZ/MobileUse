@@ -20,15 +20,7 @@ object MobileUseTransport {
         uiService: UiService,
         evalService: EvalService? = null,
         flutterEvalService: FlutterEvalService? = null,
-    ): TransportHandle = start(foregroundTracker, helloSupplier, uiService, evalService, flutterEvalService, null)
-
-    fun start(
-        foregroundTracker: ForegroundTracker,
-        helloSupplier: (modules: List<ModuleDescriptor>, foreground: Boolean) -> SessionHelloParams,
-        uiService: UiService,
-        evalService: EvalService?,
-        flutterEvalService: FlutterEvalService?,
-        inputService: InputService?,
+        inputService: InputService? = null,
     ): TransportHandle {
         val router = RpcRouter(uiService, evalService, flutterEvalService, inputService)
         val modules = router.descriptors()
