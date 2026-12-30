@@ -24,6 +24,12 @@ mobileuse devices
 
 首次使用 Kotlin 求值时另执行 `mobileuse setup android`。在本地用 `python3 -B sdk/android/check-maven.py` 构建并检查[发布模块](../sdk/android/central/bundle.py)和测试宿主（需 JDK 21、GnuPG）。默认只检查依赖和 APK，指定 `ANDROID_SERIAL` 可在专用模拟器检查实际启动与连接。打包 CLI 后用 `node scripts/npm-android.ts` 验证安装和修复。
 
+### 模拟器触摸验收
+
+在 macOS 运行 `bash scripts/test-indigo.sh`、`pnpm --filter @mimichunterz/mobileuse run pack:local` 和 `node scripts/npm-check.ts`，核对随包分发的主机程序与模拟器内的方向、触屏计数程序。使用安装后的 CLI 指定测试模拟器 UDID，记录 `xcodebuild -version`、CoreSimulator 的 `CFBundleVersion`、模拟器运行时与回执 `via`。新旧后端选择与释放规则见[设备后端](architecture/ui-input.md#4-设备后端与框架扩展)。
+
+用启用窗口触摸记录的测试应用核对首次点击、连续输入与中断后的独立点击。对 SwiftUI 开关连续执行默认 `tap`，每次应只改变一次值。参照[自定义手势](../.agents/skills/mobileuse/references/gesture.md#取消触摸)对同一路径分别执行正常结束与取消。DTUHID 应收到对应的抬起或取消，取消后立即点击仍能命中。Indigo 应在首次按下前拒绝计划取消。对照应用回调的原因与复验条件见[点击时长](research/ui-input.md#ios-点击时长选择)。
+
 ## CI 检查范围
 
 日常改动通过 PR 合入 `main`。[CI](../.github/workflows/ci.yml) 比较两个分支的共同祖先与 PR 最新提交。同一 PR 推送新提交时，取消上一轮检查。合入前需与最新 `main` 同步并通过 `CI result`。该检查汇总所有作业的结果。按范围跳过的平台不影响合入，任何作业失败或取消都会阻止合入。

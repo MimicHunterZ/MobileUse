@@ -1,17 +1,14 @@
-import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it } from "vitest";
 import { LockManager } from "../lock-manager.ts";
-import { pointPlan, TouchReceipt } from "./adb-plan.ts";
+import { TouchReceipt } from "./adb-plan.ts";
 import { DoubleTap } from "./doubletap.ts";
 import { receiveInputLine } from "./input-backend.ts";
 import { executeInput, type InputSubmission } from "./input-execution.ts";
 import { prepareGesture } from "./input-gesture.ts";
+import { pointPlan } from "./touch-plan.ts";
+import { TrackProgress } from "./track-progress.ts";
 
 function execute(send: (options: InputSubmission, unlock: () => void) => Promise<void>) {
   const locks = new LockManager();
@@ -31,7 +28,7 @@ function execute(send: (options: InputSubmission, unlock: () => void) => Promise
 it("preserves both confirmations when the adb process fails after its last output", async () => {
   const result = execute(async (options) => {
     const receipt = new TouchReceipt(
-      pointPlan({ action: "doubletap", point: { x: 12, y: 34 }, intervalMs: 125 }),
+      pointPlan({ action: "doubletap", point: { x: 12, y: 34 }, intervalMs: 125 }, 0),
       options.onSubmit(),
     );
     for (const line of ["contacts [100,[0,12,34]]", "frame 0 1", "idle", "frame 1 2", "next"])
@@ -120,7 +117,7 @@ it("preserves interval and quantized snapshot point through one complete exchang
   expect(gesture).toEqual({ action: "doubletap", intervalMs: 125, point });
   await execute(async (options) => {
     if (gesture.action !== "doubletap") throw new Error("Expected doubletap");
-    const receipt = new TouchReceipt(pointPlan(gesture), options.onSubmit());
+    const receipt = new TouchReceipt(pointPlan(gesture, 0), options.onSubmit());
     for (const line of ["contacts [100,[0,40,60]]", "frame 0 1", "idle", "frame 1 2"])
       expect(receipt.receive(line)).toBe("progress");
     expect(receipt.receive("next")).toBe("next");
@@ -132,35 +129,29 @@ it("preserves interval and quantized snapshot point through one complete exchang
   });
 });
 
-it.skipIf(process.platform !== "darwin")(
-  "reports every confirmed Indigo tap before the terminal status",
-  () => {
-    const binary = join(tmpdir(), `doubletap-${randomUUID()}`);
-    onTestFinished(() => rmSync(binary, { force: true }));
-    execFileSync("xcrun", [
-      "--sdk",
-      "macosx",
-      "clang",
-      "-fobjc-arc",
-      "-Wall",
-      "-Wextra",
-      "-Werror",
-      "-framework",
-      "Foundation",
-      join(import.meta.dirname, "../../native/doubletap.test.m"),
-      join(import.meta.dirname, "../../native/indigo-gesture.m"),
-      "-o",
-      binary,
-    ]);
-    expect(execFileSync(binary, { encoding: "utf8" }).trim().split("\n")).toEqual([
-      "tap 1",
-      "released",
-      "tap 1",
-      "tap 2",
-      "released",
-      "tap 1",
-      "tap 2",
-      "sent",
-    ]);
+it.each([
+  { second: false, finished: false, taps: 1, release: "confirmed" },
+  { second: true, finished: false, taps: 1, release: "unknown" },
+  { second: true, finished: true, taps: 2, release: "confirmed" },
+])(
+  "preserves a simulator doubletap interrupted after $taps tap(s), second=$second",
+  async ({ second, finished, taps, release }) => {
+    const plan = pointPlan({ action: "doubletap", point: { x: 12, y: 34 }, intervalMs: 100 }, 50);
+    expect(plan.frames.map(({ time }) => time)).toEqual([0, 50, 150, 200]);
+    const result = execute(async (options) => {
+      const progress = new TrackProgress(plan).start(options.onSubmit());
+      for (const line of ["contacts dtuhid", "frame 0 2", "idle", "frame 1 55"])
+        progress.receive(line);
+      if (second) progress.allowSecondTap();
+      if (finished) {
+        for (const line of ["contacts dtuhid", "frame 2 159", "idle", "frame 3 212"])
+          progress.receive(line);
+      }
+      throw new RpcProtocolError("DISCONNECTED", "Simulator helper exited");
+    });
+    await expect(result).rejects.toMatchObject({
+      code: "DISCONNECTED",
+      data: { delivery: "unknown", release, completedTaps: taps },
+    });
   },
 );

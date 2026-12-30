@@ -2,6 +2,7 @@ import type { Point } from "@mimichunterz/mobileuse-protocol";
 import { expect, it } from "vitest";
 import { quantizeAndroidPoint as quantize } from "./adb-input.ts";
 import { swipePath } from "./swipe.ts";
+import { pointPlan } from "./touch-plan.ts";
 
 const screen = { width: 200, height: 101, rotation: 90 };
 const base = { action: "swipe", durationMs: 300, deadlineMs: 1000 } as const;
@@ -84,4 +85,14 @@ it("keeps the entire node path clear of system regions while avoiding child star
   expect(() => swipePath({ ...swipe, distance: 60 }, display, geometry, identity)).toThrow(
     /continuous/,
   );
+});
+
+it("keeps the swipe endpoint independent of the platform tap duration", () => {
+  const path = swipePath(centered, screen, undefined, identity);
+  const gesture = { action: "swipe", ...path, durationMs: 300 } as const;
+  expect(pointPlan(gesture, 50)).toEqual(pointPlan(gesture, 0));
+  expect(pointPlan(gesture, 50).frames).toEqual([
+    { time: 0, up: [], segments: [[0, 100, 50, 300, 100, 0]] },
+    { time: 300, up: [0], segments: [] },
+  ]);
 });

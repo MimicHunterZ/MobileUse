@@ -493,7 +493,7 @@ export type InputUi = Static<typeof InputUiSchema>;
 
 const receipt = {
   deviceId: Type.String(),
-  via: Type.Union([Type.Literal("adb"), Type.Literal("indigo")]),
+  via: Type.Union([Type.Literal("adb"), Type.Literal("indigo"), Type.Literal("dtuhid")]),
   delivery: Type.Literal("sent"),
   ui: Type.Optional(InputUiSchema),
 };
@@ -504,7 +504,14 @@ const gestureReceipt = {
 };
 export const InputResultSchema = Type.Union(
   [
-    Type.Object({ ...receipt, key: DeviceKeySchema }, strict),
+    Type.Object(
+      {
+        ...receipt,
+        via: Type.Union([Type.Literal("adb"), Type.Literal("indigo")]),
+        key: DeviceKeySchema,
+      },
+      strict,
+    ),
     Type.Object(
       {
         ...receipt,

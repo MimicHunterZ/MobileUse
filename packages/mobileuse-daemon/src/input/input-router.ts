@@ -110,20 +110,15 @@ export class InputRouter {
     if (targets) checkScreen(targets.screen, initial);
     const gesture = prepareGesture(params, initial, targets ?? {}, display.quantize);
     check();
-    const verifyScreen = async () => {
-      const current = await display.screen(app, hasReference);
-      checkScreen(initial, current);
-      checkRegions(initial, current);
-      return current;
-    };
-    const current = device.platform === "android" ? initial : await verifyScreen();
     return {
       gesture,
-      screen: current,
+      screen: initial,
       ...(app && { app }),
       checkBeforeSend,
       async revalidate() {
-        await verifyScreen();
+        const current = await display.screen(app, hasReference);
+        checkScreen(initial, current);
+        checkRegions(initial, current);
         checkBeforeSend();
         remaining();
       },

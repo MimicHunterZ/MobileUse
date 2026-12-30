@@ -172,7 +172,6 @@ export class AppLink {
 
   public async stop(): Promise<void> {
     this.stopped = true;
-    this.simulators?.input.retainDevices([]);
     this.deviceWatch?.close();
     this.deviceWatch = undefined;
     for (const rpc of this.pending) rpc.close();
@@ -181,6 +180,7 @@ export class AppLink {
       this.backend.input?.close?.(),
       this.inflightDevices.stop(),
       this.inflightSimulators.stop(),
+      this.simulators?.input.close(),
       this.simulators?.stop(),
       Promise.allSettled(this.inflightAndroid.values()),
     ]);

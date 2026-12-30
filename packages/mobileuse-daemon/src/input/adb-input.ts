@@ -2,13 +2,13 @@ import type { DeviceKey, Point, Rect } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { AndroidDevice } from "../discovery/device.ts";
 import type { ConnectedApp } from "../session/registry.ts";
-import { pointPlan } from "./adb-plan.ts";
 import { adbError, adbShell } from "./adb-shell.ts";
 import { AdbTouches } from "./adb-touch.ts";
 import type { GestureSubmission, InputBackend, SendKey } from "./input-backend.ts";
 import type { InputScreen } from "./input-display.ts";
 import type { InputSubmission } from "./input-execution.ts";
 import type { PointGesture } from "./input-gesture.ts";
+import { pointPlan } from "./touch-plan.ts";
 import type { PreparedTracks } from "./tracks.ts";
 
 const FLAG_NOT_TOUCHABLE = 0x10;
@@ -217,7 +217,7 @@ export class AdbInput implements InputBackend<AndroidDevice> {
       if (screen.focusOwner)
         checkFocus(await this.query(device, "dumpsys window", options.signal), screen.focusOwner);
     };
-    await this.touches.send(device, pointPlan(gesture), options, recheckFocus);
+    await this.touches.send(device, pointPlan(gesture, 0), options, recheckFocus);
     return "adb";
   }
 

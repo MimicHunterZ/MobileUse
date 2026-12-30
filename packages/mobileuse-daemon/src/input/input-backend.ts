@@ -11,7 +11,9 @@ export interface GestureSubmission extends InputSubmission {
   reject(error: unknown): void;
 }
 
-export type SendKey = (options: InputSubmission) => Promise<InputResult["via"]>;
+export type SendKey = (
+  options: InputSubmission,
+) => Promise<Extract<InputResult, { key: DeviceKey }>["via"]>;
 
 export interface InputExchange {
   receive(line: string): "progress" | "continue" | "terminal";

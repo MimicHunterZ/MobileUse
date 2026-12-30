@@ -74,14 +74,14 @@ static unsigned activeOrientation(NSTask *probe) {
 }
 
 static BOOL readViewport(id device, NSUUID *udid, NSTask *__strong *probe, Viewport *screen) {
-    if (![[device stateString] isEqual:@"Booted"]) return unavailable(@"Simulator is not booted");
+    if (![[device stateString] isEqual:@"Booted"]) return NO;
     for (id<Port> port in [[device io] ioPorts]) {
         if (![port.portIdentifier isEqual:@"com.apple.framebuffer.display"]) continue;
         id<Display> display = port.descriptor;
         if (display.state.displayClass != 0) continue;
         id<Screen> properties = display.screenProperties;
         CGSize size = properties.pixelSize;
-        if (!(size.width > 0 && size.height > 0)) return unavailable(@"Empty display size");
+        if (!(size.width > 0 && size.height > 0)) return NO;
         unsigned orientation = properties.uiOrientation;
         // CoreSimulator 1051.17.8 may still report unknown after the application becomes active.
         if (orientation == 0) {
@@ -94,12 +94,11 @@ static BOOL readViewport(id device, NSUUID *udid, NSTask *__strong *probe, Viewp
             case 3: *screen = (Viewport){size.height, size.width, 270}; break;
             case 4: *screen = (Viewport){size.height, size.width, 90}; break;
             default:
-                return unavailable([NSString stringWithFormat:@"Unknown display orientation %u (%.0fx%.0f)",
-                                    orientation, size.width, size.height]);
+                return NO;
         }
         return YES;
     }
-    return unavailable(@"Missing main display port");
+    return NO;
 }
 
 CGPoint normalizedPoint(Viewport screen, double x, double y) {
@@ -136,7 +135,7 @@ static void stopAfterRelease(int signum) {
 
 typedef enum { PressFailed, PressComplete, PressInterrupted } PressResult;
 
-static PressResult finishPress(id client, void *up, dispatch_time_t deadline, HIDResult lastResult, BOOL complete) {
+static PressResult finishPress(id client, void *up, dispatch_time_t deadline, HIDResult lastResult) {
     dispatch_time_t cleanup = dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC);
     if (!up || sendEvent(client, up, MAX(deadline, cleanup)) != HIDAcknowledged) return PressFailed;
     signal(SIGTERM, SIG_DFL);
@@ -144,7 +143,7 @@ static PressResult finishPress(id client, void *up, dispatch_time_t deadline, HI
         reportRelease(lastResult);
         return PressFailed;
     }
-    return complete && !stopping ? PressComplete : PressInterrupted;
+    return stopping ? PressInterrupted : PressComplete;
 }
 
 static PressResult pressKey(id client, ButtonBuilder button, KeyboardBuilder keyboard,
@@ -168,72 +167,7 @@ static PressResult pressKey(id client, ButtonBuilder button, KeyboardBuilder key
     signal(SIGTERM, stopAfterRelease);
     HIDResult pressed = sendEvent(client, down, deadline);
     void *up = usage ? keyboard(usage, 2) : button(0, 2, 0x33);
-    return finishPress(client, up, deadline, pressed, YES);
-}
-
-static BOOL waitForInterval(struct pollfd *input, int intervalMs, double deadlineMs) {
-    double remaining = deadlineMs - NSDate.date.timeIntervalSince1970 * 1000;
-    if (remaining <= 0 || poll(input, 1, (int)ceil(MIN(intervalMs, remaining))) != 0 ||
-        NSDate.date.timeIntervalSince1970 * 1000 >= deadlineMs) return NO;
-    return YES;
-}
-
-typedef struct {
-    int holdMs, durationMs, pauseMs;
-    BOOL drag;
-} GestureTiming;
-
-static PressResult pressGesture(id client, TouchBuilder touch, NSDate *boot, Viewport screen,
-                                CGPoint from, CGPoint to, GestureTiming timing, double deadlineMs,
-                                dispatch_time_t deadline, struct pollfd *input) {
-    CGPoint point = normalizedPoint(screen, from.x, from.y);
-    void *down = touch(&point, NULL, 0x32, NSEventTypeLeftMouseDown, CGSizeMake(1, 1), 0);
-    if (!down) return PressFailed;
-    // A timed-out caller may terminate the helper between down and up.
-    signal(SIGTERM, stopAfterRelease);
-    HIDResult lastResult = sendEvent(client, down, deadline);
-    BOOL complete = NO;
-    BOOL moving = from.x != to.x || from.y != to.y;
-    if (moving && lastResult == HIDAcknowledged) printf("contact %.17g %.17g %.17g\n", boot.timeIntervalSince1970, point.x, point.y);
-    BOOL ready = lastResult == HIDAcknowledged && !stopping && (!timing.holdMs || waitForInterval(input, timing.holdMs, deadlineMs));
-    double start = NSProcessInfo.processInfo.systemUptime;
-    while (ready && !stopping) {
-        double budgetMs = deadlineMs - NSDate.date.timeIntervalSince1970 * 1000;
-        double elapsed = (NSProcessInfo.processInfo.systemUptime - start) * 1000;
-        if (budgetMs <= 0) break;
-        double waitMs = timing.durationMs - elapsed;
-        // SimulatorKit coalesces closely spaced MOVE events. Keep the final MOVE on a full frame.
-        if (moving) {
-            double frameMs = 1000.0 / 60;
-            waitMs = timing.drag ? frameMs : MIN(waitMs, frameMs);
-        }
-        if (poll(input, 1, (int)MAX(0, ceil(MIN(waitMs, budgetMs)))) != 0 || stopping ||
-            NSDate.date.timeIntervalSince1970 * 1000 >= deadlineMs) break;
-        double fraction = MIN(1, (NSProcessInfo.processInfo.systemUptime - start) * 1000 / timing.durationMs);
-        CGPoint next = fraction >= 1 ? normalizedPoint(screen, to.x, to.y)
-            : normalizedPoint(screen, from.x + (to.x - from.x) * fraction,
-                              from.y + (to.y - from.y) * fraction);
-        if (moving && (fraction < 1 || timing.drag)) {
-            void *move = touch(&next, NULL, 0x32, NSEventTypeLeftMouseDragged, CGSizeMake(1, 1), 0);
-            lastResult = move ? sendEvent(client, move, deadline) : HIDFailed;
-            if (lastResult != HIDAcknowledged) break;
-            printf("contact %.17g %.17g %.17g\n", boot.timeIntervalSince1970, next.x, next.y);
-        }
-        point = next;
-        if (fraction >= 1) {
-            complete = !stopping && (!timing.pauseMs || waitForInterval(input, timing.pauseMs, deadlineMs));
-            break;
-        }
-    }
-    void *up = touch(&point, NULL, 0x32, NSEventTypeLeftMouseUp, CGSizeMake(1, 1), 0);
-    return finishPress(client, up, deadline, lastResult, complete);
-}
-
-static void reportPress(PressResult result, int index, int count) {
-    if (result == PressFailed) return;
-    if (count > 1) printf("tap %d\n", index);
-    if (result == PressInterrupted) puts("released");
-    else if (index == count) puts("sent");
+    return finishPress(client, up, deadline, pressed);
 }
 
 static BOOL serve(NSString *developer, NSUUID *udid) {
@@ -244,14 +178,16 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
     Class deviceClass = NSClassFromString(@"SimDevice");
     if (!deviceClass) return unavailable(@"SimDevice not found");
     NSString *version = [NSBundle bundleForClass:deviceClass].infoDictionary[@"CFBundleVersion"];
-    if (!version.length || [version compare:@"1155.4" options:NSNumericSearch] != NSOrderedAscending)
-        return unavailable([NSString stringWithFormat:@"Indigo unsupported on CoreSimulator %@", version]);
+    if (![version isKindOfClass:NSString.class] ||
+        [version rangeOfString:@"^[0-9]+(\\.[0-9]+)*$" options:NSRegularExpressionSearch].location == NSNotFound)
+        return unavailable(@"Unknown CoreSimulator version");
+    BOOL universal = [version compare:@"1155.4" options:NSNumericSearch] != NSOrderedAscending;
     NSString *path = [developer stringByAppendingPathComponent:@"Library/PrivateFrameworks/SimulatorKit.framework/SimulatorKit"];
-    void *kit = dlopen(path.fileSystemRepresentation, RTLD_NOW);
-    if (!kit) return unavailable(@(dlerror()));
-    TouchBuilder touch = dlsym(kit, "IndigoHIDMessageForMouseNSEvent");
-    ButtonBuilder button = dlsym(kit, "IndigoHIDMessageForButton");
-    KeyboardBuilder keyboard = dlsym(kit, "IndigoHIDMessageForKeyboardArbitrary");
+    void *kit = universal ? NULL : dlopen(path.fileSystemRepresentation, RTLD_NOW);
+    if (!universal && !kit) return unavailable(@(dlerror()));
+    TouchBuilder touch = kit ? dlsym(kit, "IndigoHIDMessageForMouseNSEvent") : NULL;
+    ButtonBuilder button = kit ? dlsym(kit, "IndigoHIDMessageForButton") : NULL;
+    KeyboardBuilder keyboard = kit ? dlsym(kit, "IndigoHIDMessageForKeyboardArbitrary") : NULL;
     NSError *error = nil;
     id context = [NSClassFromString(@"SimServiceContext") sharedServiceContextForDeveloperDir:developer error:&error];
     if (!context) return unavailable(error.localizedDescription ?: @"Missing simulator service");
@@ -261,160 +197,102 @@ static BOOL serve(NSString *developer, NSUUID *udid) {
     if (!device) return unavailable(@"Simulator not found in default device set");
     id client = nil;
     NSDate *boot = nil;
-    NSTask *probe = nil;
-    IndigoGesture *plan = nil;
+    __block NSTask *probe = nil;
+    SimulatorGesture *plan = nil;
+    DTUHID *hid = nil;
 
     char *line = NULL;
     size_t capacity = 0;
     while (getline(&line, &capacity, stdin) > 0) @autoreleasepool {
-        if (strncmp(line, "tracks ", 7) == 0) {
-            if (!client || !touch) return unavailable(@"Missing gesture transport");
-            plan = [IndigoGesture prepare:line + 7 touch:touch];
-            if (!plan) return unavailable(@"Incompatible Indigo touch template");
-            puts("ready");
-            continue;
-        }
         BOOL keys = strcmp(line, "keys\n") == 0;
-        BOOL key = strncmp(line, "key ", 4) == 0;
-        Viewport screen = {0};
-        if (keys || key) {
-            if (![[device stateString] isEqual:@"Booted"]) return unavailable(@"Simulator is not booted");
-        } else {
-            if (!touch) return unavailable(@"IndigoHIDMessageForMouseNSEvent not found");
-            if (!readViewport(device, udid, &probe, &screen)) return NO;
+        BOOL screen = strcmp(line, "screen\n") == 0;
+        NSDate *current = [device lastBootedAt];
+        if (!current || ![[device stateString] isEqual:@"Booted"]) {
+            puts("disconnected");
+            return NO;
         }
-        if (keys || strcmp(line, "screen\n") == 0) {
-            if (![boot isEqual:[device lastBootedAt]]) {
-                if (plan) return unavailable(@"Simulator restarted during gesture preparation");
-                boot = [device lastBootedAt];
-                if (!boot) return unavailable(@"Missing simulator boot time");
-                Class hid = NSClassFromString(@"SimulatorKit.SimDeviceLegacyHIDClient");
-                if (!hid) return unavailable(@"SimDeviceLegacyHIDClient not found");
-                client = [[hid alloc] initWithDevice:device error:&error];
+        if (![boot isEqual:current]) {
+            if ((!screen && !keys) || plan) {
+                puts("disconnected");
+                return NO;
+            }
+            boot = current;
+            probe = nil;
+            if (universal) {
+                if (keys) return unavailable(@"Simulator keys require Indigo");
+                hid = [DTUHID connect:device udid:udid error:&error];
+                if (!hid) return unavailable(error.localizedDescription ?: @"UniversalHID touchscreen unavailable");
+            } else {
+                Class legacy = NSClassFromString(@"SimulatorKit.SimDeviceLegacyHIDClient");
+                if (!legacy) return unavailable(@"SimDeviceLegacyHIDClient not found");
+                client = [[legacy alloc] initWithDevice:device error:&error];
                 if (!client) return unavailable(error.localizedDescription ?: @"HID client initialization failed");
                 if (![client respondsToSelector:@selector(sendWithMessage:freeWhenDone:completionQueue:completion:)])
                     return unavailable(@"Missing HID send method");
             }
-            if (keys) printf("keys%s%s\n", button ? " HOME" : "", keyboard ? " ENTER DELETE" : "");
-            else printf("%.0f %.0f %u\n", screen.width, screen.height, screen.rotation);
+        }
+        if (keys) {
+            printf("keys%s%s\n", button ? " HOME" : "", keyboard ? " ENTER DELETE" : "");
             continue;
         }
-        double lastBoot, lastX, lastY;
+        if (screen) {
+            if (!hid && !touch) return unavailable(@"IndigoHIDMessageForMouseNSEvent not found");
+            Viewport viewport;
+            if (!readViewport(device, udid, &probe, &viewport)) return unavailable(@"Unable to read simulator display");
+            printf("%.0f %.0f %u\n", viewport.width, viewport.height, viewport.rotation);
+            continue;
+        }
+        if (strncmp(line, "plan ", 5) == 0) {
+            if (hid && ![hid ready]) {
+                puts("disconnected");
+                return NO;
+            }
+            plan = [SimulatorGesture prepare:line + 5 touch:touch hid:hid];
+            if (!plan) return unavailable(hid ? @"Unsupported UniversalHID touch plan" : @"Unsupported Indigo touch plan");
+            puts(hid ? "ready dtuhid" : "ready indigo");
+            continue;
+        }
         if (strncmp(line, "release tracks ", 15) == 0) {
-            if (!client || ![boot isEqual:[device lastBootedAt]] ||
-                ![IndigoGesture releaseContacts:line + 15 client:client touch:touch boot:boot]) return NO;
-            puts("released");
-            continue;
-        }
-        if (sscanf(line, "release %lf %lf %lf", &lastBoot, &lastX, &lastY) == 3) {
-            if (!client || ![boot isEqual:[device lastBootedAt]] ||
-                lastBoot != boot.timeIntervalSince1970 ||
-                !(lastX >= 0 && lastX <= 1 && lastY >= 0 && lastY <= 1)) return NO;
-            CGPoint last = CGPointMake(lastX, lastY);
-            void *up = touch(&last, NULL, 0x32, NSEventTypeLeftMouseUp, CGSizeMake(1, 1), 0);
-            if (!up || sendEvent(client, up, dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC)) != HIDAcknowledged) return NO;
+            if (!client || !touch ||
+                ![SimulatorGesture releaseContacts:line + 15 client:client touch:touch boot:boot]) return NO;
             puts("released");
             continue;
         }
         Viewport expected;
-        double x = 0, y = 0, deadlineMs, endX = 0, endY = 0;
-        GestureTiming timing = {0};
-        int intervalMs = 0;
+        double deadlineMs;
         char name[sizeof("DELETE")];
-        if (!client || ![boot isEqual:[device lastBootedAt]]) {
-            puts("changed");
-            continue;
-        }
-        BOOL gesture = strncmp(line, "gesture ", 8) == 0;
-        if (gesture) {
-            if (!plan || sscanf(line, "gesture %lf %lf %u %lf", &expected.width, &expected.height,
-                                &expected.rotation, &deadlineMs) != 4) return NO;
-            if (expected.width != screen.width || expected.height != screen.height ||
-                expected.rotation != screen.rotation) {
-                puts("changed");
-                return NO;
-            }
-        } else if (key) {
-            if (sscanf(line, "key %6s %lf", name, &deadlineMs) != 2) return NO;
-        } else {
-            if (strncmp(line, "doubletap ", 10) == 0) {
-                if (sscanf(line, "doubletap %lf %lf %u %lf %lf %lf %d %d", &expected.width, &expected.height,
-                           &expected.rotation, &x, &y, &deadlineMs, &timing.durationMs, &intervalMs) != 8 ||
-                    timing.durationMs <= 0 || intervalMs <= 0) return NO;
-                endX = x;
-                endY = y;
-            } else if (strncmp(line, "drag ", 5) == 0) {
-                timing.drag = YES;
-                if (sscanf(line, "drag %lf %lf %u %lf %lf %lf %d %lf %lf %d %d",
-                           &expected.width, &expected.height, &expected.rotation, &x, &y, &deadlineMs,
-                           &timing.durationMs, &endX, &endY, &timing.holdMs, &timing.pauseMs) != 11 ||
-                    timing.durationMs <= 0 || timing.holdMs < 0 || timing.pauseMs < 0) return NO;
-            } else if (sscanf(line, "press %lf %lf %u %lf %lf %lf %d %lf %lf", &expected.width, &expected.height,
-                              &expected.rotation, &x, &y, &deadlineMs, &timing.durationMs, &endX, &endY) != 9 ||
-                       timing.durationMs <= 0) return NO;
-            if (expected.width != screen.width || expected.height != screen.height || expected.rotation != screen.rotation ||
-                !(x >= 0 && y >= 0 && x < screen.width && y < screen.height &&
-                  endX >= 0 && endY >= 0 && endX < screen.width && endY < screen.height)) {
-                puts("changed");
-                continue;
-            }
-        }
-        if (timing.drag) {
-            CGPoint from = normalizedPoint(screen, x, y);
-            CGPoint to = normalizedPoint(screen, endX, endY);
-            if (from.x == to.x && from.y == to.y) {
-                puts("coincident");
-                continue;
-            }
-        }
+        BOOL key = sscanf(line, "key %6s %lf", name, &deadlineMs) == 2;
+        if (key) {
+            if (!client) return unavailable(@"Simulator keys require Indigo");
+        } else if (!plan || sscanf(line, "gesture %lf %lf %u %lf", &expected.width,
+                                   &expected.height, &expected.rotation, &deadlineMs) != 4) return NO;
         double remaining = deadlineMs / 1000 - NSDate.date.timeIntervalSince1970;
         struct pollfd input = { .fd = STDIN_FILENO, .events = POLLIN };
         if (remaining <= 0 || poll(&input, 1, 0) != 0) {
             puts("expired");
-            continue;
+            return NO;
         }
         dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(remaining * NSEC_PER_SEC));
-        if (gesture) {
-            signal(SIGTERM, stopAfterRelease);
-            BOOL sent = [plan play:client screen:screen boot:boot deadline:deadline remainingMs:remaining * 1000];
-            signal(SIGTERM, SIG_DFL);
-            plan = nil;
-            if (!sent || stopping) return NO;
-            continue;
-        }
         if (key) {
             PressResult result = pressKey(client, button, keyboard, name, deadline);
-            reportPress(result, 1, 1);
-            if (result == PressFailed || stopping) return NO;
+            if (result == PressFailed) return NO;
+            puts(result == PressComplete ? "sent" : "released");
+            if (stopping) return NO;
             continue;
         }
-        CGPoint start = CGPointMake(x, y);
-        CGPoint end = CGPointMake(endX, endY);
-        int count = intervalMs > 0 ? 2 : 1;
-        for (int index = 1; index <= count; ++index) {
-            PressResult result = pressGesture(client, touch, boot, screen, start, end,
-                                              timing, deadlineMs, deadline, &input);
-            reportPress(result, index, count);
-            if (result == PressFailed || stopping) return NO;
-            if (result == PressInterrupted || index == count) break;
-            if (!waitForInterval(&input, intervalMs, deadlineMs)) {
-                puts("released");
-                break;
-            }
-            if (!readViewport(device, udid, &probe, &screen)) return NO;
-            if (![boot isEqual:[device lastBootedAt]] || expected.width != screen.width ||
-                expected.height != screen.height || expected.rotation != screen.rotation) {
-                puts("changed");
-                break;
-            }
-            puts("ready");
-            char reply[sizeof("continue\n")];
-            if (!fgets(reply, sizeof(reply), stdin) || strcmp(reply, "continue\n") != 0 ||
-                NSDate.date.timeIntervalSince1970 * 1000 >= deadlineMs || poll(&input, 1, 0) != 0) {
-                puts("released");
-                break;
-            }
-        }
+        signal(SIGTERM, stopAfterRelease);
+        BOOL sent = [plan play:client screen:expected boot:boot deadline:deadline remainingMs:remaining * 1000
+                      validate:^const char *{
+            Viewport actual;
+            if (![boot isEqual:[device lastBootedAt]] || ![[device stateString] isEqual:@"Booted"])
+                return "disconnected";
+            if (!readViewport(device, udid, &probe, &actual) || expected.width != actual.width ||
+                expected.height != actual.height || expected.rotation != actual.rotation) return "changed";
+            return NULL;
+        }];
+        signal(SIGTERM, SIG_DFL);
+        plan = nil;
+        if (!sent || stopping) return NO;
     }
     free(line);
     return YES;

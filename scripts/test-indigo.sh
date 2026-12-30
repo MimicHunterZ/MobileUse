@@ -7,7 +7,8 @@ trap 'rm -rf -- "$scratch"' EXIT
 
 xcrun --sdk macosx clang -mmacosx-version-min=15.6 -fobjc-arc -Wall -Wextra -Werror \
   -framework Foundation "$root/packages/mobileuse-daemon/native/indigo.test.m" \
-  "$root/packages/mobileuse-daemon/native/indigo-gesture.m" -o "$scratch/indigo-test"
+  "$root/packages/mobileuse-daemon/native/indigo-gesture.m" \
+  "$root/packages/mobileuse-daemon/native/dtuhid.m" -o "$scratch/indigo-test"
 "$scratch/indigo-test" | tee "$scratch/output"
 # A lost acknowledgement and a rejected MOVE need different receipts even if UP succeeds.
 diff -u <(printf '%s\n' failed_released failed_released released) \

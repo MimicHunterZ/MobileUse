@@ -34,6 +34,7 @@ export function installCli(cwd: string, tarball: string, version: string) {
     "mobileuse-console",
     "mobileuse-indigo",
     "mobileuse-orientation",
+    "mobileuse-hid-counter",
   ]) {
     const path = join(pkg, "dist", name);
     assert(statSync(path).isFile(), name);
@@ -50,6 +51,7 @@ export function installCli(cwd: string, tarball: string, version: string) {
       ["mobileuse-indigo", "15.6"],
       ["mobileuse-console", "15.6"],
       ["mobileuse-orientation", "15.0"],
+      ["mobileuse-hid-counter", "15.0"],
     ] as const) {
       const metadata = execFileSync("xcrun", ["vtool", "-show-build", join(pkg, "dist", name)], {
         encoding: "utf8",

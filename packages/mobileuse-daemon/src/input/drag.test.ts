@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 import { quantizeAndroidPoint as quantize } from "./adb-input.ts";
-import { pointPlan } from "./adb-plan.ts";
 import { adbError } from "./adb-shell.ts";
 import { prepareGesture } from "./input-gesture.ts";
+import { pointPlan } from "./touch-plan.ts";
 
 const screen = { width: 200, height: 400, rotation: 0 };
 const start = {
@@ -74,13 +74,13 @@ it("keeps the hold boundary silent and schedules the pause from the arrival fram
   const point = { x: 20, y: 30 },
     end = { x: 90, y: 40 };
   const gesture = { action: "drag", point, end, durationMs: 1, holdMs: 800, pauseMs: 300 } as const;
-  expect(pointPlan(gesture).frames).toEqual([
+  expect(pointPlan(gesture, 0).frames).toEqual([
     { time: 0, up: [], segments: [[0, 20, 30, 800, 20, 30]] },
     { time: 800, up: [], segments: [[0, 20, 30, 801, 90, 40]] },
     { time: 801, up: [], segments: [[0, 90, 40, 1101, 90, 40]] },
     { time: 1101, up: [0], segments: [] },
   ]);
-  expect(pointPlan({ ...gesture, holdMs: 0, pauseMs: 0 }).frames).toEqual([
+  expect(pointPlan({ ...gesture, holdMs: 0, pauseMs: 0 }, 0).frames).toEqual([
     { time: 0, up: [], segments: [[0, 20, 30, 1, 90, 40]] },
     { time: 1, up: [0], segments: [] },
   ]);
