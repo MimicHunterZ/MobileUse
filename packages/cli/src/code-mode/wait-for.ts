@@ -98,10 +98,18 @@ function parseWaitForArgs<T>(
   };
 }
 
+function attachCallSite(error: RpcProtocolError, site: Error): RpcProtocolError {
+  if (site.stack) {
+    error.stack = site.stack.replace(/^Error/, () => `${error.name}: ${error.message}`);
+  }
+  return error;
+}
+
 export async function waitFor<T>(
   execution: Execution,
   args: [resolve: (snapshot: Snapshot) => T, options?: WaitForOptions | undefined],
 ): Promise<WaitForResult<T>> {
+  const site = new Error();
   const { resolve, treeOptions, timeoutMs, intervalMs, signal } = parseWaitForArgs(execution, args);
 
   return execution.track(async () => {
@@ -109,7 +117,10 @@ export async function waitFor<T>(
     if (signal?.aborted) throw signal.reason;
 
     const timeoutError = () =>
-      new RpcProtocolError("TIMEOUT", `waitFor timed out after ${timeoutMs}ms`);
+      attachCallSite(
+        new RpcProtocolError("TIMEOUT", `waitFor timed out after ${timeoutMs}ms`),
+        site,
+      );
     const stop = new AbortController();
     const abortWith = (reason: unknown) => {
       if (!stop.signal.aborted) stop.abort(reason);
@@ -117,7 +128,9 @@ export async function waitFor<T>(
 
     const onUserAbort = () => abortWith(signal?.reason);
     const onSessionClose = () =>
-      abortWith(new RpcProtocolError("DISCONNECTED", "Command session is closed"));
+      abortWith(
+        attachCallSite(new RpcProtocolError("DISCONNECTED", "Command session is closed"), site),
+      );
 
     signal?.addEventListener("abort", onUserAbort, { once: true });
     execution.closedSignal.addEventListener("abort", onSessionClose, { once: true });

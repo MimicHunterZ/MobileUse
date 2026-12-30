@@ -505,13 +505,18 @@ it("serializes full snapshot nested trees alongside flat node references in the 
         ]) {
           try { call() } catch (error) { codes.push(error.code) }
         }
-        return codes
+        let closestMessage = null
+        try { leaf.closest(null) } catch (error) { closestMessage = error.message }
+        return { codes, closestMessage }
       `,
     ],
     { paths, env: {} },
   );
   expect(invalidLocal.exitCode, invalidLocal.stdout).toBe(0);
-  expect(JSON.parse(invalidLocal.stdout).data).toEqual(Array(5).fill("INVALID_ARGS"));
+  expect(JSON.parse(invalidLocal.stdout).data).toEqual({
+    codes: Array(5).fill("INVALID_ARGS"),
+    closestMessage: expect.stringContaining("closest"),
+  });
 });
 
 it("handles deep nested trees without stack overflow and rejects async local predicates", async () => {
@@ -828,6 +833,25 @@ it("waitFor stops on timeout (inheriting run --timeout or explicit) and does not
   const afterTimeout = captures;
   expect(afterTimeout).toBeGreaterThanOrEqual(1);
   expect(afterTimeout).toBeLessThanOrEqual(4);
+
+  // Uncaught waitFor timeout preserves the script call site line and column
+  const uncaughtTimeout = await runCli(
+    [
+      "run",
+      'const ok = 1\nawait mobileuse.waitFor(() => false, { timeout: "70ms", interval: "30ms" })',
+    ],
+    { paths, env: {} },
+  );
+  expect(uncaughtTimeout.exitCode).toBe(7);
+  expect(JSON.parse(uncaughtTimeout.stdout).error).toMatchObject({
+    code: "TIMEOUT",
+    data: {
+      source: "<inline>",
+      line: 2,
+      column: expect.any(Number),
+      stack: expect.stringContaining("<inline>:2:"),
+    },
+  });
 
   // Late async callback settling or rejecting after timeout must not override timeout or crash
   captures = 0;

@@ -86,7 +86,7 @@ async function handshake(socket: Socket, signal?: AbortSignal): Promise<DaemonCl
   signal?.addEventListener("abort", close, { once: true });
   try {
     signal?.throwIfAborted();
-    await call(DaemonMethod.CLI_HELLO, { protocol: PROTOCOL_VERSION }, 3000);
+    await call(DaemonMethod.CLI_HELLO, { protocol: PROTOCOL_VERSION }, { timeoutMs: 3000 });
   } catch (err) {
     close();
     throw err;
