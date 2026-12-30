@@ -329,19 +329,14 @@ export class SimulatorInput implements InputBackend<IosDevice> {
     signal: AbortSignal,
     action: "press" | "key",
   ): "indigo" {
-    if (line === "failed_released") {
+    if (line === "released" || line === "failed_released") {
       client.close();
-      const error =
-        signal.reason instanceof RpcProtocolError
-          ? signal.reason
-          : new RpcProtocolError("DISCONNECTED", "Simulator HID input failed");
-      throw new RpcProtocolError(error.code, error.message, { release: "confirmed" });
-    }
-    if (line === "released") {
       const reason =
         signal.reason instanceof RpcProtocolError
           ? signal.reason
-          : new RpcProtocolError("TIMEOUT", `Simulator ${action} interrupted`);
+          : line === "released"
+            ? new RpcProtocolError("TIMEOUT", `Simulator ${action} interrupted`)
+            : new RpcProtocolError("DISCONNECTED", "Simulator HID input failed");
       throw new RpcProtocolError(reason.code, reason.message, { release: "confirmed" });
     }
     if (line === "expired") {
