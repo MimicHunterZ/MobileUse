@@ -1,5 +1,5 @@
 name: CI
-run-name: "AO - isolated locks on iOS 18.5 and 26.0 with all original recovery checks"
+run-name: "AP - iOS 26 inspect UIKit touch delivery at single and two-finger cancellation"
 
 on:
   # push:
@@ -48,7 +48,7 @@ jobs:
           import assert from 'node:assert/strict';
           import { workflowPlan } from './scripts/ci-changes.ts';
           const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/ios/swipe.e2e.ts"]);
-          gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
+          assert.deepEqual(gate.jobs.map(j=>j.id),['ios-18-5-native','ios-26-0-native']); gate.jobs.splice(0,1); mac.splice(0,1); assert.deepEqual(mac.map(m=>m.id),['ios-26-0-native']); gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
           assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","simulator"]);
           for (const [key, value] of Object.entries({ ...checks, gate, mac, installed, apk })) console.log(key + '=' + JSON.stringify(value));
           NODE
@@ -375,6 +375,7 @@ jobs:
           NODE_COMPILE_CACHE: *node-cache
           CI_IOS_BRIDGE: ${{ steps.bridge.outcome }}
           CI_LLDB: ${{ matrix.lldb }}
+          CI138_TRACE: ${{ runner.temp }}/ci138.jsonl
           CI_PREBUILD: ${{ matrix.prebuild }}
           MOBILEUSE_SKIP_FLUTTER_IOS_BUILD: ${{ steps.flutter-host.outcome == 'success' && '1' || '' }}
         run: |
@@ -383,6 +384,10 @@ jobs:
             test -f "$MOBILEUSE_E2E_TARBALL"
           fi
           bash scripts/ci-ios.sh
+      - name: Show input and subprocess activity
+        if: always()
+        run: |
+          if [[ -s "$RUNNER_TEMP/ci138.jsonl" ]]; then cat "$RUNNER_TEMP/ci138.jsonl"; fi
       - *upload-proof
       - *upload-diagnostics
 

@@ -1,6 +1,7 @@
 #import "indigo-gesture.h"
 #import <malloc/malloc.h>
 #import <unistd.h>
+extern void traceHID(const char *, int, double, double);
 
 // Private Indigo records are 4-byte aligned, including the two doubles in the location.
 typedef struct {
@@ -214,6 +215,7 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
         _started = YES;
     }
     _lastResult = sendEvent(_client, message, _deadline);
+    if (phase == NSEventTypeLeftMouseDown) traceHID("dual-down",_lastResult,0,0);
     if (_lastResult != HIDAcknowledged) return NO;
     _lastSend = nowMs();
     if (up.count) {
@@ -307,6 +309,7 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
             if (_reported.count) {
                 dispatch_time_t cleanup = dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC);
                 if (!releasePoints(_client, _build, _extended, _reported, MAX(_deadline, cleanup))) return NO;
+                traceHID("dual-up",_lastResult,_reported.count,0);
             }
             reportRelease(_lastResult);
             return NO;
