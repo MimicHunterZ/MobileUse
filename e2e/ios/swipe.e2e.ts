@@ -74,6 +74,27 @@ appTest("Lifecycle", []).for(["swipe", "gesture"])(
     const expected: string[] = [];
     rmSync(pan, { force: true });
     let view = tree();
+    function tapControl(id: "toggle-button" | "toggle", baseline: Json, step: string) {
+      const target = ref(node(view, id));
+      const toggle = node(view, "toggle");
+      const next = !toggle.state.checked;
+      const tap = query("tap", target);
+      assert.equal(tap.delivery, "sent", step);
+      assert.equal(tap.target, target, step);
+      const delta = checkedDiff(tap, baseline);
+      const captured = node(saved(delta), "toggle");
+      view = tree();
+      const current = node(view, "toggle");
+      const events = existsSync(callbacks) ? readFileSync(callbacks, "utf8") : "";
+      expected.push(id === "toggle-button" ? "button" : next ? "on" : "off");
+      const detail = `${kind} ${step}: frame=${captured.state.checked} tree=${current.state.checked} callbacks=${events}`;
+      assert.equal(events, expected.join("、"), detail);
+      assert.equal(current.id, toggle.id, detail);
+      assert.equal(current.state.checked, next, detail);
+      assert.equal(captured.id, toggle.id, detail);
+      assert.equal(captured.state.checked, next, detail);
+      assert.equal(delta.changed[ref(toggle)]?.state?.checked, next, detail);
+    }
     const scroll = () =>
       ref(
         one(
@@ -148,25 +169,11 @@ appTest("Lifecycle", []).for(["swipe", "gesture"])(
       } finally {
         if (proc.exitCode === null && !proc.killed) proc.kill();
       }
-      const toggle = node(view, "toggle");
-      const next = !toggle.state.checked;
-      const tap = query("tap", ref(toggle));
-      assert.equal(tap.delivery, "sent", action);
-      const delta = checkedDiff(tap, baseline);
-      const captured = node(saved(delta), "toggle");
+      // A busy iOS 26 switch can ignore a delivered tap even without a preceding gesture.
+      tapControl("toggle-button", baseline, action);
       if (action === "disconnect") assert.notEqual(helperPid(mobileuse, device), helper);
-      view = tree();
-      const current = node(view, "toggle");
-      const events = existsSync(callbacks) ? readFileSync(callbacks, "utf8") : "";
-      expected.push(next ? "on" : "off");
-      const detail = `${kind} after ${action}: frame=${captured.state.checked} tree=${current.state.checked} callbacks=${events}`;
-      assert.equal(events, expected.join("、"), detail);
-      assert.equal(current.id, toggle.id, detail);
-      assert.equal(current.state.checked, next, detail);
-      assert.equal(captured.id, toggle.id, detail);
-      assert.equal(captured.state.checked, next, detail);
-      assert.equal(delta.changed[ref(toggle)]?.state?.checked, next, detail);
     }
+    tapControl("toggle", view, "direct switch");
     rmSync(pan);
     rmSync(callbacks);
   },
