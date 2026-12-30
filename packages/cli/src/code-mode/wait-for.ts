@@ -2,8 +2,9 @@ import { parseDurationMs } from "@mimichunterz/mobileuse-daemon/client";
 import type { TreeGetParams } from "@mimichunterz/mobileuse-protocol";
 import { MAX_RPC_TIMEOUT_MS, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { scriptOptions } from "../argv.ts";
+import { raceSignal } from "../execute.ts";
 import type { Execution } from "./execution.ts";
-import { type Snapshot, snapshot } from "./snapshot.ts";
+import { isThenable, type Snapshot, snapshot } from "./snapshot.ts";
 
 const DEFAULT_WAIT_INTERVAL = "250ms";
 
@@ -37,36 +38,6 @@ function shouldRetry(value: unknown): boolean {
     value === false ||
     (Array.isArray(value) && value.length === 0)
   );
-}
-
-function isThenable(value: unknown): value is PromiseLike<unknown> {
-  return (
-    value !== null &&
-    (typeof value === "object" || typeof value === "function") &&
-    typeof Reflect.get(value, "then") === "function"
-  );
-}
-
-function raceAbort<T>(promise: PromiseLike<T>, signal: AbortSignal): Promise<T> {
-  const wrapped = Promise.resolve(promise);
-  if (signal.aborted) {
-    void wrapped.catch(() => {});
-    return Promise.reject(signal.reason);
-  }
-  const raced = Promise.withResolvers<T>();
-  const onAbort = () => raced.reject(signal.reason);
-  signal.addEventListener("abort", onAbort, { once: true });
-  wrapped.then(
-    (value) => {
-      signal.removeEventListener("abort", onAbort);
-      raced.resolve(value);
-    },
-    (error) => {
-      signal.removeEventListener("abort", onAbort);
-      raced.reject(error);
-    },
-  );
-  return raced.promise;
 }
 
 function sleepUntil(ms: number, signal: AbortSignal): Promise<void> {
@@ -166,9 +137,13 @@ export async function waitFor<T>(
         if (stop.signal.aborted) throw stop.signal.reason;
 
         const outcome = resolve(current);
-        const value = isThenable(outcome) ? await raceAbort(outcome, stop.signal) : outcome;
+        const value: Awaited<T> = isThenable(outcome)
+          ? await raceSignal(Promise.resolve(outcome), stop.signal)
+          : // Non-thenable T is already resolved, matching Awaited<T>.
+            (outcome as Awaited<T>);
         if (stop.signal.aborted) throw stop.signal.reason;
 
+        // shouldRetry excludes undefined, null, false and [], which TS cannot narrow on generic Awaited<T>.
         if (!shouldRetry(value)) return value as WaitForResult<T>;
 
         if (deadlineMs - Date.now() <= 0) throw timeoutError();

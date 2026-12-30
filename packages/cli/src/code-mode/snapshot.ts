@@ -1,3 +1,4 @@
+import { isAsyncFunction } from "node:util/types";
 import { type FindCriteria, matchesFindCriteria } from "@mimichunterz/mobileuse-daemon";
 import type { RawNode, TreeGetJsonResult } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
@@ -6,7 +7,7 @@ import { parseFind } from "../commands/find.ts";
 import type { CallControl, Execution } from "./execution.ts";
 
 export type SnapshotPredicate = (node: SnapshotNode) => boolean;
-export type SnapshotQuery = FindCriteria | SnapshotPredicate;
+export type SnapshotCriteria = FindCriteria | SnapshotPredicate;
 
 export interface SerializedSnapshotNode extends Omit<RawNode, "children"> {
   readonly ref: string;
@@ -18,19 +19,19 @@ export interface SnapshotNode extends Omit<RawNode, "children"> {
   readonly ref: string;
   readonly parent?: SnapshotNode;
   readonly children: readonly SnapshotNode[];
-  find(criteria: SnapshotQuery): SnapshotNode[];
-  closest(criteria: SnapshotQuery): SnapshotNode | undefined;
+  find(criteria: SnapshotCriteria): SnapshotNode[];
+  closest(criteria: SnapshotCriteria): SnapshotNode | undefined;
   toJSON(): SerializedSnapshotNode;
 }
 
 export interface Snapshot extends Omit<TreeGetJsonResult, "tree"> {
   readonly tree: readonly SnapshotNode[];
-  find(criteria: SnapshotQuery): SnapshotNode[];
+  find(criteria: SnapshotCriteria): SnapshotNode[];
 }
 
 type NodeMatcher = (node: SnapshotNode) => boolean;
 
-function isThenable(value: unknown): boolean {
+export function isThenable(value: unknown): value is PromiseLike<unknown> {
   return (
     value !== null &&
     (typeof value === "object" || typeof value === "function") &&
@@ -44,9 +45,17 @@ function compileMatcher(args: readonly unknown[], name: string): NodeMatcher {
   }
   const [criteria] = args;
   if (typeof criteria === "function") {
+    if (isAsyncFunction(criteria)) {
+      throw new RpcProtocolError(
+        "INVALID_ARGS",
+        `Async predicate is not supported in ${name}; use mobileuse.waitFor() instead`,
+      );
+    }
     return (node) => {
       const matched: unknown = criteria(node);
       if (isThenable(matched)) {
+        // Absorb any rejection from the discarded thenable so catching INVALID_ARGS does not crash.
+        void Promise.resolve(matched).catch(() => {});
         throw new RpcProtocolError(
           "INVALID_ARGS",
           `Async predicate is not supported in ${name}; use mobileuse.waitFor() instead`,
@@ -85,13 +94,13 @@ function findClosest(start: SnapshotNode, args: readonly unknown[]) {
   return undefined;
 }
 
-function nodeFind(this: SnapshotNode, ...args: [criteria: SnapshotQuery]): SnapshotNode[] {
+function nodeFind(this: SnapshotNode, ...args: [criteria: SnapshotCriteria]): SnapshotNode[] {
   return findInRoots(this.children, args, "find");
 }
 
 function nodeClosest(
   this: SnapshotNode,
-  ...args: [criteria: SnapshotQuery]
+  ...args: [criteria: SnapshotCriteria]
 ): SnapshotNode | undefined {
   return findClosest(this, args);
 }
@@ -160,12 +169,12 @@ function wrapNodes(rawRoots: readonly RawNode[]): readonly SnapshotNode[] {
   return roots;
 }
 
-export function wrapSnapshot(data: TreeGetJsonResult): Snapshot {
+function wrapSnapshot(data: TreeGetJsonResult): Snapshot {
   const tree = wrapNodes(data.tree);
   return {
     ...data,
     tree,
-    find(...args: [criteria: SnapshotQuery]) {
+    find(...args: [criteria: SnapshotCriteria]) {
       return findInRoots(tree, args, "find");
     },
   };

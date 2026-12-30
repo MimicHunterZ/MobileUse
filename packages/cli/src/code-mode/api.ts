@@ -69,8 +69,9 @@ export function createMobileUse(execution: Execution) {
   return {
     logs: (...args: [options: WithTimeout<LogOptions>]) => execution.call("logs", [], args),
     tree: (...args: Options<TreeOptions>) => snapshot(execution, args),
-    waitFor: <T>(...args: [resolve: (snapshot: Snapshot) => T, options?: WaitForOptions]) =>
-      waitFor(execution, args),
+    waitFor: <T>(
+      ...args: [resolve: (snapshot: Snapshot) => T, options?: WaitForOptions | undefined]
+    ) => waitFor(execution, args),
     find: (...args: [criteria: WithTimeout<FindParams>]) => execution.call("find", [], args),
     locate: (ref: string, ...args: Options<Omit<LocateParams, "ref">>) =>
       execution.call("locate", [ref], args),

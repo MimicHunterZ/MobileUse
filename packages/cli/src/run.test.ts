@@ -443,7 +443,7 @@ it("infers snapshot node and waitFor return types accurately", () => {
       const [first] = s.find({ testId: "item" });
       return first ?? false;
     });
-    const waitMatches = api.waitFor((s) => s.find({ className: "Card" }));
+    const waitMatches = api.waitFor((s) => s.find({ className: "Card" }), undefined);
     expectTypeOf(waitBool).resolves.toEqualTypeOf<true>();
     expectTypeOf(waitNode).resolves.toEqualTypeOf<Node>();
     expectTypeOf(waitMatches).resolves.toEqualTypeOf<Node[]>();
