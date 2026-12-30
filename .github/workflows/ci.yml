@@ -1,11 +1,10 @@
 name: CI
-run-name: "AX - Swipe calculation / 65eecbd6"
 
 on:
-  # push:
-  #   branches: [main]
-  #   paths: [VERSION]
-  # pull_request:
+  push:
+    branches: [main]
+    paths: [VERSION]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -43,14 +42,7 @@ jobs:
         with:
           node-version: 24
       - id: select
-        run: |
-          node --input-type=module <<'NODE' | tee -a "$GITHUB_OUTPUT"
-          import assert from 'node:assert/strict';
-          import { workflowPlan } from './scripts/ci-changes.ts';
-          const { checks, gate, mac, installed, apk } = workflowPlan(["packages/mobileuse-daemon/src/input/swipe.ts"]);
-          assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","mac-host","typescript"]);
-          for (const [key, value] of Object.entries({ ...checks, gate, mac, installed, apk })) console.log(key + '=' + JSON.stringify(value));
-          NODE
+        run: node scripts/ci-changes.ts
       - uses: pnpm/action-setup@v4
         if: steps.select.outputs.docs_only == 'true'
       - name: Check documentation and versions
@@ -93,8 +85,7 @@ jobs:
   apk:
     name: Verify ${{ matrix.id }}
     needs: changes
-    # if: needs.changes.outputs.apk != '[]'
-    if: ${{ false }}
+    if: needs.changes.outputs.apk != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -156,8 +147,7 @@ jobs:
   android:
     name: Android / Kotlin SDK
     needs: changes
-    # if: needs.changes.outputs.android == 'true'
-    if: ${{ false }}
+    if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -187,8 +177,7 @@ jobs:
   android-device:
     name: Android emulator / SDK and CLI
     needs: changes
-    # if: fromJSON(needs.changes.outputs.gate).required['android-device']
-    if: ${{ false }}
+    if: fromJSON(needs.changes.outputs.gate).required['android-device']
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -223,8 +212,7 @@ jobs:
   ios:
     name: iOS / Swift SDK
     needs: changes
-    # if: needs.changes.outputs.ios == 'true'
-    if: ${{ false }}
+    if: needs.changes.outputs.ios == 'true'
     outputs:
       bridge: ${{ steps.bridge.outcome }}
     runs-on: macos-15
@@ -318,8 +306,7 @@ jobs:
   simulator:
     name: Simulator / ${{ matrix.id }}
     needs: changes
-    # if: needs.changes.outputs.mac != '[]'
-    if: ${{ false }}
+    if: needs.changes.outputs.mac != '[]'
     runs-on: macos-15
     timeout-minutes: 45
     strategy:
@@ -388,8 +375,7 @@ jobs:
   installed:
     name: Installed CLI / ${{ matrix.id }}
     needs: [changes, mac-host]
-    # if: needs.changes.outputs.installed != '[]'
-    if: ${{ false }}
+    if: needs.changes.outputs.installed != '[]'
     runs-on: macos-15
     timeout-minutes: 30
     strategy:
@@ -402,8 +388,7 @@ jobs:
   flutter-aar:
     name: Build Android SDK and Flutter bridge once for all hosts
     needs: changes
-    # if: fromJSON(needs.changes.outputs.gate).required['flutter-aar']
-    if: ${{ false }}
+    if: fromJSON(needs.changes.outputs.gate).required['flutter-aar']
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -431,8 +416,9 @@ jobs:
   flutter:
     name: Flutter ${{ matrix.flutter }} SDK & Android Bridge
     needs: [changes, flutter-aar]
-    # if: !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.gate).required.flutter && (needs.flutter-aar.result == 'success' || !fromJSON(needs.changes.outputs.gate).required['flutter-aar'])
-    if: ${{ false }}
+    if: >-
+      !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.gate).required.flutter &&
+      (needs.flutter-aar.result == 'success' || !fromJSON(needs.changes.outputs.gate).required['flutter-aar'])
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
