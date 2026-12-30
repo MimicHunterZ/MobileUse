@@ -9,6 +9,11 @@ export class DoubleTap {
     this.input = input;
   }
 
+  get completedTaps() {
+    if (this.phase === "first") return 0;
+    return this.phase === "complete" ? 2 : 1;
+  }
+
   receive(line: string): "progress" | "continue" | "terminal" {
     switch (line) {
       case "tap 1":

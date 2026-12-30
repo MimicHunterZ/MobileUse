@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { AdbInput } from "./adb-input.ts";
+import { pointPlan } from "./adb-plan.ts";
 import { adbError } from "./adb-shell.ts";
 import { prepareGesture } from "./input-gesture.ts";
 
@@ -68,4 +69,20 @@ it("reports loss of the selected adb transport before drag submission", () => {
   expect(adbError(new Error("adb: no device with transport id '2147483647'")).code).toBe(
     "DISCONNECTED",
   );
+});
+
+it("keeps the hold boundary silent and schedules the pause from the arrival frame", () => {
+  const point = { x: 20, y: 30 },
+    end = { x: 90, y: 40 };
+  const gesture = { action: "drag", point, end, durationMs: 1, holdMs: 800, pauseMs: 300 } as const;
+  expect(pointPlan(gesture).frames).toEqual([
+    { time: 0, up: [], segments: [[0, 20, 30, 800, 20, 30]] },
+    { time: 800, up: [], segments: [[0, 20, 30, 801, 90, 40]] },
+    { time: 801, up: [], segments: [[0, 90, 40, 1101, 90, 40]] },
+    { time: 1101, up: [0], segments: [] },
+  ]);
+  expect(pointPlan({ ...gesture, holdMs: 0, pauseMs: 0 }).frames).toEqual([
+    { time: 0, up: [], segments: [[0, 20, 30, 1, 90, 40]] },
+    { time: 1, up: [0], segments: [] },
+  ]);
 });

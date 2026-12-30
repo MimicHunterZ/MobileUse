@@ -65,7 +65,7 @@ CLI、`mobileuse-daemon` 和目标应用的 SDK 必须使用相同的协议版�
 | `error.data.delivery=not_sent`          | 确认未发送。修正参数、设备锁或操作目标后再执行。                                                                   |
 | `error.data.delivery=unknown`           | 输入可能已生效，例如请求写出后本地超时、断连或回执异常。保留错误和退出码，先独立查询界面或业务记录，避免自动重发。 |
 
-发送未知时，`error.data.release=confirmed` 表示后端已确认触点抬起或按键释放，之前的按压和释放仍可能触发动作。`release=unknown` 时释放也未经确认，先检查设备状态。业务结果仍不明确时停止后续提交。
+发送未知时，`error.data.release=confirmed` 表示后端已确认触点抬起、取消或按键释放。已处理的动作仍可能生效。`release=unknown` 时释放也未经确认，先检查设备状态。业务结果仍不明确时停止后续提交。
 
 ### 操作后的界面
 

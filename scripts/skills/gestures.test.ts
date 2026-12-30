@@ -5,8 +5,8 @@ test("gesture documents both sources and its timing receipt without single-point
   const { run, reference } = install();
   const { page, usages } = reference("gesture", run(["gesture", "--help"], 0).data.commands);
   expect(usages).toEqual([
-    "gesture [@ref] <tracks> [--format text|json]",
-    "gesture [@ref] (stdin) [--format text|json]",
+    "gesture [@ref] <tracks> [--end up|cancel] [--format text|json]",
+    "gesture [@ref] (stdin) [--end up|cancel] [--format text|json]",
   ]);
   const fields = [...page.matchAll(/^\| `data\.(\w+)` \|/gm)].map((match) => match[1]);
   expect(fields.sort()).toEqual([

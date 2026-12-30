@@ -5,7 +5,7 @@ type MillisecondRange = { minimum?: number; maximum?: number };
 
 export type InputProtocol = Pick<
   typeof import("@mimichunterz/mobileuse-protocol"),
-  "DEFAULT_INPUT_FORMAT" | "InputFormats" | "GestureDirections"
+  "DEFAULT_INPUT_FORMAT" | "InputFormats" | "GestureDirections" | "GestureEndActions"
 > & {
   DeviceKeySchema: { anyOf: readonly { const: DeviceKey }[] };
   GestureDurationSchema: MillisecondRange;

@@ -41,7 +41,7 @@ function packBuiltCli(dest: string) {
       "index.d.mts",
       "worker.mjs",
       "adb-watch.mjs",
-      "mobileuse-drag.jar",
+      "mobileuse-touch.jar",
     ]) {
       accessSync(join(dist, file), constants.R_OK);
     }

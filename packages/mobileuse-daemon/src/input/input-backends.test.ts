@@ -6,24 +6,11 @@ import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { LockManager } from "../lock-manager.ts";
 import { Registry } from "../session/registry.ts";
-import { AdbInput } from "./adb-input.ts";
 import { bindDeviceInput } from "./input-dispatch.ts";
 import type { PreparedGesture } from "./input-gesture.ts";
 import { InputRouter } from "./input-router.ts";
 import { SimulatorInput } from "./simulator-input.ts";
 
-async function unexpectedRevalidation(): Promise<never> {
-  throw new Error("Unexpected revalidation");
-}
-
-const android = {
-  id: "serial",
-  transportId: "7",
-  platform: "android",
-  state: "online",
-  osVersion: "",
-  model: "",
-} as const;
 const ios = { id: "udid", platform: "ios", model: "", osVersion: "", state: "online" } as const;
 const point = { x: 12, y: 34 };
 const end = { x: 80, y: 150 };
@@ -47,98 +34,6 @@ function fixture() {
         .map((line) => JSON.parse(line) as string[]),
   };
 }
-
-function fakeAdb(motionEvents: boolean) {
-  const { dir, log, read } = fixture();
-  const script = join(dir, "adb");
-  writeFileSync(
-    script,
-    `#!${process.execPath}
-const { appendFileSync } = require("node:fs");
-const args = process.argv.slice(2);
-const command = args.at(-1);
-const log = (entry) => appendFileSync(${JSON.stringify(log)}, JSON.stringify(entry) + "\\n");
-if (command.includes("dumpsys display")) {
-  if (${motionEvents} && command.startsWith("input help"))
-    console.log("  event <DOWN|UP|MOVE> <x> <y>");
-  console.log("DisplayViewport{valid=true, displayId=0, orientation=0, logicalFrame=Rect(0, 0 - 100, 200)}");
-} else {
-  log(args);
-  if (command.includes("motionevent")) {
-    process.stdin.on("end", () => {
-      log(["released after EOF"]);
-      console.log("interrupted");
-    });
-    process.stdin.resume();
-  }
-}
-`,
-    { mode: 0o700 },
-  );
-  return { backend: new AdbInput(script), read };
-}
-
-it.skipIf(process.platform === "win32")(
-  "sends the exact ADB command for each gesture without motion events",
-  async () => {
-    const { backend, read } = fakeAdb(false);
-    const signal = new AbortController().signal;
-    const onSubmit = vi.fn();
-    for (const gesture of [tap, hold, swipe]) {
-      const screen = await backend.screen(android, undefined, signal, false, gesture.action);
-      expect(
-        await backend.sendPointGesture(android, gesture, screen, {
-          deadlineMs,
-          signal,
-          onSubmit,
-          revalidate: unexpectedRevalidation,
-        }),
-      ).toBe("adb");
-    }
-    expect(onSubmit).toHaveBeenCalledTimes(3);
-    expect(read()).toEqual([
-      ["-t", "7", "shell", "-T", "input tap 12 34"],
-      ["-t", "7", "shell", "-T", "input swipe 12 34 12 34 650"],
-      ["-t", "7", "shell", "-T", "input swipe 12 34 80 150 300"],
-    ]);
-  },
-);
-
-it.skipIf(process.platform === "win32")(
-  "waits for the interrupted ADB hold to release",
-  async () => {
-    const { backend, read } = fakeAdb(true);
-    const controller = new AbortController();
-    const { signal } = controller;
-    const onSubmit = vi.fn();
-    const screen = await backend.screen(android, undefined, signal, false, "longpress");
-    const result = backend.sendPointGesture(android, hold, screen, {
-      deadlineMs,
-      signal,
-      onSubmit,
-      revalidate: unexpectedRevalidation,
-    });
-    expect(onSubmit).toHaveBeenCalledOnce();
-    controller.abort(new RpcProtocolError("LOCK_REQUIRED", "Lock lost"));
-    expect(await result).toBe("adb");
-
-    const [command, released] = read();
-    expect(command?.slice(0, -1)).toEqual(["-t", "7", "shell", "-T"]);
-    expect(
-      command
-        ?.at(-1)
-        ?.split("\n")
-        .map((line) => line.trim()),
-    ).toEqual([
-      "input motionevent DOWN 12 34 || exit 1",
-      "read -t 0.650 interrupt",
-      "status=$?",
-      "input motionevent UP 12 34 || exit 1",
-      'if [ "$status" -le 128 ]; then echo interrupted; fi',
-    ]);
-    expect(released).toEqual(["released after EOF"]);
-  },
-);
 
 const fakeHelper = String.raw`
 const { appendFileSync } = require("node:fs");
@@ -292,89 +187,22 @@ it("rejects a simulator point outside the display before any press", async () =>
   expect(read().filter((line) => /^(press|doubletap|drag) /.test(line))).toEqual([]);
 });
 
-it.skipIf(process.platform === "win32")(
-  "completes ADB doubletap when read -t exits 1 on timeout and cancels when interrupted",
-  async () => {
-    const { dir, log } = fixture();
-    const script = join(dir, "adb");
-    writeFileSync(
-      script,
-      `#!${process.execPath}
-const { appendFileSync } = require("node:fs");
-const { spawn } = require("node:child_process");
-const args = process.argv.slice(2);
-const command = args.at(-1);
-if (command.includes("dumpsys display")) {
-  console.log("DisplayViewport{valid=true, displayId=0, orientation=0, logicalFrame=Rect(0, 0 - 100, 200)}");
-  process.exit(0);
-}
-const prelude = [
-  'input() { printf "%s\\\\n" "$*" >> ' + ${JSON.stringify(log)} + '; }',
-  'read() {',
-  '  if [ "$1" = "-t" ]; then',
-  '    shift 2',
-  '    if [ "\${FAKE_READ_MODE:-timeout}" = "cancel" ]; then',
-  '      IFS= command read -r "$1"',
-  '      return $?',
-  '    fi',
-  '    return 1',
-  '  fi',
-  '  IFS= command read -r "$@"',
-  '}',
-].join("\\n");
-const child = spawn("/bin/sh", ["-c", prelude + "\\n" + command], { stdio: "inherit" });
-child.on("exit", (code) => process.exit(code ?? 1));
-`,
-      { mode: 0o700 },
-    );
-    const backend = new AdbInput(script);
-    const screen = await backend.screen(
-      android,
-      undefined,
-      new AbortController().signal,
-      false,
-      "doubletap",
-    );
-    const active = {
-      report: vi.fn(),
-      checkBeforeSend: vi.fn(),
-    };
-    await expect(
-      backend.sendPointGesture(android, { action: "doubletap", point, intervalMs: 125 }, screen, {
-        deadlineMs,
-        signal: new AbortController().signal,
-        onSubmit: () => active,
-        revalidate: unexpectedRevalidation,
-      }),
-    ).resolves.toBe("adb");
-    expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["tap 12 34", "tap 12 34"]);
-
-    writeFileSync(log, "");
-    vi.stubEnv("FAKE_READ_MODE", "cancel");
-    onTestFinished(() => {
-      vi.unstubAllEnvs();
-    });
-    const controller = new AbortController();
-    const cancelError = new RpcProtocolError("LOCK_REQUIRED", "Lock lost");
-    const cancelled = backend.sendPointGesture(
-      android,
-      { action: "doubletap", point, intervalMs: 125 },
-      screen,
-      {
-        deadlineMs,
-        signal: controller.signal,
-        onSubmit: () => ({
-          report: (progress) => {
-            if ("completedTaps" in progress && progress.completedTaps === 1) {
-              controller.abort(cancelError);
-            }
-          },
-          checkBeforeSend: vi.fn(),
-        }),
-        revalidate: unexpectedRevalidation,
-      },
-    );
-    await expect(cancelled).rejects.toBe(cancelError);
-    expect(readFileSync(log, "utf8").trim().split("\n")).toEqual(["tap 12 34"]);
-  },
-);
+it("rejects planned CANCEL before contacting Indigo", async () => {
+  const { input, read } = simulatorRpc();
+  await expect(
+    input({
+      action: "gesture",
+      endAction: "cancel",
+      tracks: [
+        [
+          [0, 5, 6],
+          [25, 5, 6],
+        ],
+      ],
+    }),
+  ).rejects.toMatchObject({
+    code: "UNSUPPORTED",
+    data: { delivery: "not_sent" },
+  });
+  expect(read()).toEqual([]);
+});

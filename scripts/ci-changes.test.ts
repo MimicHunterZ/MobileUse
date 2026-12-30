@@ -52,6 +52,8 @@ test.each<[string, string[]]>([
   ["packages/cli/skill/SKILL.md", ["tarball"]],
   ["packages/cli/src/argv.ts", []],
   ["scripts/npm-android.ts", ["tarball"]],
+  ["packages/mobileuse-daemon/native/build-touch.sh", ["tarball"]],
+  ["packages/mobileuse-daemon/native/MobileUseGesture.java", ["tarball"]],
   ["packages/mobileuse-daemon/src/eval/setup-android.ts", ["tarball"]],
   ["packages/mobileuse-daemon/src/eval/kotlin-jars.ts", ["tarball"]],
   ["packages/cli/src/log-pipe.test.ts", []],

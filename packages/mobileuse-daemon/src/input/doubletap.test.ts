@@ -7,7 +7,7 @@ import { PassThrough } from "node:stream";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { expect, it, onTestFinished } from "vitest";
 import { LockManager } from "../lock-manager.ts";
-import { readAdbReceipt } from "./adb-input.ts";
+import { pointPlan, TouchReceipt } from "./adb-plan.ts";
 import { DoubleTap } from "./doubletap.ts";
 import { receiveInputLine } from "./input-backend.ts";
 import { executeInput, type InputSubmission } from "./input-execution.ts";
@@ -30,12 +30,15 @@ function execute(send: (options: InputSubmission, unlock: () => void) => Promise
 
 it("preserves both confirmations when the adb process fails after its last output", async () => {
   const result = execute(async (options) => {
-    const stdin = new PassThrough();
-    const stdout = new PassThrough();
-    readAdbReceipt(new DoubleTap(options.onSubmit()), stdin, stdout);
-    stdout.write("tap 1\nready\n");
-    expect(stdin.read().toString()).toBe("continue\n");
-    stdout.end("tap 2\nsent\n");
+    const receipt = new TouchReceipt(
+      pointPlan({ action: "doubletap", point: { x: 12, y: 34 }, intervalMs: 125 }),
+      options.onSubmit(),
+    );
+    for (const line of ["contacts [100,[0,12,34]]", "frame 0 1", "idle", "frame 1 2", "next"])
+      receipt.receive(line);
+    receipt.allowSecondTap();
+    for (const line of ["contacts [230,[0,12,34]]", "frame 2 130", "idle", "frame 3 131"])
+      receipt.receive(line);
     throw new RpcProtocolError("DISCONNECTED", "adb exited");
   });
   await expect(result).rejects.toMatchObject({
@@ -116,16 +119,16 @@ it("preserves interval and quantized snapshot point through one complete exchang
   );
   expect(gesture).toEqual({ action: "doubletap", intervalMs: 125, point });
   await execute(async (options) => {
-    const stdin = new PassThrough();
-    const stdout = new PassThrough();
-    const finish = readAdbReceipt(new DoubleTap(options.onSubmit()), stdin, stdout);
-    stdout.write("tap 1\nrea");
-    expect(stdin.read()).toBeNull();
-    stdout.write("dy\n");
-    expect(stdin.read().toString()).toBe("continue\n");
-    stdout.end("tap 2\nsent\n");
-    finish(options.signal);
-    expect(stdin.read()).toBeNull();
+    if (gesture.action !== "doubletap") throw new Error("Expected doubletap");
+    const receipt = new TouchReceipt(pointPlan(gesture), options.onSubmit());
+    for (const line of ["contacts [100,[0,40,60]]", "frame 0 1", "idle", "frame 1 2"])
+      expect(receipt.receive(line)).toBe("progress");
+    expect(receipt.receive("next")).toBe("next");
+    receipt.allowSecondTap();
+    for (const line of ["contacts [230,[0,40,60]]", "frame 2 130", "idle", "frame 3 131"])
+      expect(receipt.receive(line)).toBe("progress");
+    expect(receipt.receive("sent")).toBe("terminal");
+    expect(receipt.progress.finish("sent", options.signal)).toBe(131);
   });
 });
 

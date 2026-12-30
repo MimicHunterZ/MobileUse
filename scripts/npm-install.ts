@@ -39,7 +39,7 @@ export function installCli(cwd: string, tarball: string, version: string) {
     assert(statSync(path).isFile(), name);
     accessSync(path, constants.X_OK);
   }
-  for (const name of ["adb-watch.mjs", "worker.mjs", "mobileuse-drag.jar", "index.d.mts"])
+  for (const name of ["adb-watch.mjs", "worker.mjs", "mobileuse-touch.jar", "index.d.mts"])
     accessSync(join(pkg, "dist", name), constants.R_OK);
   for (const arch of ["x64", "arm64", "ppc64", "s390x"])
     accessSync(join(pkg, "dist", `mobileuse-log-pipe-${arch}.node`), constants.R_OK);

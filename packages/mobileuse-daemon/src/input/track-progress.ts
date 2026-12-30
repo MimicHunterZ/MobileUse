@@ -9,7 +9,7 @@ export class TrackProgress {
   private elapsed = 0;
   private contacts: string | undefined;
 
-  constructor(gesture: PreparedTracks) {
+  constructor(gesture: Pick<PreparedTracks, "frames">) {
     this.frames = gesture.frames;
   }
 
@@ -38,12 +38,14 @@ export class TrackProgress {
       return "progress";
     }
     if (!line.startsWith("frame ")) return "terminal";
-    const [, index, ms] = line.split(" ");
+    const [, index, ms, extra] = line.split(" ");
     const frame = this.frames[this.next];
     const elapsed = Number(ms);
     if (
       !frame ||
-      Number(index) !== this.next ||
+      index !== String(this.next) ||
+      !ms ||
+      extra !== undefined ||
       !Number.isFinite(elapsed) ||
       elapsed < frame.time ||
       elapsed < this.elapsed
@@ -72,7 +74,7 @@ export class TrackProgress {
     });
   }
 
-  finish(line: string, signal: AbortSignal, cleanup?: Promise<unknown>) {
+  finish(line: string, signal: AbortSignal) {
     const reason = signal.reason instanceof RpcProtocolError ? signal.reason : undefined;
     if (line === "expired" && this.next === 0) {
       this.contacts = undefined;
@@ -95,7 +97,7 @@ export class TrackProgress {
       throw new RpcProtocolError("PROTOCOL_MISMATCH", "Incomplete gesture receipt", {
         release: "unknown",
       });
-    this.input.report({ delivery: "sent", cleanup });
+    this.input.report({ delivery: "sent" });
     return this.elapsed;
   }
 }

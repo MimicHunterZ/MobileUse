@@ -3,7 +3,7 @@ import type { DiscoveredDevice } from "../discovery/device.ts";
 import type { ConnectedApp } from "../session/registry.ts";
 import type { InputScreen } from "./input-display.ts";
 import type { ActiveInput, InputSubmission } from "./input-execution.ts";
-import type { PointGesture, PreparedGesture } from "./input-gesture.ts";
+import type { PointGesture } from "./input-gesture.ts";
 import type { PreparedTracks } from "./tracks.ts";
 
 export interface GestureSubmission extends InputSubmission {
@@ -42,7 +42,6 @@ export interface InputBackend<D extends DiscoveredDevice> {
     app: ConnectedApp | undefined,
     signal: AbortSignal,
     readRegions: boolean,
-    prepareAction?: PreparedGesture["action"],
   ): Promise<InputScreen>;
   /** Resolve on completed sending and release; report the transport actually used. */
   sendPointGesture(

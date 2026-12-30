@@ -26,7 +26,7 @@ export type AdbExecutor = (
 ) => Promise<{ stdout: string; stderr: string }>;
 
 export interface DeviceDiscoveryBackend {
-  readonly input?: InputBackend<AndroidDevice>;
+  readonly input?: InputBackend<AndroidDevice> & { close?(): Promise<void> };
   /**
    * Streams the complete device list on every change (connect, disconnect, state change).
    * Publish synchronously in frame order, starting with the initial list.
@@ -126,7 +126,9 @@ export class AdbBackend implements DeviceDiscoveryBackend {
         .then(async () => {
           if (closed) return;
           const devices = await this.withOsVersions(parseDeviceLines(payload), versions);
-          if (!closed) return onDevices(devices);
+          if (closed) return;
+          this.input.retainDevices(devices);
+          return onDevices(devices);
         })
         .catch((error: unknown) => {
           const message = error instanceof Error ? error.message : String(error);
