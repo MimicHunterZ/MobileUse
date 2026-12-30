@@ -64,7 +64,7 @@ function compileMatcher(args: readonly unknown[], name: string): NodeMatcher {
       return Boolean(matched);
     };
   }
-  const parsedArgs = scriptArgs("find", [], scriptOptions("find", [criteria]), "local");
+  const parsedArgs = scriptArgs("find", [], scriptOptions(name, [criteria]), "local");
   if (parsedArgs.path !== "find") throw new Error("Unexpected command path");
   const parsed = parseFind(parsedArgs);
   return (node) => matchesFindCriteria(node, parsed);

@@ -136,7 +136,7 @@ export class CommandSession {
       const call = await this.connect(signal);
       signal?.throwIfAborted();
       try {
-        return await call(method, query, timeoutMs, undefined, undefined, signal);
+        return await call(method, query, { timeoutMs, ...(signal && { signal }) });
       } catch (error) {
         if (error instanceof RpcCancelledError && signal?.aborted) throw signal.reason;
         throw error;
@@ -150,9 +150,9 @@ export class CommandSession {
         const { call, remaining } = await this.connectBefore(params.deadlineMs, "Logs");
         return {
           path,
-          data: await call(DaemonMethod.LOGS, params, remaining, undefined, {
-            consume,
-            deadlineMs: params.deadlineMs,
+          data: await call(DaemonMethod.LOGS, params, {
+            timeoutMs: remaining,
+            logs: { consume, deadlineMs: params.deadlineMs },
           }),
         };
       }
@@ -199,22 +199,18 @@ export class CommandSession {
       if (path === "eval") {
         const query = await parseEval(args, startedAt);
         const call = await this.connect();
-        const data = await call(
-          DaemonMethod.EVAL,
-          query,
-          receiptTimeout(query.deadlineMs, "Eval"),
-          submitted,
-        );
+        const data = await call(DaemonMethod.EVAL, query, {
+          timeoutMs: receiptTimeout(query.deadlineMs, "Eval"),
+          onSent: submitted,
+        });
         return { path, data };
       }
       input = await parseInput(args, startedAt);
       const { call } = await this.connectBefore(input.deadlineMs, "Input");
-      const data = await call(
-        DaemonMethod.INPUT,
-        input,
-        receiptTimeout(input.deadlineMs, "Input"),
-        submitted,
-      );
+      const data = await call(DaemonMethod.INPUT, input, {
+        timeoutMs: receiptTimeout(input.deadlineMs, "Input"),
+        onSent: submitted,
+      });
       return { path, params: input, data };
     } catch (cause) {
       if (!sent) throw beforeSendFailure(path, cause);

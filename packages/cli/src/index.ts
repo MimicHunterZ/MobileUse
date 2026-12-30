@@ -72,7 +72,7 @@ export async function runCli(
       const client = await connectExistingDaemon(options.paths);
       if (!client) return success(commands[args.path].output.offline);
       try {
-        return success(await client.call(method, {}, args.timeoutMs));
+        return success(await client.call(method, {}, { timeoutMs: args.timeoutMs }));
       } finally {
         client.close();
       }
