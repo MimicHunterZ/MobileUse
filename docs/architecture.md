@@ -59,6 +59,8 @@ CLI 和应用分别与 `mobileuse-daemon` 建立连接。两条链路共用 [RPC
 | Android | [AdbBackend](../packages/mobileuse-daemon/src/discovery/adb-backend.ts) 按 `adb track-devices -l` 的完整列表更新。缺少有效 `transport_id` 的记录不登记，也不沿用旧连接 | 按需从 `/proc/net/unix` 找到 `localabstract:mobileuse_<pid>`，转发至本地 Unix 套接字。`mobileuse-daemon` 核对平台和 PID，SDK 只接受 shell 或 root 对端 |
 | iOS 模拟器 | [SimctlBackend](../packages/mobileuse-daemon/src/discovery/simctl-backend.ts) 按 UDID 登记已启动的模拟器 | [SimulatorServer](../sdk/ios/Sources/MobileUseTransport/SimulatorServer.swift) 监听本机回环端口。同机模拟器共享地址，`AppLink` 按端点去重，再按握手中的 UDID、应用标识和 PID 与模拟器进程列表核对 |
 
+指定已登记的模拟器查询应用时，`AppLink` 复用设备记录，仍扫描共享端口并验证新连接。目标没有应用连接、发现新模拟器或查询全部设备时，重新执行 `simctl list`。
+
 [AdbForwards](../packages/mobileuse-daemon/src/discovery/adb-forwards.ts) 在 `$MOBILEUSE_HOME` 记录转发归属。SDK 套接字转发随会话释放，Dart VM Service 临时 TCP 转发随求值释放。Unix 转发先登记再创建，动态 TCP 端口分配后立即登记，登记失败时撤销转发。守护进程异常退出后，同目录的新进程仅回收登记进程已退出且设备、本地地址和远端目标仍匹配的映射。进程号仍在使用或 adb 不可用时保留记录，供下次启动重试。
 
 ### 建立与断开

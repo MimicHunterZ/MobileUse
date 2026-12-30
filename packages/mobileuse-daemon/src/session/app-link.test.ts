@@ -163,7 +163,7 @@ it("scopes shared scan failures per caller, retains verified sessions and retrie
   expect(running).toHaveBeenCalledTimes(2);
   const app = registry.resolveApp("A");
   expect(registry.listApps("B")).toEqual([]);
-  await expect(link.scanInputApps("B", signal)).rejects.toThrow(/B.*launchctl list failed/);
+  await expect(link.scanApps("B", signal)).rejects.toThrow(/B.*launchctl list failed/);
 
   running.mockResolvedValue(new Map([[42, "demo"]]));
   await link.scanApps(undefined, signal);
@@ -374,7 +374,7 @@ it("closes only unregistered sockets when the last scan waiter leaves and retrie
   await expect(scan).rejects.toBe(request.signal.reason);
   expect(active.aborted).toBe(true);
   running.mockResolvedValue(new Map([[42, "demo"]]));
-  await link.scanInputApps("B", signal);
+  await link.scanApps("B", signal);
   const second = registry.resolveApp("B");
   stale.resolve(new Map([[42, "demo"]]));
   await setImmediate();
