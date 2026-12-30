@@ -61,8 +61,8 @@ export const inputConditions = [
 
 export const inputFields = {
   deviceId: ["必有", "目标设备标识"],
-  via: ["必有", "设备输入后端"],
-  delivery: ["必有", "设备后端已完成发送"],
+  via: ["必有", "输入方式"],
+  delivery: ["必有", "输入已发送"],
   ui: ["绑定应用且支持采集时", "操作后的界面或采集错误，见入口的输入结果说明"],
 } as const satisfies Record<keyof InputResult, readonly [string, string]>;
 

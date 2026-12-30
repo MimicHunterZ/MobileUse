@@ -83,7 +83,7 @@ mobileuse run 'return await mobileuse.input.key("DELETE")'
 
 手势默认时长见[双击](doubletap.md)、[长按](longpress.md)、[滑动](swipe.md)和[拖动](drag.md)。只给滑动方向时从屏幕中心开始。按方向移动时，`distance` 用正整数表示像素，用 0 到 1 之间的小数表示比例。指定终点时再传 `distance` 会得到 `INVALID_ARGS` 和 `delivery=not_sent`。滑动的两个端点都要用坐标，拖动可混用引用和坐标。
 
-[自定义手势](gesture.md)接收一个选项对象，`tracks` 直接传数组。省略 `target` 使用全屏物理像素。`end` 默认为 `"up"`。Android 和使用 DTUHID 的 iOS 模拟器可用 `mobileuse.input.gesture({ tracks, end: "cancel" })` 在最后时刻取消仍按下的全部触点。多指操作在同一次调用中提交，分次调用会排队。按[旋转示例](gesture.md#在非正方形区域旋转)生成曲线。
+[自定义手势](gesture.md)接收一个选项对象，`tracks` 直接传数组。省略 `target` 使用全屏物理像素。`end` 默认为 `"up"`。要在结束时[取消仍按下的触点](gesture.md#取消触摸)，用 `mobileuse.input.gesture({ tracks, end: "cancel" })`。多指操作在同一次调用中提交，分次调用会排队。按[旋转示例](gesture.md#在非正方形区域旋转)生成曲线。
 
 [按键](key.md)作用于当前焦点，`BACK` 仅支持 Android。确认输入框已聚焦后，依次退格、提交，再查询提交结果。
 

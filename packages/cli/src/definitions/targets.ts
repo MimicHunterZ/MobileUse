@@ -2,7 +2,7 @@ import type { ValueType } from "./types.ts";
 
 export const nodeRef = {
   syntax: "@ref",
-  description: `当前 SDK 会话中的节点引用，@ 后接 1 至 ${Number.MAX_SAFE_INTEGER} 的十进制整数`,
+  description: "使用 tree 或 find 返回的节点引用，例如 @12",
   parse(raw: string) {
     if (!/^@\d+$/.test(raw)) return undefined;
     const id = Number(raw.slice(1));
