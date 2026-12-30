@@ -150,9 +150,13 @@ test("only PRs select checks from the complete diff, including both sides of mov
       changes: true,
       typescript: !selected.includes("docs_only"),
       android: selected.includes("android"),
+      "android-maven": selected.includes("android"),
       ios: selected.includes("ios"),
       "mac-host": selected.includes("darwin") || selected.includes("tarball"),
-      "flutter-aar": selected.includes("dart") || selected.includes("flutter_android"),
+      "android-artifacts":
+        selected.includes("android") ||
+        selected.includes("dart") ||
+        selected.includes("flutter_android"),
       flutter: selected.includes("dart") || selected.includes("flutter_android"),
     });
     const scope = selected.includes("docs_only")
@@ -183,6 +187,10 @@ test("only PRs select checks from the complete diff, including both sides of mov
   git("switch", "-q", "main");
   const base = commit("sdk/ios/Tests/Case.swift");
   expect(pullRequest(base, head)).toEqual(["android"]);
+  const flutterOnly = commit("sdk/flutter/mobileuse_flutter/lib/src/bridge.dart");
+  expect(pullRequest(base, flutterOnly)).toEqual(["dart"]);
+  const bridgeOnly = commit("scripts/flutter-android-repo.sh");
+  expect(pullRequest(flutterOnly, bridgeOnly)).toEqual(["flutter_android"]);
 
   git("switch", "-q", "topic");
   renameSync(join(cwd, android), join(cwd, "docs/moved.md"));

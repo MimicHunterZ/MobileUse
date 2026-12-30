@@ -105,7 +105,7 @@ diff:
 
 ### Flutter Android 本地 Maven 产物
 
-运行 `bash demos/flutter/build.sh` 时，[脚本](../scripts/flutter-android-repo.sh)用 `stageSdk` 在生成的宿主内准备独立 Maven 仓库。它通过 `exclusiveContent` 限定 MobileUse 的来源，核对 App 解析的五个运行时文件并打印 SHA-256。仅改 Pub 的 `path` 无法选择原生产物。CI 在 `flutter-aar` 作业构建一次，三个 Flutter 版本共用相同文件。
+运行 `bash demos/flutter/build.sh` 时，[脚本](../scripts/flutter-android-repo.sh)用 `stageSdk` 在生成的宿主内准备独立 Maven 仓库。它通过 `exclusiveContent` 限定 MobileUse 的来源，核对 App 解析的五个运行时文件并打印 SHA-256。仅改 Pub 的 `path` 无法选择原生产物。CI 在 `android-artifacts` 作业构建一次，原生 Android 兼容性验收（两路并行、四个 Kotlin 版本）和三个 Flutter 版本消费同一轮 Maven 产物。
 
 在仓库根目录可分别检查最低引擎下的桥接单测、协议可见性和指定 Flutter SDK 的真实消费。切换 Flutter 版本时同步更新 `PATH` 和已设置的 `FLUTTER_ROOT`。
 

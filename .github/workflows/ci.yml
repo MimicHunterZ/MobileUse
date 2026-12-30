@@ -101,9 +101,40 @@ jobs:
           :mobileuse-compose:testDebugUnitTest
           :mobileuse-sdk:testDebugUnitTest
           :mobileuse-core:assembleDebug :mobileuse-transport:assembleDebug :mobileuse-sdk:assembleDebug :demo-app:assembleDebug
-      # stageCentral also runs the XML source marker tests.
+      - name: Test Flutter bridge when not covered by the shared producer
+        if: needs.changes.outputs.flutter_android == 'false'
+        working-directory: sdk/android
+        run: ./gradlew :mobileuse-flutter:testDebugUnitTest
+
+  android-maven:
+    name: Android Maven compatibility (${{ matrix.shard }})
+    needs: [changes, android-artifacts]
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1", "2"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0"
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-maven
+          path: artifacts/android-maven
       - name: Check Kotlin metadata, before/after classpaths and consumer APKs
-        run: python3 -B sdk/android/check-maven.py --max-workers=3
+        run: >-
+          python3 -B sdk/android/check-maven.py
+          --repository "$GITHUB_WORKSPACE/artifacts/android-maven"
+          --shard ${{ matrix.shard }} --max-workers=3
 
   ios:
     name: iOS / Swift SDK
@@ -180,10 +211,10 @@ jobs:
           packages/mobileuse-daemon/src/logs/platform.test.ts
           packages/mobileuse-daemon/src/input/doubletap.test.ts
 
-  flutter-aar:
-    name: Build Android SDK and Flutter bridge once for all hosts
+  android-artifacts:
+    name: Build Android Maven artifacts once for all hosts
     needs: changes
-    if: needs.changes.outputs.dart == 'true' || needs.changes.outputs.flutter_android == 'true'
+    if: needs.changes.outputs.android == 'true' || needs.changes.outputs.dart == 'true' || needs.changes.outputs.flutter_android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -196,13 +227,17 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: "platforms;android-35 build-tools;35.0.0"
+      # Native consumers also require the XML Gradle plugin and its tests.
+      - run: sdk/android/gradlew -p sdk/android stageCentral --max-workers=3
+        if: needs.changes.outputs.android == 'true'
       - run: sdk/android/gradlew -p sdk/android stageSdk
+        if: needs.changes.outputs.android == 'false'
       - name: Test bridge and Kotlin protocol visibility
         if: needs.changes.outputs.flutter_android == 'true'
         run: bash scripts/check-flutter-bridge.sh android
       - uses: actions/upload-artifact@v4
         with:
-          name: flutter-android-maven
+          name: android-maven
           path: sdk/android/build/central/
           if-no-files-found: error
           overwrite: true
@@ -210,7 +245,7 @@ jobs:
 
   flutter:
     name: Flutter ${{ matrix.flutter }} SDK & Android Bridge
-    needs: [changes, flutter-aar]
+    needs: [changes, android-artifacts]
     if: needs.changes.outputs.dart == 'true' || needs.changes.outputs.flutter_android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -248,12 +283,12 @@ jobs:
       - uses: actions/download-artifact@v4
         if: needs.changes.outputs.flutter_android == 'true' || matrix.flutter == '3.35.0'
         with:
-          name: flutter-android-maven
-          path: artifacts/flutter-android-maven
+          name: android-maven
+          path: artifacts/android-maven
       # The generated plugin registrant also calls the Dart entry point.
       - name: Compare Flutter host classpaths before and after Android integration
         env:
-          MOBILEUSE_ANDROID_REPO: ${{ github.workspace }}/artifacts/flutter-android-maven
+          MOBILEUSE_ANDROID_REPO: ${{ github.workspace }}/artifacts/android-maven
         if: needs.changes.outputs.flutter_android == 'true' || matrix.flutter == '3.35.0'
         run: |
           case "${{ matrix.flutter }}" in
@@ -272,9 +307,10 @@ jobs:
       - changes
       - typescript
       - android
+      - android-maven
       - ios
       - mac-host
-      - flutter-aar
+      - android-artifacts
       - flutter
     runs-on: ubuntu-latest
     timeout-minutes: 5
