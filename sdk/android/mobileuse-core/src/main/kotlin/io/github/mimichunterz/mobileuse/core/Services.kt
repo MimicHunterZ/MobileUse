@@ -1,6 +1,8 @@
 package io.github.mimichunterz.mobileuse.core
 
 import android.app.Application
+import android.view.View
+import android.view.inputmethod.InputConnection
 import io.github.mimichunterz.mobileuse.protocol.AndroidEvalParams
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.EvalErrorData
@@ -10,6 +12,11 @@ import io.github.mimichunterz.mobileuse.protocol.EvalValue
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalCloseParams
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveParams
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveResult
+import io.github.mimichunterz.mobileuse.protocol.InputEditErrorData
+import io.github.mimichunterz.mobileuse.protocol.InputEditResult
+import io.github.mimichunterz.mobileuse.protocol.InputFillParams
+import io.github.mimichunterz.mobileuse.protocol.InputPerformEditorActionParams
+import io.github.mimichunterz.mobileuse.protocol.InputTypeParams
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeParams
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeResult
 import io.github.mimichunterz.mobileuse.protocol.UiLocateParams
@@ -21,6 +28,12 @@ class MobileUseException(
     val code: ErrorCode,
     override val message: String,
     val data: EvalErrorData? = null,
+) : RuntimeException(message)
+
+class InputEditException(
+    val code: ErrorCode,
+    override val message: String,
+    val data: InputEditErrorData,
 ) : RuntimeException(message)
 
 class MobileUseContext(
@@ -66,6 +79,16 @@ interface UiService {
 
 interface EvalService {
     suspend fun evaluate(params: AndroidEvalParams, context: EvalRequestContext): EvalValue
+}
+
+interface InputService {
+    suspend fun type(params: InputTypeParams, isActive: () -> Boolean): InputEditResult
+    suspend fun fill(params: InputFillParams, isActive: () -> Boolean): InputEditResult
+    suspend fun performEditorAction(params: InputPerformEditorActionParams, isActive: () -> Boolean): InputEditResult
+}
+
+interface InputConnectionGuard {
+    fun checkInputConnection(view: View, connection: InputConnection)
 }
 
 interface FlutterEvalService {

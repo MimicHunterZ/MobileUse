@@ -15,6 +15,14 @@ import {
   IosEvalResolveResultSchema,
 } from "./eval.ts";
 import {
+  InputEditErrorDataSchema,
+  InputEditFailureSchema,
+  InputEditResultSchema,
+  InputFillParamsSchema,
+  InputPerformEditorActionParamsSchema,
+  InputTypeParamsSchema,
+} from "./input.ts";
+import {
   UiGetTreeParamsSchema,
   UiGetTreeResultSchema,
   UiLocateParamsSchema,
@@ -49,6 +57,12 @@ export const SdkModule = {
     FLUTTER_RESOLVE: "flutterResolve",
     FLUTTER_RELEASE: "flutterRelease",
   },
+  INPUT: {
+    NAME: "input",
+    TYPE: "type",
+    FILL: "fill",
+    PERFORM_EDITOR_ACTION: "performEditorAction",
+  },
   UI: { NAME: "ui", GET_TREE: "getTree", LOCATE: "locate" },
 } as const;
 
@@ -70,6 +84,9 @@ export const SdkMethod = {
   RUNTIME_RELEASE: `${SdkModule.RUNTIME.NAME}.${SdkModule.RUNTIME.RELEASE}`,
   RUNTIME_FLUTTER_RESOLVE: `${SdkModule.RUNTIME.NAME}.${SdkModule.RUNTIME.FLUTTER_RESOLVE}`,
   RUNTIME_FLUTTER_RELEASE: `${SdkModule.RUNTIME.NAME}.${SdkModule.RUNTIME.FLUTTER_RELEASE}`,
+  INPUT_TYPE: `${SdkModule.INPUT.NAME}.${SdkModule.INPUT.TYPE}`,
+  INPUT_FILL: `${SdkModule.INPUT.NAME}.${SdkModule.INPUT.FILL}`,
+  INPUT_PERFORM_EDITOR_ACTION: `${SdkModule.INPUT.NAME}.${SdkModule.INPUT.PERFORM_EDITOR_ACTION}`,
   UI_LOCATE: `${SdkModule.UI.NAME}.${SdkModule.UI.LOCATE}`,
   UI_GET_TREE: `${SdkModule.UI.NAME}.${SdkModule.UI.GET_TREE}`,
 } as const;
@@ -135,6 +152,18 @@ const flutterEvalService: SdkServices = {
     serviceName: "flutterEvalService",
   },
 };
+
+const editMethod = {
+  result: InputEditResultSchema,
+  platforms: ["android"],
+  streaming: false,
+  androidDispatch: "callerActive",
+  invalidArgsMessage: "Invalid editor request",
+  invalidArgsErrorData: {
+    schema: InputEditErrorDataSchema,
+    fields: { delivery: { enumSchema: InputEditFailureSchema, value: "not_sent" } },
+  },
+} as const;
 
 export const SDK_MODULES: readonly SdkModuleSpec[] = [
   {
@@ -252,6 +281,24 @@ export const SDK_MODULES: readonly SdkModuleSpec[] = [
         service: flutterEvalService,
         androidDispatch: "callerActive",
         invalidArgsMessage: "Invalid Flutter eval release request",
+      },
+    ],
+  },
+  {
+    key: "INPUT",
+    name: SdkModule.INPUT.NAME,
+    version: 1,
+    platforms: {
+      android: { optional: true, serviceName: "inputService", serviceType: "InputService" },
+    },
+    methods: [
+      { ...editMethod, key: "TYPE", name: SdkModule.INPUT.TYPE, params: InputTypeParamsSchema },
+      { ...editMethod, key: "FILL", name: SdkModule.INPUT.FILL, params: InputFillParamsSchema },
+      {
+        ...editMethod,
+        key: "PERFORM_EDITOR_ACTION",
+        name: SdkModule.INPUT.PERFORM_EDITOR_ACTION,
+        params: InputPerformEditorActionParamsSchema,
       },
     ],
   },

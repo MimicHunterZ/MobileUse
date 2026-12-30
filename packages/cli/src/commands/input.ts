@@ -9,25 +9,19 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { type CommandArgs, scriptArgs } from "../argv.ts";
-import { commands } from "../definitions/runtime.ts";
 import { nodeRef } from "../definitions/targets.ts";
 
 type Action = InputParams["action"];
-const inputActions = new Set<string>(
-  Object.values(commands)
-    .filter(({ output }) => output.format === "input")
-    .map(({ output }) => output.result),
-);
-
-export function isInputAction(action: string): action is Action {
-  return inputActions.has(action);
-}
 
 function inputAction(args: CommandArgs<Exclude<Action, "gesture">>) {
   const { path: action, operands, values } = args;
   switch (action) {
     case "key":
       return { action, key: operands[0] };
+    case "type":
+      return { action, text: operands[0] };
+    case "fill":
+      return { action, text: operands[0] };
     case "tap":
       return { action, target: operands[0] };
     case "doubletap":
@@ -145,10 +139,11 @@ export async function parseInput(
 export function inputText(input: InputParams, result: InputResult): string {
   const target = (point: { ref: number } | { x: number; y: number } | "center") =>
     point === "center" ? "" : "ref" in point ? `@${point.ref}` : `${point.x},${point.y}`;
-  const start = input.action === "key" ? input.key : input.target && target(input.target);
+  const start =
+    input.action === "key" ? input.key : "target" in input && input.target && target(input.target);
   const end = "direction" in input ? input.direction : "end" in input ? target(input.end) : "";
   const timing =
-    "action" in result
+    "action" in result && result.action === "gesture"
       ? `${result.deviceId} via=${result.via} release=${result.release} planned=${result.plannedDurationMs}ms actual=${result.actualDurationMs.toFixed(3)}ms`
       : "";
   const receipt = `${[input.action, start, end, result.delivery, timing].filter(Boolean).join(" ")}\n`;

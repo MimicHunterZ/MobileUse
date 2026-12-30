@@ -65,6 +65,21 @@ TS
 
 `delivery=sent` 且 `ui.kind=unavailable` 表示输入已发送、观察失败。先查询应用状态，避免重复点击。成功取得全局界面时，即使脚本只返回发送状态，也会更新同一会话的差异基线。脚本失败后，按 `error.data.commands` 中的 `data.delivery` 和 `data.release` [判断输入结果](../SKILL.md#判断输入结果)。写出后尚未收到确定回执的输入记为 `pending` 和 `delivery=unknown`。
 
+## Android 文本输入
+
+选定接入 Android Debug SDK 的前台应用并持锁。假设当前搜索框引用为 `@12`，应用接受原样输入，替换后光标位于末尾。下面的脚本输入「移动应用」后触发搜索。
+
+```sh
+mobileuse run <<'TS'
+await mobileuse.input.tap("@12")
+await mobileuse.input.fill("移动")
+await mobileuse.input.type("应用")
+return await mobileuse.input.key("action")
+TS
+```
+
+[fill](fill.md) 和 [type](type.md) 直接传原始字符串，例如 `await mobileuse.input.fill("")` 清空，`await mobileuse.input.type("--help")` 输入字面文本。第二个参数可指定 `device`、`app`、`lock` 和 `timeout`。每次调用都重新获取当前编辑焦点。应用可能过滤文字或自动换框，提交前按需复查内容与焦点。[key action](key.md#触发编辑器动作) 可能直接提交，结果未知时先核对业务状态。
+
 ## 手势与按键
 
 以下每行独立执行。先设置 `MOBILEUSE_LOCK` 和 `MOBILEUSE_APP`，把引用和坐标换成当前页面的目标。可在选项对象中指定 `device`、`app`、`lock` 和 `timeout`。手势时间以毫秒计，`timeout` 需要单位。

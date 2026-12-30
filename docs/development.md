@@ -2,7 +2,7 @@
 
 本页供 MobileUse 维护者从仓库源码构建、测试和验证工具。
 
-查询应用界面和按引用操作需要接入 SDK。未指定应用时，按全屏像素坐标操作或发送按键只需连接设备。iOS 输入取决于[模拟器的 HID 支持](architecture/ui-input.md#4-设备后端与框架扩展)。
+查询应用界面、按引用操作和编辑 Android 当前输入框需要接入 SDK。未指定应用时，按全屏像素坐标操作或发送物理按键只需连接设备。iOS 输入取决于[模拟器的 HID 支持](architecture/ui-input.md#4-设备后端与框架扩展)。
 
 ## 从源码运行
 
@@ -98,7 +98,7 @@ diff:
   ~ AccessibilityNode @930 label="上层按钮" value="开始、上层按钮"
 ```
 
-`sent` 表示设备后端已发送输入。核对 `diff` 中的新增、移除和修改，确认应用效果。`find` 保留上次全局 `tree` 的比较基线。若回执显示 `ui: unavailable`，先重新读取界面，避免重复点击。脚本需要[完整回执](../.agents/skills/mobileuse/SKILL.md#判断输入结果)时，在上面的点击命令中加上 `--format json`。
+点击回执中的 `sent` 表示设备后端已发送输入。核对 `diff` 中的新增、移除和修改，确认应用效果。`find` 保留上次全局 `tree` 的比较基线。若回执显示 `ui: unavailable`，先重新读取界面，避免重复点击。脚本需要[完整回执](../.agents/skills/mobileuse/SKILL.md#判断输入结果)时，在上面的点击命令中加上 `--format json`。
 
 ## SDK 本地开发接入
 

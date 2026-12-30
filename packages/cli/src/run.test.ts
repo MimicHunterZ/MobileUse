@@ -414,6 +414,8 @@ it("exposes the validated receipt fields for each input action", () => {
   type Receipt<A extends keyof Input> = Awaited<ReturnType<Input[A]>>;
   type Point = { x: number; y: number };
   expectTypeOf<Receipt<"key">>().toExtend<{ key: string }>();
+  expectTypeOf<Receipt<"type">>().toExtend<{ action: "type"; via: "sdk" }>();
+  expectTypeOf<Receipt<"fill">>().toExtend<{ action: "fill"; via: "sdk" }>();
   expectTypeOf<Receipt<"tap" | "doubletap" | "longpress">>().toExtend<{ point: Point }>();
   expectTypeOf<Receipt<"swipe" | "drag">>().toExtend<{ point: Point; end: Point }>();
 });

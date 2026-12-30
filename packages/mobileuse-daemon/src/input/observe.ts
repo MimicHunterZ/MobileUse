@@ -17,7 +17,13 @@ export async function observeInput(
   receipt: InputResult,
   format: NonNullable<InputParams["format"]>,
 ): Promise<InputResult> {
-  if (!hasUiMethod(app, SdkModule.UI.GET_TREE)) return receipt;
+  if (!hasUiMethod(app, SdkModule.UI.GET_TREE)) {
+    if (receipt.via !== "sdk") return receipt;
+    return {
+      ...receipt,
+      ui: { kind: "unavailable", code: "UNSUPPORTED", message: "UI capture unavailable" },
+    };
+  }
   reply.onFrameTooLarge = () => ({
     ...receipt,
     ui: {

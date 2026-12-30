@@ -138,7 +138,8 @@ export function emitKotlinTypeDecoder(def: PlanType, target: KotlinDecodeTarget)
       const lines: string[] = [];
       if (def.strictKeys) {
         const keyLiterals = def.fields.map((f) => JSON.stringify(f.name)).join(", ");
-        lines.push(`${i}private val keys${def.name} = setOf(${keyLiterals})`);
+        const keys = keyLiterals ? `setOf(${keyLiterals})` : "emptySet<String>()";
+        lines.push(`${i}private val keys${def.name} = ${keys}`);
       }
       lines.push(
         `${i}${target.visibility} fun decode${def.name}(value: ${target.valueType}): ${def.name} {`,

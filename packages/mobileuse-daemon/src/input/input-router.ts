@@ -1,7 +1,9 @@
 import {
   type DeviceKey,
+  type EditorInput,
   type InputParams,
   inputReferences,
+  isEditorInput,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice } from "../discovery/device.ts";
@@ -13,9 +15,9 @@ import { type PreparedGesture, prepareGesture } from "./input-gesture.ts";
 import type { TargetResolver } from "./target-resolver.ts";
 
 export type InputPlan = { checkBeforeSend(): void } & (
-  | { key: DeviceKey; gesture?: never; app?: ConnectedApp }
+  | { editor: EditorInput; app: ConnectedApp }
+  | { key: DeviceKey; app?: ConnectedApp }
   | {
-      key?: never;
       gesture: PreparedGesture;
       screen: InputScreen;
       revalidate(): Promise<void>;
@@ -49,6 +51,8 @@ export class InputRouter {
     if (device?.state !== "online") {
       throw new RpcProtocolError("DISCONNECTED", `Device ${context.deviceId} is not online`);
     }
+    if (device.platform !== "android" && isEditorInput(params))
+      throw new RpcProtocolError("UNSUPPORTED", "Editor input requires an Android Debug SDK");
     return { device, plan: (display) => this.plan(params, context, device, display) };
   }
 
@@ -75,7 +79,28 @@ export class InputRouter {
     };
     const { ref, endRef } = inputReferences(params);
     const hasReference = ref !== undefined || endRef !== undefined;
-    const app = await this.bind(params.app, hasReference, deviceId, signal, check);
+    const verify = (app: ConnectedApp | undefined) => {
+      checkDevice();
+      if (
+        app &&
+        (app.connection.isClosed || this.registry.resolveApp(deviceId, params.app) !== app)
+      ) {
+        throw new RpcProtocolError(
+          hasReference ? "STALE_REF" : "DISCONNECTED",
+          "App changed during input preparation",
+        );
+      }
+      if (app) requireForeground(app);
+    };
+    if (isEditorInput(params)) {
+      const app = await this.bind(params.app, deviceId, signal, check);
+      return { app, editor: params, checkBeforeSend: () => verify(app) };
+    }
+    const app =
+      params.app !== undefined || hasReference
+        ? await this.bind(params.app, deviceId, signal, check)
+        : undefined;
+    const checkBeforeSend = () => verify(app);
     const targets =
       app && hasReference
         ? await this.resolver.resolve(
@@ -89,19 +114,6 @@ export class InputRouter {
           )
         : undefined;
     check();
-    const checkBeforeSend = () => {
-      checkDevice();
-      if (
-        app &&
-        (app.connection.isClosed || this.registry.resolveApp(deviceId, params.app) !== app)
-      ) {
-        throw new RpcProtocolError(
-          hasReference ? "STALE_REF" : "DISCONNECTED",
-          "App changed during input preparation",
-        );
-      }
-      if (app) requireForeground(app);
-    };
     if (params.action === "key") {
       return { checkBeforeSend, key: params.key, ...(app && { app }) };
     }
@@ -131,12 +143,10 @@ export class InputRouter {
 
   private async bind(
     selector: string | undefined,
-    hasReference: boolean,
     deviceId: string,
     signal: AbortSignal,
     check: () => void,
   ) {
-    if (selector === undefined && !hasReference) return;
     const mismatches = await this.appLink.scanApps(deviceId, signal);
     check();
     const app = this.registry.resolveApp(deviceId, selector, mismatches);

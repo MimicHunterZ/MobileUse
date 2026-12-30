@@ -5,11 +5,13 @@ import android.app.Dialog
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.text.InputFilter
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -17,7 +19,9 @@ import android.widget.ImageView
 import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.widget.doAfterTextChanged
 import io.github.mimichunterz.mobileuse.demo.AccessibleChartView
+import org.json.JSONObject
 
 class TapAreaActivity : Activity() {
     private lateinit var content: FrameLayout
@@ -57,6 +61,7 @@ class TapAreaActivity : Activity() {
             "navigation" -> navigation()
             "windows" -> windows()
             "keyboard" -> keyboard()
+            "editor" -> editor()
             "keys" -> {
                 val field = EditText(this).apply {
                     isSingleLine = true
@@ -189,6 +194,40 @@ class TapAreaActivity : Activity() {
             setOnFocusChangeListener { _, focused -> if (focused) record("search") }
         }
         content.place(search, 0, y - 30, 740, 120)
+    }
+
+    private fun editor() {
+        content.isFocusableInTouchMode = true
+        content.requestFocus()
+        fun field(name: String, y: Int, action: Int) = EditText(this).apply {
+            hint = name
+            isSingleLine = action != EditorInfo.IME_ACTION_NONE
+            imeOptions = action
+            setOnFocusChangeListener { _, focused -> if (focused) record("focus $name") }
+            doAfterTextChanged { record("change $name ${JSONObject.quote(it.toString())}") }
+            setOnEditorActionListener { view, id, _ ->
+                record("submit $name $id ${JSONObject.quote(view.text.toString())}")
+                id != EditorInfo.IME_ACTION_NEXT
+            }
+            content.place(this, 0, y, 860, 125)
+        }
+        val search = field("Search", 250, EditorInfo.IME_ACTION_SEARCH)
+        listOf("A|", "A🙂", "中A🙂").forEachIndexed { index, label ->
+            content.place(button(label) {
+                val start = search.text.indexOf(label.removeSuffix("|"))
+                if (start < 0) return@button
+                if (label == "A|") search.setSelection(start + 1) else search.setSelection(start, start + label.length)
+                record("selection ${search.selectionStart} ${search.selectionEnd}")
+            }, index * 280, 385, 250, 110)
+        }
+        field("Next", 510, EditorInfo.IME_ACTION_NEXT)
+        field("Done", 645, EditorInfo.IME_ACTION_DONE).filters = arrayOf(
+            InputFilter { _, start, end, dest, from, to ->
+                if (start == end && from == 0 && to == dest.length) dest.toString() else null
+            },
+        )
+        field("Multiline", 780, EditorInfo.IME_ACTION_NONE)
+        field("Custom", 915, EditorInfo.IME_ACTION_DONE).setImeActionLabel("Submit", 42)
     }
 
     private fun windows() {

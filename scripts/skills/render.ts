@@ -220,43 +220,55 @@ function outputFields(output: JsonOutput) {
 }
 
 function inputOutput({ result, fields }: Extract<CommandSpec["output"], { format: "input" }>) {
-  const schemas = new Map<string, Schema>();
-  for (const branch of protocol.InputResultSchema.anyOf) {
-    if ((result === "key") !== "key" in branch.properties) continue;
-    for (const [name, field] of Object.entries(branch.properties)) schemas.set(name, field);
-  }
+  const variants: Record<string, Schema>[] = protocol.InputResultSchema.anyOf
+    .map(({ properties }) => properties)
+    .filter((properties) => {
+      if ("action" in properties) return properties.action.const === result;
+      if ("key" in properties) return result === "key";
+      return "point" in fields;
+    });
   const rows = Object.entries(fields).map(([name, [condition, description]]) => {
-    const field = schemas.get(name);
-    if (!field) throw new Error(`Missing input result field for ${result}: ${name}`);
-    const type = field.anyOf
-      ? [
-          ...new Set(
-            field.anyOf.map((item) => (name === "via" ? item.type : (item.const ?? item.type))),
-          ),
-        ].join(" | ")
-      : field.properties
-        ? `{ ${Object.entries(field.properties)
-            .map(([key, value]) => `${key}: ${value.type}`)
-            .join(", ")} }`
-        : (field.const ?? field.type);
-    if (typeof type !== "string" || !type)
-      throw new Error(`Missing input result type for ${result}: ${name}`);
-    return [code(`data.${name}`), code(type), condition, description];
+    const types = new Set<string>();
+    for (const properties of variants) {
+      const field = properties[name];
+      if (!field) continue;
+      for (const item of field.anyOf ?? [field]) {
+        const type = field.properties
+          ? `{ ${Object.entries(field.properties)
+              .map(([key, value]) => `${key}: ${value.type}`)
+              .join(", ")} }`
+          : name === "via" && field.anyOf && result !== "key"
+            ? item.type
+            : (item.const ?? item.type);
+        if (typeof type !== "string" || !type)
+          throw new Error(`Missing input result type for ${result}: ${name}`);
+        types.add(type);
+      }
+    }
+    if (!types.size) throw new Error(`Missing input result field for ${result}: ${name}`);
+    return [code(`data.${name}`), code([...types].join(" | ")), condition, description];
   });
   return table(["字段", "类型或取值", "出现条件", "含义"], rows);
 }
 
 function inputFailures(fields: (keyof protocol.InputErrorData)[]) {
-  const rows = protocol.InputErrorDataSchema.anyOf.map(({ properties, required }) =>
-    fields.map((name) => {
-      const field = properties[name];
-      if ("not" in field) return "不返回";
-      const variants: readonly Schema[] = "anyOf" in field ? field.anyOf : [field];
-      const requiredFields: readonly string[] = required ?? [];
-      const values = variants.map((variant) => code(String(variant.const))).join(" 或 ");
-      return requiredFields.includes(name) ? values : `可选，${values}`;
-    }),
-  );
+  const rows = protocol.InputErrorDataSchema.anyOf
+    .filter(
+      ({ properties }) =>
+        !fields.includes("completedTaps") ||
+        properties.delivery.const === "not_sent" ||
+        !("not" in properties.release),
+    )
+    .map(({ properties, required }) =>
+      fields.map((name) => {
+        const field = properties[name];
+        if ("not" in field) return "不返回";
+        const variants: readonly Schema[] = "anyOf" in field ? field.anyOf : [field];
+        const requiredFields: readonly string[] = required ?? [];
+        const values = variants.map((variant) => code(String(variant.const))).join(" 或 ");
+        return requiredFields.includes(name) ? values : `可选，${values}`;
+      }),
+    );
   return table(
     fields.map((name) => code(`error.data.${name}`)),
     rows,

@@ -845,6 +845,61 @@ Widget page(String scene) {
           ),
         ),
       );
+    case 'editor':
+      final search = TextEditingController();
+      void observe(String event) =>
+          record('${DateTime.now().millisecondsSinceEpoch} $event');
+      Widget field(String name, TextInputAction action) {
+        final focus = FocusNode();
+        focus.addListener(() {
+          observe(focus.hasFocus ? 'focus $name' : 'blur $name');
+        });
+        return TextField(
+          key: ValueKey(name),
+          controller: action == TextInputAction.search ? search : TextEditingController(),
+          focusNode: focus,
+          decoration: InputDecoration(hintText: name),
+          maxLines: action == TextInputAction.newline ? 2 : 1,
+          textInputAction: action,
+          inputFormatters: action == TextInputAction.done
+              ? [FilteringTextInputFormatter.deny('删')]
+              : null,
+          onChanged: (text) => observe('change $name ${jsonEncode(text)}'),
+          onSubmitted: (text) => observe('submit $name ${action.name} ${jsonEncode(text)}'),
+        );
+      }
+      return SingleChildScrollView(
+        child: Column(
+          children: [
+            field('Search', TextInputAction.search),
+            TextFieldTapRegion(
+              child: Row(
+                children: [
+                  for (final label in ['A|', 'A🙂', '中A🙂'])
+                    TextButton(
+                      onPressed: () {
+                        final start = search.text.indexOf(label.replaceAll('|', ''));
+                        if (start < 0) return;
+                        search.selection = label == 'A|'
+                            ? TextSelection.collapsed(offset: start + 1)
+                            : TextSelection(baseOffset: start, extentOffset: start + label.length);
+                        observe('selection ${search.selection.start} ${search.selection.end}');
+                      },
+                      child: Text(label),
+                    ),
+                  TextButton(
+                    onPressed: () => FocusManager.instance.primaryFocus?.unfocus(),
+                    child: const Text('Blur'),
+                  ),
+                ],
+              ),
+            ),
+            field('Next', TextInputAction.next),
+            field('Done', TextInputAction.done),
+            field('Multiline', TextInputAction.newline),
+          ],
+        ),
+      );
     default:
       return Center(
         child: Column(

@@ -214,7 +214,7 @@ it("splits Kotlin protocol DTOs, transport wire/dispatcher, and Flutter bridge c
   );
   expect(plan.flutterPayload?.types.map((t) => t.name)).toContain("FlutterElementTable");
   expect(plan.flutterPayload?.types.map((t) => t.name)).not.toContain("RpcRequest");
-  expect(plan.rpcModules.map((m) => m.name)).toEqual(["ui", "runtime"]);
+  expect(plan.rpcModules.map((m) => m.name)).toEqual(["ui", "runtime", "input"]);
   expect(plan.iosRpcModules.map((m) => m.name)).toEqual(["ui", "runtime"]);
 
   const kotlinProto = emitKotlinProtocol(plan, constants);
@@ -262,7 +262,7 @@ it("splits Kotlin protocol DTOs, transport wire/dispatcher, and Flutter bridge c
   expect(kotlinTransport).toContain("internal object GeneratedWireCodec");
   expect(kotlinTransport).toContain("internal object GeneratedDispatcher");
   expect(kotlinTransport).toContain(
-    "fun descriptors(hasEvalService: Boolean, hasFlutterEvalService: Boolean): List<ModuleDescriptor>",
+    "fun descriptors(hasEvalService: Boolean, hasFlutterEvalService: Boolean, hasInputService: Boolean): List<ModuleDescriptor>",
   );
   expect(kotlinTransport).toContain("encodeRpcSuccessResponse");
   expect(kotlinTransport).toContain("writeEvalHandle(node.value, writer)");
@@ -513,6 +513,9 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
     expect(kotlin).not.toContain("decodeIosEvalExecuteParams");
     expect(kotlin).toContain("decodeAndroidEvalParams");
     expect(swift).not.toContain("decodeAndroidEvalParams");
+    expect(swift).not.toContain("encodeInputEditResult");
+    expect(kotlin).toContain("service.performEditorAction(params, callerActive)");
+    expect(kotlin).toContain("InputEditErrorData(delivery = InputEditFailure.NOT_SENT)");
 
     const ui = SDK_MODULES.find((mod) => mod.key === "UI");
     expect.assert(ui);
@@ -649,7 +652,7 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
       "RpcSuccessResponse(request.id, GeneratedWireCodec.encodeCustomCheckResult(result))",
     );
     expect(kotlinTransport).toContain(
-      "hasEvalService: Boolean, hasFlutterEvalService: Boolean, hasDiagService: Boolean",
+      "hasEvalService: Boolean, hasFlutterEvalService: Boolean, hasInputService: Boolean, hasDiagService: Boolean",
     );
     expect(kotlinTransport).toContain("flutterEvalService: FlutterEvalService?,");
     expect(kotlinTransport).toContain("diagService: DiagService?,");

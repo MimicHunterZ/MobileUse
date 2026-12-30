@@ -1,17 +1,17 @@
 # MobileUse 系统架构
 
-`mobileuse` 每次调用只执行一条命令。开发机上的 `mobileuse-daemon` 跨命令管理设备、应用连接和界面记录。Debug SDK 在应用内读取框架对象，实际触摸和按键通过设备系统发送。这个分工允许 Agent 根据应用内的语义选择控件，同时经过系统正常的输入分发路径。
+`mobileuse` 每次调用只执行一条命令。开发机上的 `mobileuse-daemon` 跨命令管理设备、应用连接和界面记录。触摸与物理按键通过设备系统发送。Debug SDK 在应用内读取框架对象，并在 Android 上通过当前输入框的编辑连接提交文本和编辑器动作。
 
 ## 1. 进程与数据流
 
 ```mermaid
 flowchart TB
     C["mobileuse CLI"] <-->|"Unix socket"| D["mobileuse-daemon · 目标选择与设备队列"]
-    D <-->|"SDK 会话 · 查询与求值"| S["应用进程 · Debug SDK"]
+    D <-->|"SDK 会话 · 查询、求值与 Android 编辑"| S["应用进程 · Debug SDK"]
     D -->|"设备输入"| B["adb 或模拟器 HID"]
     B --> O["系统输入分发"]
     O --> A["应用窗口"]
-    S <-->|"主线程采集"| A
+    S <-->|"采集与编辑"| A
     S <-->|"按引擎请求子树"| F["Flutter 插件与 Dart isolate"]
     D -->|"保存完整界面"| P["开发机快照文件"]
 ```
@@ -30,6 +30,7 @@ flowchart TB
 | 完整文件里的节点为何没有显示在终端 | [展示压缩](architecture/tree-compression.md) | [tree](../.agents/skills/mobileuse/references/tree.md) |
 | 哪些查询复用引用、写入文件或推进基线 | [实时节点查询](architecture/live-node-queries.md) | [操作回执与差异](../.agents/skills/mobileuse/SKILL.md#判断输入结果) |
 | 从引用到落点，手势中断后如何释放 | [UI 操作](architecture/ui-input.md) | [输入失败回执](architecture/ui-input.md#输入失败回执) |
+| 如何选择当前输入框和触发搜索 | [Android 编辑操作](architecture/ui-input.md#android-编辑操作) | [type](../.agents/skills/mobileuse/references/type.md) · [fill](../.agents/skills/mobileuse/references/fill.md) · [key action](../.agents/skills/mobileuse/references/key.md#触发编辑器动作) |
 | 如何复核源码位置、绑定对象和选择运行时 | [源码定位与代码求值](architecture/runtime.md) | [locate](../.agents/skills/mobileuse/references/locate.md) · [eval](../.agents/skills/mobileuse/references/eval.md) |
 
 ## 2. 状态归属
@@ -80,12 +81,12 @@ Android 依据已启动且未停止的 Activity 判断前台，iOS 依据应用�
 | 时机 | 对命令的影响 |
 |---|---|
 | 入队与出队 | 入队校验并续期一次，出队复核原锁。等待期间锁被替换或到期时，旧命令停止 |
-| 应用发现 | 查询找不到目标时扫描，限定应用或使用引用的输入主动扫描。取消一个调用不影响仍在等待的其他调用 |
+| 应用发现 | 查询找不到目标时扫描。编辑操作、限定应用或使用引用的输入主动扫描。取消一个调用不影响仍在等待的其他调用 |
 | 模拟器发现 | 设备刷新、端口扫描和同一 UDID 的进程查询分别共享。最后一个等待者退出时取消对应任务，下次调用可重新发起。已建立的会话保留，过期结果不能更新设备列表或注册会话 |
 | 强制解锁 | 未指定设备时先刷新设备列表。等待期间请求被取消，刷新返回后也不会解锁 |
 | 执行中自然到期 | 已开始的命令继续执行。新持有者的命令排在其后 |
 | 主动解锁 | 取消原锁下的应用发现等待、源码定位、求值等待和输入。已发出的 `tree`、`find` 采集继续执行 |
-| 输入已提交 | 取消时后端尝试释放触点或按键。即使调用方已收到状态未知的回执，设备队列仍等待清理结束。避免自动重发 |
+| 输入已提交 | 取消时后端尝试释放触点或按键。取消编辑请求时，已经执行的操作不会撤销。即使调用方已收到状态未知的回执，设备队列仍等待清理结束。避免自动重发 |
 
 ## 验证与决策
 

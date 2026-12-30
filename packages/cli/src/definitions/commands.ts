@@ -10,13 +10,14 @@ import {
   keyFields,
   millisecondsOption,
   pressFields,
+  textFields,
 } from "./input.ts";
 import { type LogsProtocol, logsCommand } from "./logs.ts";
 import { targetOptions } from "./options.ts";
 import { runCommand } from "./run.ts";
 import { inputTarget, nodeRef } from "./targets.ts";
 import { captureConditions, type TreeProtocol, treeCommand } from "./tree.ts";
-import type { CommandSpec } from "./types.ts";
+import { type CommandSpec, choice } from "./types.ts";
 
 const queryCommands = {
   find: {
@@ -99,6 +100,16 @@ export function createCommands(
   protocol: InputProtocol & TreeProtocol & EvalProtocol & LogsProtocol,
 ) {
   const inputOptions = [...targetOptions, inputFormatOption(protocol)] as const;
+  const edit = {
+    options: inputOptions,
+    conditions: [
+      "必须持有设备锁，唯一匹配接入 Android Debug SDK 的前台应用，且有聚焦的可编辑输入框。",
+    ],
+    constraints: [
+      "仅接收一段文本。单个 @12 按字面输入，不接受引用加文本的形式。正文以连字符开头时，将选项写在 -- 之前，正文写在其后。",
+      "每次操作使用当前焦点，不自动点击或触发编辑器动作。",
+    ],
+  } as const;
   const press = {
     usages: [{ args: [inputTarget], options: [] }],
     conditions: inputConditions,
@@ -146,8 +157,32 @@ export function createCommands(
       ],
       output: { format: "input", result: "longpress", fields: pressFields },
     },
+    type: {
+      summary: "在 Android 当前输入框的光标处插入文字，或替换选区。",
+      ...edit,
+      usages: [
+        {
+          args: [{ syntax: "<text>", description: "非空文本，保留空白和换行" }],
+          note: "Android SDK",
+          options: [],
+        },
+      ],
+      output: { format: "input", result: "type", fields: textFields },
+    },
+    fill: {
+      summary: "替换 Android 当前输入框的全部内容，传空串可清空。",
+      ...edit,
+      usages: [
+        {
+          args: [{ syntax: "<text>", minLength: 0, description: '新全文。清空时显式传 ""' }],
+          note: "Android SDK",
+          options: [],
+        },
+      ],
+      output: { format: "input", result: "fill", fields: textFields },
+    },
     key: {
-      summary: "向设备发送一次按键，系统按当前焦点分发。",
+      summary: "发送一次设备按键，或触发 Android 当前编辑器声明的动作。",
       options: inputOptions,
       usages: [
         {
@@ -155,12 +190,18 @@ export function createCommands(
           note: "BACK Android only, DELETE is backspace",
           options: [],
         },
+        {
+          args: [choice(["action"] as const, "触发当前编辑器声明的动作，例如搜索或下一项")],
+          note: "Android SDK",
+          options: [],
+        },
       ],
       conditions: [
         "必须持有设备锁。通过 --app 或 MOBILEUSE_APP 限定应用时，需唯一匹配已连接的前台应用。Android 还会检查焦点窗口归属。",
-        "未限定应用时直接操作设备，无需 SDK，只返回设备回执。",
+        "未限定应用的设备按键直接操作设备，无需 SDK，只返回设备回执。",
+        "action 始终需要唯一匹配接入 Android Debug SDK 的前台应用，且有聚焦的可编辑输入框。",
       ],
-      constraints: ["只接受一个键名，不接受节点引用、坐标或手势参数。"],
+      constraints: ["只接受一个设备键名或 action，不接受节点引用、坐标或手势参数。"],
       output: { format: "input", result: "key", fields: keyFields },
     },
   } as const satisfies {

@@ -244,7 +244,9 @@ test("input failures follow the protocol and only doubletap exposes progress", c
   run();
   expect(readFileSync(index, "utf8")).toContain("`released`");
   expect(read("doubletap")).toContain("`3`");
-  for (const action of ["tap", "key", "longpress", "drag", "swipe", "gesture"]) {
+  expect(readFileSync(index, "utf8")).toContain("| `unknown` | 不返回 |");
+  expect(read("doubletap")).not.toContain("| `unknown` | 不返回 |");
+  for (const action of ["tap", "key", "type", "fill", "longpress", "drag", "swipe", "gesture"]) {
     expect(read(action)).not.toContain("completedTaps");
   }
 });

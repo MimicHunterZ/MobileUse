@@ -25,6 +25,9 @@ public object ProtocolMethods {
     public const val RUNTIME_RELEASE: String = "runtime.release"
     public const val RUNTIME_FLUTTER_RESOLVE: String = "runtime.flutterResolve"
     public const val RUNTIME_FLUTTER_RELEASE: String = "runtime.flutterRelease"
+    public const val INPUT_TYPE: String = "input.type"
+    public const val INPUT_FILL: String = "input.fill"
+    public const val INPUT_PERFORM_EDITOR_ACTION: String = "input.performEditorAction"
     public const val UI_LOCATE: String = "ui.locate"
     public const val UI_GET_TREE: String = "ui.getTree"
     public const val RUNTIME_MODULE: String = "runtime"
@@ -34,6 +37,10 @@ public object ProtocolMethods {
     public const val RUNTIME_RELEASE_METHOD: String = "release"
     public const val RUNTIME_FLUTTER_RESOLVE_METHOD: String = "flutterResolve"
     public const val RUNTIME_FLUTTER_RELEASE_METHOD: String = "flutterRelease"
+    public const val INPUT_MODULE: String = "input"
+    public const val INPUT_TYPE_METHOD: String = "type"
+    public const val INPUT_FILL_METHOD: String = "fill"
+    public const val INPUT_PERFORM_EDITOR_ACTION_METHOD: String = "performEditorAction"
     public const val UI_MODULE: String = "ui"
     public const val UI_GET_TREE_METHOD: String = "getTree"
     public const val UI_LOCATE_METHOD: String = "locate"
@@ -346,6 +353,32 @@ public enum class EvalExecution(public val wireValue: String) {
 
 public data class EvalErrorData(
     public val execution: EvalExecution
+)
+
+public data class InputTypeParams(
+    public val text: String
+)
+
+public data class InputFillParams(
+    public val text: String
+)
+
+public object InputPerformEditorActionParams {
+    override fun toString(): String = "InputPerformEditorActionParams"
+}
+
+public object InputEditResult {
+    override fun toString(): String = "InputEditResult"
+    public val delivery: String get() = "sent"
+}
+
+public enum class InputEditFailure(public val wireValue: String) {
+    NOT_SENT("not_sent"),
+    UNKNOWN("unknown");
+}
+
+public data class InputEditErrorData(
+    public val delivery: InputEditFailure
 )
 
 public data class ComposeCallSite(

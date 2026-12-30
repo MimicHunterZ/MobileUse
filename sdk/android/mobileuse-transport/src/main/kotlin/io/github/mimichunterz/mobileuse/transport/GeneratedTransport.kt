@@ -6,6 +6,8 @@ package io.github.mimichunterz.mobileuse.transport
 import io.github.mimichunterz.mobileuse.core.EvalRequestContext
 import io.github.mimichunterz.mobileuse.core.EvalService
 import io.github.mimichunterz.mobileuse.core.FlutterEvalService
+import io.github.mimichunterz.mobileuse.core.InputEditException
+import io.github.mimichunterz.mobileuse.core.InputService
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.PerformanceContext
 import io.github.mimichunterz.mobileuse.core.RequestContext
@@ -1029,6 +1031,74 @@ internal object GeneratedWireCodec {
         val obj = strictObject(value, "EvalErrorData", keysEvalErrorData)
         return EvalErrorData(
             execution = decodeEvalExecution(obj.require("execution", "EvalErrorData"))
+        )
+    }
+
+    internal fun encodeInputTypeParams(value: InputTypeParams): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["text"] = JsonString(value.text)
+        return JsonObject(map)
+    }
+
+    private val keysInputTypeParams = setOf("text")
+    internal fun decodeInputTypeParams(value: JsonValue): InputTypeParams {
+        val obj = strictObject(value, "InputTypeParams", keysInputTypeParams)
+        return InputTypeParams(
+            text = obj.require("text", "InputTypeParams").asString("InputTypeParams.text")
+        )
+    }
+
+    internal fun encodeInputFillParams(value: InputFillParams): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["text"] = JsonString(value.text)
+        return JsonObject(map)
+    }
+
+    private val keysInputFillParams = setOf("text")
+    internal fun decodeInputFillParams(value: JsonValue): InputFillParams {
+        val obj = strictObject(value, "InputFillParams", keysInputFillParams)
+        return InputFillParams(
+            text = obj.require("text", "InputFillParams").asString("InputFillParams.text")
+        )
+    }
+
+    internal fun encodeInputPerformEditorActionParams(@Suppress("UNUSED_PARAMETER") value: InputPerformEditorActionParams): JsonObject = JsonObject(mapOf(
+    ))
+
+    private val keysInputPerformEditorActionParams = emptySet<String>()
+    internal fun decodeInputPerformEditorActionParams(value: JsonValue): InputPerformEditorActionParams {
+        val obj = strictObject(value, "InputPerformEditorActionParams", keysInputPerformEditorActionParams)
+        return InputPerformEditorActionParams
+    }
+
+    internal fun encodeInputEditResult(@Suppress("UNUSED_PARAMETER") value: InputEditResult): JsonObject = JsonObject(mapOf(
+        "delivery" to JsonString("sent"),
+    ))
+
+    private val keysInputEditResult = setOf("delivery")
+    internal fun decodeInputEditResult(value: JsonValue): InputEditResult {
+        val obj = strictObject(value, "InputEditResult", keysInputEditResult)
+        requireLiteral(obj, "InputEditResult", "delivery", "sent")
+        return InputEditResult
+    }
+
+    internal fun encodeInputEditFailure(value: InputEditFailure): JsonValue = JsonString(value.wireValue)
+
+    private val allInputEditFailure = InputEditFailure.values()
+    internal fun decodeInputEditFailure(value: JsonValue): InputEditFailure =
+        value.asEnum("InputEditFailure", allInputEditFailure) { it.wireValue }
+
+    internal fun encodeInputEditErrorData(value: InputEditErrorData): JsonObject {
+        val map = LinkedHashMap<String, JsonValue>()
+        map["delivery"] = encodeInputEditFailure(value.delivery)
+        return JsonObject(map)
+    }
+
+    private val keysInputEditErrorData = setOf("delivery")
+    internal fun decodeInputEditErrorData(value: JsonValue): InputEditErrorData {
+        val obj = strictObject(value, "InputEditErrorData", keysInputEditErrorData)
+        return InputEditErrorData(
+            delivery = decodeInputEditFailure(obj.require("delivery", "InputEditErrorData"))
         )
     }
 
@@ -2629,6 +2699,14 @@ internal object GeneratedWireCodec {
         return query
     }
 
+    internal fun decodeInputTypeParams(params: Map<String, JsonValue>?): InputTypeParams {
+        val query = decodeInputTypeParams(JsonObject(params.orEmpty()))
+        if (query.text.isEmpty()) {
+            throw ProtocolDecodeException("Invalid editor request")
+        }
+        return query
+    }
+
     internal fun decodeUiLocateParams(params: Map<String, JsonValue>?): UiLocateParams {
         val query = decodeUiLocateParams(JsonObject(params.orEmpty()))
         if (query.localId <= 0) {
@@ -2651,6 +2729,12 @@ internal object GeneratedWireCodec {
     internal fun decodeEvalReleaseParams(params: Map<String, JsonValue>?): EvalReleaseParams =
         decodeEvalReleaseParams(JsonObject(params.orEmpty()))
 
+    internal fun decodeInputFillParams(params: Map<String, JsonValue>?): InputFillParams =
+        decodeInputFillParams(JsonObject(params.orEmpty()))
+
+    internal fun decodeInputPerformEditorActionParams(params: Map<String, JsonValue>?): InputPerformEditorActionParams =
+        decodeInputPerformEditorActionParams(JsonObject(params.orEmpty()))
+
     internal fun asResponse(value: UiGetTreeResult, id: String): RpcSuccessResponse =
         RpcSuccessResponse(id, encodeUiGetTreeResult(value))
 
@@ -2665,6 +2749,9 @@ internal object GeneratedWireCodec {
 
     internal fun asResponse(value: FlutterEvalResolveResult, id: String): RpcSuccessResponse =
         RpcSuccessResponse(id, encodeFlutterEvalResolveResult(value))
+
+    internal fun asResponse(value: InputEditResult, id: String): RpcSuccessResponse =
+        RpcSuccessResponse(id, encodeInputEditResult(value))
 
     internal fun asEvent(value: SessionHelloParams): RpcEvent =
         RpcEvent(ProtocolMethods.SESSION_HELLO, encodeSessionHelloParams(value).entries)
@@ -2696,7 +2783,7 @@ internal object GeneratedWireCodec {
 }
 
 internal object GeneratedDispatcher {
-    internal fun descriptors(hasEvalService: Boolean, hasFlutterEvalService: Boolean): List<ModuleDescriptor> = buildList {
+    internal fun descriptors(hasEvalService: Boolean, hasFlutterEvalService: Boolean, hasInputService: Boolean): List<ModuleDescriptor> = buildList {
         val uiMethods = buildList {
             add(ProtocolMethods.UI_GET_TREE_METHOD)
             add(ProtocolMethods.UI_LOCATE_METHOD)
@@ -2714,16 +2801,26 @@ internal object GeneratedDispatcher {
         if (runtimeMethods.isNotEmpty()) {
             add(ModuleDescriptor(name = ProtocolMethods.RUNTIME_MODULE, version = 1, methods = runtimeMethods))
         }
+        val inputMethods = buildList {
+            if (hasInputService) {
+                add(ProtocolMethods.INPUT_TYPE_METHOD)
+                add(ProtocolMethods.INPUT_FILL_METHOD)
+                add(ProtocolMethods.INPUT_PERFORM_EDITOR_ACTION_METHOD)
+            }
+        }
+        if (inputMethods.isNotEmpty()) {
+            add(ModuleDescriptor(name = ProtocolMethods.INPUT_MODULE, version = 1, methods = inputMethods))
+        }
     }
 
-    internal fun validateMethod(method: String, hasEvalService: Boolean, hasFlutterEvalService: Boolean): String? {
+    internal fun validateMethod(method: String, hasEvalService: Boolean, hasFlutterEvalService: Boolean, hasInputService: Boolean): String? {
         val dot = method.indexOf('.')
         if (dot <= 0 || dot == method.lastIndex) {
             return "Invalid method name '$method': expected <module>.<method>"
         }
         val moduleName = method.substring(0, dot)
         val methodName = method.substring(dot + 1)
-        val descriptor = descriptors(hasEvalService, hasFlutterEvalService).firstOrNull { it.name == moduleName }
+        val descriptor = descriptors(hasEvalService, hasFlutterEvalService, hasInputService).firstOrNull { it.name == moduleName }
             ?: return "Module '$moduleName' is not registered"
         if (methodName !in descriptor.methods) {
             return "Method '$method' is not declared by module '$moduleName'"
@@ -2753,6 +2850,7 @@ internal object GeneratedDispatcher {
         uiService: UiService,
         evalService: EvalService?,
         flutterEvalService: FlutterEvalService?,
+        inputService: InputService?,
     ): RpcSuccessResponse = when (request.method) {
         ProtocolMethods.UI_GET_TREE -> {
             val (_, result) = executeUiGetTree(prepared, callerActive, perfCtx, uiService)
@@ -2800,6 +2898,36 @@ internal object GeneratedDispatcher {
             val result: EvalReleaseResult = service.flutterRelease(params, callerActive)
             RpcSuccessResponse(request.id, GeneratedWireCodec.encodeEvalReleaseResult(result))
         }
+        ProtocolMethods.INPUT_TYPE -> {
+            val service = inputService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'input' is not registered")
+            val params = try {
+                GeneratedWireCodec.decodeInputTypeParams(request.params)
+            } catch (_: ProtocolDecodeException) {
+                throw InputEditException(ErrorCode.INVALID_ARGS, "Invalid editor request", InputEditErrorData(delivery = InputEditFailure.NOT_SENT))
+            }
+            val result: InputEditResult = service.type(params, callerActive)
+            RpcSuccessResponse(request.id, GeneratedWireCodec.encodeInputEditResult(result))
+        }
+        ProtocolMethods.INPUT_FILL -> {
+            val service = inputService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'input' is not registered")
+            val params = try {
+                GeneratedWireCodec.decodeInputFillParams(request.params)
+            } catch (_: ProtocolDecodeException) {
+                throw InputEditException(ErrorCode.INVALID_ARGS, "Invalid editor request", InputEditErrorData(delivery = InputEditFailure.NOT_SENT))
+            }
+            val result: InputEditResult = service.fill(params, callerActive)
+            RpcSuccessResponse(request.id, GeneratedWireCodec.encodeInputEditResult(result))
+        }
+        ProtocolMethods.INPUT_PERFORM_EDITOR_ACTION -> {
+            val service = inputService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'input' is not registered")
+            val params = try {
+                GeneratedWireCodec.decodeInputPerformEditorActionParams(request.params)
+            } catch (_: ProtocolDecodeException) {
+                throw InputEditException(ErrorCode.INVALID_ARGS, "Invalid editor request", InputEditErrorData(delivery = InputEditFailure.NOT_SENT))
+            }
+            val result: InputEditResult = service.performEditorAction(params, callerActive)
+            RpcSuccessResponse(request.id, GeneratedWireCodec.encodeInputEditResult(result))
+        }
         else -> throw MobileUseException(ErrorCode.UNSUPPORTED, "Unsupported method: ${request.method}")
     }
 
@@ -2811,6 +2939,7 @@ internal object GeneratedDispatcher {
         uiService: UiService,
         evalService: EvalService?,
         flutterEvalService: FlutterEvalService?,
+        inputService: InputService?,
     ): ByteArray {
         if (request.method == ProtocolMethods.UI_GET_TREE) {
             val (capture, tree) = executeUiGetTree(prepared, callerActive, perfCtx, uiService)
@@ -2833,7 +2962,7 @@ internal object GeneratedDispatcher {
             return bytes
         }
         return GeneratedWireCodec.encodeMessage(
-            dispatch(request, prepared, callerActive, perfCtx, uiService, evalService, flutterEvalService),
+            dispatch(request, prepared, callerActive, perfCtx, uiService, evalService, flutterEvalService, inputService),
         )
     }
 }

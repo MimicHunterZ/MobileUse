@@ -24,6 +24,9 @@ public enum ProtocolMethods {
     public static let runtimeRelease = "runtime.release"
     public static let runtimeFlutterResolve = "runtime.flutterResolve"
     public static let runtimeFlutterRelease = "runtime.flutterRelease"
+    public static let inputType = "input.type"
+    public static let inputFill = "input.fill"
+    public static let inputPerformEditorAction = "input.performEditorAction"
     public static let uiLocate = "ui.locate"
     public static let uiGetTree = "ui.getTree"
     public static let runtimeModule = "runtime"
@@ -33,6 +36,10 @@ public enum ProtocolMethods {
     public static let runtimeReleaseMethod = "release"
     public static let runtimeFlutterResolveMethod = "flutterResolve"
     public static let runtimeFlutterReleaseMethod = "flutterRelease"
+    public static let inputModule = "input"
+    public static let inputTypeMethod = "type"
+    public static let inputFillMethod = "fill"
+    public static let inputPerformEditorActionMethod = "performEditorAction"
     public static let uiModule = "ui"
     public static let uiGetTreeMethod = "getTree"
     public static let uiLocateMethod = "locate"
@@ -634,6 +641,55 @@ public struct EvalErrorData: Equatable, Sendable {
         execution: EvalExecution
     ) {
         self.execution = execution
+    }
+}
+
+public struct InputTypeParams: Equatable, Sendable {
+    public let text: String
+
+    public init(
+        text: String
+    ) {
+        self.text = text
+    }
+}
+
+public struct InputFillParams: Equatable, Sendable {
+    public let text: String
+
+    public init(
+        text: String
+    ) {
+        self.text = text
+    }
+}
+
+public struct InputPerformEditorActionParams: Equatable, Sendable {
+
+    public init() {
+    }
+}
+
+public struct InputEditResult: Equatable, Sendable {
+    public let delivery: String
+
+    public init() {
+        self.delivery = "sent"
+    }
+}
+
+public enum InputEditFailure: String, Equatable, Sendable, CaseIterable {
+    case not_sent
+    case unknown
+}
+
+public struct InputEditErrorData: Equatable, Sendable {
+    public let delivery: InputEditFailure
+
+    public init(
+        delivery: InputEditFailure
+    ) {
+        self.delivery = delivery
     }
 }
 

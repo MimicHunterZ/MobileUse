@@ -8,6 +8,7 @@ import {
   DEFAULT_INPUT_FORMAT,
   DEFAULT_TREE_FORMAT,
   daemonContracts,
+  type EditorInput,
   type ErrorCode,
   type EvalErrorData,
   EvalErrorDataSchema,
@@ -213,13 +214,20 @@ export function matchesDaemonResult<M extends DaemonMethodName>(
   }
 }
 
-export function matchesInputError(
-  action: InputParams["action"],
-  data: unknown,
-): data is InputErrorData {
+export function isEditorInput(input: InputParams): input is EditorInput {
   return (
-    checkSchema(InputErrorDataSchema, data) &&
-    (data.completedTaps === undefined || action === "doubletap")
+    input.action === "type" ||
+    input.action === "fill" ||
+    (input.action === "key" && input.key === "action")
+  );
+}
+
+export function matchesInputError(input: InputParams, data: unknown): data is InputErrorData {
+  if (!checkSchema(InputErrorDataSchema, data)) return false;
+  if (data.delivery === "not_sent") return true;
+  return (
+    isEditorInput(input) === (data.release === undefined) &&
+    (data.completedTaps === undefined || input.action === "doubletap")
   );
 }
 
@@ -249,8 +257,9 @@ export function gestureDurationMs(tracks: GestureTracks): number | undefined {
 function matchesReceipt(input: InputParams, data: InputResult): boolean {
   const { ref, endRef } = inputReferences(input);
   const referenced = ref !== undefined || endRef !== undefined;
-  if (referenced && !data.ui) return false;
-  if (!referenced && input.app === undefined && data.ui) return false;
+  if ((referenced || data.via === "sdk") && !data.ui) return false;
+  if (isEditorInput(input) !== (data.via === "sdk")) return false;
+  if (!referenced && input.app === undefined && data.via !== "sdk" && data.ui) return false;
   if (data.ui?.kind === "diff") {
     if (data.ui.baseSnapshotId === data.ui.snapshotId) return false;
     if ("text" in data.ui !== ((input.format ?? DEFAULT_INPUT_FORMAT) === "text")) return false;
@@ -281,6 +290,8 @@ function matchesReceipt(input: InputParams, data: InputResult): boolean {
     }
   }
   if (input.action === "key") return "key" in data && data.key === input.key;
+  if (input.action === "type" || input.action === "fill")
+    return "action" in data && data.action === input.action;
   if (input.action === "gesture")
     return (
       "action" in data &&

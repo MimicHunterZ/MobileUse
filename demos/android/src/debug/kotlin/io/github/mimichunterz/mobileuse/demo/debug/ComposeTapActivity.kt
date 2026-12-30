@@ -23,8 +23,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Button
+import androidx.compose.material.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
@@ -35,6 +38,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -42,10 +46,14 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 class ComposeTapActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
@@ -73,6 +81,7 @@ class ComposeTapActivity : ComponentActivity() {
                             Box(area(100, 1300, 500, 400).clickable { record("shifted") }.offset { IntOffset(-100, 0) })
                         }
                         "keyboard" -> Keyboard()
+                        "editor" -> Editor()
                         "scroll" -> Scroll()
                         "swipe" -> SwipeList(false)
                         "interop" -> SwipeList(true)
@@ -209,6 +218,48 @@ class ComposeTapActivity : ComponentActivity() {
                         }
                     })
                 }
+            }
+        }
+    }
+
+    @Composable
+    private fun Editor() {
+        val search = remember { mutableStateOf(TextFieldValue()) }
+        for ((name, y, action) in listOf(
+            Triple("Search", 175, ImeAction.Search),
+            Triple("Next", 500, ImeAction.Next),
+            Triple("Done", 670, ImeAction.Done),
+            Triple("Multiline", 840, ImeAction.None),
+        )) {
+            val state = if (action == ImeAction.Search) search else remember { mutableStateOf(TextFieldValue()) }
+            fun submit(id: ImeAction) = record("submit $name $id ${JSONObject.quote(state.value.text)}")
+            TextField(
+                value = state.value,
+                onValueChange = {
+                    if (it.text != state.value.text) record("change $name ${JSONObject.quote(it.text)}")
+                    state.value = it
+                },
+                modifier = area(0, y, 860, 160).testTag(name).onFocusChanged { if (it.isFocused) record("focus $name") },
+                placeholder = { BasicText(name) },
+                singleLine = action != ImeAction.None,
+                keyboardOptions = KeyboardOptions(imeAction = action),
+                keyboardActions = KeyboardActions(
+                    onSearch = { submit(ImeAction.Search) },
+                    onNext = { submit(ImeAction.Next); defaultKeyboardAction(ImeAction.Next) },
+                    onDone = { submit(ImeAction.Done) },
+                ),
+            )
+        }
+        listOf("A|", "A🙂", "中A🙂").forEachIndexed { index, label ->
+            Button(onClick = {
+                val value = search.value
+                val start = value.text.indexOf(label.removeSuffix("|"))
+                if (start < 0) return@Button
+                val range = if (label == "A|") TextRange(start + 1) else TextRange(start, start + label.length)
+                search.value = value.copy(selection = range)
+                record("selection ${range.start} ${range.end}")
+            }, modifier = area(index * 280, 355, 250, 120)) {
+                BasicText(label)
             }
         }
     }

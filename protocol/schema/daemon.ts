@@ -14,6 +14,7 @@ import {
   EvalValueSchema,
   ObjectHandleSchema,
 } from "./eval.ts";
+import { InputFillParamsSchema, InputTypeParamsSchema } from "./input.ts";
 import { LogsParamsSchema } from "./logs.ts";
 import { strict, strictObject } from "./objects.ts";
 import {
@@ -389,6 +390,15 @@ export type GestureTracks = Static<typeof GestureTracksSchema>;
 export const InputParamsSchema = Type.Union(
   [
     Type.Object({ ...input, action: Type.Literal("key"), key: DeviceKeySchema }, strict),
+    Type.Object({ ...input, action: Type.Literal("key"), key: Type.Literal("action") }, strict),
+    Type.Object(
+      { ...input, action: Type.Literal("type"), ...InputTypeParamsSchema.properties },
+      strict,
+    ),
+    Type.Object(
+      { ...input, action: Type.Literal("fill"), ...InputFillParamsSchema.properties },
+      strict,
+    ),
     Type.Object(
       {
         ...input,
@@ -434,6 +444,7 @@ export const InputParamsSchema = Type.Union(
   { $id: "InputParams" },
 );
 export type InputParams = Static<typeof InputParamsSchema>;
+export type EditorInput = Extract<InputParams, { action: "type" | "fill" } | { key: "action" }>;
 
 const reference = Type.String({ pattern: "^@[1-9][0-9]*$" });
 const snapshotId = Type.String({ minLength: 1 });
@@ -497,6 +508,7 @@ const receipt = {
   delivery: Type.Literal("sent"),
   ui: Type.Optional(InputUiSchema),
 };
+const editorReceipt = { ...receipt, via: Type.Literal("sdk") };
 const gestureReceipt = {
   ...receipt,
   point: coordinate,
@@ -504,6 +516,9 @@ const gestureReceipt = {
 };
 export const InputResultSchema = Type.Union(
   [
+    Type.Object({ ...editorReceipt, action: Type.Literal("type") }, strict),
+    Type.Object({ ...editorReceipt, action: Type.Literal("fill") }, strict),
+    Type.Object({ ...editorReceipt, key: Type.Literal("action") }, strict),
     Type.Object(
       {
         ...receipt,
@@ -552,6 +567,14 @@ export const InputErrorDataSchema = Type.Union(
       release: Type.Optional(Type.Never()),
       completedTaps: Type.Optional(Type.Never()),
     }),
+    Type.Object(
+      {
+        delivery: Type.Literal("unknown"),
+        release: Type.Optional(Type.Never()),
+        completedTaps: Type.Optional(Type.Never()),
+      },
+      strict,
+    ),
     Type.Object({
       delivery: Type.Literal("unknown"),
       release: Type.Literal("unknown"),

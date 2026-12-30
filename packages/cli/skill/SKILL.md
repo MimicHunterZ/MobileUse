@@ -1,7 +1,7 @@
 ---
 
 name: mobileuse
-description: 使用 mobileuse 调试 Android、iOS 模拟器和 Flutter 应用。查设备日志无需接入 SDK。适用于检查运行中的界面、按文本或标识定位控件、追踪控件的创建位置、发送触摸或按键、执行应用内代码并核对操作结果。
+description: 使用 mobileuse 调试 Android、iOS 模拟器和 Flutter 应用。查设备日志无需接入 SDK。适用于检查运行中的界面、按文本或标识定位控件、追踪控件的创建位置、发送触摸或按键、在 Android 上输入文本、执行应用内代码并核对操作结果。
 metadata: { version: "{{CLI_VERSION}}", protocol-version: "{{PROTOCOL_VERSION}}" }
 ---
 
@@ -13,7 +13,7 @@ metadata: { version: "{{CLI_VERSION}}", protocol-version: "{{PROTOCOL_VERSION}}"
 
 用 `mobileuse devices` 查看设备和锁状态，选定在线设备后将 `id` 设为 `MOBILEUSE_DEVICE`。用 `mobileuse apps` 扫描已连接的应用进程。设备在线时，目标应用仍可能未连接或在后台。
 
-`tree`、`find`、`locate`、`eval` 和按引用输入需要唯一匹配的已连接进程。只有一个进程时可省略应用。多个应用时用 `--app` 或 `MOBILEUSE_APP` 指定应用标识，同一应用多个进程时指定 `<appId>:<pid>`，也可直接使用 `apps` 返回的 `target`。后台进程同样参与匹配，前台状态单独检查。未限定应用的坐标输入、从屏幕中心开始的滑动和按键直接操作设备。
+`tree`、`find`、`locate`、`eval`、按引用输入以及 `type`、`fill`、`key action` 需要唯一匹配的已连接进程。只有一个进程时可省略应用。多个应用时用 `--app` 或 `MOBILEUSE_APP` 指定应用标识，同一应用多个进程时指定 `<appId>:<pid>`，也可直接使用 `apps` 返回的 `target`。后台进程同样参与匹配，前台状态单独检查。未限定应用的坐标输入、从屏幕中心开始的滑动和物理按键直接操作设备。
 
 ## 设备锁
 
@@ -51,7 +51,9 @@ CLI、`mobileuse-daemon` 和目标应用的 SDK 必须使用相同的协议版�
 
 ## 判断输入结果
 
-`tap`、`doubletap`、`longpress`、`swipe`、`drag`、`gesture` 和 `key` 都需持锁。自定义路径或同时操作多个触点时，用 [gesture](references/gesture.md#选择坐标系) 一次提交全部轨迹。操作前确定要核实的页面变化或应用回调。脚本用 `--format json` 读取回执，`--pretty` 只缩进 JSON，单独使用仍按默认格式输出。
+所有输入命令都需持锁。自定义路径或同时操作多个触点时，用 [gesture](references/gesture.md#选择坐标系) 一次提交全部轨迹。操作前确定要核实的页面变化或应用回调。脚本用 `--format json` 读取回执，`--pretty` 只缩进 JSON，单独使用仍按默认格式输出。
+
+Android View、Compose 和 Flutter 输入框先用 `tap @ref` 聚焦，再确认焦点。用 [type](references/type.md) 在光标处输入或替换选区，用 [fill](references/fill.md) 替换全文或清空。每条命令都作用于执行时聚焦的编辑器。检查应用过滤后的实际内容，确需搜索、提交或跳到下一项时再执行 [key action](references/key.md#触发编辑器动作)。
 
 | 发送状态                                | 处理                                                                   |
 | --------------------------------------- | ---------------------------------------------------------------------- |
@@ -59,11 +61,11 @@ CLI、`mobileuse-daemon` 和目标应用的 SDK 必须使用相同的协议版�
 | `error.data.delivery=not_sent`          | 确认未发送。修正参数、设备锁或操作目标后再执行。                       |
 | `error.data.delivery=unknown`           | 输入可能已生效。保留错误和退出码，先查询界面或业务记录，避免自动重发。 |
 
-输入中断后，`error.data.release=confirmed` 表示触点或按键已释放，已经触发的操作仍可能生效。`release=unknown` 时先检查设备是否仍在按压。业务结果仍不明确时停止后续提交。
+触摸或物理按键中断后，`error.data.release=confirmed` 表示触点或按键已释放，已经触发的操作仍可能生效。`release=unknown` 时先检查设备是否仍在按压。`type`、`fill` 和 `key action` 通过 SDK 执行，省略 `release`。业务结果仍不明确时停止后续提交。
 
 ### 操作后的界面
 
-通过引用、`--app` 或 `MOBILEUSE_APP` 绑定应用且应用支持采集时，发送完成后会等待界面刷新并采集一次。未绑定应用或应用不支持采集时只有发送回执，JSON 省略 `data.ui`，需另行观察。
+通过引用、`--app` 或 `MOBILEUSE_APP` 绑定应用且应用支持采集时，发送完成后会等待界面刷新并采集一次。`type`、`fill` 和 `key action` 始终绑定应用，成功回执包含 `data.ui`。其他输入未绑定应用或应用不支持采集时只有发送回执，JSON 省略 `data.ui`，需另行观察。
 
 差异基线取同一 SDK 连接上次成功返回的全局 `tree` 或操作后界面。切换输出格式共用基线。`tree @ref` 与 `find` 保留原基线，重新连接后重新建立基线。
 

@@ -2,8 +2,11 @@ package io.github.mimichunterz.mobileuse.flutter
 
 import android.graphics.RectF
 import android.view.View
+import android.view.inputmethod.InputConnection
 import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.editing.InputConnectionAdaptor
+import io.github.mimichunterz.mobileuse.core.InputConnectionGuard
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.SourceLocatedHandle
 import io.github.mimichunterz.mobileuse.core.NodeProvider
@@ -112,12 +115,18 @@ private class FlutterNodeHandle(
     override fun isAlive() = attachment.isCurrent()
 }
 
-public class FlutterProvider : NodeProvider {
+public class FlutterProvider : NodeProvider, InputConnectionGuard {
     private val mounts = WeakHashMap<FlutterView, FlutterMount>()
 
     override val id = "flutter"
     override val priority = 100
     override fun claims(host: Any) = host is FlutterView
+
+    override fun checkInputConnection(view: View, connection: InputConnection) {
+        if (view is FlutterView && connection is InputConnectionAdaptor) {
+            checkFlutterEditor(view, connection)
+        }
+    }
 
     override fun snapshot(mount: Any, ctx: SnapshotContext, traversal: TraversalContext): RawNode {
         val host = mount as FlutterView
