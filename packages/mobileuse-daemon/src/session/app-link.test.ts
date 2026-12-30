@@ -445,3 +445,389 @@ it("aborts outstanding refresh and port queries when AppLink stops", async () =>
   expect(devices.aborted).toBe(true);
   expect(registry.listApps()).toEqual([]);
 });
+
+it("parks silent simulator ports after the short hello wait and skips them on subsequent scans", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { link, registry, signal } = fixture();
+  const activeWelcomed = Promise.withResolvers<void>();
+  await listenRaw((socket) => {
+    const rpc = new RpcConnection(socket);
+    rpc.onEvent((event) => {
+      if (event.method === SdkMethod.SESSION_WELCOME) activeWelcomed.resolve();
+    });
+    rpc.sendEvent(SdkMethod.SESSION_HELLO, hello("A", 42));
+  });
+  let silentAccepts = 0;
+  const silentAccepted = Promise.withResolvers<Socket>();
+  await listenRaw((socket) => {
+    silentAccepts++;
+    silentAccepted.resolve(socket);
+  });
+
+  let firstDone = false;
+  const firstScan = link.scanApps("A", signal).then((mismatches) => {
+    firstDone = true;
+    return mismatches;
+  });
+  const [silentSocket] = await Promise.all([silentAccepted.promise, activeWelcomed.promise]);
+  vi.advanceTimersByTime(299);
+  await setImmediate();
+  expect(firstDone).toBe(false);
+  vi.advanceTimersByTime(1);
+  await firstScan;
+
+  expect(registry.listApps("A")).toMatchObject([{ appId: "demo", pid: 42 }]);
+  expect(silentAccepts).toBe(1);
+  expect(silentSocket.destroyed).toBe(false);
+
+  // Second scan completes immediately without advancing timers or opening another socket.
+  await link.scanApps("A", signal);
+  expect(silentAccepts).toBe(1);
+});
+
+it("registers a resumed dormant simulator app on the same socket and tracks foreground updates", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { link, registry, running, signal } = fixture();
+  running.mockResolvedValue(new Map([[43, "bg"]]));
+  let accepts = 0;
+  const accepted = Promise.withResolvers<{ socket: Socket; rpc: RpcConnection }>();
+  const welcomed = Promise.withResolvers<unknown>();
+  await listenRaw((socket) => {
+    accepts++;
+    const rpc = new RpcConnection(socket);
+    rpc.onRequest(() => ({}));
+    rpc.onEvent((event) => {
+      if (event.method === SdkMethod.SESSION_WELCOME) welcomed.resolve(event);
+    });
+    accepted.resolve({ socket, rpc });
+  });
+
+  const scan = link.scanApps("A", signal);
+  const { socket, rpc } = await accepted.promise;
+  vi.advanceTimersByTime(300);
+  await scan;
+  expect(registry.listApps("A")).toEqual([]);
+  expect(accepts).toBe(1);
+
+  rpc.sendEvent(SdkMethod.SESSION_HELLO, {
+    ...hello("A", 43),
+    app: { id: "bg", name: "Bg", version: "1.0", pid: 43 },
+    foreground: false,
+  });
+  await expect(welcomed.promise).resolves.toMatchObject({
+    method: SdkMethod.SESSION_WELCOME,
+    params: { protocol: PROTOCOL_VERSION, daemonVersion: "test" },
+  });
+
+  const app = registry.resolveApp("A", "bg");
+  expect(app.pid).toBe(43);
+  expect(app.foreground).toBe(false);
+  expect(accepts).toBe(1);
+
+  rpc.sendEvent(SdkMethod.SESSION_FOREGROUND, { foreground: true });
+  await app.connection.request("test.barrier", {});
+  expect(app.foreground).toBe(true);
+
+  const closed = once(socket, "close");
+  socket.end();
+  await closed;
+  expect(registry.listApps("A")).toEqual([]);
+});
+
+it("waits for a waking dormant probe in verifying without letting a cancelled caller abort it", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { link, registry, running, signal } = fixture();
+  let accepts = 0;
+  const accepted = Promise.withResolvers<RpcConnection>();
+  await listenRaw((socket) => {
+    accepts++;
+    accepted.resolve(new RpcConnection(socket));
+  });
+
+  const initialScan = link.scanApps("A", signal);
+  const peer = await accepted.promise;
+  vi.advanceTimersByTime(300);
+  await initialScan;
+
+  const verifyStarted = Promise.withResolvers<AbortSignal>();
+  const verifyQuery = Promise.withResolvers<ReadonlyMap<number, string>>();
+  running.mockImplementation((_udid, active) => {
+    verifyStarted.resolve(active);
+    return verifyQuery.promise;
+  });
+
+  peer.sendEvent(SdkMethod.SESSION_HELLO, hello("A", 42));
+  const verifySignal = await verifyStarted.promise;
+
+  const cancelledController = new AbortController();
+  const cancelledReason = new Error("caller cancelled");
+  const cancelledScan = link.scanApps("A", cancelledController.signal);
+  await setImmediate();
+  cancelledController.abort(cancelledReason);
+  await expect(cancelledScan).rejects.toBe(cancelledReason);
+  expect(verifySignal.aborted).toBe(false);
+
+  let waitingDone = false;
+  const waitingScan = link.scanApps("A", signal).then(() => {
+    waitingDone = true;
+  });
+  await setImmediate();
+  expect(waitingDone).toBe(false);
+
+  verifyQuery.resolve(new Map([[42, "demo"]]));
+  await waitingScan;
+  expect(registry.resolveApp("A").appId).toBe("demo");
+  expect(running).toHaveBeenCalledTimes(1);
+  expect(accepts).toBe(1);
+});
+
+it("does not park a simulator port when aborted during the initial hello wait", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { link, registry, signal } = fixture();
+  let accepts = 0;
+  const firstAccepted = Promise.withResolvers<Socket>();
+  let respondImmediately = false;
+  await listenRaw((socket) => {
+    accepts++;
+    if (respondImmediately) {
+      new RpcConnection(socket).sendEvent(SdkMethod.SESSION_HELLO, hello("A", 42));
+      return;
+    }
+    firstAccepted.resolve(socket);
+  });
+
+  const controller = new AbortController();
+  const abortedScan = link.scanApps("A", controller.signal);
+  const firstSocket = await firstAccepted.promise;
+  const closed = once(firstSocket, "close");
+  vi.advanceTimersByTime(100);
+  controller.abort(new Error("aborted early"));
+  await expect(abortedScan).rejects.toBe(controller.signal.reason);
+  await closed;
+
+  respondImmediately = true;
+  await link.scanApps("A", signal);
+  expect(accepts).toBe(2);
+  expect(registry.resolveApp("A").appId).toBe("demo");
+});
+
+it("removes a dormant probe when its socket closes so a new app on the same port is discovered", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { link, registry, running, signal } = fixture();
+  running.mockResolvedValue(new Map([[99, "restarted"]]));
+  let accepts = 0;
+  const firstAccepted = Promise.withResolvers<Socket>();
+  let onConnect = (socket: Socket) => {
+    firstAccepted.resolve(socket);
+  };
+  await listenRaw((socket) => {
+    accepts++;
+    onConnect(socket);
+  });
+
+  const firstScan = link.scanApps("A", signal);
+  const firstSocket = await firstAccepted.promise;
+  vi.advanceTimersByTime(300);
+  await firstScan;
+  expect(accepts).toBe(1);
+
+  const closed = once(firstSocket, "close");
+  firstSocket.end();
+  await closed;
+
+  onConnect = (socket) => {
+    new RpcConnection(socket).sendEvent(SdkMethod.SESSION_HELLO, {
+      ...hello("A", 99),
+      app: { id: "restarted", name: "Restarted", version: "1.0", pid: 99 },
+    });
+  };
+  await link.scanApps("A", signal);
+  expect(accepts).toBe(2);
+  expect(registry.resolveApp("A")).toMatchObject({ appId: "restarted", pid: 99 });
+});
+
+it("cleans up a waking dormant probe without unhandled rejection when ownership verification fails", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => {
+    unhandled.push(reason);
+  };
+  process.on("unhandledRejection", onUnhandled);
+  onTestFinished(() => {
+    process.off("unhandledRejection", onUnhandled);
+  });
+
+  const { link, registry, running, signal } = fixture();
+  let accepts = 0;
+  const firstAccepted = Promise.withResolvers<{ socket: Socket; rpc: RpcConnection }>();
+  let onConnect = (socket: Socket) => {
+    firstAccepted.resolve({ socket, rpc: new RpcConnection(socket) });
+  };
+  await listenRaw((socket) => {
+    accepts++;
+    onConnect(socket);
+  });
+
+  const firstScan = link.scanApps("A", signal);
+  const { socket, rpc } = await firstAccepted.promise;
+  vi.advanceTimersByTime(300);
+  await firstScan;
+
+  running.mockRejectedValueOnce(new Error("launchctl failed"));
+  const closed = once(socket, "close");
+  rpc.sendEvent(SdkMethod.SESSION_HELLO, hello("A", 42));
+  await closed;
+  await setImmediate();
+  expect(unhandled).toEqual([]);
+  expect(registry.listApps("A")).toEqual([]);
+
+  onConnect = (nextSocket) => {
+    new RpcConnection(nextSocket).sendEvent(SdkMethod.SESSION_HELLO, hello("A", 42));
+  };
+  await link.scanApps("A", signal);
+  expect(accepts).toBe(2);
+  expect(registry.resolveApp("A").appId).toBe("demo");
+});
+
+it("rejects a waking dormant probe with mismatched protocol and surfaces mismatch on next scan", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { link, registry, signal } = fixture();
+  const incompatibleProtocol = PROTOCOL_VERSION + 1;
+  let accepts = 0;
+  const firstAccepted = Promise.withResolvers<{ socket: Socket; rpc: RpcConnection }>();
+  const rejected = Promise.withResolvers<unknown>();
+  let onConnect = (socket: Socket) => {
+    const rpc = new RpcConnection(socket);
+    rpc.onEvent(rejected.resolve);
+    firstAccepted.resolve({ socket, rpc });
+  };
+  await listenRaw((socket) => {
+    accepts++;
+    onConnect(socket);
+  });
+
+  const firstScan = link.scanApps("A", signal);
+  const { socket, rpc } = await firstAccepted.promise;
+  vi.advanceTimersByTime(300);
+  await firstScan;
+
+  const closed = once(socket, "close");
+  rpc.sendEvent(SdkMethod.SESSION_HELLO, {
+    ...hello("A", 42),
+    protocol: incompatibleProtocol,
+  });
+  await expect(rejected.promise).resolves.toMatchObject({
+    method: SdkMethod.SESSION_REJECT,
+    params: { code: "PROTOCOL_MISMATCH", expectedProtocol: PROTOCOL_VERSION },
+  });
+  await closed;
+
+  onConnect = (nextSocket) => {
+    new RpcConnection(nextSocket).sendEvent(SdkMethod.SESSION_HELLO, {
+      ...hello("A", 42),
+      protocol: incompatibleProtocol,
+    });
+  };
+  const mismatches = await link.scanApps("A", signal);
+  expect(accepts).toBe(2);
+  expect(mismatches).toMatchObject([
+    {
+      deviceId: "A",
+      appId: "demo",
+      pid: 42,
+      sdkProtocol: incompatibleProtocol,
+      mobileuseDaemonProtocol: PROTOCOL_VERSION,
+    },
+  ]);
+  expect(registry.listApps("A")).toEqual([]);
+});
+
+it("closes waiting dormant probes and aborts in-flight dormant verification when AppLink stops", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { link, registry, running, signal } = fixture();
+  const waitingPeer = Promise.withResolvers<Socket>();
+  await listenRaw((socket) => waitingPeer.resolve(socket));
+  const wakingPeer = Promise.withResolvers<{ socket: Socket; rpc: RpcConnection }>();
+  await listenRaw((socket) => wakingPeer.resolve({ socket, rpc: new RpcConnection(socket) }));
+
+  const firstScan = link.scanApps("A", signal);
+  const [waitingSocket, waking] = await Promise.all([waitingPeer.promise, wakingPeer.promise]);
+  vi.advanceTimersByTime(300);
+  await firstScan;
+
+  const verifyStarted = Promise.withResolvers<AbortSignal>();
+  running.mockImplementation((_udid, active) => {
+    verifyStarted.resolve(active);
+    return waitForAbort(active);
+  });
+  waking.rpc.sendEvent(SdkMethod.SESSION_HELLO, hello("A", 42));
+  const verifySignal = await verifyStarted.promise;
+
+  const waitingClosed = once(waitingSocket, "close");
+  const wakingClosed = once(waking.socket, "close");
+  await link.stop();
+  expect(verifySignal.aborted).toBe(true);
+  await Promise.all([waitingClosed, wakingClosed]);
+  expect(registry.listApps()).toEqual([]);
+});
+
+it("propagates SimulatorQueryError from an in-flight dormant verification only to affected callers", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { link, registry, running, signal } = fixture();
+  const wakingPeer = Promise.withResolvers<{ socket: Socket; rpc: RpcConnection }>();
+  await listenRaw((socket) => wakingPeer.resolve({ socket, rpc: new RpcConnection(socket) }));
+
+  const firstScan = link.scanApps("A", signal);
+  const { socket, rpc } = await wakingPeer.promise;
+  vi.advanceTimersByTime(300);
+  await firstScan;
+
+  const verifyStarted = Promise.withResolvers<void>();
+  const query = Promise.withResolvers<ReadonlyMap<number, string>>();
+  running.mockImplementation(() => {
+    verifyStarted.resolve();
+    return query.promise;
+  });
+
+  const closed = once(socket, "close");
+  rpc.sendEvent(SdkMethod.SESSION_HELLO, hello("A", 42));
+  await verifyStarted.promise;
+
+  const scanA = link.scanApps("A", signal);
+  const scanB = link.scanApps("B", signal);
+  const failure = new Error("launchctl failed");
+  query.reject(failure);
+
+  const [resA, resB] = await Promise.allSettled([scanA, scanB]);
+  expect(resA).toMatchObject({ status: "rejected", reason: { cause: failure } });
+  expect(resB.status).toBe("fulfilled");
+  await closed;
+  expect(registry.listApps()).toEqual([]);
+});

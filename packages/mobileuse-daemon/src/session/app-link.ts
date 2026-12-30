@@ -10,6 +10,7 @@ import {
   PROTOCOL_VERSION,
   SdkMethod,
   SessionForegroundParamsSchema,
+  type SessionHelloParams,
   type SessionIdentity,
   SessionIdentitySchema,
   SessionKeyboardParamsSchema,
@@ -32,10 +33,28 @@ import type { ConnectedApp, Registry } from "./registry.ts";
 
 const SIMULATOR_HOST = "127.0.0.1";
 const HELLO_TIMEOUT_MS = 5000;
+const SIMULATOR_HELLO_WAIT_MS = 300;
+const DORMANT_VERIFY_TIMEOUT_MS = 5000;
 
 interface SimulatorScan {
   signal: AbortSignal;
   devices: "cached" | "refreshed";
+}
+
+type DormantProbe =
+  | { kind: "waitingHello"; rpc: RpcConnection }
+  | { kind: "verifying"; rpc: RpcConnection; done: Promise<SimulatorQueryError | undefined> };
+
+type HelloWaitResult =
+  | { kind: "hello"; params: unknown }
+  | { kind: "timeout" }
+  | { kind: "closed" };
+
+async function awaitBounded<T>(done: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
+  if (signal.aborted) return undefined;
+  const cancelled = Promise.withResolvers<undefined>();
+  using _listener = addAbortListener(signal, () => cancelled.resolve(undefined));
+  return Promise.race([done, cancelled.promise]);
 }
 
 class SimulatorQueryError extends Error {
@@ -114,6 +133,8 @@ export class AppLink {
   private readonly initialDevicesTimeoutMs: number;
 
   private readonly pending = new Set<RpcConnection>();
+  private readonly dormantProbes = new Map<string, DormantProbe>();
+  private readonly stopController = new AbortController();
   private readonly heartbeatSuspensions = new WeakMap<RpcConnection, Set<symbol>>();
   private deviceWatch: DeviceWatch | undefined;
   private watchedDevices: AndroidDevice[] = [];
@@ -172,9 +193,16 @@ export class AppLink {
 
   public async stop(): Promise<void> {
     this.stopped = true;
+    this.stopController.abort();
     this.deviceWatch?.close();
     this.deviceWatch = undefined;
     for (const rpc of this.pending) rpc.close();
+    const dormantVerifying: Promise<SimulatorQueryError | undefined>[] = [];
+    for (const probe of [...this.dormantProbes.values()]) {
+      if (probe.kind === "verifying") dormantVerifying.push(probe.done);
+      probe.rpc.close();
+    }
+    this.dormantProbes.clear();
     this.registry.closeAll();
     await Promise.all([
       this.backend.input?.close?.(),
@@ -183,6 +211,7 @@ export class AppLink {
       this.simulators?.input.close(),
       this.simulators?.stop(),
       Promise.allSettled(this.inflightAndroid.values()),
+      Promise.allSettled(dormantVerifying),
     ]);
     await this.backend.drainForwards();
   }
@@ -291,6 +320,17 @@ export class AppLink {
     for (let port = IOS_SIMULATOR_PORT_START; port <= IOS_SIMULATOR_PORT_END; port++) {
       const key = `${SIMULATOR_HOST}:${port}`;
       if (this.registry.hasSocketKey(key)) continue;
+      const dormant = this.dormantProbes.get(key);
+      if (dormant) {
+        if (dormant.kind === "verifying") {
+          connections.push(
+            awaitBounded(dormant.done, scan.signal).then((error) => {
+              if (error) throw error;
+            }),
+          );
+        }
+        continue;
+      }
       connections.push(
         this.connect(key, simulators, { host: SIMULATOR_HOST, port }, mismatches, scan),
       );
@@ -316,23 +356,32 @@ export class AppLink {
     const forward = "close" in endpoint ? endpoint : undefined;
     let rpc: RpcConnection | undefined;
     let registered = false;
+    let parked = false;
     try {
       if (this.stopped || scan?.signal.aborted) return;
       const socket =
         endpoint.path !== undefined
           ? createConnection(endpoint.path)
           : createConnection({ host: endpoint.host, port: endpoint.port });
-      rpc = new RpcConnection(socket, {
-        onClose: () => {
-          if (registered) this.registry.unregisterApp(socketKey);
-        },
-      });
+      rpc = new RpcConnection(socket);
       this.pending.add(rpc);
-      // The handshake belongs to both this probe and this socket. Registered sessions outlive it.
+      // The handshake belongs to both this probe and this socket. Registered and parked sessions outlive it.
       const active = scan ? AbortSignal.any([scan.signal, rpc.closedSignal]) : rpc.closedSignal;
       using _close = addAbortListener(active, () => rpc?.close());
-      const hello = await this.waitForHello(rpc);
-      active.throwIfAborted();
+      const waitResult = await this.waitForHello(
+        rpc,
+        scan ? SIMULATOR_HELLO_WAIT_MS : HELLO_TIMEOUT_MS,
+      );
+      if (this.stopped || active.aborted || rpc.isClosed) return;
+      if (waitResult.kind === "closed") return;
+      if (waitResult.kind === "timeout") {
+        if (scan && source === this.simulators) {
+          this.parkDormantProbe(socketKey, source, rpc);
+          parked = true;
+        }
+        return;
+      }
+      const hello = waitResult.params;
       if (!checkSchema(SessionIdentitySchema, hello)) return;
       if (hello.protocol !== PROTOCOL_VERSION) {
         const rejection = protocolMismatch(hello.protocol);
@@ -364,50 +413,136 @@ export class AppLink {
         rpc.sendEvent(SdkMethod.SESSION_REJECT, deviceId);
         return;
       }
-      const welcome: SessionWelcomeParams = {
-        protocol: PROTOCOL_VERSION,
-        daemonVersion: this.daemonVersion,
-        sessionId: `sess_${randomBytes(6).toString("hex")}`,
-      };
-      rpc.sendEvent(SdkMethod.SESSION_WELCOME, welcome);
-      const app: ConnectedApp = {
-        socketKey,
-        deviceId,
-        appId: hello.app.id,
-        pid: hello.app.pid,
-        hello,
-        foreground: hello.foreground,
-        connection: rpc,
-        ...(forward && { forward }),
-      };
-      this.syncHeartbeat(app);
-      rpc.onEvent(({ method, params }) => {
-        if (method === SdkMethod.SESSION_FOREGROUND) {
-          if (!checkSchema(SessionForegroundParamsSchema, params)) {
-            app.connection.close();
-            return;
-          }
-          if (app.foreground === params.foreground) return;
-          app.foreground = params.foreground;
-          if (!app.foreground) delete app.keyboard;
-          this.syncHeartbeat(app);
-          return;
-        }
-        if (method !== SdkMethod.SESSION_KEYBOARD) return;
-        if (!checkSchema(SessionKeyboardParamsSchema, params)) {
-          app.connection.close();
-          return;
-        }
-        if (app.foreground) app.keyboard = params;
-      });
-      this.registry.registerApp(app);
-      registered = true;
+      registered = this.registerApp(socketKey, deviceId, hello, rpc, forward);
     } finally {
       if (rpc) this.pending.delete(rpc);
-      if (!registered) {
+      if (!registered && !parked) {
         rpc?.close();
         await forward?.close();
       }
+    }
+  }
+
+  private registerApp(
+    socketKey: string,
+    deviceId: string,
+    hello: SessionHelloParams,
+    rpc: RpcConnection,
+    forward?: ForwardHandle,
+  ): boolean {
+    const welcome: SessionWelcomeParams = {
+      protocol: PROTOCOL_VERSION,
+      daemonVersion: this.daemonVersion,
+      sessionId: `sess_${randomBytes(6).toString("hex")}`,
+    };
+    rpc.sendEvent(SdkMethod.SESSION_WELCOME, welcome);
+    if (rpc.isClosed) return false;
+    const app: ConnectedApp = {
+      socketKey,
+      deviceId,
+      appId: hello.app.id,
+      pid: hello.app.pid,
+      hello,
+      foreground: hello.foreground,
+      connection: rpc,
+      ...(forward && { forward }),
+    };
+    this.syncHeartbeat(app);
+    rpc.onEvent(({ method, params }) => {
+      if (method === SdkMethod.SESSION_FOREGROUND) {
+        if (!checkSchema(SessionForegroundParamsSchema, params)) {
+          app.connection.close();
+          return;
+        }
+        if (app.foreground === params.foreground) return;
+        app.foreground = params.foreground;
+        if (!app.foreground) delete app.keyboard;
+        this.syncHeartbeat(app);
+        return;
+      }
+      if (method !== SdkMethod.SESSION_KEYBOARD) return;
+      if (!checkSchema(SessionKeyboardParamsSchema, params)) {
+        app.connection.close();
+        return;
+      }
+      if (app.foreground) app.keyboard = params;
+    });
+    this.registry.registerApp(app);
+    rpc.closedSignal.addEventListener(
+      "abort",
+      () => {
+        this.registry.unregisterApp(socketKey);
+      },
+      { once: true },
+    );
+    return true;
+  }
+
+  private deleteDormantProbe(socketKey: string, rpc: RpcConnection): void {
+    if (this.dormantProbes.get(socketKey)?.rpc === rpc) {
+      this.dormantProbes.delete(socketKey);
+    }
+  }
+
+  private parkDormantProbe(socketKey: string, simulators: SimctlBackend, rpc: RpcConnection): void {
+    this.dormantProbes.set(socketKey, { kind: "waitingHello", rpc });
+
+    const onClose = () => {
+      offHello();
+      this.deleteDormantProbe(socketKey, rpc);
+    };
+    rpc.closedSignal.addEventListener("abort", onClose, { once: true });
+
+    const offHello = rpc.onEvent((event) => {
+      if (event.method !== SdkMethod.SESSION_HELLO) return;
+      offHello();
+      rpc.closedSignal.removeEventListener("abort", onClose);
+      if (this.stopped || rpc.isClosed) {
+        this.deleteDormantProbe(socketKey, rpc);
+        return;
+      }
+      // Schedule verification asynchronously so dormantProbes enters "verifying" before finally can run.
+      const done = Promise.resolve().then(() =>
+        this.completeDormantHello(socketKey, simulators, rpc, event.params),
+      );
+      this.dormantProbes.set(socketKey, { kind: "verifying", rpc, done });
+    });
+  }
+
+  private async completeDormantHello(
+    socketKey: string,
+    simulators: SimctlBackend,
+    rpc: RpcConnection,
+    rawHello: unknown,
+  ): Promise<SimulatorQueryError | undefined> {
+    let registered = false;
+    const active = AbortSignal.any([
+      this.stopController.signal,
+      rpc.closedSignal,
+      AbortSignal.timeout(DORMANT_VERIFY_TIMEOUT_MS),
+    ]);
+    try {
+      if (this.stopped || active.aborted) return undefined;
+      if (!checkSchema(SessionIdentitySchema, rawHello)) return undefined;
+      if (rawHello.protocol !== PROTOCOL_VERSION) {
+        rpc.sendEvent(SdkMethod.SESSION_REJECT, protocolMismatch(rawHello.protocol));
+        return undefined;
+      }
+      if (!isSessionHelloParams(rawHello)) return undefined;
+      const deviceId = await this.resolveHello(rawHello, simulators, active, true);
+      if (this.stopped || active.aborted) return undefined;
+      if (typeof deviceId !== "string") {
+        rpc.sendEvent(SdkMethod.SESSION_REJECT, deviceId);
+        return undefined;
+      }
+      registered = this.registerApp(socketKey, deviceId, rawHello, rpc);
+      return undefined;
+    } catch (error) {
+      // Return SimulatorQueryError to any concurrent scanApps waiter without rejecting in background.
+      return error instanceof SimulatorQueryError ? error : undefined;
+    } finally {
+      this.deleteDormantProbe(socketKey, rpc);
+      if (!registered) rpc.close();
     }
   }
 
@@ -433,18 +568,16 @@ export class AppLink {
     }
   }
 
-  private async waitForHello(rpc: RpcConnection): Promise<unknown> {
-    const hello = Promise.withResolvers<unknown>();
+  private async waitForHello(rpc: RpcConnection, timeoutMs: number): Promise<HelloWaitResult> {
+    if (rpc.isClosed) return { kind: "closed" };
+    const hello = Promise.withResolvers<HelloWaitResult>();
     const off = rpc.onEvent((event) => {
-      if (event.method === SdkMethod.SESSION_HELLO) hello.resolve(event.params);
+      if (event.method === SdkMethod.SESSION_HELLO) {
+        hello.resolve({ kind: "hello", params: event.params });
+      }
     });
-    using _closed = addAbortListener(rpc.closedSignal, () =>
-      hello.reject(new Error("Connection closed before session.hello")),
-    );
-    const timer = setTimeout(
-      () => hello.reject(new Error("Timed out waiting for session.hello")),
-      HELLO_TIMEOUT_MS,
-    );
+    using _closed = addAbortListener(rpc.closedSignal, () => hello.resolve({ kind: "closed" }));
+    const timer = setTimeout(() => hello.resolve({ kind: "timeout" }), timeoutMs);
     try {
       return await hello.promise;
     } finally {
