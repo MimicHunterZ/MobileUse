@@ -30,7 +30,7 @@ kill "$listener"
 mobileuse logs --app com.example.shop --launch --follow --timeout 30s
 ```
 
-Android 在 Logcat 就绪后通过应用的启动入口打开目标。iOS 模拟器先启动统一日志监听，再为新进程绑定两个独立的终端。就绪表示监听通道可读，应用可能仍在启动。若已有进程，命令返回 `DEVICE_BUSY`，可去掉 `--launch` 监听后续输出。结束监听保留应用进程。查询启动崩溃时可按 `--tag AndroidRuntime` 查看堆栈。
+监听就绪时，应用可能仍在启动。若应用已运行，去掉 `--launch` 监听后续输出。结束监听保留应用进程。查询启动崩溃时可按 `--tag AndroidRuntime` 查看堆栈。
 
 iOS 模拟器在同一条 JSONL 流里通过 `source` 区分 `oslog`、`stdout`、`stderr`。Swift `print` 和可用的 Dart 标准流按行返回。应用 stderr 也写入 JSONL，CLI 自身的就绪和错误信息单独写到 stderr。标准流通常没有线程、标签或日志级别，指定这些筛选项会排除标准流。可用 `--text` 跨来源查找。指定 `--since` 时仍可读取本次启动的标准流，`receivedAt` 仅表示开发机接收时间。
 

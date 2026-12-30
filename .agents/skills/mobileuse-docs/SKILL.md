@@ -20,7 +20,7 @@ description: 维护 MobileUse 的领域术语、架构决策和项目文档。�
 | 系统边界       | `docs/architecture.md`                                            | 进程与模块边界、关键运行时不变量和专题入口                        |
 | 运行机制       | `docs/architecture/<主题>.md`                                     | 现行数据流、状态、失败路径和扩展边界                              |
 | 命令契约 | [命令定义](../../../packages/cli/src/definitions/) | 用法、选项、默认值、约束、结果字段与出现条件 |
-| 操作指导 | [手册源文](../../../packages/cli/skill/) | 入口维护跨命令流程，参考页维护具体场景、示例、结果判断与错误恢复 |
+| 操作指导 | [手册源文](../../../packages/cli/skill/) | 入口维护跨命令流程，[错误处理](../../../packages/cli/skill/references/errors.md)集中说明通用恢复步骤，各命令页保留具体场景、示例和特有的处理方法 |
 | 命令导航 | [CLI](../../../docs/cli.md) | 链接生成的[命令手册](../mobileuse/SKILL.md#命令索引)与对应参考页 |
 | 宿主接入       | `sdk/<平台>/README.md`                                            | 依赖、构建注意事项、迁移和可复现的验收命令                        |
 | 调研与原型     | `docs/research/<主题>.md`                                         | 环境、源码依据、对照方案、实验结果、限制与提交                    |

@@ -9,4 +9,4 @@ lock_id=$(mobileuse lock --ttl 5m --note "检查登录流程" | jq -er '.data.lo
 
 ## 结果判断与异常处理
 
-确认申请成功后再执行持锁命令。遇到 `DEVICE_BUSY` 时从 `error.data` 核对设备、备注和剩余时间，等原持有者释放或到期。遇到 `AMBIGUOUS` 或 `NOT_FOUND` 时运行 `mobileuse devices`，重新确认设备。
+确认申请成功后再执行持锁命令。设备已被占用时，`error.data` 包含原锁的备注和剩余时间。按[设备、应用与锁](errors.md#设备应用与锁)核对。

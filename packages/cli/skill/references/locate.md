@@ -38,5 +38,4 @@ result=$(mobileuse find --id input_user) &&
 ## 缺少位置或查询失败
 
 - `ok=true` 且 `kind=unavailable` 表示已确认目标但缺少可用来源。读取 `reason`，检查构建是否包含相应标记，或改查有来源的外层组件。
-- `STALE_REF` 时在当前连接重新取引用。`NOT_FOUND` 时核对设备、进程和引用。`NOT_HITTABLE` 时检查目标是否已挂载，恢复后重新查询。
-- `AMBIGUOUS` 时先确认应用进程，再核对当前界面能否唯一识别目标。`APP_NOT_FOREGROUND` 时恢复目标应用到前台。`UNSUPPORTED` 时检查 SDK 是否提供定位能力。
+- `UNSUPPORTED` 时检查 SDK 是否提供定位能力。其他失败按[错误码](errors.md)处理。

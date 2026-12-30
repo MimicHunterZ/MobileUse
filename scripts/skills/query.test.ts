@@ -12,7 +12,7 @@ test.each([
 ])(
   "the installed $command reference matches CLI help, JSON fields and argument errors",
   ({ command, fields, invalid }) => {
-    const { run, reference, index } = install();
+    const { run, reference, index, errors } = install();
     const help = run([command, "--help"], 0);
     const { page, usages } = reference(command, help.data.commands);
     expect(usages).toHaveLength(1);
@@ -39,7 +39,8 @@ test.each([
     for (const key of [...Object.keys(help), ...Object.keys(result), result.meta.schema]) {
       expect(index).toContain(key);
     }
-    const exitRow = index.split("\n").find((row) => row.startsWith("| 2 |"));
+    expect(index).toContain("(references/errors.md)");
+    const exitRow = errors.split("\n").find((row) => row.startsWith("| 2 |"));
     expect(exitRow).toContain(result.error.code);
   },
 );
