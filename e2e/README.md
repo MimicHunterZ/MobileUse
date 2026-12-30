@@ -163,7 +163,7 @@ SwiftUI 点击和滑动套件各启动一个守护进程，每条用例重新启
 
 [SwiftUI 用例](ios/swiftui-tap.e2e.ts)验证错峰抬起后下一组双指缩放的实际回调。[UIKit 用例](ios/swipe.e2e.ts)在滚动开始后验证取消、超时、换锁和辅助进程退出时的释放与后续点击。
 
-应用在拖动结束且触点数归零时记录 `ended`。每次恢复都要求此事件恰好出现一次，且早于后续点击回调。显式解锁和辅助进程断开要求 `release=confirmed`。超时也检查确认。若 CLI 报告 `release=unknown`，命令必须已耗尽时限及[额外 100 毫秒确认时间](../packages/mobileuse-daemon/src/input/input-execution.ts)，且应用必须在收到回执之后、下一次点击生效之前记录此次结束。缺少结束信号、提前报告未知、点击先发生均失败。
+应用在拖动结束且触点数归零时记录 `ended`。每次恢复都要求此事件恰好出现一次，且早于后续点击回调。应用回调与辅助程序确认可以先后到达。显式解锁和辅助进程断开要求 `release=confirmed`。超时也检查确认。只有守护进程明确报告仍在等待设备回执，且耗尽时限及[额外 100 毫秒确认时间](../packages/mobileuse-daemon/src/input/input-execution.ts)，才接受 `release=unknown`。CLI 自身等待 RPC 超时、缺少结束信号、提前报告未知、点击先发生均失败。[主机测试](../packages/mobileuse-daemon/src/input/tracks.test.ts)分别检查及时和延迟确认时的回执及设备队列顺序。
 
 iOS 26 的系统开关在主线程积压按下和抬起事件时可能不触发回调，即使此前没有滑动。终止 CLI 时没有操作回执，因此先通过引用点击普通按钮，核对 `touchUpInside`、按钮选中且开关仍关闭，再直接点击开关。超时、显式解锁、锁到期和辅助进程退出后仍直接点击开关。单指和双指用例各自核对五次 `valueChanged`，顺序为开、关、开、关、开。每次点击都核对目标、回调顺序、快照、差异和随后重新采集的状态，失败立即退出。
 

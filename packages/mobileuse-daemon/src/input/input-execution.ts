@@ -66,8 +66,18 @@ export async function executeInput<T>(
   const cancel = () => {
     // Use half the CLI receipt margin for release confirmation. The queue still awaits the backend.
     clearTimeout(timer);
-    if (!submitted) reply.reject(active.reason);
-    else if (!signal.aborted) timer = setTimeout(() => reply.reject(active.reason), 100);
+    if (!submitted) return reply.reject(active.reason);
+    if (signal.aborted) return;
+    timer = setTimeout(() => {
+      const reason =
+        active.reason === timeout
+          ? new RpcProtocolError(
+              "TIMEOUT",
+              "Input deadline exceeded while awaiting the device receipt",
+            )
+          : active.reason;
+      reply.reject(reason);
+    }, 100);
   };
   try {
     active.throwIfAborted();
