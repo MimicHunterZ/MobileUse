@@ -32,5 +32,10 @@ export function install() {
     for (const usage of usages) expect(page).toContain(`mobileuse ${usage}\n`);
     return { page, usages };
   }
-  return { run, reference, index };
+  return {
+    run,
+    reference,
+    index,
+    errors: readFileSync(join(skill, "references/errors.md"), "utf8"),
+  };
 }

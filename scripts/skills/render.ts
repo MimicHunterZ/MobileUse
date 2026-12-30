@@ -84,25 +84,29 @@ function commonOutput() {
     0,
   );
   const fields = (object: object) => Object.keys(object).map(code).join("、");
-  const errors = Object.entries(ERROR_EXIT_CODES);
-  const exits = [...new Set(errors.map(([, exit]) => exit))].sort((a, b) => a - b);
   return [
     `成功的 JSON 信封包含 ${fields(success)}。所有命令失败时均返回 JSON，包含 ${fields(failure)}。`,
     `错误对象含 ${fields(failure.error)}，可选的 \`error.data\` 提供额外信息。\`meta.schema\` 为 ${code(success.meta.schema)}，\`meta.ms\` 为本次调用耗时（毫秒）。`,
-    table(
-      ["退出码", "错误码"],
-      [
-        [String(SUCCESS_EXIT_CODE), "成功"],
-        ...exits.map((exit) => [
-          String(exit),
-          errors
-            .filter(([, n]) => n === exit)
-            .map(([name]) => code(name))
-            .join("、"),
-        ]),
-      ],
-    ),
+    `退出码 ${SUCCESS_EXIT_CODE} 表示成功。非零退出码见[退出码对照表](references/errors.md#退出码)。`,
   ].join("\n\n");
+}
+
+function exitCodes() {
+  const errors = Object.entries(ERROR_EXIT_CODES);
+  const exits = [...new Set(errors.map(([, exit]) => exit))].sort((a, b) => a - b);
+  return table(
+    ["退出码", "错误码"],
+    [
+      [String(SUCCESS_EXIT_CODE), "成功"],
+      ...exits.map((exit) => [
+        String(exit),
+        errors
+          .filter(([, n]) => n === exit)
+          .map(([name]) => code(name))
+          .join("、"),
+      ]),
+    ],
+  );
 }
 
 interface Schema {
@@ -324,11 +328,13 @@ function reference(path: string, spec: CommandSpec, source: string) {
 export function renderSkill(read: (path: string) => string) {
   const files = new Map<string, string>();
   const index = [];
-  const owners = new Map<string, string>();
+  const errors = "references/errors.md";
+  const owners = new Map([[errors, "错误处理"]]);
+  files.set(errors, `${read(errors).trimEnd()}\n\n## 退出码\n\n${exitCodes()}\n`);
   for (const [path, spec] of Object.entries(commands)) {
     const page = `references/${path.replaceAll(" ", "-")}.md`;
     const owner = owners.get(page);
-    if (owner) throw new Error(`${page}: conflicting commands "${owner}" and "${path}"`);
+    if (owner) throw new Error(`${page}: conflicting pages "${owner}" and "${path}"`);
     owners.set(page, path);
     index.push(`- [${path}](${page}) ${spec.summary}`);
     files.set(page, reference(path, spec, read(page)));

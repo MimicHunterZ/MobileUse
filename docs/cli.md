@@ -14,7 +14,7 @@
 | 在开发机执行 TypeScript 脚本 | [run](../.agents/skills/mobileuse/references/run.md) |
 | 定位源码与执行应用内代码 | [locate](../.agents/skills/mobileuse/references/locate.md)、[eval](../.agents/skills/mobileuse/references/eval.md) |
 | 发送触摸与按键 | [tap](../.agents/skills/mobileuse/references/tap.md)、[doubletap](../.agents/skills/mobileuse/references/doubletap.md)、[longpress](../.agents/skills/mobileuse/references/longpress.md)、[swipe](../.agents/skills/mobileuse/references/swipe.md)、[drag](../.agents/skills/mobileuse/references/drag.md)、[gesture](../.agents/skills/mobileuse/references/gesture.md)、[key](../.agents/skills/mobileuse/references/key.md) |
-| 核对操作结果 | [判断输入结果](../.agents/skills/mobileuse/SKILL.md#判断输入结果)、[输出与退出码](../.agents/skills/mobileuse/SKILL.md#输出与退出码) |
+| 核对操作结果 | [判断输入结果](../.agents/skills/mobileuse/SKILL.md#判断输入结果)、[输出格式](../.agents/skills/mobileuse/SKILL.md#输出与退出码)、[错误处理与退出码](../.agents/skills/mobileuse/references/errors.md) |
 | 核对版本与管理守护进程 | [daemon status](../.agents/skills/mobileuse/references/daemon-status.md)、[daemon stop](../.agents/skills/mobileuse/references/daemon-stop.md) |
 
 开发与验证见[本地开发](development.md)和[系统架构](architecture.md)。修改命令时按[手册维护流程](../.agents/skills/mobileuse-docs/SKILL.md#同步命令手册)更新定义和操作指导。

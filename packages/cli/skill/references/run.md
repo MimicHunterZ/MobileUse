@@ -37,7 +37,7 @@ return basename(path)
 
 选项请传普通对象。异步获取目标时先等待结果，例如 `await mobileuse.input.key("ENTER", await getTarget())`。直接传 Promise、thenable、Map 或 Proxy 会在发送前报 `INVALID_ARGS`。接受选项的远端命令都可单独指定超时，例如 `await mobileuse.find({ text: "登录", timeout: "30s" })`。
 
-命令失败会抛出带有 `code`、`message` 和可选 `data` 的异常。脚本可捕获异常并继续。脚本主体运行时抛出的 `SyntaxError`（如解析无效 JSON）记为 `INTERNAL`。`mobileuse.eval()` 保留远端错误码，收到 `COMPILE_ERROR` 时也要检查此前输入的回执。
+命令失败会抛出带有[错误码](errors.md) `code`、`message` 和可选 `data` 的异常。脚本可捕获异常并继续。脚本主体运行时抛出的 `SyntaxError`（如解析无效 JSON）记为 `INTERNAL`。`mobileuse.eval()` 保留远端错误码，收到 `COMPILE_ERROR` 时也要检查此前输入的回执。
 
 运行失败时，`error.data.commands` 按调用顺序列出命令名和已知状态。检查 `succeeded` 的锁回执、`failed` 的错误码与数据。子进程退出时仍为 `pending` 的命令可能已经执行，先用 `mobileuse locks` 核对锁状态。
 
@@ -162,7 +162,7 @@ return await mobileuse.locate(button.ref)
 TS
 ```
 
-`mobileuse.locate(ref, { device, app, lock })` 的第二个参数可省略。它复核原节点，返回 `ref` 和 `location`，不发布新快照。遇到 `STALE_REF` 时重新搜索并确认目标。`location.kind` 为 `unavailable` 时查看 `reason`，其他来源见 [locate](locate.md)。
+`mobileuse.locate(ref, { device, app, lock })` 的第二个参数可省略。它复核原节点，返回 `ref` 和 `location`，不发布新快照。`location.kind` 为 `unavailable` 时查看 `reason`，其他来源见 [locate](locate.md)。
 
 ## 跨设备查询
 

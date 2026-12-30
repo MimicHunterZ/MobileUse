@@ -77,7 +77,7 @@ export function logsCommand(protocol: LogsProtocol) {
       "筛选项可重复，同一字段取并集，不同字段取交集。未指定应用时查询设备范围。缺少对应字段的记录不匹配该筛选项。",
       "默认读取系统仍保留的历史，读完退出。--follow 只读取新增记录，配合 --since 也不回放历史。",
       "iOS 模拟器上，本次 --launch 启动的应用标准流产生于查询开始后，即使缺少 timestamp 也匹配 --since。",
-      "--timeout 限制整次调用，收到消息不重置。到期返回 TIMEOUT（退出码 7），此前的记录仍可使用。",
+      "--timeout 限制整次调用，收到消息不重置。到期返回 TIMEOUT，此前的记录仍可使用。",
     ],
     output: {
       format: "jsonl",
