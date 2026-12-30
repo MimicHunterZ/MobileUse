@@ -4,13 +4,17 @@ import { runDirectory } from "../shared/run.ts";
 import { device, sim } from "./host.ts";
 import type { Json } from "./nodes.ts";
 
-export const variants = [
-  "swipe",
-  "gesture",
-  ...["swipe", "gesture"].flatMap((name) =>
-    [0, 25, 65, 110, 175, 300].map((ms) => `${name}+${ms}`),
-  ),
-];
+const { IOS_RUNTIME } = process.env;
+export const variants =
+  IOS_RUNTIME === "18-5"
+    ? ["swipe", "gesture"]
+    : [
+        "swipe",
+        "gesture",
+        ...["swipe", "gesture"].flatMap((name) =>
+          [0, 25, 65, 110, 175, 300].map((ms) => `${name}+${ms}`),
+        ),
+      ];
 export const firstTap = (kind: string) => kind.includes("+");
 export function markRecovery(kind: string, pid: number, callbacks: string) {
   if (kind === "reset") rmSync(join(dirname(callbacks), `backlog-${pid}`), { force: true });
@@ -28,7 +32,7 @@ export function record(step: Json, callbacks: string, failed: boolean) {
       console.log("screenshot failure", error);
     }
   }
-  if (failed || step.action === "direct switch") {
+  if (failed || (firstTap(step.kind) ? step.action === "cancel" : step.action === "disconnect")) {
     console.log(
       failed ? "incident" : "delivery",
       step.pid,

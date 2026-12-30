@@ -75,22 +75,23 @@ appTest("Lifecycle", []).for(variants)(
     const expected: string[] = [];
     rmSync(pan, { force: true });
     let view = tree();
-    function tapControl(id: "toggle-button" | "toggle", baseline: Json, step: string) {
-      const target = ref(node(view, id));
-      const toggle = node(view, "toggle");
-      const next = !toggle.state.checked;
+    function tapControl(id: "confirm" | "toggle", baseline: Json, step: string) {
+      const control = node(view, id);
+      const target = ref(control);
+      const field = id === "confirm" ? "selected" : "checked";
+      const next = !control.state[field];
       const issued = markRecovery(id === "toggle" ? "reset" : kind, pid, callbacks);
       const tap = query("tap", target);
       const replied = Date.now();
       assert.equal(tap.delivery, "sent", step);
       assert.equal(tap.target, target, step);
       const delta = checkedDiff(tap, baseline);
-      const captured = node(saved(delta), "toggle");
+      const captured = node(saved(delta), id);
       view = tree();
-      const current = node(view, "toggle");
+      const current = node(view, id);
       const events = existsSync(callbacks) ? readFileSync(callbacks, "utf8") : "";
-      expected.push(id === "toggle-button" ? "button" : next ? "on" : "off");
-      const detail = `${kind} ${step}: frame=${captured.state.checked} tree=${current.state.checked} callbacks=${events}`;
+      expected.push(id === "confirm" ? "button" : next ? "on" : "off");
+      const detail = `${kind} ${step}: frame=${captured.state[field]} tree=${current.state[field]} callbacks=${events}`;
       record(
         {
           kind,
@@ -99,22 +100,22 @@ appTest("Lifecycle", []).for(variants)(
           replied,
           pid,
           point: tap.point,
-          bounds: node(view, id).bounds,
-          changed: delta.changed[ref(toggle)],
+          bounds: control.bounds,
+          changed: delta.changed[target],
           detail,
         },
         callbacks,
         events !== expected.join("、") ||
-          captured.state.checked !== next ||
-          current.state.checked !== next ||
-          delta.changed[ref(toggle)]?.state?.checked !== next,
+          captured.state[field] !== next ||
+          current.state[field] !== next ||
+          delta.changed[target]?.state?.[field] !== next,
       );
       assert.equal(events, expected.join("、"), detail);
-      assert.equal(current.id, toggle.id, detail);
-      assert.equal(current.state.checked, next, detail);
-      assert.equal(captured.id, toggle.id, detail);
-      assert.equal(captured.state.checked, next, detail);
-      assert.equal(delta.changed[ref(toggle)]?.state?.checked, next, detail);
+      assert.equal(current.id, control.id, detail);
+      assert.equal(current.state[field], next, detail);
+      assert.equal(captured.id, control.id, detail);
+      assert.equal(captured.state[field], next, detail);
+      assert.equal(delta.changed[target]?.state?.[field], next, detail);
     }
     const scroll = () =>
       ref(
@@ -193,11 +194,15 @@ appTest("Lifecycle", []).for(variants)(
       } finally {
         if (proc.exitCode === null && !proc.killed) proc.kill();
       }
-      // A busy iOS 26 switch can ignore a delivered tap even without a preceding gesture.
-      tapControl("toggle-button", baseline, action);
+      // Cancelling the CLI leaves no receipt. A busy iOS 26 switch can miss even a standalone tap.
+      if (action === "cancel") {
+        tapControl("confirm", baseline, "cancel delivery");
+        assert.equal(node(view, "toggle").state.checked, false);
+        baseline = view;
+      }
+      tapControl("toggle", baseline, action);
       if (action === "disconnect") assert.notEqual(helperPid(mobileuse, device), helper);
     }
-    tapControl("toggle", view, "direct switch");
     rmSync(pan);
     rmSync(callbacks);
   },

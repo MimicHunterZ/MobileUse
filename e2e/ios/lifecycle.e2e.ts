@@ -123,6 +123,15 @@ test<Lifecycle>("live queries keep references through cancellation and backgroun
   }
   const discovered = published(find());
   const initial = published(tree());
+  console.log(
+    "prior-initial",
+    JSON.stringify({
+      pid,
+      stamp: Date.now(),
+      state: node(initial, "toggle").state,
+      screen: initial.screen,
+    }),
+  );
   refreshed(discovered, initial);
   assert.equal(ref(field(initial)), ref(field(discovered)));
   assert(
@@ -134,6 +143,15 @@ test<Lifecycle>("live queries keep references through cancellation and backgroun
   const found = find();
   assert.equal(one<Json>(found.matches).text, "Edited");
   const edited = published(found);
+  console.log(
+    "prior-edited",
+    JSON.stringify({
+      pid,
+      stamp: Date.now(),
+      state: node(edited, "toggle").state,
+      screen: edited.screen,
+    }),
+  );
   assert.equal(ref(field(edited)), ref(field(initial)));
   resume(initial);
   assert(
