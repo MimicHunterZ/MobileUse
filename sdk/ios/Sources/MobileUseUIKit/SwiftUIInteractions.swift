@@ -43,6 +43,7 @@ protocol HitShapeModifier {
 }
 
 extension _ContentShapeModifier: HitShapeModifier {
+    @MainActor
     func hitPath(in bounds: CGRect, view: UIView, screen: UIScreen, clip: CGRect) -> HitPath {
         var elements: [HitPathElement] = []
         func coords(_ points: CGPoint...) -> [Double] {
