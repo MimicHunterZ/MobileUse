@@ -251,3 +251,49 @@ it("requires final idle and timing for planned Android cancellation", async () =
   ])
     await expect(cancelReceipt(invalid)).rejects.toMatchObject({ code: "PROTOCOL_MISMATCH" });
 });
+
+it("requires a final release after the last group even with complete frame times", async () => {
+  const locks = new LockManager();
+  const { lockId } = locks.acquire("device");
+  const plan = prepareTracks(
+    request([
+      [
+        [0, 10, 10],
+        [50, 10, 10],
+      ],
+      [
+        [70, 10, 10],
+        [130, 10, 10],
+      ],
+    ]),
+    screen,
+    undefined,
+    quantize,
+  );
+  const result = executeInput(
+    locks,
+    { lock: lockId, deadlineMs: Date.now() + 5000 },
+    5000,
+    new AbortController().signal,
+    async () => ({
+      checkBeforeSend: () => locks.authorize(lockId, "device"),
+      async send({ onSubmit, signal }) {
+        const progress = new TrackProgress(plan).start(onSubmit());
+        for (const line of [
+          "contacts dtuhid",
+          "frame 0 1",
+          "idle",
+          "frame 1 53",
+          "frame 2 75",
+          "frame 3 137",
+        ])
+          progress.receive(line);
+        return progress.finish("sent", signal);
+      },
+    }),
+  );
+  await expect(result).rejects.toMatchObject({
+    code: "PROTOCOL_MISMATCH",
+    data: { delivery: "unknown", release: "unknown" },
+  });
+});

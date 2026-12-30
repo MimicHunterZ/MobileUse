@@ -49,13 +49,6 @@ static BOOL compatible(TouchBuilder build, BOOL pair, BOOL extended) {
     return YES;
 }
 
-@interface GestureContact : NSObject {
-@public
-    unsigned identifier;
-    CGPoint point, from, to;
-    double start, end;
-}
-@end
 @implementation GestureContact
 @end
 
@@ -101,46 +94,46 @@ static double nowMs(void) {
     return NSProcessInfo.processInfo.systemUptime * 1000;
 }
 
-static NSArray *readArray(const char *payload) {
+static id readJSON(const char *payload) {
     NSData *data = [NSData dataWithBytes:payload length:strlen(payload)];
-    id array = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-    return [array isKindOfClass:NSArray.class] ? array : nil;
+    return [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
 }
 
-static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray *points, dispatch_time_t deadline) {
-    if (!points.count || (!extended && points.count > 2)) return NO;
+static NSArray *restoreContacts(NSArray *points) {
     NSMutableArray *contacts = [NSMutableArray array];
     for (NSArray *record in points) {
-        if (record.count != 3) return NO;
+        if (record.count != 3) return nil;
         GestureContact *contact = [GestureContact new];
         contact->identifier = [record[0] unsignedIntValue];
         contact->point = CGPointMake([record[1] doubleValue], [record[2] doubleValue]);
         if (!(contact->point.x >= 0 && contact->point.x <= 1 &&
-              contact->point.y >= 0 && contact->point.y <= 1)) return NO;
+              contact->point.y >= 0 && contact->point.y <= 1)) return nil;
         [contacts addObject:contact];
     }
-    void *up = touchMessage(touch, contacts, extended, NSEventTypeLeftMouseUp, nil);
-    return up && sendEvent(client, up, deadline) == HIDAcknowledged;
+    return contacts;
 }
 
-@implementation IndigoGesture {
+@implementation SimulatorGesture {
+    DTUHID *_hid;
+    BOOL _cancel, _doubleTap, _swipe, _drag, _cancelAttempted;
     TouchBuilder _build;
     NSArray<NSDictionary *> *_frames;
     NSMutableArray<GestureContact *> *_active;
     NSArray *_reported;
-    BOOL _extended, _started;
+    BOOL _extended, _started, _tapDown;
     HIDResult _lastResult;
     id _client;
     double _boot, _expires, _lastSend;
     dispatch_time_t _deadline;
 }
 
-+ (instancetype)prepare:(const char *)plan touch:(TouchBuilder)touch {
-    unsigned peak;
-    int offset;
-    if (sscanf(plan, "%u %n", &peak, &offset) != 1 || !peak) return nil;
-    NSArray *frames = readArray(plan + offset);
-    if (!frames.count) return nil;
++ (instancetype)prepare:(const char *)plan touch:(TouchBuilder)touch hid:(DTUHID *)hid {
+    NSDictionary *request = readJSON(plan);
+    NSArray *frames = request[@"frames"];
+    NSString *action = request[@"action"];
+    NSUInteger peak = [action isEqual:@"gesture"] ? [request[@"peak"] unsignedIntegerValue] : 1;
+    BOOL cancel = [request[@"endAction"] isEqual:@"cancel"];
+    if (!frames.count || !peak || (hid ? ![hid supports:peak] : (!touch || cancel))) return nil;
     BOOL extended = peak > 2;
     NSMutableIndexSet *ids = [NSMutableIndexSet indexSet];
     for (NSDictionary *frame in frames) {
@@ -149,9 +142,14 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
         for (NSNumber *key in up) [ids removeIndex:key.unsignedIntegerValue];
         for (NSArray *segment in frame[@"segments"]) [ids addIndex:[segment[0] unsignedIntegerValue]];
     }
-    if (ids.count || !compatible(touch, peak > 1, extended) ||
-        (extended && !compatible(touch, NO, YES))) return nil;
-    IndigoGesture *gesture = [IndigoGesture new];
+    if (ids.count) return nil;
+    if (!hid && (!compatible(touch, peak > 1, extended) || (extended && !compatible(touch, NO, YES)))) return nil;
+    SimulatorGesture *gesture = [SimulatorGesture new];
+    gesture->_hid = hid;
+    gesture->_cancel = cancel;
+    gesture->_doubleTap = [action isEqual:@"doubletap"];
+    gesture->_swipe = [action isEqual:@"swipe"];
+    gesture->_drag = [action isEqual:@"drag"];
     gesture->_frames = frames;
     gesture->_extended = extended;
     gesture->_build = touch;
@@ -165,8 +163,10 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
     int offset;
     if (sscanf(payload, "%lf %u %n", &lastBoot, &extended, &offset) != 2 ||
         lastBoot != boot.timeIntervalSince1970 || extended > 1) return NO;
-    NSArray *points = readArray(payload + offset);
-    return releasePoints(client, touch, extended, points, dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC));
+    NSArray *contacts = restoreContacts(readJSON(payload + offset));
+    if (!contacts.count || (!extended && contacts.count > 2)) return NO;
+    void *up = touchMessage(touch, contacts, extended, NSEventTypeLeftMouseUp, nil);
+    return up && sendEvent(client, up, dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC)) == HIDAcknowledged;
 }
 
 - (void)reportContacts {
@@ -179,6 +179,10 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
     for (GestureContact *contact in _active)
         [points addObject:@[@(contact->identifier), @(contact->point.x), @(contact->point.y)]];
     _reported = points;
+    if (_hid) {
+        puts("contacts dtuhid");
+        return;
+    }
     NSData *json = [NSJSONSerialization dataWithJSONObject:_reported options:0 error:NULL];
     printf("contacts tracks %.17g %u %.*s\n", _boot, _extended, (int)json.length, (const char *)json.bytes);
 }
@@ -194,8 +198,8 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
 }
 
 - (BOOL)send:(NSUInteger)phase departing:(NSIndexSet *)up {
-    void *message = touchMessage(_build, _active, _extended, phase, up);
-    if (!message) {
+    void *message = _hid ? NULL : touchMessage(_build, _active, _extended, phase, up);
+    if (!_hid && !message) {
         _lastResult = HIDFailed;
         return NO;
     }
@@ -213,8 +217,12 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
         }
         _started = YES;
     }
-    _lastResult = sendEvent(_client, message, _deadline);
+    _cancelAttempted = _cancel && phase == NSEventTypeLeftMouseUp &&
+        _active.firstObject->end == [_frames.lastObject[@"time"] doubleValue];
+    _lastResult = _hid ? [_hid send:_active departing:up cancel:_cancelAttempted deadline:_deadline]
+                       : sendEvent(_client, message, _deadline);
     if (_lastResult != HIDAcknowledged) return NO;
+    if (_doubleTap) _tapDown = phase == NSEventTypeLeftMouseDown;
     _lastSend = nowMs();
     if (up.count) {
         NSIndexSet *removed = [_active indexesOfObjectsPassingTest:^BOOL(GestureContact *contact, NSUInteger i, BOOL *stop) {
@@ -236,9 +244,10 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
     while (YES) @autoreleasepool {
         double now = nowMs();
         double remaining = target - previous - (now - anchor);
-        double delay = moving && remaining > 2 * frameMs ? frameMs : remaining;
+        double delay = moving ? MIN(frameMs, remaining) : remaining;
         // SimulatorKit drops closely spaced MOVE constructions, including the first MOVE after DOWN.
-        if (moving || partial || moveOnly) delay = MAX(delay, _lastSend + frameMs - now);
+        if (!_hid && ((moving && (!_swipe || remaining > frameMs)) || partial || moveOnly))
+            delay = MAX(delay, _lastSend + frameMs - now);
         if (![self wait:delay]) return NO;
         double time = MIN(target, previous + (nowMs() - anchor));
         BOOL changed = NO;
@@ -250,6 +259,7 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
             changed |= !CGPointEqualToPoint(next, c->point);
             c->point = next;
         }
+        if (time >= target && _swipe && !_hid) break;
         if (time >= target && partial) return [self send:NSEventTypeLeftMouseDragged departing:up];
         if ((changed || (moveOnly && time >= target)) &&
             ![self send:NSEventTypeLeftMouseDragged departing:nil]) return NO;
@@ -284,8 +294,52 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
     return !added || [self send:NSEventTypeLeftMouseDown departing:nil];
 }
 
+- (BOOL)cleanup {
+    if (!_started) {
+        puts(_lastResult == HIDInterrupted ? "expired" : "unavailable Cannot construct gesture down");
+        return NO;
+    }
+    // A frame in preparation may have changed positions or added contacts without reaching the device.
+    if (_cancelAttempted) {
+        puts("unknown");
+        return NO;
+    }
+    if (_reported.count) {
+        dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC);
+        NSArray *contacts = restoreContacts(_reported);
+        HIDResult result;
+        if (_hid) {
+            result = [_hid send:contacts departing:nil cancel:YES deadline:deadline];
+        } else {
+            void *up = touchMessage(_build, contacts, _extended, NSEventTypeLeftMouseUp, nil);
+            result = up ? sendEvent(_client, up, deadline) : HIDFailed;
+        }
+        if (result != HIDAcknowledged) {
+            puts("unknown");
+            return NO;
+        }
+        // An early Indigo UP completes a confirmed tap. A DTUHID CANCEL does not.
+        if (!_hid && _tapDown) puts("idle");
+    }
+    reportRelease(_lastResult);
+    return NO;
+}
+
 - (BOOL)play:(id)client screen:(Viewport)screen boot:(NSDate *)boot deadline:(dispatch_time_t)deadline
-    remainingMs:(double)remainingMs {
+    remainingMs:(double)remainingMs validate:(const char *(^)(void))validate {
+    if (_drag || _swipe) {
+        NSArray *first = _frames.firstObject[@"segments"][0];
+        NSArray *last = _frames[_frames.count - 2][@"segments"][0];
+        CGPoint from = normalizedPoint(screen, [first[1] doubleValue], [first[2] doubleValue]);
+        CGPoint to = normalizedPoint(screen, [last[4] doubleValue], [last[5] doubleValue]);
+        BOOL same = _hid ? lround(from.x * UINT16_MAX) == lround(to.x * UINT16_MAX) &&
+                           lround(from.y * UINT16_MAX) == lround(to.y * UINT16_MAX)
+                         : CGPointEqualToPoint(from, to);
+        if (same) {
+            puts("coincident");
+            return NO;
+        }
+    }
     _client = client;
     _boot = boot.timeIntervalSince1970;
     _deadline = deadline;
@@ -294,28 +348,33 @@ static BOOL releasePoints(id client, TouchBuilder touch, BOOL extended, NSArray 
     NSUInteger index = 0;
     for (NSDictionary *frame in _frames) @autoreleasepool {
         double time = [frame[@"time"] doubleValue];
+        double priorSend = _lastSend;
         NSMutableIndexSet *up = [NSMutableIndexSet indexSet];
         for (NSNumber *key in frame[@"up"]) [up addIndex:key.unsignedIntegerValue];
-        if (![self advanceFrom:previous to:time anchor:anchor up:up moveOnly:[frame[@"moveOnly"] boolValue]] ||
-            ![self apply:frame[@"segments"] time:time screen:screen]) {
-            if (!_started) {
-                if (_lastResult == HIDInterrupted) puts("expired");
-                else puts("unavailable Cannot construct gesture down");
+        if (![self advanceFrom:previous to:time anchor:anchor up:up moveOnly:[frame[@"moveOnly"] boolValue]])
+            return [self cleanup];
+        if (!_started || (_doubleTap && index == 2)) {
+            const char *failure = validate();
+            if (failure) {
+                printf("%s%s\n", _started ? "second_" : "", failure);
                 return NO;
             }
-            // The next frame may already have changed _active without reaching the device.
-            if (_reported.count) {
-                dispatch_time_t cleanup = dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC);
-                if (!releasePoints(_client, _build, _extended, _reported, MAX(_deadline, cleanup))) return NO;
+            if (_started) {
+                puts("ready");
+                char reply[sizeof("continue\n")];
+                if (!fgets(reply, sizeof(reply), stdin) || strcmp(reply, "continue\n") != 0) {
+                    puts("released");
+                    return NO;
+                }
             }
-            reportRelease(_lastResult);
-            return NO;
         }
-        anchor = _lastSend;
+        if (![self apply:frame[@"segments"] time:time screen:screen]) return [self cleanup];
+        // A drag hold ends without a MOVE. Its movement starts here, not at DOWN.
+        anchor = _lastSend == priorSend ? nowMs() : _lastSend;
         printf("frame %lu %.17g\n", (unsigned long)index++, anchor - start);
         previous = time;
     }
-    if (_active.count) return NO;
+    if (_active.count) return [self cleanup];
     puts("sent");
     return YES;
 }

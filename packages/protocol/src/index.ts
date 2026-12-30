@@ -285,7 +285,7 @@ function matchesReceipt(input: InputParams, data: InputResult): boolean {
     return (
       "action" in data &&
       data.action === input.action &&
-      (input.endAction !== "cancel" || data.via === "adb") &&
+      (input.endAction !== "cancel" || data.via === "adb" || data.via === "dtuhid") &&
       data.deviceId.length > 0 &&
       data.target === (ref === undefined ? undefined : `@${ref}`) &&
       data.plannedDurationMs === gestureDurationMs(input.tracks) &&

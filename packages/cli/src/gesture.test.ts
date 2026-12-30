@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, constants, openSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DaemonMethod, matchesDaemonResult } from "@mimichunterz/mobileuse-protocol";
 import { expect, it } from "vitest";
 import { commandArgs, parseArgv } from "./argv.ts";
 import { parseInput, scriptGestureArgs } from "./commands/input.ts";
@@ -50,6 +51,21 @@ it.each([undefined, "up", "cancel"] as const)(
       lock: "token",
     });
     expect(await parseInput(script, 1000)).toEqual(params);
+    const receipt = {
+      action: "gesture",
+      deviceId: "sim",
+      via: "dtuhid",
+      target: "@12",
+      delivery: "sent",
+      release: "confirmed",
+      plannedDurationMs: 150.5,
+      actualDurationMs: 159,
+      ui: { kind: "unavailable", code: "TIMEOUT", message: "Deadline" },
+    };
+    expect(matchesDaemonResult(DaemonMethod.INPUT, params, receipt)).toBe(true);
+    expect(matchesDaemonResult(DaemonMethod.INPUT, params, { ...receipt, via: "indigo" })).toBe(
+      end !== "cancel",
+    );
   },
 );
 

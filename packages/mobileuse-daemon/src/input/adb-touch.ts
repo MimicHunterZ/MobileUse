@@ -3,9 +3,10 @@ import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { AndroidDevice } from "../discovery/device.ts";
-import { type TouchPlan, TouchReceipt } from "./adb-plan.ts";
+import { TouchReceipt } from "./adb-plan.ts";
 import { adbError, adbShell } from "./adb-shell.ts";
 import type { GestureSubmission } from "./input-backend.ts";
+import type { TouchPlan } from "./touch-plan.ts";
 
 function deploy(size: number, cancel: boolean) {
   return `file=$(mktemp /data/local/tmp/mobileuse-touch.XXXXXX) || exit 1

@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { TouchPlan } from "../src/input/adb-plan.ts";
+import type { TouchPlan } from "../src/input/touch-plan.ts";
 
 const [, , transport, id] = process.argv;
 const input = createInterface({ input: process.stdin });

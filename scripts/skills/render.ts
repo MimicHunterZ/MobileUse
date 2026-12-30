@@ -218,6 +218,7 @@ function outputFields(output: JsonOutput) {
 function inputOutput({ result, fields }: Extract<CommandSpec["output"], { format: "input" }>) {
   const schemas = new Map<string, Schema>();
   for (const branch of protocol.InputResultSchema.anyOf) {
+    if ((result === "key") !== "key" in branch.properties) continue;
     for (const [name, field] of Object.entries(branch.properties)) schemas.set(name, field);
   }
   const rows = Object.entries(fields).map(([name, [condition, description]]) => {

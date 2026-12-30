@@ -1,48 +1,7 @@
-import type { Point } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { DoubleTap } from "./doubletap.ts";
 import type { ActiveInput } from "./input-execution.ts";
-import type { PointGesture } from "./input-gesture.ts";
+import type { TouchPlan } from "./touch-plan.ts";
 import { TrackProgress } from "./track-progress.ts";
-import type { PreparedTracks } from "./tracks.ts";
-
-export type TouchPlan =
-  | PreparedTracks
-  | {
-      action: PointGesture["action"];
-      frames: PreparedTracks["frames"];
-    };
-
-export function pointPlan(gesture: PointGesture): TouchPlan {
-  const { action, point } = gesture;
-  const frames: PreparedTracks["frames"] = [];
-  function segment(time: number, from: Point, until: number, to: Point) {
-    frames.push({ time, up: [], segments: [[0, from.x, from.y, until, to.x, to.y]] });
-  }
-  function up(time: number) {
-    frames.push({ time, up: [0], segments: [] });
-  }
-  if (action === "tap" || action === "doubletap") {
-    // Separate ordered frames preserve the same timestamp without merging DOWN and UP.
-    segment(0, point, 0, point);
-    up(0);
-    if (action === "doubletap") {
-      const { intervalMs } = gesture;
-      segment(intervalMs, point, intervalMs, point);
-      up(intervalMs);
-    }
-  } else {
-    const hold = action === "drag" ? gesture.holdMs : 0;
-    const pause = action === "drag" ? gesture.pauseMs : 0;
-    const end = gesture.end ?? point;
-    const arrival = hold + gesture.durationMs;
-    if (hold) segment(0, point, hold, point);
-    segment(hold, point, arrival, end);
-    if (pause) segment(arrival, end, arrival + pause, end);
-    up(arrival + pause);
-  }
-  return { action, frames };
-}
 
 function* steps(plan: TouchPlan) {
   const ids = new Set<number>();
@@ -108,22 +67,11 @@ function contactTime(line: string, ids: Set<number>) {
 export class TouchReceipt {
   readonly progress: TrackProgress;
   private readonly expected: ReturnType<typeof steps>;
-  private readonly taps: DoubleTap | undefined;
   private downTime: number | undefined;
 
   constructor(plan: TouchPlan, input: ActiveInput) {
     this.expected = steps(plan);
-    this.taps = plan.action === "doubletap" ? new DoubleTap(input) : undefined;
-    this.progress = new TrackProgress(plan).start({
-      checkBeforeSend: input.checkBeforeSend,
-      report: (value) => {
-        const count = this.taps?.completedTaps;
-        if (value.delivery !== "unknown" || !count) return input.report(value);
-        if (count === 2)
-          input.report({ delivery: "unknown", completedTaps: 2, release: "confirmed" });
-        else input.report({ ...value, completedTaps: 1 });
-      },
-    });
+    this.progress = new TrackProgress(plan).start(input);
   }
 
   receive(line: string): "progress" | "next" | "terminal" {
@@ -139,20 +87,13 @@ export class TouchReceipt {
       mismatch();
     } else if (line === "next") {
       return "next";
-    } else if (line === "sent") {
-      this.taps?.receive(line);
-      return "terminal";
-    } else {
+    } else if (line === "idle") {
       this.downTime = undefined;
-      this.progress.receive(line);
-      this.taps?.receive(this.taps.completedTaps ? "tap 2" : "tap 1");
-      return "progress";
     }
     return this.progress.receive(line);
   }
 
   allowSecondTap() {
-    if (!this.taps) mismatch();
-    this.taps.receive("ready");
+    this.progress.allowSecondTap();
   }
 }

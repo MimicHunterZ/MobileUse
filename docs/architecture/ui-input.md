@@ -109,7 +109,7 @@ Flutter 按原 Element 读取当前绘制对象、坐标、裁剪和遮挡。引
 | 确认没有可用触摸位置，例如窗口不可触摸、系统栏或键盘完整覆盖 | `NOT_HITTABLE`，退出码 3，`error.message` 给出依据 |
 | 准备期间键盘或系统栏区域变化 | `UNSUPPORTED`，退出码 6 |
 
-iOS 模拟器点击使用随 `mobileuse-daemon` 分发的 macOS 辅助程序，部署目标为 macOS 15.6，开发机还需满足所选 Xcode 的系统要求。随包提供的方向查询程序在 Apple Silicon 的 iOS 模拟器内运行，最低部署目标为 iOS 15.0。[当前 CoreSimulator 和 Indigo 服务](#4-设备后端与框架扩展)不支持输入时返回 `UNSUPPORTED`。
+iOS 模拟器点击使用随 `mobileuse-daemon` 分发的 macOS 辅助程序，部署目标为 macOS 15.6，开发机还需满足所选 Xcode 的系统要求。随包提供的方向查询与触摸计数程序在 Apple Silicon 的 iOS 模拟器内运行，最低部署目标为 iOS 15.0。[模拟器 HID 服务](#4-设备后端与框架扩展)不支持输入时返回 `UNSUPPORTED`。
 
 ### 输入失败回执
 
@@ -141,7 +141,13 @@ iOS 模拟器点击使用随 `mobileuse-daemon` 分发的 macOS 辅助程序，�
 
 Android 复用 adb。iOS 模拟器输入由 [SimulatorInput](../../packages/mobileuse-daemon/src/input/simulator-input.ts) 按 UDID 启动并复用[原生辅助程序](../../packages/mobileuse-daemon/native/indigo.m)。模拟器从设备列表消失或守护进程停止时关闭对应进程。连接中断后，下一条命令重新建立连接。运行时无需 idb、其伴随服务或 Python。
 
-CoreSimulator 是多套 Xcode 共享的系统组件。辅助程序从进程中提供 `SimDevice` 的框架读取 `CFBundleVersion`，按数字比较版本。根据 [idb 的传输选择依据](https://github.com/facebook/idb/blob/main/FBSimulatorControl/HID/SimulatorHIDTransportSelection.swift)，从 1155.4 起 Indigo 可能确认发送却丢弃触摸。仅当版本低于 1155.4 且当前 Xcode 的 SimulatorKit 提供所需的 Indigo 服务时才启用输入。版本缺失、达到该阈值或服务不可用时，在发送前返回 `UNSUPPORTED`。[DTUHID 接入与跨版本验证](https://github.com/MimicHunterZ/MobileUse/issues/59)单独跟踪。
+[单指计划](../../packages/mobileuse-daemon/src/input/touch-plan.ts)将选点后的点击、双击、长按、滑动和拖动转换为与自定义手势相同的关键帧。两端在设备队列内读取屏幕，准备计划后再复核一次。准备完成只表示后端能执行整份计划，守护进程发出执行许可才登记提交。iOS 的[执行器](../../packages/mobileuse-daemon/native/indigo-gesture.m)共用单调时钟、线性插值、活动触点和中断清理。点击与双击中的每次点击按住 [50 ms](../research/ui-input.md#ios-点击时长选择)，自定义时间点保持原值。
+
+CoreSimulator 由多套 Xcode 共享。辅助程序读取实际提供 `SimDevice` 的框架版本 `CFBundleVersion`，按数字比较，依据见 [idb 的传输选择](https://github.com/facebook/idb/blob/main/FBSimulatorControl/HID/SimulatorHIDTransportSelection.swift)。低于 1155.4 时使用 Indigo，1155.4 及以上的触摸使用 [DTUHID](../../packages/mobileuse-daemon/native/dtuhid.m)。版本未知、所需能力不可用或计划超出后端容量时，首次按下前返回 `UNSUPPORTED`。单条命令固定使用同一模拟器启动实例及连接，禁止切换后端补发。
+
+DTUHID 按 UDID 查找 UniversalHID 的 XPC 端点。首次连接前，[计数程序](../../packages/mobileuse-daemon/native/hid-counter.m)记录模拟器内已有的虚拟触屏。连接后按 Usage Page 13、Usage 4 查找主触屏的服务编号，匹配唯一新增的 CoreDevice 触屏注册 ID 和零计数。仅在这条全新空连接发送一次 `resetGestureState`，要求同连接屏障回复且该触屏的 `Digitizer` 计数恰好加一。复用时核对启动时间和计数。手势期间使用明确的取消报告，按下后重置可能触发点击。
+
+每次只发送一帧，等同一注册 ID 的触摸计数恰好加一后才推进。释放时再等待原连接的屏障回复，排除断连自身产生的计数。计数丢失、偏移或连接失效后停止执行。未确认的释放保留 `release=unknown`，迟到的计数不得确认后续请求。传输确认与应用命中分开核对，见[就绪与释放对照](../research/ui-input.md#dtuhid-就绪与释放确认)。
 
 坐标点击从主屏读取物理尺寸和当前界面方向，无需 SDK。CoreSimulator 的 `uiOrientation` 为 0 表示方向未知。此时辅助程序按需通过 `simctl spawn` 在指定模拟器中启动[方向查询程序](../../packages/mobileuse-daemon/native/orientation.c)，通过管道复用同一进程。每次请求都重新读取 SpringBoard 的活动界面方向并转换为主屏的方向枚举。管道关闭后查询进程退出。若无法确认方向，停止发送。
 
@@ -157,7 +163,7 @@ CoreSimulator 是多套 Xcode 共享的系统组件。辅助程序从进程中�
 
 ### Android 触摸执行
 
-[AdbInput](../../packages/mobileuse-daemon/src/input/adb-input.ts) 将已经选点的点击、长按、双击、滑动和拖动转换为[有序关键帧](../../packages/mobileuse-daemon/src/input/adb-plan.ts)，与自定义手势共用[轨迹执行器](../../packages/mobileuse-daemon/native/MobileUseGesture.java)。点击的按下和抬起分成两帧，使用相同的事件时间戳，按下确认后立即抬起。自定义轨迹仍要求单条轨迹内的时间严格递增。
+[AdbInput](../../packages/mobileuse-daemon/src/input/adb-input.ts) 将已经选点的点击、长按、双击、滑动和拖动转换为[有序关键帧](../../packages/mobileuse-daemon/src/input/touch-plan.ts)，与自定义手势共用[轨迹执行器](../../packages/mobileuse-daemon/native/MobileUseGesture.java)。点击的按下和抬起分成两帧，使用相同的事件时间戳，按下确认后立即抬起。自定义轨迹仍要求单条轨迹内的时间严格递增。
 
 [触摸连接](../../packages/mobileuse-daemon/src/input/adb-touch.ts)按设备和 `transportId` 复用。首次请求通过 `adb shell -T` 写入只读临时 JAR，以 shell 身份运行 `app_process`。[注入层](../../packages/mobileuse-daemon/native/MobileUseTouch.java)调用系统输入服务，逐次等待原生确认。应用由系统窗口分发接收触摸。发布包内含[构建产物](../../packages/mobileuse-daemon/native/build-touch.sh)，运行时只需 adb。
 
@@ -175,7 +181,7 @@ SwiftUI 在当前宿主采集期间解析[挂载与布局](ui-snapshot.md#swiftu
 
 [`key`](../../.agents/skills/mobileuse/references/key.md) 复用设备队列和截止时间，跳过引用解析、屏幕方向查询和选点。指定应用时，两端共用前台检查，Android 另核对默认屏焦点窗口的包名和 PID。指定应用时，发送后尝试采集。HOME 使应用退到后台时，采集失败仍保留设备回执。
 
-Android 通过一次 `input keyevent` 发送，退格使用 `KEYCODE_DEL`。iOS 模拟器辅助程序在当前启动周期内按 SimulatorKit 可用的构造函数声明 HOME 和键盘能力，发送前复核启动时间。ENTER 和 DELETE 使用 Return 和 Backspace 的 HID usage。按下确认丢失时仍尝试抬起，禁止补发按下。
+Android 通过一次 `input keyevent` 发送，退格使用 `KEYCODE_DEL`。iOS 模拟器按键仍需 Indigo，辅助程序在当前启动周期内按 SimulatorKit 可用的构造函数声明 HOME 和键盘能力，发送前复核启动时间。ENTER 和 DELETE 使用 Return 和 Backspace 的 HID usage。按下确认丢失时仍尝试抬起，禁止补发按下。
 
 ### 选点和坐标
 
@@ -187,7 +193,7 @@ Android 通过一次 `input keyevent` 发送，退格使用 `KEYCODE_DEL`。iOS 
 
 ### 双击
 
-`InputRouter` 只选点一次，将 `doubletap` 和间隔作为一个手势交给设备后端。Android 在同一计划内执行两组按抬，iOS 模拟器由 Indigo 辅助程序处理一条双击请求。两端从第一次抬起确认后开始计时，关闭标准输入可中断等待。
+`InputRouter` 只选点一次，将 `doubletap` 和间隔作为一个手势交给设备后端。两端在同一计划内执行两组按抬，从第一次抬起确认后开始计时，关闭标准输入可中断等待。
 
 第二次按下前，Android 对限定应用复核焦点窗口的包名和 PID，iOS 模拟器核对启动时间与屏幕参数。后端通过原连接请求继续，`mobileuse-daemon` 复核取消状态、设备、应用会话、前台、引用和截止时间。复核通过后才允许第二次按下。
 
@@ -197,17 +203,15 @@ Android 通过一次 `input keyevent` 发送，退格使用 `KEYCODE_DEL`。iOS 
 
 [轨迹选择](../../packages/mobileuse-daemon/src/input/swipe.ts)沿滑动方向合并相邻像素区间，在扣除窗口裁剪、系统栏和键盘后的连续区间内安排整段直线。比例按最长连续区间计算。普通遮挡和有独立动作的子项只影响起点偏好。按下后由系统分派整段手势，途中跨过其他子项也不再解析引用。
 
-Android 在设备端线性插值，提交终点移动后抬起。中断时停止后续移动并尝试取消。iOS 模拟器辅助程序按单调时钟计算直线插值，将每个位置按当前方向变换到 HID 坐标，中断时在最后发送的位置抬起。
+两端按单调时钟计算直线插值。Android 和 DTUHID 提交终点移动后抬起。Indigo 由抬起事件携带终点。中断时停止后续移动，按[后端能力清理](#长按与中断)。
 
-滑动期间，辅助程序向 `mobileuse-daemon` 报告已确认的触点和模拟器启动时间。若辅助程序意外退出且请求仍有预算，新进程核对启动时间后尝试在最后确认的 HID 坐标单独抬起。原请求仍返回 `DISCONNECTED` 和 `delivery=unknown`，只有收到抬起确认后才标记 `release=confirmed`。
+Indigo 滑动期间，辅助程序向 `mobileuse-daemon` 报告已确认的触点和模拟器启动时间。若辅助程序意外退出且请求仍有预算，新进程核对启动时间后尝试在最后确认的 HID 坐标单独抬起。原请求仍返回 `DISCONNECTED` 和 `delivery=unknown`，只有收到抬起确认后才标记 `release=confirmed`。
 
 ### 拖动
 
 `InputRouter` 在按下前从同一次实时查询解析两端引用，提交前复核两端的有效性。引用按点击规则选点，再按屏幕坐标计算[直线轨迹](../../.agents/skills/mobileuse/references/drag.md#选择目标和时序)。设备后端在同一次触摸内控制起点等待、移动和终点停留。
 
-Android 省略时长为零的停留段。起点等待结束时直接开始插值，移动段即使只有 1 ms 也会提交终点 MOVE，确认后才开始终点停留。等待期间不生成周期性 MOVE。中断时尝试取消，已生效的拖动由应用处理。
-
-iOS 模拟器复用滑动的中断和释放流程。拖动的最后一次移动按完整帧间隔发送，避免 SimulatorKit 合并相邻移动事件。终点确认后才开始计时。
+两端均省略时长为零的停留段。起点等待结束时只更新移动段的起算时间，直接开始插值，移动段即使只有 1 ms 也会提交终点 MOVE，确认后才开始终点停留。等待期间不生成周期性 MOVE。Indigo 在相邻移动之间保留约 16.67 ms 的完整帧间隔，避免 SimulatorKit 合并最后一次移动。默认到达终点后直接抬起。
 
 ### 自定义手势
 
@@ -218,17 +222,18 @@ iOS 模拟器复用滑动的中断和释放流程。拖动的最后一次移动�
 辅助程序按单调时钟计算所有活动触点的线性插值。显式关键点即使已经晚于计划也按顺序提交，下一区间从上一关键点确认后开始计时。这样折返、到达后停留、其他手指加入和组间空档一起顺延，总截止时间保持不变。辅助程序在原生事件获确认时记录时间，再报告关键点序号及相对起点的实际耗时。[守护进程](../../packages/mobileuse-daemon/src/input/track-progress.ts)复核顺序与时长，以最后一次抬起或计划内取消获确认的时间为终点，排除随后写出进度的等待。绑定支持采集的应用时，整组成功后只观察一次。
 
 - [Android](../../packages/mobileuse-daemon/native/MobileUseGesture.java) 按单次 `MotionEvent` 的 16 指限制检查并发数。每个事件用当前数组索引编码增减动作，触点 ID 在整个接触期间保持不变。默认逐指抬起。`--end cancel` 对应协议字段 `endAction=cancel`，在最后一帧完成移动后，用当前序列的 `downTime` 和仍按下的全部触点发送一次 `ACTION_CANCEL`，跳过该帧的逐指抬起。已结束的触点不受影响。计划内取消获确认后仍需 `idle`、最后一帧和 `sent` 才能报告成功。
-- [iOS 模拟器](../../packages/mobileuse-daemon/native/indigo-gesture.m) 仅允许正常抬起，显式取消在提交前返回 `UNSUPPORTED`。对普通单指和双指使用原生 Indigo 构造器。三指以上或部分触点先退出时，按本机模板核对消息大小、记录数、坐标及触点状态。构造器会沿用上一条双指消息的第二指。扩展路径只取单指模板的聚合记录和第一指记录，独立填写每指身份、位置与释放状态。抬起时显式提交退出的触点，避免下一组触摸继承旧位置。模板不兼容时在首次按下前返回 `UNSUPPORTED`。
+- DTUHID 使用 58 字节的触摸报告，每帧最多 5 个槽位，显式包含离开和保留的触点。按轨迹编号保持触点身份，报告内的槽位可变。最后一帧按 `endAction` 抬起或一次取消所有仍按下的触点。取消后换用另一组触点编号，避免系统忽略下一次按下。
+- [Indigo](../../packages/mobileuse-daemon/native/indigo-gesture.m) 仅允许正常抬起，显式取消在提交前返回 `UNSUPPORTED`。对普通单指和双指使用原生 Indigo 构造器。三指以上或部分触点先退出时，按本机模板核对消息大小、记录数、坐标及触点状态。构造器会沿用上一条双指消息的第二指。扩展路径只取单指模板的聚合记录和第一指记录，独立填写每指身份、位置与释放状态。抬起时显式提交退出的触点，避免下一组触摸继承旧位置。模板不兼容时在首次按下前返回 `UNSUPPORTED`。
 
 辅助程序在按下前报告可能活动的触点，写完进度后再次检查取消与截止时间。若首次按下前已取消，辅助程序返回 `expired`，守护进程据此报告 `delivery=not_sent`。没有按下或抬起的显式关键点由移动事件提交，包括坐标不变的停留终点。
 
 每组触点全部释放后，辅助程序报告 `idle`。还有后续触摸时，下一组可能已经按下，进度消息仍在传输。此时中断且未收到清理确认，守护进程返回 `release=unknown`。只有最终释放或中断清理得到确认，才报告 `release=confirmed`。
 
-iOS 在原生层区分 HID 返回错误与等待确认到期。按下或移动未得到确认，守护进程在回执等待期内收到清理抬起的确认时，前者报告 `DISCONNECTED`，后者报告 `TIMEOUT`。若已有主动解锁等中断原因，则保留该原因。两种情况都保留 `delivery=unknown`，及时确认抬起时报告 `release=confirmed`，仍在等待时报告 `release=unknown`。
+Indigo 在原生层区分 HID 返回错误与等待确认到期。按下或移动未得到确认，守护进程在回执等待期内收到清理抬起的确认时，前者报告 `DISCONNECTED`，后者报告 `TIMEOUT`。若已有主动解锁等中断原因，则保留该原因。两种情况都保留 `delivery=unknown`，及时确认抬起时报告 `release=confirmed`，仍在等待时报告 `release=unknown`。
 
 Android 辅助程序在发出 `ready` 前记录设备单调时间。守护进程收到 `ready` 时计算剩余预算，复核通过后交给设备。设备从已记录的时间起算，复核和 `continue` 传输消耗同一份预算。这样无需同步两端时钟，设备侧的截止时间可能提前一个就绪消息的传输时长。实际手势时长仍从执行轨迹时开始计算。
 
-在回执等待期内收到完整的 `sent` 时，保留已验证的发送结果和时长。此时若已取消，绑定应用的观察结果为 `ui.kind=unavailable`。[设备队列](../../packages/mobileuse-daemon/src/input/input-execution.ts)等待本次观察或故障清理完成。辅助进程异常退出时，Android 在 shell 确认原执行进程结束且原连接仍有效时，按原按下时间、触点 ID 和已知位置尝试取消，iOS 在确认同次模拟器启动后尝试补发抬起。只清理尚未结束的触点，不重放手势。
+在回执等待期内收到完整的 `sent` 时，保留已验证的发送结果和时长。此时若已取消，绑定应用的观察结果为 `ui.kind=unavailable`。[设备队列](../../packages/mobileuse-daemon/src/input/input-execution.ts)等待本次观察或故障清理完成。辅助进程异常退出时，Android 在 shell 确认原执行进程结束且原连接仍有效时，按原按下时间、触点 ID 和已知位置尝试取消，Indigo 在确认同次模拟器启动后尝试补发抬起。DTUHID 不在新连接上补发。只清理尚未结束的触点，不重放手势。
 
 ### 长按与中断
 
@@ -236,7 +241,7 @@ Android 辅助程序在发出 `ready` 前记录设备单调时间。守护进程
 
 Android 在静止按压时等待指定时长，不合成移动。超时、主动解锁或断连时关闭标准输入。辅助程序在等待和事件之间检查中断，仍有活动触点时尝试发送一次 `ACTION_CANCEL`。双击间隔和组间空档没有触点，直接停止。清理成功仍保留原错误，后续独立命令重新启动辅助程序。
 
-iOS 模拟器辅助程序在按下后同时等待持续时间、剩余预算和管道关闭，按下后中断仍发送一次抬起并等待传输确认。等待方向查询时关闭管道也会结束等待。抬起不改变原有超时或断连结论。
+iOS 模拟器辅助程序同时等待持续时间、剩余预算和管道关闭。中断后还有活动触点时，DTUHID 在原连接上尝试一次整组取消，Indigo 尝试提前抬起，可能引起点击或放置。双击间隔和组间空档直接停止。等待方向查询时关闭管道也会结束等待。清理保留原始错误。
 
 ## 5. 发送与接收证据
 

@@ -1,19 +1,23 @@
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
+import { DoubleTap } from "./doubletap.ts";
 import type { ActiveInput } from "./input-execution.ts";
-import type { PreparedTracks } from "./tracks.ts";
+import type { TouchPlan } from "./touch-plan.ts";
 
 export class TrackProgress {
-  private readonly frames: PreparedTracks["frames"];
+  private readonly plan: TouchPlan;
+  private taps: DoubleTap | undefined;
   private active: ActiveInput | undefined;
   private next = 0;
   private elapsed = 0;
+  private released = false;
   private contacts: string | undefined;
 
-  constructor(gesture: Pick<PreparedTracks, "frames">) {
-    this.frames = gesture.frames;
+  constructor(plan: TouchPlan) {
+    this.plan = plan;
   }
 
   readonly start = (input: ActiveInput) => {
+    if (this.plan.action === "doubletap") this.taps = new DoubleTap(input);
     this.active = input;
     return this;
   };
@@ -28,22 +32,46 @@ export class TrackProgress {
     return this.contacts !== undefined;
   }
 
+  allowSecondTap() {
+    if (!this.taps || this.next !== 2 || this.contacts)
+      throw new RpcProtocolError("PROTOCOL_MISMATCH", "Unexpected second tap");
+    this.taps.receive("ready");
+  }
+
+  private release(confirmed: boolean) {
+    const count = this.taps?.completedTaps;
+    if (count === 2)
+      this.input.report({ delivery: "unknown", release: "confirmed", completedTaps: 2 });
+    else
+      this.input.report({
+        delivery: "unknown",
+        release: confirmed ? "confirmed" : "unknown",
+        ...(count && { completedTaps: count }),
+      });
+  }
+
   receive(line: string): "progress" | "terminal" {
     if (line.startsWith("contacts ")) {
+      this.released = false;
       this.contacts = line.slice("contacts ".length);
-      this.input.report({ delivery: "unknown", release: "unknown" });
+      this.release(false);
       return "progress";
     }
     if (line === "idle") {
+      if (!this.contacts)
+        throw new RpcProtocolError("PROTOCOL_MISMATCH", "Unexpected touch release");
       this.contacts = undefined;
       // A later DOWN can reach the device before its progress reaches the daemon.
-      const final = this.next === this.frames.length - 1;
-      this.input.report({ delivery: "unknown", release: final ? "confirmed" : "unknown" });
+      const final = this.next === this.plan.frames.length - 1;
+      this.released = final;
+      if (this.taps) this.taps.receive(final ? "tap 2" : "tap 1");
+      else this.release(final);
       return "progress";
     }
+    if (line === "sent") this.taps?.receive(line);
     if (!line.startsWith("frame ")) return "terminal";
     const [, index, ms, extra] = line.split(" ");
-    const frame = this.frames[this.next];
+    const frame = this.plan.frames[this.next];
     const elapsed = Number(ms);
     if (
       !frame ||
@@ -68,7 +96,7 @@ export class TrackProgress {
     if (!this.active || !this.contacts) throw error;
     const timeout = Math.max(200, deadlineMs - Date.now());
     const confirmed = await release(this.contacts, timeout).catch(() => false);
-    this.input.report({ delivery: "unknown", release: confirmed ? "confirmed" : "unknown" });
+    this.release(confirmed);
     const reason =
       error instanceof RpcProtocolError
         ? error
@@ -91,13 +119,13 @@ export class TrackProgress {
     }
     if (line === "released" || line === "failed_released") {
       this.contacts = undefined;
-      this.input.report({ delivery: "unknown", release: "confirmed" });
+      this.release(true);
       const code = line === "released" ? "TIMEOUT" : "DISCONNECTED";
       throw new RpcProtocolError(reason?.code ?? code, reason?.message ?? "Gesture interrupted", {
         release: "confirmed",
       });
     }
-    if (line !== "sent" || this.next !== this.frames.length || this.contacts)
+    if (line !== "sent" || this.next !== this.plan.frames.length || !this.released)
       throw new RpcProtocolError("PROTOCOL_MISMATCH", "Incomplete gesture receipt", {
         release: "unknown",
       });

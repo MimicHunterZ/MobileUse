@@ -83,28 +83,31 @@ it("maps script gesture arguments to the wire and retains confirmed partial prog
   ]);
 });
 
-it("returns a sent coordinate tap when its UI observation could not be saved", async () => {
-  const point = { x: 21, y: 32 };
-  const receipt = {
-    deviceId: "dev",
-    via: "adb",
-    delivery: "sent",
-    point,
-    ui: { kind: "unavailable", code: "INTERNAL", message: "write failed" },
-  };
-  const { paths, requests } = await listen((_, { method }) =>
-    method === DaemonMethod.CLI_HELLO ? hello : receipt,
-  );
-  const result = await runCli(
-    ["run", "return await mobileuse.input.tap({ x: 21, y: 32 })", "--app", "demo"],
-    {
-      paths,
-      env: { MOBILEUSE_LOCK: "lock_demo" },
-    },
-  );
-  expect(result.exitCode, result.stdout).toBe(0);
-  expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, data: receipt });
-  expect(requests.slice(1)).toMatchObject([
-    { method: DaemonMethod.INPUT, params: { action: "tap", target: point, app: "demo" } },
-  ]);
-});
+it.each(["adb", "dtuhid"] as const)(
+  "returns a sent %s tap when its UI observation could not be saved",
+  async (via) => {
+    const point = { x: 21, y: 32 };
+    const receipt = {
+      deviceId: "dev",
+      via,
+      delivery: "sent",
+      point,
+      ui: { kind: "unavailable", code: "INTERNAL", message: "write failed" },
+    };
+    const { paths, requests } = await listen((_, { method }) =>
+      method === DaemonMethod.CLI_HELLO ? hello : receipt,
+    );
+    const result = await runCli(
+      ["run", "return await mobileuse.input.tap({ x: 21, y: 32 })", "--app", "demo"],
+      {
+        paths,
+        env: { MOBILEUSE_LOCK: "lock_demo" },
+      },
+    );
+    expect(result.exitCode, result.stdout).toBe(0);
+    expect(JSON.parse(result.stdout)).toMatchObject({ ok: true, data: receipt });
+    expect(requests.slice(1)).toMatchObject([
+      { method: DaemonMethod.INPUT, params: { action: "tap", target: point, app: "demo" } },
+    ]);
+  },
+);

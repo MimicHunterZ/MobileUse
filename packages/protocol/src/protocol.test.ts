@@ -75,6 +75,11 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     expect(
       matchesDaemonResult(method, { ...input, endAction: "cancel" }, { ...result, via: "indigo" }),
     ).toBe(false);
+    const cancel = { ...input, endAction: "cancel" } as const;
+    const dtuhid = { ...result, via: "dtuhid" };
+    expect(matchesDaemonResult(method, cancel, dtuhid)).toBe(true);
+    expect(matchesDaemonResult(method, cancel, { ...dtuhid, release: "unknown" })).toBe(false);
+    expect(matchesDaemonResult(method, cancel, { ...dtuhid, actualDurationMs: 550 })).toBe(false);
     expect(gestureDurationMs(tracks)).toBe(550.5);
     expect(matchesDaemonResult(method, input, result)).toBe(true);
     expect(matchesDaemonResult(method, bound, observed)).toBe(true);

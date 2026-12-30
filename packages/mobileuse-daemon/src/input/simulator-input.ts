@@ -6,7 +6,7 @@ import type { DeviceKey, Point } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { IosDevice } from "../discovery/device.ts";
 import type { ConnectedApp } from "../session/registry.ts";
-import { DoubleTap } from "./doubletap.ts";
+
 import {
   type GestureSubmission,
   type InputBackend,
@@ -18,17 +18,17 @@ import {
 import type { InputScreen } from "./input-display.ts";
 import type { InputSubmission } from "./input-execution.ts";
 import type { PointGesture } from "./input-gesture.ts";
+import { pointPlan, type TouchPlan } from "./touch-plan.ts";
 import { TrackProgress } from "./track-progress.ts";
 import type { PreparedTracks } from "./tracks.ts";
 
 const exec = promisify(execFile);
+// Immediate UP can leave SwiftUI Toggle unchanged. See docs/research/ui-input.md#ios-点击时长选择.
+const tapDurationMs = 50;
 const helper = fileURLToPath(new URL("./mobileuse-indigo", import.meta.url));
 
 function unavailable() {
-  return new RpcProtocolError(
-    "UNSUPPORTED",
-    "Simulator input requires CoreSimulator below 1155.4 and an available Indigo HID service",
-  );
+  return new RpcProtocolError("UNSUPPORTED", "Simulator HID service is not available");
 }
 
 function notSent(signal: AbortSignal, code: RpcProtocolError["code"], message: string) {
@@ -39,35 +39,33 @@ function notSent(signal: AbortSignal, code: RpcProtocolError["code"], message: s
   return new RpcProtocolError(code, message, { delivery: "not_sent" });
 }
 
-async function indigoLauncher(signal: AbortSignal) {
+async function simulatorLauncher(signal: AbortSignal) {
   const { stdout } = await exec("/usr/bin/xcode-select", ["-p"], { signal });
   signal.throwIfAborted();
   return (udid: string) => spawn(helper, [stdout.trim(), udid]);
 }
 
 // Input execution serializes requests for a UDID, including preparation and submission.
-class Indigo {
+class SimulatorClient {
   private readonly child: ChildProcessWithoutNullStreams;
   private pending:
     | {
+        preparing: boolean;
         exchange?: InputExchange;
         resolve: (line: string) => void;
         reject: (error: unknown) => void;
       }
     | undefined;
   private closed = false;
-  contact: string | undefined;
+  readonly exited: Promise<void>;
   readonly close: () => void;
 
   constructor(child: ChildProcessWithoutNullStreams, remove: () => void) {
     this.child = child;
+    this.exited = new Promise((resolve) => child.once("close", () => resolve()));
     child.stderr.resume();
     const lines = createInterface({ input: child.stdout });
     lines.on("line", (line) => {
-      if (line.startsWith("contact ")) {
-        this.contact = line.slice("contact ".length);
-        return;
-      }
       try {
         const exchange = this.pending?.exchange;
         if (exchange && !receiveInputLine(exchange, line, child.stdin)) return;
@@ -76,8 +74,9 @@ class Indigo {
         this.close();
         return;
       }
-      this.contact = undefined;
-      this.pending?.resolve(line);
+      if (!this.pending) return this.close();
+      this.pending.resolve(line);
+      this.pending = undefined;
     });
     this.close = () => {
       if (this.closed) return;
@@ -85,6 +84,7 @@ class Indigo {
       remove();
       this.pending?.reject(new RpcProtocolError("DISCONNECTED", "Simulator HID disconnected"));
       child.stdin.end();
+      if (this.pending?.preparing) child.kill("SIGKILL");
     };
     child.on("error", this.close);
     child.stdin.on("error", this.close);
@@ -98,7 +98,7 @@ class Indigo {
     submission?: Pick<InputSubmission, "onSubmit"> & { start?: StartExchange },
   ): Promise<string> {
     signal.throwIfAborted();
-    if (this.closed) throw unavailable();
+    if (this.closed) throw new RpcProtocolError("DISCONNECTED", "Simulator HID disconnected");
     const abort = () => {
       if (submission) {
         // EOF interrupts the hold. Leave stdout open for the release receipt.
@@ -107,18 +107,25 @@ class Indigo {
       }
       this.pending?.reject(signal.reason);
       this.close();
-      this.child.kill("SIGKILL");
     };
     signal.addEventListener("abort", abort, { once: true });
     try {
       const line = await new Promise<string>((resolve, reject) => {
-        this.pending = { resolve, reject };
+        this.pending = {
+          resolve,
+          reject,
+          preparing: !submission && !command.startsWith("release "),
+        };
         this.child.stdin.write(`${command}\n`);
         if (submission) {
           const active = submission.onSubmit();
           if (submission.start) this.pending.exchange = submission.start(active);
         }
       });
+      if (line === "disconnected") {
+        this.close();
+        throw notSent(signal, "DISCONNECTED", "Simulator or HID connection lost");
+      }
       if (line.startsWith("unavailable ")) {
         this.close();
         throw notSent(signal, "UNSUPPORTED", line.slice("unavailable ".length));
@@ -134,18 +141,28 @@ class Indigo {
 
 export class SimulatorInput implements InputBackend<IosDevice> {
   readonly platform = "ios";
-  private readonly clients = new Map<string, Indigo>();
-  private readonly getLauncher: typeof indigoLauncher;
+  private stopped = false;
+  private readonly running = new Set<Promise<void>>();
+  private readonly clients = new Map<string, SimulatorClient>();
+  private readonly getLauncher: typeof simulatorLauncher;
 
-  constructor(getLauncher: typeof indigoLauncher = indigoLauncher) {
+  constructor(getLauncher: typeof simulatorLauncher = simulatorLauncher) {
     this.getLauncher = getLauncher;
   }
 
   retainDevices(devices: IosDevice[]) {
-    const live = new Set(devices.map((device) => device.id));
+    const live = new Set(
+      devices.filter((device) => device.state === "online").map((device) => device.id),
+    );
     for (const [id, client] of this.clients) {
       if (!live.has(id)) client.close();
     }
+  }
+
+  async close() {
+    this.stopped = true;
+    this.retainDevices([]);
+    await Promise.all(this.running);
   }
 
   quantize(point: Point) {
@@ -158,7 +175,11 @@ export class SimulatorInput implements InputBackend<IosDevice> {
       if (!client) {
         const launch = await this.getLauncher(signal);
         signal.throwIfAborted();
-        client = new Indigo(launch(device.id), () => this.clients.delete(device.id));
+        if (this.stopped) throw new RpcProtocolError("DISCONNECTED", "Simulator input stopped");
+        client = new SimulatorClient(launch(device.id), () => this.clients.delete(device.id));
+        const { exited } = client;
+        this.running.add(exited);
+        void exited.then(() => this.running.delete(exited));
         this.clients.set(device.id, client);
       }
       const line = await client.request(command, signal);
@@ -166,7 +187,7 @@ export class SimulatorInput implements InputBackend<IosDevice> {
     } catch (error) {
       client?.close();
       signal.throwIfAborted();
-      if (error instanceof RpcProtocolError && error.code === "UNSUPPORTED") throw error;
+      if (error instanceof RpcProtocolError) throw error;
       throw unavailable();
     }
   }
@@ -188,7 +209,7 @@ export class SimulatorInput implements InputBackend<IosDevice> {
         options.signal,
         options,
       );
-      return this.receipt(client, result, options.signal, "key");
+      return this.keyReceipt(client, result, options.signal);
     };
   }
 
@@ -240,120 +261,108 @@ export class SimulatorInput implements InputBackend<IosDevice> {
   async sendPointGesture(
     device: IosDevice,
     gesture: PointGesture,
-    { width, height, rotation }: InputScreen,
-    options: InputSubmission,
-  ): Promise<"indigo"> {
-    const { deadlineMs, signal, onSubmit } = options;
-    const { point } = gesture;
-    const start = `${width} ${height} ${rotation} ${point.x} ${point.y} ${deadlineMs}`;
-    const tapDurationMs = 50;
-    let command: string;
-    let exchange: StartExchange | undefined;
-    switch (gesture.action) {
-      case "doubletap":
-        command = `doubletap ${start} ${tapDurationMs} ${gesture.intervalMs}`;
-        exchange = (input) => new DoubleTap(input);
-        break;
-      case "drag":
-        command = `drag ${start} ${gesture.durationMs} ${gesture.end.x} ${gesture.end.y} ${gesture.holdMs} ${gesture.pauseMs}`;
-        break;
-      case "tap":
-      case "longpress":
-      case "swipe": {
-        const end = gesture.end ?? point;
-        command = `press ${start} ${gesture.durationMs ?? tapDurationMs} ${end.x} ${end.y}`;
-        break;
-      }
-    }
-    const client = this.clients.get(device.id);
-    if (!client) throw unavailable();
-    let line: string;
-    try {
-      line = await client.request(command, signal, {
-        onSubmit,
-        ...(exchange && { start: exchange }),
-      });
-    } catch (error) {
-      // A killed helper cannot send UP. Never replay DOWN or resume the swipe.
-      if (
-        client.contact &&
-        !signal.aborted &&
-        error instanceof RpcProtocolError &&
-        error.code === "DISCONNECTED"
-      ) {
-        const contact = client.contact;
-        client.close();
-        const released = await this.releaseContact(device, contact, signal).catch(() => false);
-        if (released)
-          throw new RpcProtocolError(error.code, error.message, { release: "confirmed" });
-      }
-      throw error;
-    }
-    return this.receipt(client, line, signal, "press");
+    screen: InputScreen,
+    options: GestureSubmission,
+  ) {
+    return (await this.send(device, pointPlan(gesture, tapDurationMs), screen, options)).via;
   }
 
-  async sendTracks(
+  sendTracks(
     device: IosDevice,
     gesture: PreparedTracks,
+    screen: InputScreen,
+    options: GestureSubmission,
+  ) {
+    return this.send(device, gesture, screen, options);
+  }
+
+  private async send(
+    device: IosDevice,
+    plan: TouchPlan,
     { width, height, rotation }: InputScreen,
     { signal, deadlineMs, onSubmit, revalidate }: GestureSubmission,
   ) {
     const client = this.clients.get(device.id);
-    if (!client) throw unavailable();
-    const progress = new TrackProgress(gesture);
+    if (!client) throw new RpcProtocolError("DISCONNECTED", "Simulator HID disconnected");
+    const progress = new TrackProgress(plan);
+    let via: "indigo" | "dtuhid" | undefined;
     try {
-      const plan = `tracks ${gesture.peak} ${JSON.stringify(gesture.frames)}`;
-      if ((await client.request(plan, signal)) !== "ready")
-        throw new RpcProtocolError("PROTOCOL_MISMATCH", "Expected simulator gesture readiness");
+      const ready = await client.request(`plan ${JSON.stringify(plan)}`, signal);
+      if (ready === "ready dtuhid") via = "dtuhid";
+      else if (ready === "ready indigo") via = "indigo";
+      else throw new RpcProtocolError("PROTOCOL_MISMATCH", "Expected simulator gesture readiness");
+      if (via === "indigo" && plan.action === "gesture" && plan.endAction === "cancel")
+        throw new RpcProtocolError("UNSUPPORTED", "Indigo cannot cancel touches");
       await revalidate();
-      if (this.clients.get(device.id) !== client) throw unavailable();
+      signal.throwIfAborted();
+      if (this.clients.get(device.id) !== client)
+        throw new RpcProtocolError("DISCONNECTED", "Simulator changed during input preparation");
       const line = await client.request(
         `gesture ${width} ${height} ${rotation} ${deadlineMs}`,
         signal,
-        { onSubmit, start: progress.start },
+        {
+          onSubmit,
+          start(input) {
+            progress.start(input);
+            return {
+              receive(line) {
+                if (line !== "ready") return progress.receive(line);
+                progress.allowSecondTap();
+                return "continue";
+              },
+            };
+          },
+        },
       );
       if (line === "changed")
-        throw notSent(signal, "INVALID_ARGS", "Simulator changed before gesture");
-      return { via: "indigo" as const, actualDurationMs: progress.finish(line, signal) };
-    } catch (error) {
+        throw notSent(signal, "INVALID_ARGS", "Simulator screen changed before gesture");
+      if (line === "coincident")
+        throw notSent(
+          signal,
+          "INVALID_ARGS",
+          "Gesture endpoints coincide in simulator coordinates",
+        );
+      if (line === "second_changed")
+        throw new RpcProtocolError("INVALID_ARGS", "Simulator screen changed between taps");
+      if (line === "second_disconnected")
+        throw new RpcProtocolError("DISCONNECTED", "Simulator restarted between taps");
+      if (line === "unknown")
+        throw new RpcProtocolError("DISCONNECTED", "Touch release unconfirmed");
+      return { via, actualDurationMs: progress.finish(line, signal) };
+    } catch (cause) {
       client.close();
+      await client.exited;
+      const error =
+        signal.reason instanceof RpcProtocolError &&
+        !(cause instanceof RpcProtocolError && cause.data)
+          ? signal.reason
+          : cause;
+      if (via !== "indigo" || this.stopped) throw error;
       return progress.recover(error, deadlineMs, (contacts, timeout) =>
         this.releaseContact(device, contacts, AbortSignal.timeout(timeout)),
       );
     }
   }
 
-  private receipt(
-    client: Indigo,
-    line: string,
-    signal: AbortSignal,
-    action: "press" | "key",
-  ): "indigo" {
+  private keyReceipt(client: SimulatorClient, line: string, signal: AbortSignal): "indigo" {
     if (line === "released" || line === "failed_released") {
       client.close();
       const reason =
         signal.reason instanceof RpcProtocolError
           ? signal.reason
           : line === "released"
-            ? new RpcProtocolError("TIMEOUT", `Simulator ${action} interrupted`)
+            ? new RpcProtocolError("TIMEOUT", "Simulator key interrupted")
             : new RpcProtocolError("DISCONNECTED", "Simulator HID input failed");
       throw new RpcProtocolError(reason.code, reason.message, { release: "confirmed" });
     }
     if (line === "expired") {
-      throw notSent(signal, "TIMEOUT", `Simulator ${action} expired before submission`);
+      throw notSent(signal, "TIMEOUT", "Simulator key expired before submission");
     }
-    if (line === "coincident") {
-      throw notSent(signal, "INVALID_ARGS", "Drag endpoints coincide in simulator coordinates");
-    }
-    if (line === "changed" && action === "key") {
+    if (line === "changed")
       throw notSent(signal, "DISCONNECTED", "Simulator changed before key submission");
-    }
-    if (line === "changed") {
-      throw notSent(signal, "INVALID_ARGS", "Simulator screen changed before press");
-    }
     if (line !== "sent") {
       signal.throwIfAborted();
-      throw new RpcProtocolError("PROTOCOL_MISMATCH", `Invalid simulator ${action} receipt`);
+      throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid simulator key receipt");
     }
     return "indigo";
   }

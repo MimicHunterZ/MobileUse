@@ -33,6 +33,7 @@ function packBuiltCli(dest: string) {
       "mobileuse-console",
       "mobileuse-indigo",
       "mobileuse-orientation",
+      "mobileuse-hid-counter",
     ]) {
       accessSync(join(dist, file), constants.X_OK);
     }

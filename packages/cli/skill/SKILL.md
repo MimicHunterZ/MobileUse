@@ -51,7 +51,7 @@ CLI、`mobileuse-daemon` 和目标应用的 SDK 必须使用相同的协议版�
 
 ## iOS 模拟器输入条件
 
-触摸和按键使用的主机辅助程序以 macOS 15.6 为最低部署目标，开发机还需满足所选 Xcode 的系统要求。遇到 `UNSUPPORTED` 时，先检查系统共享的 CoreSimulator 版本是否低于 1155.4，再确认当前 Xcode 的 SimulatorKit 提供所需的 Indigo HID 服务。
+触摸和按键使用的主机辅助程序以 macOS 15.6 为最低部署目标，开发机还需满足所选 Xcode 的系统要求。触摸回执的 `via` 由宿主共享的 CoreSimulator 决定。1155.4 及以上使用 `dtuhid`，旧版使用 `indigo`。遇到 `UNSUPPORTED` 时检查对应服务和手势能力。模拟器按键仍需 Indigo。
 
 触摸还要确认屏幕方向。CoreSimulator 无法报告方向时，需在 Apple Silicon 的 iOS 15.0 或更高版本模拟器中运行随包提供的方向查询程序。方向仍未知时停止发送。
 
