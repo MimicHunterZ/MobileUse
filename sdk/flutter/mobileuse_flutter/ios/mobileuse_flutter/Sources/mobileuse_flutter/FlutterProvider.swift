@@ -13,7 +13,7 @@ private final class FlutterAttachment {
     private(set) weak var host: UIView?
     private weak var controller: FlutterViewController?
     private weak var engine: FlutterEngine?
-    private let token: NSObject
+    let token: NSObject
     let isolateId: String?
 
     init(host: UIView, controller: FlutterViewController, engine: FlutterEngine) {
@@ -126,18 +126,10 @@ final class FlutterProvider: NodeProvider {
         let hostId = ctx.registry.idFor(host)
         let includeHidden = ctx.includeHidden
         ctx.deferReply({ complete in
-            requestSnapshot { reply in
-                switch reply {
-                case .string(let payload):
-                    complete(.success(payload))
-                case .error(let code, let message):
-                    complete(.failure(CaptureError(.internal, "Flutter \(code): \(message ?? "")")))
-                case .notImplemented:
-                    complete(.failure(CaptureError(.notFound, "Flutter snapshot channel unavailable")))
-                case .invalid:
-                    complete(.failure(CaptureError(.internal, "Invalid Flutter snapshot")))
-                }
-            }
+            let reply = FlutterSnapshotReply(
+                token: attachment.token, invalidation: .MobileUseFlutterMountInvalidated, complete: complete
+            )
+            requestSnapshot(reply.receive)
         }, decode: { (json: String) in
             try FlutterSnapshotDecoder.decode(from: Data(json.utf8), includeHidden: includeHidden)
         }, merge: { snapshot in

@@ -43,6 +43,44 @@ struct FlutterSnapshot: Sendable {
     let liveKeys: Set<String>
 }
 
+// Destroying the engine can discard a pending platform message without a reply.
+final class FlutterSnapshotReply: NSObject, Sendable {
+    private let complete: @Sendable (Result<String, Error>) -> Void
+
+    init(
+        token: NSObject,
+        invalidation: Notification.Name,
+        complete: @escaping @Sendable (Result<String, Error>) -> Void
+    ) {
+        self.complete = complete
+        super.init()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(invalidated), name: invalidation, object: token
+        )
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func invalidated(_ notification: Notification) {
+        complete(.failure(CaptureError(.timeout, "Flutter host changed during capture")))
+    }
+
+    func receive(_ reply: FlutterChannelReply) {
+        switch reply {
+        case .string(let payload):
+            complete(.success(payload))
+        case .error(let code, let message):
+            complete(.failure(CaptureError(.internal, "Flutter \(code): \(message ?? "")")))
+        case .notImplemented:
+            complete(.failure(CaptureError(.notFound, "Flutter snapshot channel unavailable")))
+        case .invalid:
+            complete(.failure(CaptureError(.internal, "Invalid Flutter snapshot")))
+        }
+    }
+}
+
 enum FlutterSnapshotDecoder {
     static func decode(from data: Data, includeHidden: Bool) throws -> FlutterSnapshot {
         let payload: FlutterSnapshotPayload

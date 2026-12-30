@@ -62,6 +62,31 @@ private func payload(
 
 private let disabled = FlutterSourceTable(files: [], sites: [], byNode: [])
 
+@Test(arguments: [true, false])
+@MainActor
+func pendingSnapshotOnlyStopsWhenItsMountIsInvalidated(_ sameMount: Bool) async throws {
+    let token = NSObject()
+    let name = Notification.Name("MobileUseFlutterMountInvalidated")
+    let ctx = SnapshotContext(registry: NodeRegistry(continuing: nil), includeHidden: false)
+    var merged: String?
+    do {
+        _ = try await ctx.captureRoots {
+            ctx.deferReply({ complete in
+                let reply = FlutterSnapshotReply(token: token, invalidation: name, complete: complete)
+                NotificationCenter.default.post(name: name, object: sameMount ? token : NSObject())
+                reply.receive(.string("snapshot"))
+            }, decode: { (payload: String) in payload }, merge: { merged = $0 })
+            return []
+        }
+        #expect(!sameMount)
+        #expect(merged == "snapshot")
+    } catch let error as CaptureError {
+        #expect(sameMount)
+        #expect(error.code == .timeout)
+        #expect(merged == nil)
+    }
+}
+
 @Test func locatesSelfAndOnlyLocalAncestorsAcrossRepeatedSites() throws {
     let nodes = (1...4).map { row($0, parent: $0 == 1 ? nil : $0 - 1) }
     let table = FlutterSourceTable(files: ["app.dart", "framework.dart"], sites: [

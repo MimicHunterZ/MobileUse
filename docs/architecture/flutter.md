@@ -45,7 +45,7 @@ Flutter 3.47.6 的 Dart 注册器在用户 `main()` 前执行。[Dart 采集器]
 | 已就绪但采集超时 | 返回 `TIMEOUT`，丢弃迟到结果 |
 | 仅 Dart 热重启 | 原生插件可能继续保留旧的 `ready` 值，此路径尚未完成设备验证 |
 
-两端在请求发出和回填时核对宿主、引擎与引擎报告的 UI isolate ID。采集期间，宿主视图从窗口移除或从引擎解绑会使挂载失效。即使重新挂回原对象，本次采集也以 `TIMEOUT` 结束，避免将旧回包与新挂载混用。Android 按 FlutterView 监听窗口和引擎解绑。iOS 仅在模拟器 Debug 构建中，由插件的 Objective-C 桥跟踪 Flutter 宿主类的 `willMoveToWindow:` 与引擎的 `setViewController:`，窗口变动或重设控制器会更新关联标记。检查仅作用于正在采集的树，不修改已发布的冻结记录。
+两端在请求发出和回填时核对宿主、引擎与引擎报告的 UI isolate ID。采集期间，宿主视图从窗口移除或从引擎解绑会使挂载失效。即使重新挂回原对象，本次采集也以 `TIMEOUT` 结束，避免将旧回包与新挂载混用。Android 按 FlutterView 监听窗口和引擎解绑。iOS 仅在模拟器 Debug 构建中，由插件的 Objective-C 桥跟踪 Flutter 宿主类的 `willMoveToWindow:` 与引擎的 `setViewController:`。窗口变动或重设控制器时，桥清除挂载标记，通知仍在等待该标记的采集请求立即结束。销毁引擎可能丢弃未回复的消息。其他挂载和已发布的冻结记录保持不变。
 
 ## 3. Dart 子树
 
