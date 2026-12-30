@@ -5,6 +5,7 @@ import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { beforeEach, test } from "vitest";
 import { parseMobileUseJson } from "../shared/cli.ts";
+import { firstTap, markRecovery, record, variants } from "./delivery-probe.ts";
 import {
   checkedDiff,
   dataFile,
@@ -66,13 +67,11 @@ appTest("Demo", ["-scenario", "gestures"])(
   },
 );
 
-appTest("Lifecycle", []).for(["swipe", "gesture", "swipePhases", "gesturePhases"])(
+appTest("Lifecycle", []).for(variants)(
   "UIKit %s interruption, lock expiry and recovery",
   async (kind, { session, callbacks }) => {
     const { tree, mobileuse, pid, query, expand } = session;
     const pan = join(dirname(callbacks), `pan-${pid}`);
-    const trace = join(dirname(callbacks), `delivery-${pid}`);
-    rmSync(trace, { force: true });
     const expected: string[] = [];
     rmSync(pan, { force: true });
     let view = tree();
@@ -92,11 +91,8 @@ appTest("Lifecycle", []).for(["swipe", "gesture", "swipePhases", "gesturePhases"
     assert(expand(view, marker).tree[0].bounds.y < marker.bounds.y);
     view = tree();
     assert(node(view, "marker").bounds.y < marker.bounds.y);
-    const steps = ["cancel", "timeout", "unlock", "expiry", "disconnect"] as const;
-    const phases = [1, 4, 8, 12, 16, 19, 22, 26, 30, 35, 40, 50];
-    const sequence = kind.endsWith("Phases") ? phases.map(() => "cancel" as const) : steps;
-    for (const [index, action] of sequence.entries()) {
-      const offset = kind.endsWith("Phases") ? phases[index] : 0;
+    for (const action of ["cancel", "timeout", "unlock", "expiry", "disconnect"] as const) {
+      if (firstTap(kind) && action !== "cancel") break;
       const lock = (...args: string[]) => {
         session.lock = mobileuse("lock", "-d", device, ...args).lockId;
       };
@@ -124,8 +120,7 @@ appTest("Lifecycle", []).for(["swipe", "gesture", "swipePhases", "gesturePhases"
           await sleep(10);
         }
         if (action === "cancel") {
-          if (offset) await sleep(offset);
-          console.log("kill", kind, index, offset, pid, Date.now());
+          console.log("kill", kind, 0, 0, pid, Date.now());
           proc.kill();
         }
         if (action === "unlock") {
@@ -159,7 +154,7 @@ appTest("Lifecycle", []).for(["swipe", "gesture", "swipePhases", "gesturePhases"
       }
       const toggle = node(view, "toggle");
       const next = !toggle.state.checked;
-      const issued = Date.now();
+      const issued = markRecovery(kind, pid, callbacks);
       const tap = query("tap", ref(toggle));
       const replied = Date.now();
       assert.equal(tap.delivery, "sent", action);
@@ -171,31 +166,24 @@ appTest("Lifecycle", []).for(["swipe", "gesture", "swipePhases", "gesturePhases"
       const events = existsSync(callbacks) ? readFileSync(callbacks, "utf8") : "";
       expected.push(next ? "on" : "off");
       const detail = `${kind} after ${action}: frame=${captured.state.checked} tree=${current.state.checked} callbacks=${events}`;
-      console.log(
-        "recovery",
-        JSON.stringify({
+      record(
+        {
           kind,
           action,
-          index,
-          offset,
-          pid,
           issued,
           replied,
-          collected: Date.now(),
+          pid,
           point: tap.point,
           bounds: toggle.bounds,
           changed: delta.changed[ref(toggle)],
           detail,
-        }),
-      );
-      if (
+        },
+        callbacks,
         events !== expected.join("、") ||
-        captured.state.checked !== next ||
-        current.state.checked !== next ||
-        delta.changed[ref(toggle)]?.state?.checked !== next
-      ) {
-        console.log("incident", pid, readFileSync(trace, "utf8"));
-      }
+          captured.state.checked !== next ||
+          current.state.checked !== next ||
+          delta.changed[ref(toggle)]?.state?.checked !== next,
+      );
       assert.equal(events, expected.join("、"), detail);
       assert.equal(current.id, toggle.id, detail);
       assert.equal(current.state.checked, next, detail);
@@ -204,7 +192,6 @@ appTest("Lifecycle", []).for(["swipe", "gesture", "swipePhases", "gesturePhases"
       assert.equal(delta.changed[ref(toggle)]?.state?.checked, next, detail);
     }
     rmSync(pan);
-    console.log("delivery", pid, readFileSync(trace, "utf8"));
     rmSync(callbacks);
   },
 );

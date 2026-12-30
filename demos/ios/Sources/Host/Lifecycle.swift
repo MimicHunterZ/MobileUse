@@ -25,6 +25,13 @@ private final class DeliveryWindow: UIWindow {
             return "\(touch.phase.rawValue):\(point.x),\(point.y):\(view):\(touch.timestamp)"
         }
         let stamp = Date().timeIntervalSince1970 * 1000
+        if touches.contains(where: { $0.phase == .began && $0.location(in: self).y < 130 }) {
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent("backlog-\(getpid())")
+            if let value = try? String(contentsOf: file, encoding: .utf8), let ms = UInt32(value) {
+                traceInput("pause \(ms)")
+                usleep(ms * 1000)
+            }
+        }
         super.sendEvent(event)
         if !rows.isEmpty {
             let toggle = subviews.first?.subviews.compactMap { $0 as? UISwitch }.first

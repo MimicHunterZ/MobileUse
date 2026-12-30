@@ -35,8 +35,10 @@ async function holdDiscovery() {
 
 aroundEach<Lifecycle>((runTest, context) =>
   run("Lifecycle", [], async (session) => {
+    console.log("prior-app", session.pid, session.bundle, context.task.name, Date.now());
     context.session = session;
     await runTest();
+    console.log("prior-app-finished", session.pid, session.bundle, context.task.name, Date.now());
   }),
 );
 

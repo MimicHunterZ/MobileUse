@@ -1,5 +1,5 @@
 name: CI
-run-name: "AP - iOS 26 inspect UIKit touch delivery at single and two-finger cancellation"
+run-name: "AQ - iOS 26 prior lifecycle edits and first recovery tap on fresh app launches"
 
 on:
   # push:
@@ -47,7 +47,7 @@ jobs:
           node --input-type=module <<'NODE' | tee -a "$GITHUB_OUTPUT"
           import assert from 'node:assert/strict';
           import { workflowPlan } from './scripts/ci-changes.ts';
-          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/ios/swipe.e2e.ts"]);
+          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/ios/swipe.e2e.ts","e2e/ios/lifecycle.e2e.ts"]);
           assert.deepEqual(gate.jobs.map(j=>j.id),['ios-18-5-native','ios-26-0-native']); gate.jobs.splice(0,1); mac.splice(0,1); assert.deepEqual(mac.map(m=>m.id),['ios-26-0-native']); gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
           assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","simulator"]);
           for (const [key, value] of Object.entries({ ...checks, gate, mac, installed, apk })) console.log(key + '=' + JSON.stringify(value));
@@ -150,6 +150,7 @@ jobs:
           path: |
             artifacts/*/expected.json
             artifacts/*/coverage.json
+            artifacts/*/miss-*.png
             artifacts/*/timings.jsonl
           if-no-files-found: ignore
           overwrite: true
