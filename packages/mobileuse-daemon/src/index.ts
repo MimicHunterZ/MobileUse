@@ -25,7 +25,12 @@ export { ensureMobileUseHome, type MobileUsePaths, resolveMobileUsePaths } from 
 export { MobileUseDaemonServer, type MobileUseDaemonServerOptions } from "./server.ts";
 export { AppLink, type AppLinkOptions } from "./session/app-link.ts";
 export { type AppSummaryView, type ConnectedApp, Registry } from "./session/registry.ts";
-export { type FindCriteria, findNodes } from "./snapshot/find.ts";
+export {
+  type FindCriteria,
+  type FindMatchableNode,
+  findNodes,
+  matchesFindCriteria,
+} from "./snapshot/find.ts";
 export { RefSpace } from "./snapshot/ref-space.ts";
 export type { TreeSnapshot } from "./snapshot/snapshot-nodes.ts";
 export {

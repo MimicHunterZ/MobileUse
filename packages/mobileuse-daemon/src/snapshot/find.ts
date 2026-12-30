@@ -3,8 +3,12 @@ import { formatVisibilityMeta } from "../tree/tree-service.ts";
 import { walkTree } from "../tree/tree-walk.ts";
 
 export type FindCriteria = Pick<FindParams, "text" | "className" | "testId" | "exact">;
+export type FindMatchableNode = Pick<
+  RawNode,
+  "className" | "simpleName" | "text" | "hint" | "label" | "value" | "testId"
+>;
 
-function matchesText(node: RawNode, query: string, exact: boolean): boolean {
+function matchesText(node: FindMatchableNode, query: string, exact: boolean): boolean {
   const needle = exact ? query : query.toLowerCase();
   for (const field of [node.text, node.hint, node.label, node.value]) {
     if (field === undefined) continue;
@@ -13,7 +17,7 @@ function matchesText(node: RawNode, query: string, exact: boolean): boolean {
   return false;
 }
 
-function matches(node: RawNode, criteria: FindCriteria): boolean {
+export function matchesFindCriteria(node: FindMatchableNode, criteria: FindCriteria): boolean {
   if (criteria.className !== undefined) {
     if (node.className !== criteria.className && node.simpleName !== criteria.className)
       return false;
@@ -51,7 +55,7 @@ function toMatch(node: RawNode, parent: RawNode | undefined): FindMatch {
 export function findNodes(roots: readonly RawNode[], criteria: FindCriteria): FindMatch[] {
   const out: FindMatch[] = [];
   for (const { node, parent } of walkTree(roots)) {
-    if (matches(node, criteria)) out.push(toMatch(node, parent));
+    if (matchesFindCriteria(node, criteria)) out.push(toMatch(node, parent));
   }
   return out;
 }

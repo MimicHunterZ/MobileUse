@@ -9,7 +9,12 @@ import {
   matchesEvalError,
   matchesInputError,
 } from "@mimichunterz/mobileuse-protocol";
-import { MAX_RPC_TIMEOUT_MS, RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
+import {
+  MAX_RPC_TIMEOUT_MS,
+  RpcCancelledError,
+  RpcProtocolError,
+  RpcRemoteError,
+} from "@mimichunterz/mobileuse-rpc";
 import type { CommandArgs } from "./argv.ts";
 import { parseEval } from "./commands/eval.ts";
 import { parseFind } from "./commands/find.ts";
@@ -46,6 +51,27 @@ function receiptTimeout(deadlineMs: number, command: "Input" | "Eval") {
   return Math.min(remaining + 200, MAX_RPC_TIMEOUT_MS);
 }
 
+function raceSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    void promise.catch(() => {});
+    return Promise.reject(signal.reason);
+  }
+  const raced = Promise.withResolvers<T>();
+  const onAbort = () => raced.reject(signal.reason);
+  signal.addEventListener("abort", onAbort, { once: true });
+  promise.then(
+    (value) => {
+      signal.removeEventListener("abort", onAbort);
+      raced.resolve(value);
+    },
+    (error) => {
+      signal.removeEventListener("abort", onAbort);
+      raced.reject(error);
+    },
+  );
+  return raced.promise;
+}
+
 export class CommandSession {
   private readonly options: ConnectionOptions;
   private connection?: Promise<DaemonClient>;
@@ -55,17 +81,23 @@ export class CommandSession {
     this.options = options;
   }
 
+  get closedSignal(): AbortSignal {
+    return this.closed.signal;
+  }
+
   assertOpen(path?: RemotePath) {
     if (!this.closed.signal.aborted) return;
     const error = new RpcProtocolError("DISCONNECTED", "Command session is closed");
     throw path ? beforeSendFailure(path, error) : error;
   }
 
-  private async connect() {
+  private async connect(signal?: AbortSignal) {
     this.assertOpen();
+    signal?.throwIfAborted();
     this.connection ??= connectOrStartDaemon(this.options, this.closed.signal);
     try {
-      return (await this.connection).call;
+      const client = signal ? await raceSignal(this.connection, signal) : await this.connection;
+      return client.call;
     } finally {
       this.assertOpen();
     }
@@ -93,14 +125,21 @@ export class CommandSession {
     startedAt: number,
     onSent?: (receipt: InputErrorData | EvalErrorData) => void,
     consume?: LogConsumer,
+    signal?: AbortSignal,
   ) {
     const { path, timeoutMs } = args;
     const request = async <M extends DaemonMethodName>(
       method: M,
       query: DaemonParams<NoInfer<M>>,
     ) => {
-      const call = await this.connect();
-      return call(method, query, timeoutMs);
+      const call = await this.connect(signal);
+      signal?.throwIfAborted();
+      try {
+        return await call(method, query, timeoutMs, undefined, undefined, signal);
+      } catch (error) {
+        if (error instanceof RpcCancelledError && signal?.aborted) throw signal.reason;
+        throw error;
+      }
     };
     switch (path) {
       case "logs": {

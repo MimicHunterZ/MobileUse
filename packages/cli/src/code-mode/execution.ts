@@ -43,6 +43,11 @@ function inputReceipt({ ui, ...receipt }: InputResult) {
   return { ...receipt, ui: { kind: ui.kind, snapshotId: ui.snapshotId } };
 }
 
+export interface CallControl {
+  readonly signal?: AbortSignal;
+  readonly timeoutMs?: number;
+}
+
 export class Execution {
   private readonly pending = new Set<Promise<void>>();
   private readonly failures = new WeakMap<object, { code: ErrorCode; json: string | undefined }>();
@@ -55,7 +60,39 @@ export class Execution {
     this.defaults = defaults;
   }
 
-  async call<P extends RemotePath>(path: P, operands: readonly string[], options: ScriptOptions) {
+  get defaultTimeout(): string {
+    return this.defaults.timeout;
+  }
+
+  get closedSignal(): AbortSignal {
+    return this.session.closedSignal;
+  }
+
+  assertOpen(): void {
+    this.session.assertOpen();
+  }
+
+  validateTreeOptions(options: Record<string, unknown>): void {
+    scriptArgs("tree", [], options, this.defaults);
+  }
+
+  async track<T>(work: () => Promise<T>): Promise<T> {
+    const done = Promise.withResolvers<void>();
+    this.pending.add(done.promise);
+    try {
+      return await work();
+    } finally {
+      this.pending.delete(done.promise);
+      done.resolve();
+    }
+  }
+
+  async call<P extends RemotePath>(
+    path: P,
+    operands: readonly string[],
+    options: ScriptOptions,
+    control?: CallControl,
+  ) {
     this.session.assertOpen(path);
     const startedAt = Date.now();
     const index = this.nextIndex++;
@@ -67,11 +104,16 @@ export class Execution {
     let callbackFailed = false;
     try {
       const { args, logs } = this.parse(path, operands, options);
+      const effectiveArgs =
+        control?.timeoutMs !== undefined && control.timeoutMs < args.timeoutMs
+          ? { ...args, timeoutMs: control.timeoutMs }
+          : args;
       const result = await this.session.execute(
-        args,
+        effectiveArgs,
         startedAt,
         (data) => report({ command: path, status: "pending", data }),
         logs?.consume,
+        control?.signal,
       );
       if (logs?.failure) {
         callbackFailed = true;
@@ -86,7 +128,11 @@ export class Execution {
       });
       return result.data as CommandData<P>;
     } catch (cause) {
-      const rpc = callbackFailed ? undefined : toProtocolError(cause);
+      const aborted =
+        control?.signal?.aborted &&
+        cause === control.signal.reason &&
+        !(cause instanceof RpcProtocolError);
+      const rpc = callbackFailed || aborted ? undefined : toProtocolError(cause);
       const saved =
         typeof cause === "object" && cause !== null ? this.failures.get(cause) : undefined;
       const code = rpc?.code ?? saved?.code ?? "INTERNAL";

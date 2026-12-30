@@ -427,6 +427,57 @@ it("accepts per-command timeouts in script options", () => {
   expectTypeOf<NonNullable<Options>["timeout"]>().toEqualTypeOf<string | undefined>();
 });
 
+it("infers snapshot node and waitFor return types accurately", () => {
+  type TreeSnapshot = Awaited<ReturnType<MobileUse["tree"]>>;
+  type Node = TreeSnapshot["tree"][number];
+  expectTypeOf<Node["ref"]>().toEqualTypeOf<string>();
+  expectTypeOf<Node["parent"]>().toEqualTypeOf<Node | undefined>();
+  expectTypeOf<Node["children"]>().toEqualTypeOf<readonly Node[]>();
+  expectTypeOf<ReturnType<TreeSnapshot["find"]>>().toEqualTypeOf<Node[]>();
+  expectTypeOf<ReturnType<Node["find"]>>().toEqualTypeOf<Node[]>();
+  expectTypeOf<ReturnType<Node["closest"]>>().toEqualTypeOf<Node | undefined>();
+
+  const check = (api: MobileUse) => {
+    const waitBool = api.waitFor((s) => s.find({ testId: "loading" }).length === 0);
+    const waitNode = api.waitFor(async (s) => {
+      const [first] = s.find({ testId: "item" });
+      return first ?? false;
+    });
+    const waitMatches = api.waitFor((s) => s.find({ className: "Card" }));
+    expectTypeOf(waitBool).resolves.toEqualTypeOf<true>();
+    expectTypeOf(waitNode).resolves.toEqualTypeOf<Node>();
+    expectTypeOf(waitMatches).resolves.toEqualTypeOf<Node[]>();
+  };
+  expect(check).toBeTypeOf("function");
+});
+
+it("rejects invalid waitFor arguments before connecting", () => {
+  const script = `
+    const failures = []
+    for (const invoke of [
+      () => mobileuse.waitFor(),
+      () => mobileuse.waitFor("not-a-fn"),
+      () => mobileuse.waitFor(() => true, null),
+      () => mobileuse.waitFor(() => true, {}, {}),
+      () => mobileuse.waitFor(() => true, { timeout: 1000 }),
+      () => mobileuse.waitFor(() => true, { timeout: null }),
+      () => mobileuse.waitFor(() => true, { interval: 250 }),
+      () => mobileuse.waitFor(() => true, { interval: "0ms" }),
+      () => mobileuse.waitFor(() => true, { signal: {} }),
+      () => mobileuse.waitFor(() => true, { ref: undefined }),
+      () => mobileuse.waitFor(() => true, { unknownOption: true }),
+    ]) {
+      try {
+        await invoke()
+      } catch (error) {
+        failures.push(error.code)
+      }
+    }
+    return failures
+  `;
+  expect(run([script]).envelope.data).toEqual(Array(11).fill("INVALID_ARGS"));
+});
+
 it("rejects non-record options before inheriting a default input target", () => {
   const script = `
     async function target() { return { lock: "other", app: "com.example.other" } }
