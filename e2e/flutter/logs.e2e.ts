@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, onTestFailed } from "vitest";
 import { copyKotlin } from "../shared/kotlin.ts";
 import { history, listen } from "../shared/logs.ts";
 import { runDirectory } from "../shared/run.ts";
 import { startPhase } from "../shared/timing.ts";
 import { shell, simctl } from "./build.ts";
-import { app, catalog, device, ios, launch, mobileuse, target } from "./fixture.ts";
+import { app, catalog, device, ios, launch, mobileuse, open, target } from "./fixture.ts";
 import { captureFlutterTree } from "./wait.ts";
 
 afterAll(() => mobileuse?.close());
@@ -34,12 +34,21 @@ async function readHostLogs() {
   const scene = catalog.find((entry) => entry.id === "hybrid");
   if (!scene) throw new Error("Missing hybrid scene");
   if (!ios) copyKotlin(mobileuse);
-  const pid = await phase("flutter launch", () => launch(scene));
+  // Discovery can precede the first platform view. LLDB stops the host while evaluating.
+  const pid = await phase("flutter launch", async () =>
+    ios ? (await open(scene)).pid : launch(scene),
+  );
   const text = randomUUID();
   const stream = listen(mobileuse, ...target, "--text", text, "--timeout", ios ? "120s" : "45s");
   await phase("log stream ready", () => stream.ready());
+  if (ios) {
+    onTestFailed(() => {
+      const live = stream.records.filter((r) => r.pid === pid && r.message === text).length;
+      console.error(`NSLog ${pid} ${text} live=${live} archived=${sample().includes(text)}`);
+    });
+  }
   const expression = ios ? `NSLog("${text}")` : `android.util.Log.i("FlutterHost", "${text}")`;
-  await phase("native eval", () =>
+  const result = await phase("native eval", () =>
     mobileuse(
       "eval",
       ...target,
@@ -50,13 +59,14 @@ async function readHostLogs() {
       expression,
     ),
   );
+  if (ios) expect(result).toEqual({ thread: "worker", value: null });
   await expect
     .poll(() => stream.records, { timeout: 5000 })
     .toContainEqual(expect.objectContaining({ pid, app, message: text }));
   stream.child.kill();
   await stream.closed;
-  const sample = () =>
-    ios
+  function sample() {
+    return ios
       ? simctl(
           "spawn",
           device,
@@ -70,6 +80,7 @@ async function readHostLogs() {
           `processID == ${pid} AND eventMessage CONTAINS "${text}"`,
         )
       : shell("logcat", "-d", "-v", "raw", "-s", "FlutterHost:I");
+  }
   await phase("platform history", () => expect.poll(sample, { timeout: 15000 }).toContain(text));
   const records = await phase("CLI history", () =>
     history(mobileuse, ...target, "--since", "2m", "--text", text),
