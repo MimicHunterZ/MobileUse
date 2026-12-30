@@ -19,9 +19,13 @@ export let mobileuse: ReturnType<typeof createMobileUse>;
 export const target = ["--app", app];
 let pid: number;
 let file: string;
+let tempDirectory: string;
 
 beforeAll(() => {
   install();
+  tempDirectory = ios
+    ? join(simctl("get_app_container", device, app, "data"), "tmp")
+    : "code_cache";
   mobileuse = createMobileUse(ios ? {} : { android: { device, app } });
   mobileuse.env.MOBILEUSE_LOCK = mobileuse("lock", "-d", device).lockId;
 }, 600000);
@@ -63,6 +67,10 @@ export function runScenes(suite: "catalog" | "input") {
   return result;
 }
 
+export function appTempFile(name: string) {
+  return join(tempDirectory, name);
+}
+
 export async function launch(entry: Scenario) {
   const scene = entry.page ?? entry.id;
   if (ios) {
@@ -73,14 +81,13 @@ export async function launch(entry: Scenario) {
     );
     expect(response.startsWith(`${app}: `)).toBe(true);
     pid = Number(response.split(": ")[1]);
-    file = join(simctl("get_app_container", device, app, "data"), "tmp", `taps-${pid}`);
   } else {
     shell("am", "start", "-S", "-W", "--es", "scene", scene, "-n", `${app}/.MainActivity`);
     // API 24 can return from am start -W before pidof sees the new process.
     pid = Number(await vi.waitFor(() => shell("pidof", app), { timeout: 3000 }));
-    file = `code_cache/taps-${pid}`;
   }
   // PIDs can be reused across launches. Only this process's callbacks count.
+  file = appTempFile(`taps-${pid}`);
   if (ios) writeFileSync(file, "");
   else shell("run-as", app, "truncate", "-s", "0", file);
   await expect

@@ -4,64 +4,7 @@ import MobileUseProtocol
 #endif
 import UIKit
 
-struct GestureActions {
-    private(set) var kinds: [NodeActionKind] = []
-    private var longClick: LongClickActionParams?
-    private var drag: DragActionParams?
-    private var longPressDrag: LongPressDragActionParams?
-    private var swipe: SwipeActionParams?
-
-    var actionParams: ActionParams? {
-        guard longClick != nil || drag != nil || longPressDrag != nil || swipe != nil else { return nil }
-        return ActionParams(
-            longClick: longClick,
-            drag: drag,
-            longPressDrag: longPressDrag,
-            swipe: swipe
-        )
-    }
-
-    mutating func add(_ kind: NodeActionKind) {
-        switch kind {
-        case .longClick: addLongClick(nil)
-        case .drag: addDrag(nil)
-        case .longPressDrag: addLongPressDrag(nil)
-        case .swipe: addSwipe(nil)
-        default:
-            if !kinds.contains(kind) { kinds.append(kind) }
-        }
-    }
-
-    mutating func addLongClick(_ params: LongClickActionParams?) {
-        Self.merge(.longClick, params, kinds: &kinds, slot: &longClick)
-    }
-
-    mutating func addDrag(_ params: DragActionParams?) {
-        Self.merge(.drag, params, kinds: &kinds, slot: &drag)
-    }
-
-    mutating func addLongPressDrag(_ params: LongPressDragActionParams?) {
-        Self.merge(.longPressDrag, params, kinds: &kinds, slot: &longPressDrag)
-    }
-
-    mutating func addSwipe(_ params: SwipeActionParams?) {
-        Self.merge(.swipe, params, kinds: &kinds, slot: &swipe)
-    }
-
-    private static func merge<T: Equatable>(
-        _ kind: NodeActionKind,
-        _ value: T?,
-        kinds: inout [NodeActionKind],
-        slot: inout T?
-    ) {
-        if kinds.contains(kind) {
-            if slot != value { slot = nil }
-            return
-        }
-        kinds.append(kind)
-        slot = value
-    }
-
+extension GestureActions {
     @MainActor
     mutating func collect(_ gesture: UIGestureRecognizer, in view: UIView) {
         guard gesture.isEnabled,

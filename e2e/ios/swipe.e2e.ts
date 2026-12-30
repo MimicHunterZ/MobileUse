@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
-import { test } from "vitest";
+import { beforeEach, test } from "vitest";
 import { parseMobileUseJson } from "../shared/cli.ts";
 import {
   checkedDiff,
@@ -12,15 +13,32 @@ import {
   node,
   one,
   ref,
-  run,
+  type Session,
+  saved,
+  shareDevice,
   walk,
 } from "./fixture.ts";
 import { device } from "./host.ts";
 
-test("SwiftUI horizontal drag and vertical scroll", () =>
-  run("Demo", ["-scenario", "gestures"], async ({ tree, pid, bundle, query }) => {
-    const file = dataFile(device, bundle, `callbacks-${pid}`);
-    rmSync(file, { force: true });
+const run = shareDevice("test", "Demo", "Lifecycle");
+
+function appTest(host: string, args: string[]) {
+  return test.extend<{ session: Session; callbacks: string }>({
+    session: async ({ signal }, use) =>
+      run(host, args, (session) => {
+        signal.throwIfAborted();
+        return use(session);
+      }),
+    callbacks: async ({ session }, use) =>
+      use(dataFile(device, session.bundle, `callbacks-${session.pid}`)),
+  });
+}
+
+beforeEach<{ callbacks: string }>(({ callbacks }) => rmSync(callbacks, { force: true }));
+
+appTest("Demo", ["-scenario", "gestures"])(
+  "SwiftUI horizontal drag and vertical scroll",
+  async ({ session: { tree, query }, callbacks: file }) => {
     const firstRow = (view: Json) =>
       one(walk(view.tree).filter((n) => n.text === "内容 0")).bounds.y;
     const view = tree(),
@@ -45,13 +63,56 @@ test("SwiftUI horizontal drag and vertical scroll", () =>
     assert(["横拖", "横拖、纵拖"].includes(events) && after <= initial);
     assert(events.includes("纵拖") || after < initial);
     rmSync(file);
-  }));
-test.each(["swipe", "gesture"])("UIKit %s interruption, lock expiry and recovery", (kind) =>
-  run("Lifecycle", [], async (session) => {
-    const { tree, mobileuse, bundle, pid, query, expand } = session;
-    const pan = dataFile(device, bundle, `pan-${pid}`);
+  },
+);
+
+const timeoutMs = 1500;
+const interruptions = { timeout: "TIMEOUT", unlock: "LOCK_REQUIRED", disconnect: "DISCONNECTED" };
+
+function checkInterruption(action: keyof typeof interruptions, body: string) {
+  const { error, meta } = JSON.parse(body);
+  assert.equal(error.code, interruptions[action], body);
+  assert.equal(error.data.delivery, "unknown", body);
+  if (action !== "timeout" || error.data.release !== "unknown") {
+    assert.equal(error.data.release, "confirmed", body);
+    return;
+  }
+  // A local RPC timeout also reports unknown but carries no device receipt.
+  assert.equal(error.message, "Input deadline exceeded while awaiting the device receipt", body);
+  assert(meta.ms >= timeoutMs + 100, body);
+}
+
+appTest("Lifecycle", []).for(["swipe", "gesture"])(
+  "UIKit %s interruption, lock expiry and recovery",
+  async (kind, { session, callbacks }) => {
+    const { tree, mobileuse, pid, query, expand } = session;
+    const pan = join(dirname(callbacks), `pan-${pid}`);
+    const expected = ["ended"];
+    const readEvents = () => readFileSync(callbacks, "utf8");
     rmSync(pan, { force: true });
     let view = tree();
+    function tapControl(id: "confirm" | "toggle", baseline: Json, step: string) {
+      const control = node(view, id);
+      const target = ref(control);
+      const field = id === "confirm" ? "selected" : "checked";
+      const next = !control.state[field];
+      const tap = query("tap", target);
+      assert.equal(tap.delivery, "sent", step);
+      assert.equal(tap.target, target, step);
+      const delta = checkedDiff(tap, baseline);
+      const captured = node(saved(delta), id);
+      view = tree();
+      const current = node(view, id);
+      const events = readEvents();
+      expected.push(id === "confirm" ? "button" : next ? "on" : "off");
+      const detail = `${kind} ${step}: frame=${captured.state[field]} tree=${current.state[field]} callbacks=${events}`;
+      assert.equal(events, expected.join("、"), detail);
+      assert.equal(current.id, control.id, detail);
+      assert.equal(current.state[field], next, detail);
+      assert.equal(captured.id, control.id, detail);
+      assert.equal(captured.state[field], next, detail);
+      assert.equal(delta.changed[target]?.state?.[field], next, detail);
+    }
     const scroll = () =>
       ref(
         one(
@@ -68,6 +129,7 @@ test.each(["swipe", "gesture"])("UIKit %s interruption, lock expiry and recovery
     assert(expand(view, marker).tree[0].bounds.y < marker.bounds.y);
     view = tree();
     assert(node(view, "marker").bounds.y < marker.bounds.y);
+    assert.equal(readEvents(), expected.join("、"));
     for (const action of ["cancel", "timeout", "unlock", "expiry", "disconnect"] as const) {
       const lock = (...args: string[]) => {
         session.lock = mobileuse("lock", "-d", device, ...args).lockId;
@@ -87,7 +149,7 @@ test.each(["swipe", "gesture"])("UIKit %s interruption, lock expiry and recovery
               "[[[0,0.35,0.9],[3000,0.35,0.1]],[[0,0.65,0.9],[3000,0.65,0.1]]]",
               ...session.target,
             ];
-      if (action === "timeout") args.push("--timeout", "1500ms");
+      if (action === "timeout") args.push("--timeout", `${timeoutMs}ms`);
       let baseline = view;
       const proc = mobileuse.start(...args);
       const stdout = text(proc.stdout);
@@ -116,23 +178,22 @@ test.each(["swipe", "gesture"])("UIKit %s interruption, lock expiry and recovery
           assert(data.delivery === "sent" && data.target === scroll());
           baseline = checkedDiff(data, view);
         } else if (action !== "cancel") {
-          const { error } = JSON.parse(body);
-          assert.equal(
-            error.code,
-            { timeout: "TIMEOUT", unlock: "LOCK_REQUIRED", disconnect: "DISCONNECTED" }[action],
-          );
-          assert(error.data.delivery === "unknown" && error.data.release === "confirmed");
+          checkInterruption(action, body);
         }
       } finally {
         if (proc.exitCode === null && !proc.killed) proc.kill();
       }
-      const toggle = node(view, "toggle");
-      const delta = checkedDiff(query("tap", ref(toggle)), baseline);
-      assert.notEqual(delta.changed[ref(toggle)].state.checked, toggle.state.checked);
+      expected.push("ended");
+      // Cancelling the CLI leaves no receipt. A busy iOS 26 switch can miss even a standalone tap.
+      if (action === "cancel") {
+        tapControl("confirm", baseline, "cancel delivery");
+        assert.equal(node(view, "toggle").state.checked, false);
+        baseline = view;
+      }
+      tapControl("toggle", baseline, action);
       if (action === "disconnect") assert.notEqual(helperPid(mobileuse, device), helper);
-      view = tree();
-      assert.notEqual(node(view, "toggle").state.checked, toggle.state.checked);
     }
     rmSync(pan);
-  }),
+    rmSync(callbacks);
+  },
 );

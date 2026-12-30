@@ -1,16 +1,11 @@
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
-import { beforeAll, test } from "vitest";
+import { test } from "vitest";
 import { runDirectory } from "../shared/run.ts";
 import { measure } from "../shared/timing.ts";
-import { checkedDiff, type Item, one, ref, run, type Session } from "./fixture.ts";
-import { device, install } from "./host.ts";
+import { checkedDiff, type Item, one, ref, type Session, shareDevice } from "./fixture.ts";
 
-// Prebuild and install SwiftPM hosts under hookTimeout so cold CI builds do not trip testTimeout.
-beforeAll(() => {
-  install(device, "LocateScene");
-  install(device, "Locate");
-});
+const run = shareDevice("suite", "LocateScene", "Locate");
 
 function locate(s: Session, item: Item, ...options: string[]) {
   const result = s.query("locate", ref(item), ...options);

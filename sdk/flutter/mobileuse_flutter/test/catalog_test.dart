@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 // Also exercise the SDK widgets on Flutter versions with separate UI packages.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
@@ -28,6 +29,39 @@ void main() {
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMessageHandler(snapshotChannelName, null);
+  });
+
+  testWidgets('a swipe must cross the drag threshold before long press', (
+    tester,
+  ) async {
+    final calls = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: GestureDetector(
+          key: const ValueKey('row'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => calls.add('tap'),
+          onLongPress: () => calls.add('long'),
+          onHorizontalDragEnd: (_) => calls.add('horizontal'),
+        ),
+      ),
+    );
+    final row = tagged(await capture(tester), 'row');
+    expect(row['actions'], containsAll(['click', 'longClick']));
+    final bounds = row['bounds'];
+    final point = Offset(
+      bounds['x'] + bounds['width'] / 2,
+      bounds['y'] + bounds['height'] / 2,
+    );
+    await tester.tapAt(point);
+    for (final delta in [-1, 1]) {
+      final gesture = await tester.startGesture(point);
+      await tester.pump(kLongPressTimeout + Duration(milliseconds: delta));
+      await gesture.moveBy(const Offset(100, 0));
+      await tester.pump(Duration(milliseconds: 100 - delta));
+      await gesture.up();
+    }
+    expect(calls, ['tap', 'horizontal', 'long']);
   });
 
   testWidgets(

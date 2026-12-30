@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readTimings } from "../e2e/shared/timing.ts";
 import type { Gate } from "./ci-changes.ts";
 import { type Evidence, saveEvidence, verifyJob } from "./ci-evidence.ts";
 
@@ -51,6 +52,7 @@ if (!job) {
     );
     execFileSync("python3", ["-B", "scripts/ci-instrumentation.py"], { stdio: "inherit" });
   }
+  const { CI_SWIFT_SNIPPET, CI_DART_SNIPPET } = process.env;
   const runs = [];
   for (const [index, batch] of job.batches.entries()) {
     const plan = join(directory, `batch-${index}.json`);
@@ -62,21 +64,21 @@ if (!job) {
       stdio: "inherit",
       env: {
         ...process.env,
+        // Each snippet starts fresh Kotlin and D8 JVMs, which exit before C2 pays off.
+        ...(batch.app === "android" &&
+          batch.suites.includes("eval") && { JDK_JAVA_OPTIONS: "-XX:TieredStopAtLevel=1" }),
         MOBILEUSE_E2E_RECEIPT: receipt,
         MOBILEUSE_E2E_IOS_RUNTIME: batch.platform === "ios" ? runtime : undefined,
-        // Only reuse the host built by a completed batch in this very job.
-        MOBILEUSE_SKIP_FLUTTER_IOS_BUILD:
-          batch.app === "flutter" &&
-          batch.platform === "ios" &&
-          job.batches[index - 1]?.app === "flutter"
-            ? "1"
-            : undefined,
       },
     });
     runs.push(JSON.parse(readFileSync(receipt, "utf8")));
   }
+  const { MOBILEUSE_E2E_IOS_BUILDS: builds } = process.env;
   const evidence: Evidence = {
     id,
+    ...(builds && { buildTimings: readTimings(builds) }),
+    ...(CI_SWIFT_SNIPPET === "success" && { swiftSnippet: true }),
+    ...(CI_DART_SNIPPET === "success" && { dartSnippet: true }),
     revision,
     runtime,
     ...(CI_IOS_BRIDGE === "success" && { iosBridge: true }),

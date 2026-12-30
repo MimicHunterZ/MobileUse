@@ -8,8 +8,18 @@ final class Lifecycle: UIResponder, UIApplicationDelegate {
     private let toggle = UISwitch(frame: CGRect(x: 20, y: 80, width: 50, height: 30))
     private let field = UITextField(frame: CGRect(x: 20, y: 130, width: 240, height: 40))
     private let scroll = UIScrollView(frame: CGRect(x: 20, y: 200, width: 240, height: 160))
+    private var events: [String] = []
+
+    private func record(_ event: String) {
+        events.append(event)
+        saveCallbacks(events)
+    }
 
     @objc private func recordPan(_ pan: UIPanGestureRecognizer) {
+        if pan.state == .ended && pan.numberOfTouches == 0 {
+            record("ended")
+            return
+        }
         guard pan.state == .began else { return }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("pan-\(getpid())")
         try! Data().write(to: file, options: .atomic)
@@ -23,6 +33,18 @@ final class Lifecycle: UIResponder, UIApplicationDelegate {
         let root = UIViewController()
         root.view.backgroundColor = .systemBackground
         toggle.accessibilityIdentifier = "toggle"
+        toggle.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            record(toggle.isOn ? "on" : "off")
+        }, for: .valueChanged)
+        let button = UIButton(type: .system)
+        button.frame = CGRect(x: 142, y: 80, width: 100, height: 28)
+        button.accessibilityIdentifier = "confirm"
+        button.setTitle("Confirm", for: .normal)
+        button.addAction(UIAction { [weak self, weak button] _ in
+            button?.isSelected = true
+            self?.record("button")
+        }, for: .touchUpInside)
         field.accessibilityIdentifier = "field"
         field.text = "Draft"
         field.borderStyle = .roundedRect
@@ -37,6 +59,7 @@ final class Lifecycle: UIResponder, UIApplicationDelegate {
         }, for: .editingDidEndOnExit)
         scroll.addSubview(marker)
         root.view.addSubview(toggle)
+        root.view.addSubview(button)
         root.view.addSubview(field)
         root.view.addSubview(scroll)
         window.rootViewController = root

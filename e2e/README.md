@@ -39,6 +39,8 @@ CI 使用 `--plan FILE` 传递一个宿主的一组测试。例如把下列 JSON
 
 执行器在同一宿主环境中收集真实注册项，逐个比较 `expected.json` 与 `results.json` 的文件名、完整用例名和通过状态。CI 摘要和 `coverage.json` 单列每套的通过、失败、跳过、缺失与重复数量。宿主、设备、运行系统或执行集合不匹配时，CI 拒绝这份结果。失败作业保留已生成的清单、计数和阶段耗时 7 天。
 
+调整[日常检查范围](../docs/development.md#ci-检查范围)时，对照原用例的输入、预期和独立观测。主机用例直接调用生产代码。例如 [SwiftUI 规则](../sdk/ios/Tests/MobileUseUIKitTests/SwiftUIRulesTests.swift)使用系统修饰器的类型名，[日志测试](../packages/mobileuse-daemon/test/fixtures/)读取系统原始记录。样本应保留系统版本和来源。平台采集、实际触摸、回调、调试器和断连仍由对应宿主验证。新增跨运行时用例时，同步核对[定向名单](../scripts/ci-matrix.ts)和[分流测试](../scripts/ci-matrix.test.ts)。
+
 三个平台共用 `catalog` 套件。运行 `pnpm e2e android --list`、`pnpm e2e ios --list` 或 `pnpm e2e flutter --platform ios --list` 可查看该平台支持的 `--case`，无需构建或连接设备。`pnpm review` 使用相同的选择方式。`--suite` 选择套件，`--test` 按 Vitest 测试名正则筛选。
 
 | Demo | 场景清单 | 界面入口 | 报告用例 |
@@ -74,6 +76,8 @@ Android instrumentation 与完整目录报告共用[独立标记](../demos/andro
 ## 设备日志
 
 用 `pnpm e2e android --suite logs` 和 `pnpm e2e ios --suite logs` 分别安装独立的无 SDK 测试应用。用 Logcat 和 `log show` 核对退出前的记录、进程归属、多行错误、产生时间、筛选和 Code Mode 回调。Flutter 使用 `pnpm e2e flutter --platform android --suite logs` 或 `pnpm e2e flutter --platform ios --suite logs`，通过原生求值写入可独立核对的宿主日志。实时监听测试在就绪后通过同一把锁点击 Android 按钮或发送模拟器 HOME，核对新增回调，并检查超时、取消、管道关闭与解锁时的平台进程。启动用例覆盖已运行目标、Android 启动异常、iOS 并发启动、长行、终端排空和 Flutter 标准流。实测结果见[按需设备日志验收](../docs/research/on-demand-logs.md)。
+
+Flutter iOS [宿主日志](flutter/logs.e2e.ts)先用混排页面的真实快照确认原生控件已挂载，再启动实时流。第一条求值仍在 LLDB 附着时由工作线程同步调用 `NSLog`。用例分别检查求值回执、实时记录、系统归档和 CLI 历史。同步求值中断时日志可能已写入，失败时单独核对写入结果，不重发求值。
 
 ## 应用内求值
 
@@ -112,7 +116,9 @@ MOBILEUSE_E2E_GRADLE_9=/path/to/gradle-9.6.0/bin/gradle pnpm e2e android --suite
 
 ## iOS 源码定位
 
-`pnpm e2e ios --suite locate --device "$UDID"` 构建 Locate 和 LocateScene 两个独立宿主。需要 Python 3 和 Xcode 自带的 SwiftSyntax、ibtool、atos。[定位套件](ios/locate.e2e.ts)通过真实 CLI 验证 WindowGroup 内直接声明的控件、同名按钮、跨查询复用和替换后的引用失效、条件分支、列表重排与滚动、嵌套调用、Storyboard、重复实例化的 XIB、损坏和缺失的标记以及 UIKit 创建行。[身份套件](ios/identity.e2e.ts) 单独验证 SwiftUI 控件重建、旧号拒发和回调次数。可在同一轮用 `--suite locate --suite identity` 复用 Locate 宿主。构建参数与用户接入见 [iOS SDK](../sdk/ios/README.md#源码定位)。
+`pnpm e2e ios --suite locate --device "$UDID"` 构建 Locate 和 LocateScene 两个独立宿主。需要 Python 3 和 Xcode 自带的 SwiftSyntax、ibtool、atos。[定位套件](ios/locate.e2e.ts)通过真实 CLI 验证 WindowGroup 内直接声明的控件、同名按钮、跨查询复用和替换后的引用失效、条件分支、列表重排与滚动、嵌套调用、Storyboard、重复实例化的 XIB、损坏和缺失的标记以及 UIKit 创建行。[身份套件](ios/identity.e2e.ts)单独验证 SwiftUI 控件重建、旧号拒发和回调次数。
+
+同一轮可用 `--suite locate --suite identity` 复用 Locate 宿主。每个套件分别启动守护进程并持有设备锁。每条用例独立启动应用，核对进程和 SDK 连接，结束时终止应用并确认连接消失。构建参数与用户接入见 [iOS SDK](../sdk/ios/README.md#源码定位)。
 
 ## Flutter 源码定位
 
@@ -153,9 +159,15 @@ pnpm e2e android --device emulator-5554
 
 ## 自定义手势验收
 
+SwiftUI 点击和滑动套件各启动一个守护进程，每条用例重新启动应用，核对进程和 SDK 连接，终止后确认连接消失。点击套件持有同一把设备锁。滑动套件逐例取锁、释放，显式解锁或锁到期后核对重新取得的锁，避免上一条用例的短期锁影响下一条。
+
 [Android 输入用例](android/input.e2e.ts)验证原控件移动后的实时定位、从控件外开始、后段越界零输入、旧引用失效和多组触摸的采集次数。[测试程序](shared/scoped-adb.mjs)通过真实 adb 延迟下发 `continue`，核对超时后的按下次数。分别在组间 `idle` 后、最终 `sent` 转发前后暂停，核对换锁时的回执、界面观察结果和下一条命令的排队顺序。
 
 [SwiftUI 用例](ios/swiftui-tap.e2e.ts)验证错峰抬起后下一组双指缩放的实际回调。[UIKit 用例](ios/swipe.e2e.ts)在滚动开始后验证取消、超时、换锁和辅助进程退出时的释放与后续点击。
+
+应用在拖动结束且触点数归零时记录 `ended`。每次恢复都要求此事件恰好出现一次，且早于后续点击回调。应用回调与辅助程序确认可以先后到达。显式解锁和辅助进程断开要求 `release=confirmed`。超时也检查确认。只有守护进程明确报告仍在等待设备回执，且耗尽时限及[额外 100 毫秒确认时间](../packages/mobileuse-daemon/src/input/input-execution.ts)，才接受 `release=unknown`。CLI 自身等待 RPC 超时、缺少结束信号、提前报告未知、点击先发生均失败。[主机测试](../packages/mobileuse-daemon/src/input/tracks.test.ts)分别检查及时和延迟确认时的回执及设备队列顺序。
+
+iOS 26 的系统开关在主线程积压按下和抬起事件时可能不触发回调，即使此前没有滑动。终止 CLI 时没有操作回执，因此先通过引用点击普通按钮，核对 `touchUpInside`、按钮选中且开关仍关闭，再直接点击开关。超时、显式解锁、锁到期和辅助进程退出后仍直接点击开关。单指和双指用例各自核对五次 `valueChanged`，顺序为开、关、开、关、开。每次点击都核对目标、回调顺序、快照、差异和随后重新采集的状态，失败立即退出。
 
 [Flutter 多指场景](flutter/input.e2e.ts)分别记录指针编号、时间、位置和缩放旋转回调，用于核对两端宿主的多指轨迹和中断清理。各入口按顺序执行，使用已启动的测试设备。
 
@@ -189,6 +201,8 @@ pnpm e2e android --device emulator-5554 --suite input
 
 滑动用例通过应用的子项取消记录、手势回调和滚动位移核对实际效果。iOS 的 `multi` 套件还验证旋转前的旧引用、横屏斜线终点和重启恢复，会重启两台测试模拟器。
 
+Flutter iOS 的横滑检查失败时，日志按触点列出系统事件时间和 Flutter 处理时间。两列以本次按下为起点，单位为微秒。配合应用回调可区分移动事件本身较晚和事件到达应用较晚。应用收到抬起或取消后才写入本次记录，中途退出时日志只保留此前已结束的手势。
+
 ```bash
 pnpm e2e android --device emulator-5554 --suite touch
 pnpm e2e ios --device "$UDID" --suite swipe
@@ -207,6 +221,8 @@ pnpm e2e flutter --platform ios --device "$UDID" --suite input --test drag
 
 iOS 日常回归使用原生 Demo 和独立的无 SDK 日志宿主，覆盖会话、控件、混排、布局、手势和目录场景。依赖独立启动方式、窗口配置或进程生命周期的套件单独执行。单机可选 `--suite startup`、`geometry`、`occlusion`、`pages`、`lifecycle` 或 `swipe`。其中 `swipe` 同时验证 SwiftUI 和传统 AppDelegate 的中断处理。Flutter Android 的 `release` 只检查构建产物，无需设备。
 
+[生命周期套件](ios/lifecycle.e2e.ts)每条用例单独准备和清理宿主。应用发现取消测试在模拟器发现范围内临时监听一个空闲的本机端口，收到连接后再取消排队请求和正在执行的发现。采集中取消通过暂停并恢复当前应用验证。用例内的前后台切换、重启、旧引用拒绝仍受测试时限约束。
+
 ```sh
 pnpm e2e ios --suite input --device "$UDID"
 pnpm e2e ios --suite reconnect --device "$UDID"
@@ -217,6 +233,31 @@ pnpm e2e flutter --platform android --suite release
 ```
 
 iOS 的 `multi` 需要两台已启动的 3 倍屏模拟器，会重启两台设备。`package` 只用一台，不重启。`isolation` 另需一台已安装 Android 原生示例的设备。`--full` 在日常回归之外加入当前平台的这些专项套件。Compose 版本对照见[兼容性验证](../docs/research/ui-input.md#compose-与-androidview-引用点击验证)，Flutter 链接方式见[设备验收](#flutter-双端设备与发布验收)。
+
+### Flutter 双引擎切换
+
+[双引擎输入](flutter/input.e2e.ts)在点击 A 后销毁 B，创建延迟 11 秒初始化的 C。要单独验证采集与解绑重叠，在 iOS 的 `dual` 页面用 `tree` 取得 `dual-A` 和 `dual-B` 各自的文本引用。同一设备的命令串行执行，两次 `eval` 都在安排好回调后立即返回。
+
+1. 用 `eval --library main.dart @B` 绑定 B 的引用。用 `addPersistentFrameCallback` 在接下来的 15 秒持续调用 `WidgetsBinding.instance.scheduleFrame()`，并主动调度第一帧。
+2. 用 `eval --library main.dart @A` 绑定 A 的引用。注册定时器，等到应用临时目录出现约定的信号文件，再取消定时器并调用一次 `channel.invokeMethod<void>('restart')`。
+3. 发送 `tree` 请求，在客户端写出请求后创建信号文件。若 B 在回复前离开窗口，采集应立即报告 `Flutter host changed during capture`。C 未就绪时检查 `NOT_FOUND`，就绪后核对 A 的引用保持不变、B 的旧引用失效。
+
+### 新启动的模拟器与旧协议 SDK
+
+准备两台测试模拟器。A 安装当前 SDK 的应用，B 单独安装使用旧协议的应用。B 关机时先执行 `mobileuse devices`，确认守护进程只发现 A。再启动 B 和两端应用，等待两个应用进入前台。此时保持原守护进程，在首次应用扫描前不再枚举设备。
+
+```sh
+mobileuse apps -d "$A" &
+first=$!
+mobileuse apps -d "$B" &
+second=$!
+wait "$first"
+status_b=0
+wait "$second" || status_b=$?
+test "$status_b" -eq 6
+```
+
+A 只列出当前应用。B 必须返回 `PROTOCOL_MISMATCH`，冲突记录中的 UDID、应用标识和 PID 应与 B 的启动结果一致。再单独查询 B，冲突应相同。并发查询返回空列表、将冲突归到 A 或登记被拒绝的应用都算失败。
 
 ## Flutter 双端设备与发布验收
 

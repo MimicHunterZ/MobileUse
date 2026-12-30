@@ -5,31 +5,6 @@ import MobileUseProtocol
 import SwiftUI
 import UIKit
 
-extension GestureTree {
-    func collect(into result: inout GestureActions) {
-        switch self {
-        case .tap(let tap) where tap.count == 1: result.add(.click)
-        case .tap(let tap) where tap.count == 2: result.add(.doubleClick)
-        case .longPress(let press):
-            result.addLongClick(LongClickActionParams(minimumDurationMs: press.seconds * 1000))
-        case .drag(let drag):
-            result.addDrag(DragActionParams(minimumDistance: drag.minimumDistance))
-        case .pinch: result.add(.pinch)
-        case .rotate: result.add(.rotate)
-        case .sequence(let group):
-            guard group.children.count == 2, case .longPress(let press) = group.children[0],
-                  case .drag(let drag) = group.children[1] else { return }
-            result.addLongPressDrag(LongPressDragActionParams(
-                minimumDurationMs: press.seconds * 1000,
-                minimumDistance: drag.minimumDistance
-            ))
-        case .exclusive(let group):
-            for child in group.children { child.collect(into: &result) }
-        case .tap, .simultaneous, .physicalButtonPress, .unknown: break
-        }
-    }
-}
-
 extension GestureBinding {
     var acceptsTouch: Bool {
         if case .physicalButtonPress = tree { return false }
@@ -43,6 +18,7 @@ protocol HitShapeModifier {
 }
 
 extension _ContentShapeModifier: HitShapeModifier {
+    @MainActor
     func hitPath(in bounds: CGRect, view: UIView, screen: UIScreen, clip: CGRect) -> HitPath {
         var elements: [HitPathElement] = []
         func coords(_ points: CGPoint...) -> [Double] {
@@ -128,20 +104,8 @@ private func gestureTree(_ value: Any) -> GestureTree {
 @MainActor
 func gestureBinding(_ value: Any, gesture: any Gesture) -> GestureBinding {
     let name = _typeName(type(of: value), qualified: false)
-    let priority: GesturePriority
-    if name.hasSuffix(", HighPriorityGestureCombiner>") || name.hasPrefix("HighPriorityGestureModifier<") {
-        priority = .high
-    } else if name.hasSuffix(", SimultaneousGestureCombiner>") || name.hasPrefix("SimultaneousGestureModifier<") {
-        priority = .simultaneous
-    } else if name.hasSuffix(", DefaultGestureCombiner>") {
-        priority = .default
-    } else if #unavailable(iOS 26), name.hasPrefix("AddGestureModifier<") {
-        // Before the combiner type, the modifier itself identifies priority.
-        // iOS 18 also stores a gesture name, independent of priority.
-        priority = .default
-    } else {
-        priority = .unknown
-    }
+    let beforeIOS26 = if #unavailable(iOS 26) { true } else { false }
+    let priority = gesturePriority(name, beforeIOS26: beforeIOS26)
     let mask = (SwiftUIReflection.field(value, "gestureMask") as? GestureMask)?.rawValue
     return GestureBinding(priority: priority, mask: mask.map(Int64.init), tree: gestureTree(gesture))
 }

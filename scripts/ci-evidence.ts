@@ -24,8 +24,11 @@ export interface Evidence {
   runtime: string;
   device?: string;
   runs: Receipt[];
+  buildTimings?: unknown[];
   instrumentation: boolean;
   iosBridge?: boolean;
+  swiftSnippet?: boolean;
+  dartSnippet?: boolean;
 }
 export function saveEvidence(evidence: Evidence) {
   const directory = "artifacts/ci";
@@ -79,7 +82,10 @@ export function verifyJob(job: DeviceJob, evidence: Evidence) {
 
 export function verifyCI(
   gate: Gate,
-  needs: Record<string, { result: string; outputs?: { bridge?: string } }>,
+  needs: Record<
+    string,
+    { result: string; outputs?: { bridge?: string; swiftSnippet?: string; dartSnippet?: string } }
+  >,
   evidence: Evidence[],
   revision: string,
 ) {
@@ -96,14 +102,19 @@ export function verifyCI(
       `Unexpected job result: ${job}`,
     );
   }
-  const bridgeOwners = evidence.filter((item) => item.iosBridge === true).map((item) => item.id);
-  const { ios } = needs;
-  if (ios?.outputs?.bridge === "success") bridgeOwners.push("ios");
-  assert.deepEqual(
-    bridgeOwners,
-    gate.iosBridge ? [gate.iosBridge] : [],
-    "Missing, duplicate or misplaced Swift bridge compilation",
-  );
+  for (const [step, host, output] of [
+    ["swiftSnippet", "mac-host", "swiftSnippet"],
+    ["dartSnippet", "mac-host", "dartSnippet"],
+    ["iosBridge", "ios", "bridge"],
+  ] as const) {
+    const owners = evidence.filter((item) => item[step] === true).map((item) => item.id);
+    if (needs[host]?.outputs?.[output] === "success") owners.push(host);
+    assert.deepEqual(
+      owners,
+      gate[step] ? [gate[step]] : [],
+      `Missing, duplicate or misplaced ${output} compilation`,
+    );
+  }
   const expected = [
     ...gate.jobs.map((job) => job.id),
     ...gate.versions.map((version) => `flutter-${version}`),

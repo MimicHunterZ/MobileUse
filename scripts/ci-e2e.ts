@@ -13,6 +13,7 @@ const android = under("android"),
   flutter = under("flutter");
 const logs: SuiteId[] = ["android/logs", "ios/logs", "flutter/logs"];
 const evalSuites: SuiteId[] = ["android/eval", "ios/eval", "flutter/eval"];
+const iosWithNodes = ios.filter((id) => id !== "ios/startup" && id !== "ios/logs");
 const androidEval: SuiteId[] = ["android/eval", "flutter/eval", "flutter/logs"];
 
 // Unlike a platform flag, a shared fixture can have consumers in different hosts.
@@ -32,6 +33,8 @@ const consumers: Record<string, SuiteId[]> = {
   "e2e/ios/tap.ts": ["ios/input", "ios/reconnect", "ios/multi"],
   "e2e/ios/dual.ts": ["ios/multi", "ios/isolation", "ios/input", "ios/reconnect"],
   "e2e/ios/wire.ts": ["ios/mixed", "ios/lifecycle"],
+  "e2e/ios/nodes.ts": iosWithNodes,
+  "e2e/ios/fixture.ts": iosWithNodes.filter((id) => id !== "ios/eval"),
   "e2e/ios/interactions.ts": ["ios/catalog", "ios/swiftui-tap"],
   "e2e/ios/catalog.ts": ["ios/catalog"],
   "e2e/ios/PathCheck.swift": ["ios/catalog"],
@@ -111,6 +114,39 @@ export function isCodeMode(path: string) {
   return /^packages\/cli\/src\/(code-mode\/|(commands|definitions)\/run\.ts$)/.test(path);
 }
 
+export function isInputPlanning(path: string) {
+  return (
+    /^packages\/cli\/src\/(commands\/input|definitions\/(gestures|input))\.ts$/.test(path) ||
+    /^packages\/mobileuse-daemon\/src\/input\/(input-display|input-gesture|swipe|tap-point|tracks)\.ts$/.test(
+      path,
+    )
+  );
+}
+
+export function inputCommand(path: string) {
+  if (path === "packages/mobileuse-daemon/src/input/doubletap.ts") return "doubletap";
+  if (
+    /^packages\/mobileuse-daemon\/(src\/input\/track-progress\.ts|native\/(indigo-gesture\.m|MobileUseGesture\.java))$/.test(
+      path,
+    )
+  )
+    return "gesture";
+  return undefined;
+}
+
+export function isSwiftEval(path: string) {
+  return (
+    /^packages\/mobileuse-daemon\/src\/eval\/(ios|swift|lldb-dap)\.ts$/.test(path) ||
+    path === "sdk/ios/Sources/MobileUseTransport/EvalEncoder.swift"
+  );
+}
+
+export function isDartEval(path: string) {
+  return /^packages\/mobileuse-daemon\/src\/eval\/(dart|flutter(-(bridge|frontend|kernel|toolchain|vm))?)\.ts$/.test(
+    path,
+  );
+}
+
 export function isDocumentation(path: string) {
   return /^((AGENTS|GLOSSARY|README|README\.zh-CN)\.md|docs\/.+\.md|(sdk\/(android|ios|flutter)|e2e(\/[^/]+)*)\/README\.md)$/.test(
     path,
@@ -142,15 +178,30 @@ function targets(path: string): SuiteId[] | "full" {
   if (Object.hasOwn(consumers, path)) return consumers[path] ?? [];
   if (path.endsWith(".e2e.ts")) return "full";
   if (isDocumentation(path)) return [];
+  // codegen:check compares every generated file byte for byte. Changed outputs
+  // select their own SDK checks. The target list and check entry point stay full.
   if (
-    /^(scripts\/ci-|protocol\/|packages\/protocol\/|packages\/rpc\/src\/(?!.*\.test\.ts$))/.test(
+    /^(packages|scripts|e2e|protocol)\/.*\.test\.ts$/.test(path) ||
+    /^protocol\/codegen\/((swift|kotlin|templates)\/|(check-method-names|emit-dart|ir|plan|stream|templates)\.ts$)/.test(
       path,
     )
   )
+    return [];
+  if (/^(scripts\/ci-|protocol\/|packages\/protocol\/|packages\/rpc\/src\/)/.test(path))
     return "full";
   if (
-    /^(packages|scripts|e2e)\/.*\.test\.ts$/.test(path) ||
-    /^packages\/cli\/src\/(argv|help|exit-codes|output|skill)\.ts$/.test(path) ||
+    isInputPlanning(path) ||
+    /^packages\/mobileuse-daemon\/src\/logs\/(android-logcat|ios-events)\.ts$/.test(path) ||
+    /^packages\/cli\/src\/(commands\/find|definitions\/tree)\.ts$/.test(path) ||
+    /^packages\/mobileuse-daemon\/src\/(snapshot\/(changes|find)|tree\/tree-diff)\.ts$/.test(
+      path,
+    ) ||
+    /^packages\/cli\/src\/(argv|help|exit-codes|output|skill|(commands|definitions)\/eval)\.ts$/.test(
+      path,
+    ) ||
+    /^packages\/mobileuse-daemon\/src\/eval\/(comments|swift-parser|dart-parser|check-snippets)\.ts$/.test(
+      path,
+    ) ||
     /^packages\/cli\/native\/(build-log-pipe\.sh|log-pipe\.c)$/.test(path) ||
     /^scripts\/skills\//.test(path) ||
     /^packages\/[^/]+\/test\//.test(path) ||
@@ -184,7 +235,7 @@ function targets(path: string): SuiteId[] | "full" {
   if (/^scripts\/npm-/.test(path)) return ["ios/package"];
   if (path.startsWith("demos/ios/")) {
     if (path.endsWith("/Controls.swift")) return ["ios/controls", "ios/catalog"];
-    if (path.endsWith("/Lifecycle.swift")) return ["ios/lifecycle"];
+    if (path.endsWith("/Lifecycle.swift")) return ["ios/lifecycle", "ios/swipe", "ios/multi"];
     if (path.endsWith("/Locate.swift") || path.includes("/Locate/")) return ["ios/locate"];
     if (path.endsWith("/Mixed.swift")) return ["ios/mixed", "ios/eval"];
     if (path.endsWith("/Occlusion.swift")) return ["ios/occlusion", "ios/geometry"];
@@ -278,6 +329,8 @@ function targets(path: string): SuiteId[] | "full" {
   if (path.startsWith("sdk/android/")) return [...android, ...flutter];
   if (/^sdk\/ios\/locate\/|\/SourceLocation\.swift$/.test(path))
     return ["ios/locate", "ios/identity"];
+  if (/^sdk\/ios\/Sources\/MobileUseUIKit\/(GestureRules|SwiftUITextFormat)\.swift$/.test(path))
+    return [];
   if (/^sdk\/ios\/Sources\/MobileUseUIKit\/SwiftUI/.test(path))
     return [
       "ios/identity",
@@ -307,11 +360,17 @@ function targets(path: string): SuiteId[] | "full" {
       "flutter/catalog",
     ];
   if (
-    /^sdk\/ios\/Sources\/MobileUseTransport\/(MobileUseEvalBridge|EvalEncoder|SessionObjects)\.swift$/.test(
+    isSwiftEval(path) ||
+    /^sdk\/ios\/Sources\/MobileUseTransport\/(MobileUseEvalBridge|SessionObjects)\.swift$/.test(
       path,
     )
   )
     return ["ios/eval", "flutter/eval", "flutter/logs"];
+  if (/^sdk\/ios\/Sources\/MobileUseTransport\/(JsonTree|JsonStreamWriter)\.swift$/.test(path))
+    return [];
+  // Console has no SDK. The startup probe only observes the link and launch mask, without RPC.
+  if (path === "sdk/ios/Sources/MobileUseTransport/GeneratedTransport.swift")
+    return [...iosWithNodes, ...flutter];
   // Core owns the bootstrap reference, creation stacks, UI and Eval interfaces.
   // The Console host links none of these, and helper restarts exercise the CLI.
   if (path === "sdk/ios/Sources/MobileUseCore/MobileUseCore.swift")
@@ -376,10 +435,8 @@ function targets(path: string): SuiteId[] | "full" {
     if (file === "native/console.c") return ["ios/logs", "flutter/logs", "ios/package"];
     if (/^(logs\/|(commands|definitions)\/logs\.|log-pipe)/.test(file)) return logs;
     if (isAndroidEval(path)) return androidEval;
-    if (/^eval\/(ios|swift|lldb-dap)\./.test(file))
-      return ["ios/eval", "flutter/eval", "flutter/logs"];
-    if (/^eval\/(dart|flutter)/.test(file)) return ["flutter/eval", "flutter/input"];
-    if (/^(eval\/|(commands|definitions)\/eval\.)/.test(file)) return evalSuites;
+    if (isDartEval(path)) return ["flutter/eval", "flutter/input", "flutter/logs"];
+    if (file.startsWith("eval/")) return evalSuites;
     if (/^discovery\/adb-/.test(file))
       return [
         "android/forwards",
@@ -398,6 +455,22 @@ function targets(path: string): SuiteId[] | "full" {
         "ios/logs",
         "flutter/catalog",
       ];
+    const command = inputCommand(path);
+    if (command === "doubletap")
+      return [
+        "android/input",
+        "ios/catalog",
+        "ios/package",
+        "flutter/input",
+        "flutter/locate",
+        "flutter/run-input",
+      ];
+    if (command === "gesture") {
+      const side = nativeSide(path);
+      if (side === "android") return ["android/input", "flutter/input"];
+      const hosts: SuiteId[] = ["ios/package", "ios/swipe", "ios/swiftui-tap", "flutter/input"];
+      return side === "ios" ? hosts : ["android/input", ...hosts];
+    }
     if (file.startsWith("input/adb-") || isAndroidTouchHelper(path))
       return input.filter((id) => !id.startsWith("ios/"));
     if (/^(input\/simulator-|native\/(indigo|orientation))/.test(file))
@@ -446,9 +519,8 @@ export function nativeSide(path: string) {
   )
     return "android";
   if (
-    /^src\/(logs\/ios|input\/simulator-|discovery\/simctl-|eval\/(ios|swift|lldb-dap)|snapshot\/ios-symbols)/.test(
-      file,
-    ) ||
+    isSwiftEval(path) ||
+    /^src\/(logs\/ios|input\/simulator-|discovery\/simctl-|snapshot\/ios-symbols)/.test(file) ||
     /^native\/(console|indigo|orientation)/.test(file)
   )
     return "ios";

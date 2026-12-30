@@ -1,5 +1,5 @@
 import { CloneType, Kind, KindGuard, type TSchema, Type, TypeRegistry } from "@sinclair/typebox";
-import { TypeCompiler } from "@sinclair/typebox/compiler";
+import { type TypeCheck, TypeCompiler } from "@sinclair/typebox/compiler";
 import {
   GestureBindingSchema,
   JsonValueSchema,
@@ -26,6 +26,18 @@ function compile<T extends TSchema>(schema: T) {
   return TypeCompiler.Compile(copy);
 }
 
+// Short-lived CLI processes use only a few of the message schemas.
+export function compileMessage<T extends TSchema>(
+  schema: T,
+): Pick<TypeCheck<T>, "Check" | "Schema"> {
+  let compiled: TypeCheck<T> | undefined;
+  const get = () => (compiled ??= compile(schema));
+  return {
+    Check: (value) => get().Check(value),
+    Schema: () => get().Schema(),
+  };
+}
+
 const checks = new Map<string, (value: unknown) => boolean>();
 TypeRegistry.Set<TSchema>(
   "MobileUse.Iterative",
@@ -34,7 +46,7 @@ TypeRegistry.Set<TSchema>(
 
 // Compile one level of each recursive schema, then validate every descendant with the same check.
 function register(schema: TSchema, children: (node: object) => unknown[]) {
-  const member = compile(schema);
+  const member = compileMessage(schema);
   checks.set(String(schema.$id), (root) => {
     const pending = [root];
     while (pending.length) {
@@ -67,5 +79,3 @@ export const gestureNode = register(GestureBindingSchema.properties.tree, gestur
 for (const schema of [RawNodeSchema, PageNodeSchema]) {
   register(schema, (node: { children?: unknown[] }) => node.children ?? []);
 }
-
-export { compile as compileMessage };

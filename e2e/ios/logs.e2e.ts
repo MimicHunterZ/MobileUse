@@ -82,15 +82,14 @@ it("separates historical identities when two bundles share the same executable",
   }
   // Keep the original launch in scope through all installs and archive scans.
   const started = Date.now();
-  const filters = (pid: number) => [
+  const filters = (...pids: number[]) => [
     "--timeout",
     "90s",
     "--since",
     `${Date.now() - started + 30_000}ms`,
     "--tag",
     "Auth",
-    "--text",
-    `Console-${pid} error`,
+    ...pids.flatMap((pid) => ["--text", `Console-${pid} error`]),
   ];
   install(first, "Console.app");
   const old = await start(first);
@@ -104,16 +103,7 @@ it("separates historical identities when two bundles share the same executable",
   expect(history(cli, "--pid", String(old), ...filters(old))).toEqual(removed);
 
   const b = await start(second);
-  const both = history(
-    cli,
-    "--app",
-    first,
-    "--app",
-    second,
-    ...filters(old),
-    "--text",
-    `Console-${b} error`,
-  );
+  const both = history(cli, "--app", first, "--app", second, ...filters(old, b));
   expect(both).toMatchObject([
     { app: first, pid: old },
     { app: second, pid: b },
@@ -121,13 +111,12 @@ it("separates historical identities when two bundles share the same executable",
 
   install(first, "Renamed.app");
   const a = await start(first);
-  expect(history(cli, "--app", first, ...filters(a))).toMatchObject([{ app: first, pid: a }]);
-  expect(history(cli, "--app", first, ...filters(b))).toEqual([]);
+  const renamed = history(cli, "--app", first, ...filters(a, b));
+  expect(renamed).toMatchObject([{ app: first, pid: a }]);
   expect(history(cli, "--app", second, ...filters(b))).toMatchObject([{ app: second, pid: b }]);
   sim("uninstall", device, second);
   installed.delete(second);
-  expect(history(cli, "--app", first, ...filters(old))).toEqual(removed);
-  expect(history(cli, "--app", first, ...filters(a))).toMatchObject([{ app: first, pid: a }]);
+  expect(history(cli, "--app", first, ...filters(old, a))).toEqual([...removed, ...renamed]);
 }, 300_000);
 
 it("delivers the HOME background callback after readiness without replaying startup", async () => {

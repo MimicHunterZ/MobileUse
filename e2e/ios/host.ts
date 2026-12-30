@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { MobileUse } from "../shared/cli.ts";
 
-import { oncePerRun, runDirectory, selectedDevice } from "../shared/run.ts";
+import { oncePerRun, prepareOnce, runDirectory, selectedDevice } from "../shared/run.ts";
 import { measure, startPhase } from "../shared/timing.ts";
 export const device = selectedDevice();
 const demoRoot = join(import.meta.dirname, "../../demos/ios");
@@ -16,13 +16,17 @@ export function output(command: string, ...args: string[]) {
 export function sim(...args: string[]) {
   return output("xcrun", "simctl", ...args);
 }
+export function dataFile(device: string, bundle: string, name: string) {
+  return join(sim("get_app_container", device, bundle, "data"), "tmp", name);
+}
 export function build(host: string, variant = "debug", startup = false) {
   const linked = variant === "debug",
     config = variant === "release" ? "release" : "debug";
   const scratch = join(BUILD, startup ? "startup" : linked ? "suite" : variant);
   const app = join(scratch, `${host}.app`),
     bundle = `io.github.mimichunterz.mobileuse.${host.toLowerCase()}`;
-  oncePerRun([host, variant, startup].join("-"), () => {
+  const { MOBILEUSE_E2E_IOS_BUILDS: builds = runDirectory() } = process.env;
+  prepareOnce(builds, [host, variant, startup].join("-"), () => {
     const sdk = output("xcrun", "--sdk", "iphonesimulator", "--show-sdk-path");
     const sources =
       (host === "Locate" || host === "LocateScene") && linked

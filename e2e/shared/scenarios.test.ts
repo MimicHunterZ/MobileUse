@@ -38,6 +38,10 @@ test.each(["android", "ios"] as const)(
     for (const paths of [
       [],
       ["packages/cli/src/code-mode/execution.ts"],
+      ["packages/mobileuse-daemon/src/input/doubletap.ts"],
+      ["packages/mobileuse-daemon/src/input/track-progress.ts"],
+      ["packages/mobileuse-daemon/src/eval/lldb-dap.ts"],
+      ["packages/mobileuse-daemon/src/eval/flutter.ts"],
       ["sdk/android/mobileuse-compose/src/main/kotlin/ComposeProvider.kt"],
       ["e2e/ios/PathCheck.swift"],
     ]) {

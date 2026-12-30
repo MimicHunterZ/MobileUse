@@ -8,6 +8,7 @@ import { copyKotlin } from "../shared/kotlin.ts";
 import { projectDir, shell, simctl } from "./build.ts";
 import {
   app,
+  appTempFile,
   catalog,
   device,
   flatten,
@@ -41,14 +42,10 @@ function scenario(id: string): Scenario {
 
 function resumeSignal(pid: number) {
   const signal = `resume-${pid}`;
-  // Locate the container before eval so releasing a blocked isolate never
-  // waits for simctl while the daemon is waiting for the pin release.
-  const file = ios
-    ? join(simctl("get_app_container", device, app, "data"), "tmp", signal)
-    : undefined;
+  const file = appTempFile(signal);
   function resume() {
-    if (file) writeFileSync(file, "");
-    else shell("run-as", app, "touch", `code_cache/${signal}`);
+    if (ios) writeFileSync(file, "");
+    else shell("run-as", app, "touch", file);
   }
   return { signal, resume };
 }
@@ -373,20 +370,16 @@ it("supports --library cross-library access, obj_ handle chaining across short c
     data: { execution: "not_started" },
   });
 
-  const largeRes = mobileuse(...evalArgs, "'A' * 98304");
-  expect(typeof largeRes.value).toBe("string");
-  expect((largeRes.value as string).length).toBe(98304);
-  expect((largeRes.value as string).startsWith("AAAA")).toBe(true);
-  expect((largeRes.value as string).endsWith("AAAA")).toBe(true);
-
-  const edgeRes = mobileuse(
+  const { value } = mobileuse(
     ...evalArgs,
     `
       final cyclic = <Object?>[];
       cyclic.add(cyclic);
       final k1 = Object();
       final k2 = Object();
-      return {
+      Object? cur = 7;
+      for (var i = 0; i < 5000; i++) { cur = <Object?>[cur]; }
+      return ['A' * 98304, cur, {
         "safeMax": 9007199254740991,
         "unsafePos": 9007199254740992,
         "unsafeNeg": -9007199254740992,
@@ -396,10 +389,12 @@ it("supports --library cross-library access, obj_ handle chaining across short c
         "intMap": {1: "one", 2: "two"},
         "sameToStringMap": {k1: "first", k2: "second"},
         "cyclic": cyclic,
-      };
+      }];
       `,
   );
-  expect(edgeRes.value).toMatchObject({
+  const [large, deep, edges] = value;
+  expect(large).toBe("A".repeat(98304));
+  expect(edges).toMatchObject({
     safeMax: 9007199254740991,
     unsafePos: "9007199254740992",
     unsafeNeg: "-9007199254740992",
@@ -416,14 +411,10 @@ it("supports --library cross-library access, obj_ handle chaining across short c
     ],
     cyclic: [{ handle: expect.stringMatching(/^obj_[a-f0-9]{32}$/), type: "List<Object?>" }],
   });
-  const pairHandles = edgeRes.value.sameToStringMap as Array<[{ handle: string }, string]>;
+  const pairHandles = edges.sameToStringMap as Array<[{ handle: string }, string]>;
   expect(pairHandles[0]?.[0].handle).not.toBe(pairHandles[1]?.[0].handle);
 
-  const deepRes = mobileuse(
-    ...evalArgs,
-    "Object? cur = 7; for (var i = 0; i < 5000; i++) { cur = <Object?>[cur]; } return cur;",
-  );
-  let node: unknown = deepRes.value;
+  let node: unknown = deep;
   for (let i = 0; i < 5000; i++) {
     expect(Array.isArray(node)).toBe(true);
     node = (node as unknown[])[0];
@@ -524,15 +515,25 @@ async function checkNativeRouting() {
     ),
   ).toMatchObject({ code: "INVALID_ARGS", data: { execution: "not_started" } });
 
+  let nativeHandle: string;
   if (ios) {
     // Start the cold debugger with the async file. Its body runs after
     // detach, before we exercise synchronous reads in the suspended host.
     expect(mobileuse(...evalArgs, "--file", swiftFile)).toEqual({ thread: "worker", value: app });
-    expect(mobileuse(...evalArgs, nativeRef, "(self as? UILabel)?.text")).toEqual({
+    const label = mobileuse(
+      ...evalArgs,
+      nativeRef,
+      "[(self as? UILabel)?.text as Any, self as Any]",
+    );
+    expect(label).toEqual({
       target: nativeRef,
       thread: "main",
-      value: "iOS / Native host",
+      value: [
+        "iOS / Native host",
+        { type: expect.stringMatching(/UILabel$/), handle: expect.stringMatching(/^obj_/) },
+      ],
     });
+    nativeHandle = label.value[1].handle;
     expect(mobileuse(...evalArgs, "--runtime", "native", "Bundle.main.bundleIdentifier")).toEqual({
       thread: "worker",
       value: app,
@@ -549,9 +550,9 @@ async function checkNativeRouting() {
     expect(nativeEval.target).toBe(nativeRef);
     expect(nativeEval.thread).toBe("main");
     expect(typeof nativeEval.value).toBe("string");
+    nativeHandle = mobileuse(...evalArgs, nativeRef, "self").value.handle;
   }
 
-  const nativeHandle = mobileuse(...evalArgs, nativeRef, "self").value.handle as string;
   expect(nativeHandle).toMatch(/^obj_[a-f0-9]{32}$/);
   expect(
     mobileuse(...evalArgs, "--runtime", "flutter", `{'handle':'${nativeHandle}','type':'View'}`),

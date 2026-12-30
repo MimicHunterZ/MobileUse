@@ -73,7 +73,7 @@ callSuspend(page, rename, "bob", 200L)
 
 ### iOS 模拟器原生
 
-开发机需有 Xcode 的 `lldb-dap`。若已有调试器附着，返回 `DEVICE_BUSY`，待该会话结束再求值。`app` 是 `UIApplication.shared`。`self` 的类型为 `AnyObject?`，省略目标时为 `nil`。可绑定仍挂载的 UIView、UIWindow、适配器子对象、无障碍元素和存活的 UIViewController。没有原生实例的 SwiftUI 虚拟节点返回 `UNSUPPORTED`，改选有实例的目标。
+开发机需有 Xcode 的 `lldb-dap`。守护进程默认通过 `xcrun` 查找。需要固定工具链时，在启动守护进程前将 `MOBILEUSE_LLDB_DAP` 设为可执行文件的绝对路径。若已有调试器附着，返回 `DEVICE_BUSY`，待该会话结束再求值。`app` 是 `UIApplication.shared`。`self` 的类型为 `AnyObject?`，省略目标时为 `nil`。可绑定仍挂载的 UIView、UIWindow、适配器子对象、无障碍元素和存活的 UIViewController。没有原生实例的 SwiftUI 虚拟节点返回 `UNSUPPORTED`，改选有实例的目标。
 
 ```sh
 mobileuse eval --runtime native 'Bundle.main.bundleIdentifier'

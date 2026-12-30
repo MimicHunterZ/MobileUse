@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import {
   isAndroidTouchHelper,
   isDocumentation,
+  isInputPlanning,
   isKotlinToolchain,
   planE2E,
   unmappedSuites,
@@ -33,6 +34,7 @@ function affected(path: string): readonly Check[] {
       "scripts/skills",
       "packages/cli/native",
     ) ||
+    isInputPlanning(path) ||
     isKotlinToolchain(path) ||
     ["packages/cli/src/skill.ts", "scripts/npm-check.ts", "scripts/npm-android.ts"].includes(path)
   )
@@ -133,14 +135,39 @@ export function workflowPlan(paths: string[]) {
   const apk = plan.jobs.filter((job) => job.runtime === "offline").map(({ id }) => ({ id }));
   const android = plan.jobs.some((job) => job.id === "android-device");
   const flutter = checks.dart || checks.flutter_android;
+  const flutterAar =
+    checks.flutter_android ||
+    paths.some(
+      (path) =>
+        affected(path).includes("dart") &&
+        !/^sdk\/flutter\/(mobileuse_flutter|ui_packages_test)\/test\//.test(path),
+    );
+  const both =
+    plan.full ||
+    paths.some((path) =>
+      /^packages\/mobileuse-daemon\/src\/eval\/(check-snippets|comments)\.ts$/.test(path),
+    );
+  const flutterMac = mac.find((row) => row.flutter)?.id;
+  const compileOn = flutterMac ?? "mac-host";
+  const swiftSnippet =
+    both ||
+    paths.some((path) => /^packages\/mobileuse-daemon\/src\/eval\/swift(-parser)?\.ts$/.test(path))
+      ? compileOn
+      : null;
+  const dartSnippet =
+    both ||
+    paths.some((path) => /^packages\/mobileuse-daemon\/src\/eval\/dart(-parser)?\.ts$/.test(path))
+      ? compileOn
+      : null;
   const required = {
     changes: true,
     typescript: !checks.docs_only,
     android: checks.android,
     ios: checks.ios,
-    "flutter-aar": flutter,
+    "flutter-aar": flutterAar,
     flutter,
-    "mac-host": checks.darwin || checks.tarball,
+    "mac-host":
+      checks.darwin || checks.tarball || swiftSnippet === "mac-host" || dartSnippet === "mac-host",
     "android-device": android,
     apk: apk.length > 0,
     simulator: mac.length > 0,
@@ -148,10 +175,12 @@ export function workflowPlan(paths: string[]) {
   };
   const gate = {
     required,
+    swiftSnippet,
+    dartSnippet,
     jobs: plan.jobs,
     // Reuse the Flutter SDK already installed for iOS E2E whenever possible.
     // A Swift-only change must still compile the bridge without booting iOS.
-    iosBridge: checks.ios_bridge ? (mac.find((row) => row.flutter)?.id ?? "ios") : null,
+    iosBridge: checks.ios_bridge ? (flutterMac ?? "ios") : null,
     versions: required.flutter ? flutterVersions : [],
     unmapped: unmappedSuites(paths).length,
   };
@@ -166,6 +195,12 @@ function report(paths: string[], workflow: ReturnType<typeof workflowPlan>) {
   const lines = [
     `**${scope}**`,
     "",
+    ...(workflow.gate.swiftSnippet
+      ? [`Swift Eval compilation on \`${workflow.gate.swiftSnippet}\``, ""]
+      : []),
+    ...(workflow.gate.dartSnippet
+      ? [`Dart Eval compilation on \`${workflow.gate.dartSnippet}\``, ""]
+      : []),
     ...(workflow.gate.iosBridge
       ? [`Swift bridge compilation: \`${workflow.gate.iosBridge}\``, ""]
       : []),

@@ -13,7 +13,7 @@ private final class FlutterAttachment {
     private(set) weak var host: UIView?
     private weak var controller: FlutterViewController?
     private weak var engine: FlutterEngine?
-    private let token: NSObject
+    let token: NSObject
     let isolateId: String?
 
     init(host: UIView, controller: FlutterViewController, engine: FlutterEngine) {
@@ -94,6 +94,40 @@ private final class FlutterNodeHandle: SourceLocatedHandle {
     }
 }
 
+// Destroying the engine can discard a pending platform message without a reply.
+private final class SnapshotReply: NSObject, Sendable {
+    private let complete: @Sendable (Result<String, Error>) -> Void
+
+    init(token: NSObject, complete: @escaping @Sendable (Result<String, Error>) -> Void) {
+        self.complete = complete
+        super.init()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(invalidated), name: .MobileUseFlutterMountInvalidated, object: token
+        )
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func invalidated(_ notification: Notification) {
+        complete(.failure(CaptureError(.timeout, "Flutter host changed during capture")))
+    }
+
+    func receive(_ reply: FlutterChannelReply) {
+        switch reply {
+        case .string(let payload):
+            complete(.success(payload))
+        case .error(let code, let message):
+            complete(.failure(CaptureError(.internal, "Flutter \(code): \(message ?? "")")))
+        case .notImplemented:
+            complete(.failure(CaptureError(.notFound, "Flutter snapshot channel unavailable")))
+        case .invalid:
+            complete(.failure(CaptureError(.internal, "Invalid Flutter snapshot")))
+        }
+    }
+}
+
 @MainActor
 final class FlutterProvider: NodeProvider {
     static let shared = FlutterProvider()
@@ -126,18 +160,7 @@ final class FlutterProvider: NodeProvider {
         let hostId = ctx.registry.idFor(host)
         let includeHidden = ctx.includeHidden
         ctx.deferReply({ complete in
-            requestSnapshot { reply in
-                switch reply {
-                case .string(let payload):
-                    complete(.success(payload))
-                case .error(let code, let message):
-                    complete(.failure(CaptureError(.internal, "Flutter \(code): \(message ?? "")")))
-                case .notImplemented:
-                    complete(.failure(CaptureError(.notFound, "Flutter snapshot channel unavailable")))
-                case .invalid:
-                    complete(.failure(CaptureError(.internal, "Invalid Flutter snapshot")))
-                }
-            }
+            requestSnapshot(SnapshotReply(token: attachment.token, complete: complete).receive)
         }, decode: { (json: String) in
             try FlutterSnapshotDecoder.decode(from: Data(json.utf8), includeHidden: includeHidden)
         }, merge: { snapshot in

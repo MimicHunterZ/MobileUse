@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import type { GestureTracks, InputParams } from "@mimichunterz/mobileuse-protocol";
 import { expect, it } from "vitest";
 import { LockManager } from "../lock-manager.ts";
@@ -21,16 +22,21 @@ function request(tracks: GestureTracks) {
   return { action: "gesture", tracks, deadlineMs: 10000 } as const satisfies InputParams;
 }
 
-it("preserves expiry before the first DOWN even after the recovery contact was announced", async () => {
-  const locks = new LockManager();
-  const { lockId } = locks.acquire("device");
-  const input = request([
+const hold = prepareTracks(
+  request([
     [
       [0, 320, 810],
       [900, 320, 810],
     ],
-  ]);
-  const plan = prepareTracks(input, screen, undefined, quantize);
+  ]),
+  screen,
+  undefined,
+  quantize,
+);
+
+it("preserves expiry before the first DOWN even after the recovery contact was announced", async () => {
+  const locks = new LockManager();
+  const { lockId } = locks.acquire("device");
   const result = executeInput(
     locks,
     { lock: lockId, deadlineMs: Date.now() + 5000 },
@@ -39,7 +45,7 @@ it("preserves expiry before the first DOWN even after the recovery contact was a
     async () => ({
       checkBeforeSend: () => locks.authorize(lockId, "device"),
       async send({ onSubmit, signal }) {
-        const progress = new TrackProgress(plan).start(onSubmit());
+        const progress = new TrackProgress(hold).start(onSubmit());
         progress.receive("contacts [80788,[0,320,810]]");
         locks.release({ lockId });
         return progress.finish("expired", signal);
@@ -51,6 +57,45 @@ it("preserves expiry before the first DOWN even after the recovery contact was a
     data: { delivery: "not_sent" },
   });
 });
+
+it.each(["confirmed", "unknown"])(
+  "reports release=%s at timeout and queues input until release",
+  async (release) => {
+    const locks = new LockManager();
+    const { lockId: lock } = locks.acquire("device");
+    const params = { lock, deadlineMs: Date.now() + 5000 };
+    const signal = new AbortController().signal;
+    const allowRelease = Promise.withResolvers<void>();
+    const order: string[] = [];
+    const result = executeInput(locks, params, 100, signal, async () => ({
+      checkBeforeSend: () => locks.authorize(lock, "device"),
+      async send({ onSubmit, signal }) {
+        const progress = new TrackProgress(hold).start(onSubmit());
+        progress.receive("contacts [80788,[0,320,810]]");
+        await once(signal, "abort");
+        if (release === "unknown") await allowRelease.promise;
+        order.push("released");
+        return progress.finish("released", signal);
+      },
+    }));
+    const next = locks.enqueueLocked(params, signal, async () => order.push("next"));
+    try {
+      await expect(result).rejects.toMatchObject({
+        code: "TIMEOUT",
+        message:
+          release === "unknown"
+            ? "Input deadline exceeded while awaiting the device receipt"
+            : "Input deadline exceeded",
+        data: { delivery: "unknown", release },
+      });
+      if (release === "unknown") expect(order).toEqual([]);
+    } finally {
+      allowRelease.resolve();
+      await next;
+    }
+    expect(order).toEqual(["released", "next"]);
+  },
+);
 
 it("uses one full, unclipped bound for all segments including outside starts and holds", () => {
   const input = request([

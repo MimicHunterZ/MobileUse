@@ -45,7 +45,7 @@ Flutter 3.47.6 的 Dart 注册器在用户 `main()` 前执行。[Dart 采集器]
 | 已就绪但采集超时 | 返回 `TIMEOUT`，丢弃迟到结果 |
 | 仅 Dart 热重启 | 原生插件可能继续保留旧的 `ready` 值，此路径尚未完成设备验证 |
 
-两端在请求发出和回填时核对宿主、引擎与引擎报告的 UI isolate ID。采集期间，宿主视图从窗口移除或从引擎解绑会使挂载失效。即使重新挂回原对象，本次采集也以 `TIMEOUT` 结束，避免将旧回包与新挂载混用。Android 按 FlutterView 监听窗口和引擎解绑。iOS 仅在模拟器 Debug 构建中，由插件的 Objective-C 桥跟踪 Flutter 宿主类的 `willMoveToWindow:` 与引擎的 `setViewController:`，窗口变动或重设控制器会更新关联标记。检查仅作用于正在采集的树，不修改已发布的冻结记录。
+两端在请求发出和回填时核对宿主、引擎与引擎报告的 UI isolate ID。采集期间，宿主视图从窗口移除或从引擎解绑会使挂载失效。即使重新挂回原对象，本次采集也以 `TIMEOUT` 结束，避免将旧回包与新挂载混用。Android 按 FlutterView 监听窗口和引擎解绑。iOS 仅在模拟器 Debug 构建中，由插件的 Objective-C 桥跟踪 Flutter 宿主类的 `willMoveToWindow:` 与引擎的 `setViewController:`。窗口变动或重设控制器时，桥清除挂载标记，通知仍在等待该标记的采集请求立即结束。销毁引擎可能丢弃未回复的消息。其他挂载和已发布的冻结记录保持不变。
 
 ## 3. Dart 子树
 
@@ -161,7 +161,7 @@ sequenceDiagram
 编译失败或执行中断时，守护进程通过 `runtime.flutterRelease` 释放待执行的闭包或结束等待。iOS 应用在后台时，守护进程等原连接报告回到前台再发送释放请求。若原连接先关闭，则由 `evalClose` 清理。临时引用过期和执行超时也会清理对应的状态。Dart 收到取消或达到截止时间后，迟到结果不再编码，原 Future 仍可能继续写入。
 
 - **双宿主传输与前台约束**：Dart VM Service 不挂起目标进程，执行期间无需暂停 `AppLink` 心跳。Android 经 `AdbForwards` 开闭临时 `tcp:0 -> tcp:<devicePort>` 转发，后台可用；iOS 模拟器直连 `127.0.0.1:<port>` 并原地读取 `App.framework/flutter_assets/kernel_blob.bin`，但必须在触发任何解析与端口探测前通过 `requireForeground` 校验前台，后台直接返回 `APP_NOT_FOREGROUND` 保护挂起进程的 `vm-service` 隔离体。
-- **独立模式取包。** Android 以安装路径、文件大小和修改时间识别 APK。为兼容 API 24，缓存未命中时通过 `adb shell -T cat` 读取安装包，核对字节数后再提取 Kernel。[Kernel 解析器](../../packages/mobileuse-daemon/src/eval/flutter-kernel.ts)按每个库的 `fileUri` 索引读取源码路径，结合包导入 URI 和库语言版本重建 `package_config.json`，无需本地应用源码。
+- **独立模式取包。** Android 以安装路径、文件大小和修改时间识别 APK。为兼容 API 24，缓存未命中时通过 `adb shell -T cat` 读取安装包，核对字节数后再提取 Kernel。iOS 模拟器在同一 SDK 连接内复用应用安装目录，每次检查 Kernel 文件的大小和修改时间。应用重连或原目录消失后重新查询路径。[Kernel 解析器](../../packages/mobileuse-daemon/src/eval/flutter-kernel.ts)按每个库的 `fileUri` 索引读取源码路径，结合包导入 URI 和库语言版本重建 `package_config.json`，无需本地应用源码。
 - **多版本 SDK 自动匹配。** 独立模式通过 `getVM().version` 与 `kernel_blob.bin` 头部格式版本号扫描 `MOBILEUSE_FLUTTER_ROOT`、`FLUTTER_ROOT`、`PATH` 与 FVM/版本管理器目录，纯文件匹配对应 `frontend_server_aot.dart.snapshot`。同一设备和应用按安装指纹与工具链复用编译进程。VM 短连接关闭时取消未完成的编译回调，最后一个使用者释放进程后才开始空闲计时。重新安装后，只回收该设备和应用下已失效且无进程使用的缓存。
 
 ## 7. 验收

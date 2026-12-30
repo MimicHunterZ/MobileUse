@@ -2,56 +2,18 @@ import assert from "node:assert/strict";
 import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { NodeState } from "@mimichunterz/mobileuse-protocol";
+import { afterAll, beforeAll, onTestFinished } from "vitest";
 import { parse } from "yaml";
 import { createMobileUse, type MobileUse } from "../shared/cli.ts";
 import { runDirectory } from "../shared/run.ts";
 import { measure } from "../shared/timing.ts";
 import { device, install, launch, output, sim, waitApp } from "./host.ts";
-export type Json = ReturnType<typeof JSON.parse>;
-export type Rect = { x: number; y: number; width: number; height: number };
-export interface Item {
-  id: number;
-  rootId: number;
-  simpleName: string;
-  testId: string;
-  text: string;
-  label: string;
-  value: string;
-  hint: string;
-  actions: string[];
-  state: NodeState;
-  bounds: Rect;
-  origin: string;
-  source: string;
-  role: string;
-  ios: Json;
-  touch: Json;
-  window: Json;
-  occlusion: Json;
-  hitPath: Json;
-  gesture: Json;
-  actionParams: Json;
-  visibility: Json;
-  children?: Item[];
-  isContainer?: boolean;
-  isPresented?: boolean;
-}
-export function walk(items: Item[]): Item[] {
-  return items.flatMap((node) => [node, ...walk(node.children ?? [])]);
-}
-export function one<T>(items: T[]): T {
-  assert.equal(items.length, 1, JSON.stringify(items));
-  return items[0] as T;
-}
-export function tagged(nodes: Item[]) {
-  return (name: string) => one(nodes.filter((n) => n.testId === name));
-}
+import { type Item, type Json, one, ref, tagged, walk } from "./nodes.ts";
+
+export { dataFile } from "./host.ts";
+export { type Item, type Json, one, type Rect, ref, tagged, walk } from "./nodes.ts";
 export function node(view: Json, name: string) {
   return tagged(walk(view.tree))(name);
-}
-export function ref(n: Item) {
-  return `@${n.id}`;
 }
 export function saved(view: Json) {
   const full = JSON.parse(readFileSync(view.snapshotPath, "utf8"));
@@ -83,9 +45,6 @@ export function helperPid(mobileuse: MobileUse, device: string) {
       ).split(/\s+/),
     ),
   );
-}
-export function dataFile(device: string, bundle: string, name: string) {
-  return join(sim("get_app_container", device, bundle, "data"), "tmp", name);
 }
 export function session(mobileuse: MobileUse, pid: number, bundle: string, lock: string) {
   function query(...args: string[]) {
@@ -149,23 +108,68 @@ export function session(mobileuse: MobileUse, pid: number, bundle: string, lock:
   return active;
 }
 export type Session = ReturnType<typeof session>;
-export async function run(
-  host: string,
-  args: string[],
-  verify: (s: Session) => Promise<void> | void,
-  mask?: number,
-) {
+type Verify = (s: Session) => Promise<void> | void;
+
+function acquire(mobileuse: MobileUse): string {
+  return measure(runDirectory(), "acquire device", () => mobileuse("lock", "-d", device).lockId);
+}
+
+function release(mobileuse: MobileUse, lockId: string) {
+  const result = mobileuse("unlock", "--lock", lockId);
+  assert(result.released && result.lockId === lockId && result.deviceId === device);
+}
+
+export function shareDevice(lockScope: "suite" | "test", ...hosts: string[]) {
+  let mobileuse: MobileUse;
+  let suiteLock: string | undefined;
+  beforeAll(() => {
+    for (const host of hosts) install(device, host);
+    mobileuse = createMobileUse();
+    if (lockScope === "suite") suiteLock = acquire(mobileuse);
+  });
+  afterAll(() => {
+    try {
+      if (suiteLock) release(mobileuse, suiteLock);
+    } finally {
+      mobileuse?.close();
+    }
+  });
+  return async (host: string, args: string[], verify: Verify) => {
+    const { bundle } = install(device, host);
+    const lock = suiteLock ?? acquire(mobileuse);
+    let active: Session | undefined;
+    if (!suiteLock) {
+      onTestFinished(({ task }) => {
+        const id = active?.lock ?? lock;
+        // A failed interruption test may have already lost its short-lived lock.
+        if (
+          task.result?.state === "fail" &&
+          !mobileuse("locks").locks.some((item: Json) => item.lockId === id)
+        )
+          return;
+        release(mobileuse, id);
+      });
+    }
+    const pid = launch(device, bundle, args);
+    active = session(mobileuse, pid, bundle, lock);
+    try {
+      await waitApp(mobileuse, device, bundle, pid);
+      await verify(active);
+    } finally {
+      sim("terminate", device, bundle);
+      await waitApp(mobileuse, device, bundle, null);
+    }
+  };
+}
+
+export async function run(host: string, args: string[], verify: Verify, mask?: number) {
   const { bundle } = install(device, host);
   const mobileuse = createMobileUse();
   let launched = false;
   try {
     // Resolve the device and start the daemon before competing with a cold
     // simulator launch. Do not repeat either operation on timeout.
-    const lock = measure(
-      runDirectory(),
-      "acquire device",
-      () => mobileuse("lock", "-d", device).lockId,
-    );
+    const lock = acquire(mobileuse);
     let active: Session | undefined;
     try {
       const pid = launch(device, bundle, args, mask);
@@ -174,9 +178,7 @@ export async function run(
       active = session(mobileuse, pid, bundle, lock);
       await verify(active);
     } finally {
-      const lockId = active?.lock ?? lock;
-      const result = mobileuse("unlock", "--lock", lockId);
-      assert(result.released && result.lockId === lockId && result.deviceId === device);
+      release(mobileuse, active?.lock ?? lock);
     }
   } finally {
     try {

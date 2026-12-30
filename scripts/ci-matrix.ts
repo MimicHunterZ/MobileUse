@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import type { Demo, Platform } from "../e2e/shared/scenarios.ts";
 import type { Batch } from "../e2e/shared/selection.ts";
 import { type SuiteId, suitePlan } from "../e2e/suites.ts";
-import { isCodeMode, nativeSide, planE2E } from "./ci-e2e.ts";
+import {
+  inputCommand,
+  isCodeMode,
+  isDartEval,
+  isSwiftEval,
+  nativeSide,
+  planE2E,
+} from "./ci-e2e.ts";
 
 export const runtimes = {
   "18-5": "iPhone 16 Pro",
@@ -87,8 +94,29 @@ export function devicePlan(paths: string[]): DevicePlan {
   // A direct edit or another consumer that needs the whole suite wins.
   const subsets = new Map<string, string[]>();
   for (const { id, paths: reasons } of affected) {
+    const command = inputCommand(reasons[0] ?? "");
+    if (!full && command && reasons.every((path) => inputCommand(path) === command)) {
+      if (id === "ios/catalog") subsets.set(id, ["gestures"]);
+      if (id === "ios/swiftui-tap")
+        subsets.set(id, ["gesture releases staggered fingers before the next SwiftUI pinch"]);
+      if (id === "flutter/input")
+        subsets.set(id, [command === "doubletap" ? "doubletap 双击" : "gesture 多指手势"]);
+    }
     const scripts = scriptTests[id];
     if (!full && scripts && reasons.every(isCodeMode)) subsets.set(id, scripts);
+    if (!full && reasons.every(isSwiftEval)) {
+      if (id === "flutter/eval")
+        subsets.set(id, [
+          "enforces native vs Flutter routing, cross-platform file suffixes, and disambiguates multiple Flutter engines",
+        ]);
+      if (id === "flutter/logs")
+        subsets.set(id, ["reads a Flutter host through the same platform history"]);
+    }
+    if (!full && reasons.every(isDartEval)) {
+      if (id === "flutter/input") subsets.set(id, ["dual 双引擎坐标", "remount 重新挂载视图"]);
+      if (id === "flutter/logs")
+        subsets.set(id, ["captures Dart standard streams on a fresh Flutter launch"]);
+    }
     if (
       id === "android/catalog" &&
       instrumentation &&
@@ -200,15 +228,41 @@ export function devicePlan(paths: string[]): DevicePlan {
   return { full, jobs, manual };
 }
 
+const swiftHosts = {
+  LocateScene: ["locate"],
+  Locate: ["locate", "identity"],
+  Geometry: ["input", "package", "geometry", "reconnect"],
+  LegacyGeometry: ["input"],
+  Demo: [
+    "catalog",
+    "controls",
+    "eval",
+    "heartbeat",
+    "layout",
+    "mixed",
+    "session",
+    "swipe",
+    "swiftui-tap",
+  ],
+  Lifecycle: ["lifecycle", "swipe"],
+  Occlusion: ["occlusion"],
+  Pages: ["pages"],
+};
+
 export function macMatrix(plan: DevicePlan) {
   return plan.jobs.flatMap(({ id, runtime, batches }) => {
     if (runtime === "offline" || runtime === "api-35") return [];
     const suites = batches.flatMap((batch) => batch.suites);
+    const ios = batches.filter((batch) => batch.app === "ios").flatMap((batch) => batch.suites);
     return [
       {
         id,
         runtime,
         device: runtimes[runtime],
+        prebuild: Object.entries(swiftHosts)
+          .filter(([, owners]) => owners.some((name) => ios.includes(name)))
+          .map(([host]) => host)
+          .join(" "),
         flutter: batches.some((batch) => batch.app === "flutter"),
         lldb: batches.some(
           (batch) =>

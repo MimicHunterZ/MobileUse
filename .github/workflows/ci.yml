@@ -74,6 +74,8 @@ jobs:
           packages: "platforms;android-35 build-tools;35.0.0"
       - run: pnpm install --frozen-lockfile
       - run: pnpm run check
+        env:
+          NODE_COMPILE_CACHE: &node-cache ${{ runner.temp }}/node-compile
       - name: Test release, distribution evidence and iOS source markers offline
         run: |
           python3 -B scripts/release_test.py
@@ -201,6 +203,8 @@ jobs:
           packages: "platforms;android-35 build-tools;35.0.0 platform-tools emulator ${{ env.ANDROID_IMAGE }}"
       - run: pnpm install --frozen-lockfile
       - name: Run selected Android checks
+        env:
+          NODE_COMPILE_CACHE: *node-cache
         run: bash scripts/ci-android.sh node scripts/ci-device.ts
       - *upload-proof
       - *upload-diagnostics
@@ -233,6 +237,9 @@ jobs:
   mac-host:
     name: Darwin backends and CLI package
     needs: changes
+    outputs:
+      swiftSnippet: ${{ steps.swiftSnippet.outcome }}
+      dartSnippet: ${{ steps.dartSnippet.outcome }}
     if: fromJSON(needs.changes.outputs.gate).required['mac-host']
     runs-on: macos-15
     timeout-minutes: 45
@@ -270,6 +277,17 @@ jobs:
           pnpm --filter @mimichunterz/mobileuse run pack:local
           node scripts/npm-check.ts
           node scripts/npm-android.ts
+      - name: Compile Swift Eval snippets
+        id: swiftSnippet
+        if: fromJSON(needs.changes.outputs.gate).swiftSnippet == 'mac-host'
+        run: node packages/mobileuse-daemon/src/eval/check-snippets.ts swift
+      - uses: subosito/flutter-action@v2
+        if: fromJSON(needs.changes.outputs.gate).dartSnippet == 'mac-host'
+        with: *flutter-toolchain
+      - name: Compile Dart Eval snippets
+        id: dartSnippet
+        if: fromJSON(needs.changes.outputs.gate).dartSnippet == 'mac-host'
+        run: node packages/mobileuse-daemon/src/eval/check-snippets.ts dart
       - name: Test Darwin log and input backends
         if: needs.changes.outputs.darwin == 'true'
         run: >-
@@ -325,19 +343,13 @@ jobs:
         id: bridge
         if: matrix.id == fromJSON(needs.changes.outputs.gate).iosBridge
         run: *check-ios-bridge
-      # The first tool lookup right after boot can stall for over a minute.
-      # Resolve and launch the debugger before starting CoreSimulator.
-      - name: Check LLDB before simulator boot
-        if: matrix.lldb
-        timeout-minutes: 3
-        run: |
-          debugger=$(xcrun --find lldb-dap)
-          test -x "$debugger"
-          "$debugger" --help > /dev/null
-          echo "[ci] LLDB ready after ${SECONDS}s"
       - name: Prepare pixel checks
         if: matrix.pixels
         run: command -v magick || brew install imagemagick
+      - name: Build the Flutter host before booting the simulator
+        if: matrix.flutter
+        id: flutter-host
+        run: bash demos/flutter/build-ios.sh
       - uses: actions/download-artifact@v4
         if: matrix.tarball
         with:
@@ -345,7 +357,11 @@ jobs:
           path: artifacts/npm
       - name: Run selected simulator checks
         env:
+          NODE_COMPILE_CACHE: *node-cache
           CI_IOS_BRIDGE: ${{ steps.bridge.outcome }}
+          CI_LLDB: ${{ matrix.lldb }}
+          CI_PREBUILD: ${{ matrix.prebuild }}
+          MOBILEUSE_SKIP_FLUTTER_IOS_BUILD: ${{ steps.flutter-host.outcome == 'success' && '1' || '' }}
         run: |
           if [[ "${{ matrix.tarball }}" == "true" ]]; then
             export MOBILEUSE_E2E_TARBALL="$PWD/artifacts/npm/mimichunterz-mobileuse-$(cat VERSION).tgz"
@@ -400,7 +416,9 @@ jobs:
   flutter:
     name: Flutter ${{ matrix.flutter }} SDK & Android Bridge
     needs: [changes, flutter-aar]
-    if: needs.changes.outputs.dart == 'true' || needs.changes.outputs.flutter_android == 'true'
+    if: >-
+      !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.gate).required.flutter &&
+      (needs.flutter-aar.result == 'success' || !fromJSON(needs.changes.outputs.gate).required['flutter-aar'])
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -421,12 +439,12 @@ jobs:
           channel: stable
           cache: true
       - uses: actions/setup-java@v4
-        if: needs.changes.outputs.flutter_android == 'true' || matrix.flutter == '3.35.0'
+        if: &android-host needs.changes.outputs.flutter_android == 'true' || (matrix.flutter == '3.35.0' && needs.flutter-aar.result == 'success')
         with:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
-        if: needs.changes.outputs.flutter_android == 'true' || matrix.flutter == '3.35.0'
+        if: *android-host
       - name: Analyze and test Flutter Dart package
         if: needs.changes.outputs.dart == 'true'
         working-directory: sdk/flutter/mobileuse_flutter
@@ -439,7 +457,7 @@ jobs:
         if: needs.changes.outputs.dart == 'true'
         run: python3 scripts/protocol-compile-probes/check.py dart
       - uses: actions/download-artifact@v4
-        if: needs.changes.outputs.flutter_android == 'true' || matrix.flutter == '3.35.0'
+        if: *android-host
         with:
           name: flutter-android-maven
           path: artifacts/flutter-android-maven
@@ -447,7 +465,7 @@ jobs:
       - name: Compare Flutter host classpaths before and after Android integration
         env:
           MOBILEUSE_ANDROID_REPO: ${{ github.workspace }}/artifacts/flutter-android-maven
-        if: needs.changes.outputs.flutter_android == 'true' || matrix.flutter == '3.35.0'
+        if: *android-host
         run: |
           case "${{ matrix.flutter }}" in
             3.35.0) bash scripts/check-flutter-bridge.sh android-host ;;
