@@ -77,6 +77,8 @@ Android instrumentation 与完整目录报告共用[独立标记](../demos/andro
 
 用 `pnpm e2e android --suite logs` 和 `pnpm e2e ios --suite logs` 分别安装独立的无 SDK 测试应用。用 Logcat 和 `log show` 核对退出前的记录、进程归属、多行错误、产生时间、筛选和 Code Mode 回调。Flutter 使用 `pnpm e2e flutter --platform android --suite logs` 或 `pnpm e2e flutter --platform ios --suite logs`，通过原生求值写入可独立核对的宿主日志。实时监听测试在就绪后通过同一把锁点击 Android 按钮或发送模拟器 HOME，核对新增回调，并检查超时、取消、管道关闭与解锁时的平台进程。启动用例覆盖已运行目标、Android 启动异常、iOS 并发启动、长行、终端排空和 Flutter 标准流。实测结果见[按需设备日志验收](../docs/research/on-demand-logs.md)。
 
+Flutter iOS [宿主日志](flutter/logs.e2e.ts)在实时流就绪后调用原生 Swift 求值。片段通过 `await Task.yield()` 使用[异步路径](../docs/architecture/runtime.md)，LLDB 分离后由工作线程执行 `NSLog`。同步求值被中断时日志可能已经写入，不能据此重发。用例分别核对求值回执、实时记录、系统归档和 CLI 历史。[混排测试](flutter/eval.e2e.ts)保留同一宿主中无目标的同步工作线程求值和绑定原生控件的同步主线程求值。
+
 ## 应用内求值
 
 选中 Android Eval、Flutter Android 混排求值或宿主日志用例时，[执行器](run.ts)在收集用例后、申请设备锁前执行一次 `mobileuse setup android`，独立限时 30 分钟。每轮使用临时主目录，不读取日常 `MOBILEUSE_HOME` 中的安装。Gradle、Maven 和本机 Kotlin 等来源缺件时需能访问 Maven Central。同轮各 CLI 使用已校验的独立副本，结束后清理。单跑 Dart 用例无需安装。

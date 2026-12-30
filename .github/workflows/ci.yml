@@ -1,5 +1,5 @@
 name: CI
-run-name: "AY - Reproduce the iOS 26 suite order leading up to gesture recovery"
+run-name: "AZ - Time a first native Swift log with app discovery, a Flutter frame or debugger detach"
 
 on:
   # push:
@@ -47,8 +47,9 @@ jobs:
           node --input-type=module <<'NODE' | tee -a "$GITHUB_OUTPUT"
           import assert from 'node:assert/strict';
           import { workflowPlan } from './scripts/ci-changes.ts';
-          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/ios/swiftui-tap.e2e.ts","e2e/ios/mixed.e2e.ts","e2e/ios/catalog.e2e.ts","e2e/ios/session.e2e.ts","e2e/ios/lifecycle.e2e.ts","e2e/ios/swipe.e2e.ts"]);
-          gate.required.typescript = false; gate.required.ios = false; checks.ios = false; gate.jobs=gate.jobs.filter(j=>j.id==='ios-26-0-native'); mac.splice(0,mac.length,...mac.filter(j=>j.id==='ios-26-0-native'));assert.deepEqual(mac.map(j=>j.id),['ios-26-0-native']);
+          const { checks, gate, mac, installed, apk } = workflowPlan(["e2e/flutter/logs.e2e.ts"]);
+          gate.required.typescript = false; gate.required.ios = false; checks.ios = false;
+          gate.jobs[0].batches[0].only = ["discovery", "mounted", "detached"].map(name => "first native log after " + name);
           assert.deepEqual(Object.entries(gate.required).filter(([, v]) => v).map(([name]) => name).sort(), ["changes","simulator"]);
           for (const [key, value] of Object.entries({ ...checks, gate, mac, installed, apk })) console.log(key + '=' + JSON.stringify(value));
           NODE

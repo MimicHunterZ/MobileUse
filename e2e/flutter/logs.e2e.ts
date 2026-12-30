@@ -5,7 +5,7 @@ import { history, listen } from "../shared/logs.ts";
 import { runDirectory } from "../shared/run.ts";
 import { startPhase } from "../shared/timing.ts";
 import { shell, simctl } from "./build.ts";
-import { app, catalog, device, ios, launch, mobileuse, target } from "./fixture.ts";
+import { app, catalog, device, ios, launch, mobileuse, open, target } from "./fixture.ts";
 import { captureFlutterTree } from "./wait.ts";
 
 afterAll(() => mobileuse?.close());
@@ -24,23 +24,28 @@ async function phase<T>(name: string, run: () => T | Promise<T>) {
 
 // The first Flutter launch, LLDB attach and log show share one cold host.
 // Use a separate outer limit for this integration, with bounded operations.
-it(
-  "reads a Flutter host through the same platform history",
+it.each(["discovery", "mounted", "detached"])(
+  "first native log after %s",
   ios ? { timeout: 300_000 } : { tags: "android-kotlin" },
   readHostLogs,
 );
 
-async function readHostLogs() {
+async function readHostLogs(mode: string) {
   const scene = catalog.find((entry) => entry.id === "hybrid");
   if (!scene) throw new Error("Missing hybrid scene");
   if (!ios) copyKotlin(mobileuse);
-  const pid = await phase("flutter launch", () => launch(scene));
+  const pid = await phase("flutter launch", async () =>
+    mode === "mounted" ? (await open(scene)).pid : launch(scene),
+  );
   const text = randomUUID();
   const stream = listen(mobileuse, ...target, "--text", text, "--timeout", ios ? "120s" : "45s");
   await phase("log stream ready", () => stream.ready());
-  const expression = ios ? `NSLog("${text}")` : `android.util.Log.i("FlutterHost", "${text}")`;
-  await phase("native eval", () =>
-    mobileuse(
+  // Write after LLDB detaches. Interrupting a synchronous expression can leave the log committed.
+  const expression =
+    mode === "detached" ? `await Task.yield()\nNSLog("${text}")` : `NSLog("${text}")`;
+  console.log("before", mode, pid, text, Date.now());
+  const result = await phase("native eval", () =>
+    mobileuse.raw(
       "eval",
       ...target,
       "--runtime",
@@ -50,6 +55,24 @@ async function readHostLogs() {
       expression,
     ),
   );
+  console.log("native", mode, pid, Date.now(), result.stdout);
+  if (result.code !== 0) {
+    const lines = simctl(
+      "spawn",
+      device,
+      "log",
+      "show",
+      "--last",
+      "2m",
+      "--style",
+      "ndjson",
+      "--predicate",
+      `processID == ${pid} AND eventMessage CONTAINS "${text}"`,
+    );
+    console.log("after failure", mode, pid, lines.includes(text));
+  }
+  expect(result.code).toBe(0);
+  expect(JSON.parse(result.stdout).data).toEqual({ thread: "worker", value: null });
   await expect
     .poll(() => stream.records, { timeout: 5000 })
     .toContainEqual(expect.objectContaining({ pid, app, message: text }));
@@ -73,6 +96,13 @@ async function readHostLogs() {
   await phase("platform history", () => expect.poll(sample, { timeout: 15000 }).toContain(text));
   const records = await phase("CLI history", () =>
     history(mobileuse, ...target, "--since", "2m", "--text", text),
+  );
+  console.log(
+    "counts",
+    mode,
+    pid,
+    stream.records.filter((r) => r.message === text).length,
+    records.filter((r) => r.message === text).length,
   );
   expect(records).toContainEqual(
     expect.objectContaining({ source: ios ? "oslog" : "logcat", pid, app, message: text }),
