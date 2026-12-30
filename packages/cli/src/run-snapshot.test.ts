@@ -16,6 +16,7 @@ import {
   SdkModule,
   type SessionHelloParams,
   type TreeGetJsonResult,
+  type UiLocateResult,
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { expect, it, onTestFinished } from "vitest";
@@ -279,6 +280,9 @@ it("queries a single frozen snapshot locally with find, closest, parent and chil
       parent: n.parent?.ref,
       childRefs: n.children.map(c => c.ref),
     }))
+    const closestByPredicate = keyboardCards[0]
+      .find({ text: "加入购物车", exact: true })[0]
+      .closest(n => n.role === "group")?.ref ?? null
 
     // Subtree root boundary: closest must stop at local root @12 and never see @1
     const sub = await mobileuse.tree({ ref: "@12" })
@@ -307,6 +311,7 @@ it("queries a single frozen snapshot locally with find, closest, parent and chil
       simpChecks,
       keyboardCardRefs: keyboardCards.map(c => c.ref),
       dragNodes,
+      closestByPredicate,
       subRootParent: subRoot.parent ?? null,
       subCrossRoot: subCrossRoot ?? null,
     }
@@ -340,6 +345,7 @@ it("queries a single frozen snapshot locally with find, closest, parent and chil
     simpChecks: ["@11"],
     keyboardCardRefs: ["@12"],
     dragNodes: [{ ref: "@14", axis: "horizontal", parent: "@12", childRefs: ["@15"] }],
+    closestByPredicate: "@12",
     subRootParent: null,
     subCrossRoot: null,
   });
@@ -521,13 +527,22 @@ it("handles deep nested trees without stack overflow and rejects async local pre
     const s = await mobileuse.tree()
     const [leaf] = s.find({ text: "bottom", exact: true })
     const top = leaf.closest({ className: "Top" })
-    let asyncError = null
-    try {
-      s.find(async n => n.text === "bottom")
-    } catch (error) {
-      asyncError = error.code
+    let asyncCalls = 0
+    const errors = []
+    for (const invoke of [
+      () => s.find(async n => { asyncCalls++; throw new Error("must not run") }),
+      () => leaf.find(async () => true),
+      () => leaf.closest(async () => true),
+      () => s.find(() => Promise.reject(new Error("late rejected thenable"))),
+    ]) {
+      try {
+        invoke()
+      } catch (error) {
+        errors.push(error.code)
+      }
     }
-    return { leafRef: leaf.ref, topRef: top.ref, asyncError }
+    await new Promise(r => setTimeout(r, 20))
+    return { leafRef: leaf.ref, topRef: top.ref, asyncCalls, errors }
   `;
 
   const result = await runCli(["run", script], { paths, env: {} });
@@ -535,7 +550,8 @@ it("handles deep nested trees without stack overflow and rejects async local pre
   expect(JSON.parse(result.stdout).data).toEqual({
     leafRef: "@2501",
     topRef: "@1",
-    asyncError: "INVALID_ARGS",
+    asyncCalls: 0,
+    errors: Array(4).fill("INVALID_ARGS"),
   });
 });
 
@@ -653,8 +669,8 @@ it("waitFor supports async callbacks with same-device eval without re-entry", as
   expect(order).toEqual(["tree:1", "eval:1", "tree:2", "eval:2"]);
 });
 
-it("waitFor propagates sync throw, async reject, and session disconnect immediately", async () => {
-  let mode = "ok";
+it("waitFor propagates sync throw, async reject, remote receipts, and session disconnect immediately", async () => {
+  let mode: "ok" | "disconnect" | "background" | "evalFail" = "ok";
   let captures = 0;
   const { paths } = await listen((rpc, req) => {
     if (req.method === DaemonMethod.CLI_HELLO) return hello;
@@ -664,7 +680,18 @@ it("waitFor propagates sync throw, async reject, and session disconnect immediat
         rpc.close();
         return new Promise<JsonValue>(() => {});
       }
+      if (mode === "background") {
+        throw new RpcProtocolError("APP_NOT_FOREGROUND", "App is in background", {
+          appId: "com.example.demo",
+        });
+      }
       return makeTreeResult([makeNode(1, { simpleName: "View" })], captures);
+    }
+    if (req.method === DaemonMethod.EVAL) {
+      if (mode === "evalFail") {
+        throw new RpcProtocolError("EVAL_FAILED", "Eval threw", { execution: "failed" });
+      }
+      return { thread: "main", value: 1 };
     }
     throw new Error(`Unexpected RPC ${req.method}`);
   });
@@ -678,7 +705,7 @@ it("waitFor propagates sync throw, async reject, and session disconnect immediat
   expect(JSON.parse(syncRes.stdout).error).toMatchObject({
     code: "INTERNAL",
     message: "sync boom",
-    data: { name: "RangeError" },
+    data: { name: "RangeError", commands: [{ command: "tree", status: "succeeded" }] },
   });
   expect(captures).toBe(1);
 
@@ -695,7 +722,54 @@ it("waitFor propagates sync throw, async reject, and session disconnect immediat
   expect(JSON.parse(asyncRes.stdout).error).toMatchObject({
     code: "INTERNAL",
     message: "async boom",
-    data: { name: "TypeError" },
+    data: { name: "TypeError", commands: [{ command: "tree", status: "succeeded" }] },
+  });
+  expect(captures).toBe(1);
+
+  // Remote capture error with structured receipt
+  captures = 0;
+  mode = "background";
+  const bgRes = await runCli(
+    ["run", 'await mobileuse.waitFor(() => true, { interval: "10ms", timeout: "2s" })'],
+    { paths, env: {} },
+  );
+  expect(bgRes.exitCode).not.toBe(0);
+  expect(JSON.parse(bgRes.stdout).error).toMatchObject({
+    code: "APP_NOT_FOREGROUND",
+    data: {
+      appId: "com.example.demo",
+      commands: [
+        {
+          command: "tree",
+          status: "failed",
+          code: "APP_NOT_FOREGROUND",
+          data: { appId: "com.example.demo" },
+        },
+      ],
+    },
+  });
+  expect(captures).toBe(1);
+
+  // Remote eval failure inside async waitFor callback preserves execution receipt
+  captures = 0;
+  mode = "evalFail";
+  const evalFailRes = await runCli(
+    [
+      "run",
+      'await mobileuse.waitFor(async () => { await mobileuse.eval({ code: "boom()" }); return true })',
+    ],
+    { paths, env: {} },
+  );
+  expect(evalFailRes.exitCode).not.toBe(0);
+  expect(JSON.parse(evalFailRes.stdout).error).toMatchObject({
+    code: "EVAL_FAILED",
+    data: {
+      execution: "failed",
+      commands: [
+        { command: "tree", status: "succeeded" },
+        { command: "eval", status: "failed", code: "EVAL_FAILED", data: { execution: "failed" } },
+      ],
+    },
   });
   expect(captures).toBe(1);
 
@@ -707,7 +781,15 @@ it("waitFor propagates sync throw, async reject, and session disconnect immediat
     { paths, env: {} },
   );
   expect(discRes.exitCode).not.toBe(0);
-  expect(JSON.parse(discRes.stdout).error.code).toBe("DISCONNECTED");
+  expect(JSON.parse(discRes.stdout).error).toMatchObject({
+    code: "DISCONNECTED",
+    data: {
+      commands: [
+        { command: "tree", status: "succeeded" },
+        { command: "tree", status: "failed", code: "DISCONNECTED" },
+      ],
+    },
+  });
   expect(captures).toBe(2);
 });
 
@@ -894,6 +976,13 @@ it("integrates with real daemon: local queries publish no files or refs, tap+wai
           ],
         };
       }
+      if (method === SdkMethod.UI_LOCATE) {
+        return {
+          kind: "xml",
+          resolution: "live",
+          resource: "counter_layout",
+        } satisfies UiLocateResult;
+      }
       throw new RpcProtocolError("UNSUPPORTED", `Unsupported ${method}`);
     });
     rpc.sendEvent(SdkMethod.SESSION_HELLO, helloParams);
@@ -963,7 +1052,6 @@ it("integrates with real daemon: local queries publish no files or refs, tap+wai
     const beforeCounter = before.find({ testId: "state-counter-current-value" })[0]
 
     // Local queries must not create new snapshot files
-    const artifactDir = ${JSON.stringify(home)}
     const fs = await import("node:fs")
     const path = await import("node:path")
     const snapDir = path.dirname(before.snapshotPath)
@@ -971,9 +1059,12 @@ it("integrates with real daemon: local queries publish no files or refs, tap+wai
 
     const tapReceipt = await mobileuse.input.tap(inc.ref)
     const waited = await mobileuse.waitFor(
-      s => {
+      async s => {
         const hit = s.find({ testId: "state-counter-current-value", text: "Count: 1", exact: true })[0]
-        return hit ? { hit, snapshotId: s.snapshotId } : false
+        if (!hit) return false
+        // Verify real daemon LockManager queue is released during async waitFor callback
+        const located = await mobileuse.locate(hit.ref)
+        return { hit, snapshotId: s.snapshotId, locatedKind: located.location.kind }
       },
       { interval: "25ms", timeout: "3s" },
     )
@@ -992,6 +1083,7 @@ it("integrates with real daemon: local queries publish no files or refs, tap+wai
       beforeStillOriginal: before.find({ testId: "state-counter-current-value" })[0].text,
       updatedText: waited.hit.text,
       updatedRef: waited.hit.ref,
+      locatedKind: waited.locatedKind,
       waitedSnapshotId: waited.snapshotId,
       subHitRef: subHit.ref,
       tapDelivery: tapReceipt.delivery,
@@ -1019,6 +1111,7 @@ it("integrates with real daemon: local queries publish no files or refs, tap+wai
   expect(data.beforeStillOriginal).toBe("Count: 0");
   expect(data.updatedText).toBe("Count: 1");
   expect(data.updatedRef).toBe("@2");
+  expect(data.locatedKind).toBe("xml");
   expect(data.subHitRef).toBe("@2");
   expect(data.tapDelivery).toBe("sent");
   // Baseline was advanced by waitFor's global tree ("Count: 1") and preserved by subtree waitFor

@@ -51,15 +51,16 @@ function receiptTimeout(deadlineMs: number, command: "Input" | "Eval") {
   return Math.min(remaining + 200, MAX_RPC_TIMEOUT_MS);
 }
 
-function raceSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+export function raceSignal<T>(promise: PromiseLike<T>, signal: AbortSignal): Promise<T> {
+  const wrapped = Promise.resolve(promise);
   if (signal.aborted) {
-    void promise.catch(() => {});
+    void wrapped.catch(() => {});
     return Promise.reject(signal.reason);
   }
   const raced = Promise.withResolvers<T>();
   const onAbort = () => raced.reject(signal.reason);
   signal.addEventListener("abort", onAbort, { once: true });
-  promise.then(
+  wrapped.then(
     (value) => {
       signal.removeEventListener("abort", onAbort);
       raced.resolve(value);
@@ -143,6 +144,7 @@ export class CommandSession {
     };
     switch (path) {
       case "logs": {
+        if (signal) throw new RpcProtocolError("INTERNAL", "AbortSignal is not supported for logs");
         if (!consume) throw new RpcProtocolError("INTERNAL", "Missing log consumer");
         const params = parseLogs(args, startedAt);
         const { call, remaining } = await this.connectBefore(params.deadlineMs, "Logs");
@@ -182,6 +184,8 @@ export class CommandSession {
       case "find":
         return { path, data: await request(DaemonMethod.FIND, parseFind(args)) };
     }
+
+    if (signal) throw new RpcProtocolError("INTERNAL", `AbortSignal is not supported for ${path}`);
 
     let input: InputParams | undefined;
     let sent: InputErrorData | EvalErrorData | undefined;

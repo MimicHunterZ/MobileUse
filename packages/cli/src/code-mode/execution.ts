@@ -99,59 +99,56 @@ export class Execution {
     const report = (record: Progress["record"]) => sendToRunner({ index, record });
     report({ command: path, status: "pending" });
     const site = new Error();
-    const done = Promise.withResolvers<void>();
-    this.pending.add(done.promise);
-    let callbackFailed = false;
-    try {
-      const { args, logs } = this.parse(path, operands, options);
-      const effectiveArgs =
-        control?.timeoutMs !== undefined && control.timeoutMs < args.timeoutMs
-          ? { ...args, timeoutMs: control.timeoutMs }
-          : args;
-      const result = await this.session.execute(
-        effectiveArgs,
-        startedAt,
-        (data) => report({ command: path, status: "pending", data }),
-        logs?.consume,
-        control?.signal,
-      );
-      if (logs?.failure) {
-        callbackFailed = true;
-        throw logs.failure.cause;
+    return this.track(async () => {
+      let callbackFailed = false;
+      try {
+        const { args, logs } = this.parse(path, operands, options);
+        const effectiveArgs =
+          control?.timeoutMs !== undefined && control.timeoutMs < args.timeoutMs
+            ? { ...args, timeoutMs: control.timeoutMs }
+            : args;
+        const result = await this.session.execute(
+          effectiveArgs,
+          startedAt,
+          (data) => report({ command: path, status: "pending", data }),
+          logs?.consume,
+          control?.signal,
+        );
+        if (logs?.failure) {
+          callbackFailed = true;
+          throw logs.failure.cause;
+        }
+        report({
+          command: path,
+          status: "succeeded",
+          ...(result.path === "eval" && { data: evalReceipt(result.data) }),
+          ...(result.params && { data: inputReceipt(result.data) }),
+          ...((result.path === "lock" || result.path === "unlock") && { data: result.data }),
+        });
+        return result.data as CommandData<P>;
+      } catch (cause) {
+        const aborted =
+          control?.signal?.aborted &&
+          cause === control.signal.reason &&
+          !(cause instanceof RpcProtocolError);
+        const rpc = callbackFailed || aborted ? undefined : toProtocolError(cause);
+        const saved =
+          typeof cause === "object" && cause !== null ? this.failures.get(cause) : undefined;
+        const code = rpc?.code ?? saved?.code ?? "INTERNAL";
+        // Keep the receipt independent of mutable script errors, including their cause.
+        const json = rpc?.data ? stringifyJson(rpc.data, false) : saved?.json;
+        const details: RpcProtocolError["data"] = json && JSON.parse(json);
+        report({ command: path, status: "failed", code, ...(details && { data: details }) });
+        if (!rpc) throw cause;
+        // A failed handshake or disconnect can reject several calls with the same error.
+        const Failure = cause instanceof RpcRemoteError ? RpcRemoteError : RpcProtocolError;
+        const error = new Failure(code, rpc.message, details, { cause });
+        this.failures.set(error, { code, json });
+        if (site.stack)
+          error.stack = site.stack.replace(/^Error/, () => `${error.name}: ${error.message}`);
+        throw error;
       }
-      report({
-        command: path,
-        status: "succeeded",
-        ...(result.path === "eval" && { data: evalReceipt(result.data) }),
-        ...(result.params && { data: inputReceipt(result.data) }),
-        ...((result.path === "lock" || result.path === "unlock") && { data: result.data }),
-      });
-      return result.data as CommandData<P>;
-    } catch (cause) {
-      const aborted =
-        control?.signal?.aborted &&
-        cause === control.signal.reason &&
-        !(cause instanceof RpcProtocolError);
-      const rpc = callbackFailed || aborted ? undefined : toProtocolError(cause);
-      const saved =
-        typeof cause === "object" && cause !== null ? this.failures.get(cause) : undefined;
-      const code = rpc?.code ?? saved?.code ?? "INTERNAL";
-      // Keep the receipt independent of mutable script errors, including their cause.
-      const json = rpc?.data ? stringifyJson(rpc.data, false) : saved?.json;
-      const details: RpcProtocolError["data"] = json && JSON.parse(json);
-      report({ command: path, status: "failed", code, ...(details && { data: details }) });
-      if (!rpc) throw cause;
-      // A failed handshake or disconnect can reject several calls with the same error.
-      const Failure = cause instanceof RpcRemoteError ? RpcRemoteError : RpcProtocolError;
-      const error = new Failure(code, rpc.message, details, { cause });
-      this.failures.set(error, { code, json });
-      if (site.stack)
-        error.stack = site.stack.replace(/^Error/, () => `${error.name}: ${error.message}`);
-      throw error;
-    } finally {
-      this.pending.delete(done.promise);
-      done.resolve();
-    }
+    });
   }
 
   private parse(path: RemotePath, operands: readonly string[], options: ScriptOptions) {
