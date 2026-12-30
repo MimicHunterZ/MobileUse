@@ -17,4 +17,4 @@
 | 核对操作结果 | [判断输入结果](../.agents/skills/mobileuse/SKILL.md#判断输入结果)、[输出与退出码](../.agents/skills/mobileuse/SKILL.md#输出与退出码) |
 | 核对版本与管理守护进程 | [daemon status](../.agents/skills/mobileuse/references/daemon-status.md)、[daemon stop](../.agents/skills/mobileuse/references/daemon-stop.md) |
 
-开发与验收见[本地开发](development.md)、[系统架构](architecture.md)和[设备验收](../e2e/README.md)。修改命令时按[手册维护流程](../.agents/skills/mobileuse-docs/SKILL.md#同步命令手册)更新定义和操作指导。
+开发与验证见[本地开发](development.md)和[系统架构](architecture.md)。修改命令时按[手册维护流程](../.agents/skills/mobileuse-docs/SKILL.md#同步命令手册)更新定义和操作指导。

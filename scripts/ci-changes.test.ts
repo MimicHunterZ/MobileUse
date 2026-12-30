@@ -24,8 +24,6 @@ test("documentation stays on one Linux runner, including guides outside docs/", 
       "README.md",
       "README.zh-CN.md",
       "sdk/flutter/README.md",
-      "e2e/README.md",
-      "e2e/distribution/README.md",
     ]),
   ).toEqual(["docs_only"]);
 });
@@ -35,7 +33,6 @@ test.each<[string, string[]]>([
   ["sdk/android/xml-locate-plugin/build.gradle", ["android"]],
   ["sdk/android/central/bundle.py", ["android"]],
   ["demos/android/build.gradle.kts", ["android"]],
-  ["e2e/android/locate-apk.e2e.ts", []],
   ["sdk/android/mobileuse-core/src/RpcRouter.kt", ["android", "flutter_android"]],
   ["sdk/android/settings.gradle.kts", ["android", "flutter_android"]],
   ["sdk/android/mobileuse-flutter/src/Bridge.kt", ["android", "flutter_android"]],
@@ -47,10 +44,9 @@ test.each<[string, string[]]>([
   ["sdk/flutter/mobileuse_flutter/lib/src/eval_bridge.dart", ["dart"]],
   ["sdk/flutter/ui_packages_test/test/snapshot_test.dart", ["dart"]],
   ["sdk/flutter/mobileuse_flutter/ios/Native/MobileUse/MobileUse.swift", ["ios", "ios_bridge"]],
-  ["sdk/ios/Sources/MobileUseCore/NodeRegistry.swift", ["ios", "ios_bridge", "tarball"]],
+  ["sdk/ios/Sources/MobileUseCore/NodeRegistry.swift", ["ios", "ios_bridge"]],
   ["sdk/ios/Tests/MobileUseCoreTests/Case.swift", ["ios"]],
-  ["Package.swift", ["ios", "ios_bridge", "tarball"]],
-  ["e2e/ios/package.e2e.ts", ["tarball"]],
+  ["Package.swift", ["ios", "ios_bridge"]],
   ["packages/cli/src/bin.ts", ["tarball"]],
   ["packages/mobileuse-daemon/src/server.ts", ["tarball"]],
   ["packages/cli/skill/SKILL.md", ["tarball"]],
@@ -71,7 +67,7 @@ test.each<[string, string[]]>([
 
 test("mixed changes take the union, unknown and release inputs keep all checks", () => {
   const paths = ["sdk/android/mobileuse-core/src/File.kt", "sdk/ios/Sources/MobileUse/File.swift"];
-  expect(enabled(paths)).toEqual(["android", "ios", "ios_bridge", "flutter_android", "tarball"]);
+  expect(enabled(paths)).toEqual(["android", "ios", "ios_bridge", "flutter_android"]);
   expect(enabled([])).toEqual(full);
   for (const file of [
     "VERSION",
@@ -143,14 +139,22 @@ test("only PRs select checks from the complete diff, including both sides of mov
     expect(hostLines).toEqual(
       ["docs_only", ...full].map((key) => `${key}=${selected.includes(key)}`),
     );
-    const data: { gate?: { required: { changes: boolean } } } = Object.fromEntries(
+    const data: { required?: Record<string, boolean> } = Object.fromEntries(
       lines.slice(hostLines.length).map((line) => {
         const i = line.indexOf("=");
         return [line.slice(0, i), JSON.parse(line.slice(i + 1))];
       }),
     );
-    expect(Object.keys(data)).toEqual(["gate", "mac", "installed", "apk"]);
-    expect(data.gate?.required.changes).toBe(true);
+    expect(Object.keys(data)).toEqual(["required"]);
+    expect(data.required).toEqual({
+      changes: true,
+      typescript: !selected.includes("docs_only"),
+      android: selected.includes("android"),
+      ios: selected.includes("ios"),
+      "mac-host": selected.includes("darwin") || selected.includes("tarball"),
+      "flutter-aar": selected.includes("dart") || selected.includes("flutter_android"),
+      flutter: selected.includes("dart") || selected.includes("flutter_android"),
+    });
     const scope = selected.includes("docs_only")
       ? "Documentation only"
       : selected.length === full.length
@@ -158,7 +162,7 @@ test("only PRs select checks from the complete diff, including both sides of mov
         : "Incremental CI";
     const report = readFileSync(summary, "utf8");
     expect(report).toContain(scope);
-    expect(report).toContain("Required E2E jobs");
+    expect(report).toContain("Selected jobs: changes");
     return selected;
   }
 

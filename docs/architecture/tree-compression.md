@@ -2,7 +2,7 @@
 
 同一份完整快照可以生成紧凑文本、YAML 和 JSON。三种格式共用[展示树](../../packages/mobileuse-daemon/src/tree/tree-compression.ts)。压缩只影响展示，SDK 传输量、原始节点和引用保持不变。`find` 搜索完整树，离线报告直接复用冻结数据。见 [ADR 0003](../adr/0003-preserve-ui-node-structure.md)、[tree 命令](../../.agents/skills/mobileuse/references/tree.md)与[压缩实验](../research/tree-output.md)。
 
-[Android 设备报告 B09](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html#B09) 记录了 `mobileuse find --class EditText` 的结果。三个输入框的父节点 `@1035` 在压缩树中已折叠，仍可从搜索结果的 `parent` 字段定位。
+[Android 设备报告](../research/tree-output.md#离线对照) B09 记录了 `mobileuse find --class EditText` 的结果。三个输入框的父节点 `@1035` 在压缩树中已折叠，仍可从搜索结果的 `parent` 字段定位。
 
 ## 处理顺序
 
@@ -156,7 +156,7 @@ JSON 保持结构化字段和计数。紧凑文本的公共属性、遮挡简写
 
 ### 透明遮挡示例
 
-以下为 [Flutter 设备报告透明遮挡场景](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html#stack) 的 YAML 与按引用新采集的 JSON 节选（`data.tree[0]`）。
+以下节选自 Flutter 透明遮挡场景的 YAML 与按引用重新采集的 JSON（`data.tree[0]`）。
 
 ```yaml
 snapshotId: snap_10
@@ -193,7 +193,7 @@ tree:
 - 节点上依次展示未提取的标识、标签、提示和动作，再列角色、状态、遮挡、计数及自身内容。去除 `folded` 字样，保留其他非零计数。原有 `role` 与类名相同或可由 Compose 的 `Compose.<role>` 精确还原时省略。保留 `role=group` 和其他提供额外信息的角色。
 - 叶节点正文放在行尾，容器自身正文显式写作 `text="…"`。不将子节点文字提升到父控件，不跨节点合并同名内容。字符串按采集值输出，不应用 YAML 的长度限制。差异见[完整性检查](#完整性检查)。
 
-以下为 [自绘图表的历史快照](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html#A20) 的默认输出示例，路径按当前目录结构展示。
+以下展示自绘图表历史快照的默认输出，路径按当前目录结构展示。
 
 ```text
 snapshotId: snap_20
@@ -229,7 +229,7 @@ DecorView @337 +1 hidden
 
 问号逐节点对应 `inferred: true`，无问号表示未标为推断。遮挡状态不沿父子关系继承。整层折叠仍保留 `+M nodes`。紧凑文本省略遮挡者类名，不额外列多遮挡者字典。遮挡者在隐藏分支、限深范围外或其他子树时，仍按原编号从同一完整快照解析。
 
-[Flutter 底部面板](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html#sheet)的原型输出如下，省略快照头和页面列表。五个按钮共享一个遮挡者。五处 ` click` 共 30 字节，单独为该类添加 `common` 标题和声明行需要 31 字节，因此动作保留在实例上。
+Flutter 底部面板的原型输出如下，省略快照头和页面列表。五个按钮共享一个遮挡者。五处 ` click` 共 30 字节，单独为该类添加 `common` 标题和声明行需要 31 字节，因此动作保留在实例上。
 
 ```text
 blocker: @6865
@@ -296,7 +296,7 @@ diff:
 
 ## 实现与验收
 
-1. **离线对照**。用同一份完整 JSON 对照[树服务测试](../../packages/mobileuse-daemon/src/tree/tree-service.test.ts)和[设备验收样本](ui-snapshot.md#7-设备验收)。覆盖显式隐藏根、视口外后代提升、禁用链、跨框架挂载、页面根、遮挡整层、局部查询和限深。核对各格式使用相同的快照编号和引用，原始文件内容不变。
+1. **离线对照**。用同一份完整 JSON 对照[树服务测试](../../packages/mobileuse-daemon/src/tree/tree-service.test.ts)和[历史快照样本](ui-snapshot.md#7-快照校验与计时)。覆盖显式隐藏根、视口外后代提升、禁用链、跨框架挂载、页面根、遮挡整层、局部查询和限深。核对各格式使用相同的快照编号和引用，原始文件内容不变。
 2. **验证结构**。先在不限深视图移除新增分组并按序提升子节点，逐项核对原节点编号、父子关系、兄弟顺序、独立动作、文本来源与遮挡关系。检查非 `folded` 计数总量及其新归属。再按新层级验证 `deeper`。不能用限深后行数相等代替结构验证。
 3. **验证序列化**。从紧凑文本反向展开公共属性和遮挡编号，与同次逐行结果逐字段比较。覆盖同名异来源、同类缺字段、动作顺序不同、单实例、局部查询、同一遮挡者的不同推断标记、正文中的特殊字符和长文本。用同一批样本分别统计结构变化和排版变化。
 4. **核对回归案例**。Signal 的图片引用和投票选项保持独立，表情与数量归属正确。Wikipedia 保留两张外层卡片，重合的底栏视图不重复展开。IceCubes 列表项保持分组。SwiftUI 的 `layers` 在两个系统版本都恢复三组叠放按钮。Flutter 商品卡片不重复补入行列，Android B05 不恢复六层纯包装。样本编号和实验口径见[分组实验](../research/tree-output.md#重复分组离线实验)。

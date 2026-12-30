@@ -47,7 +47,7 @@ xcrun atos -arch arm64 -o "$dsym/Contents/Resources/DWARF/Host" -fullPath \
 
 - 常规查询无需附加调试器。分配栈需在事发前启用，本次单次 `malloc_history` 查询约 10 秒，适合作为对照。若需要属性历史，可选在 Debug 启动时拦截初始化与指定 setter，在对象上分别保存创建栈和各属性最近一次写入栈。按钮还需区分状态。查询时才开记录无法还原此前的写入。
 - 采集时冻结对应记录，避免刷新、异步赋值或 Cell 复用后读到新内容的写入。只保留调用地址和镜像身份，按需交给 `mobileuse-daemon` 符号化。要实测冷启动、滚动、持续更新的 CPU 与内存开销，再决定拦截范围。动态断点的用途见 [ADR 0009](../adr/0009-mobileuse-daemon-managed-native-debugging.md)。
-- [符号化](https://developer.apple.com/documentation/xcode/adding-identifiable-symbol-names-to-a-crash-report)按每帧所属镜像、架构和地址计算。Debug 可使用保留调试信息的本机构建产物，有单独 dSYM 时[校验 UUID](https://developer.apple.com/documentation/xcode/building-your-app-to-include-debugging-information)。还需考虑 [`.debug.dylib`](https://developer.apple.com/documentation/xcode/understanding-build-product-layout-changes) 和业务 Framework。实测已安装的 Host UUID 以 `5FA715B9` 开头，另一份同名 Mixed 产物以 `04A8CF6F` 开头。即使 UUID 匹配，`atos -fullPath` 仍返回迁移前的 `e2e/ios/Sources/Host`。输出应区分构建时路径和已核对的当前工作区路径。
+- [符号化](https://developer.apple.com/documentation/xcode/adding-identifiable-symbol-names-to-a-crash-report)按每帧所属镜像、架构和地址计算。Debug 可使用保留调试信息的本机构建产物，有单独 dSYM 时[校验 UUID](https://developer.apple.com/documentation/xcode/building-your-app-to-include-debugging-information)。还需考虑 [`.debug.dylib`](https://developer.apple.com/documentation/xcode/understanding-build-product-layout-changes) 和业务 Framework。实测已安装的 Host UUID 以 `5FA715B9` 开头，另一份同名 Mixed 产物以 `04A8CF6F` 开头。即使 UUID 匹配，`atos -fullPath` 仍返回迁移前的宿主源码目录。输出应区分构建时路径和已核对的当前工作区路径。
 
 ## SwiftUI 控件调用
 

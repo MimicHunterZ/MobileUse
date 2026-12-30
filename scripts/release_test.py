@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import tarfile
 import tempfile
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -116,90 +115,6 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             r.verify(self.directory, self.sha, self.digest)
 
-    @patch.object(r, "check_commit")
-    def test_publish_requires_p5(self, check):
-        import accept
-
-        with self.assertRaisesRegex(ValueError, "Missing local Maven"):
-            r.accepted(self.directory, self.sha, self.digest, "unused")
-        repo = self.directory / "central"
-        repo.mkdir()
-        (repo / "test.aar").write_bytes(b"android")
-        (repo / "test.aar.sha256").write_text(r.sha256(b"android"))
-        artifacts = patch.object(r.bundle, "artifacts", lambda path: [path / "test.aar"])
-        artifacts.start()
-        self.addCleanup(artifacts.stop)
-        manifest = r.inventory(self.directory, self.sha)
-        data = json.dumps(manifest).encode()
-        (self.directory / "manifest.json").write_bytes(data)
-        self.digest = r.sha256(data)
-        hosts = {
-            name: dict(revision=self.sha, checks=dict.fromkeys(r.evidence.CHECKS, True),
-                       debugSha256="1" * 64, releaseSha256="2" * 64, lockSha256="3" * 64)
-            for name in r.evidence.HOSTS
-        }
-        path = self.root / "distribution/acceptance.json"
-        path.parent.mkdir()
-        args = ["release.py", "publish", "--commit", self.sha, "--digest", self.digest, "--channel", "npm"]
-        with patch.object(r, "CANDIDATE", self.directory), patch.object(r.sys, "argv", args):
-            with self.assertRaisesRegex(ValueError, "acceptance-digest"):
-                r.main()
-            args.extend(["--acceptance-digest", "0" * 64])
-            with self.assertRaisesRegex(ValueError, "Missing P5"):
-                r.main()
-            options = SimpleNamespace(commit=self.sha, digest=self.digest, android="serial", ios="udid", url="local")
-            accept.accept(options, path, lambda name, *args: hosts[name])
-            original = path.read_bytes()
-            record = json.loads(original)
-            args[-1] = r.sha256(original)
-            with patch.dict(record["hosts"]["ios"], {"debugSha256": "e" * 64}):
-                path.write_text(json.dumps(record))
-                with self.assertRaisesRegex(ValueError, "Unapproved P5"):
-                    r.main()
-            for key in ["commit", "manifestSha256", "tarballSha256", "version"]:
-                path.write_text(json.dumps({**record, key: "wrong"}))
-                args[-1] = r.sha256(path.read_bytes())
-                with self.assertRaises(ValueError):
-                    r.main()
-            for name in r.evidence.HOSTS:
-                host = record["hosts"][name]
-                for field, value in [("revision", "wrong"), ("lockSha256", ""),
-                                     ("checks", {**host["checks"], "callback": False})]:
-                    with patch.dict(host, {field: value}):
-                        path.write_text(json.dumps(record))
-                        args[-1] = r.sha256(path.read_bytes())
-                        with self.assertRaises(ValueError):
-                            r.main()
-                with patch.dict(record, {"hosts": {k: v for k, v in record["hosts"].items() if k != name}}):
-                    path.write_text(json.dumps(record))
-                    args[-1] = r.sha256(path.read_bytes())
-                    with self.assertRaises(ValueError):
-                        r.main()
-            args[-1] = r.sha256(original)
-            path.write_bytes(original)
-
-            def replace_original(directory, sha):
-                for file in [path, self.directory / r.TARBALL, self.directory / "manifest.json", repo / "test.aar"]:
-                    file.write_bytes(b"replaced")
-                return False
-
-            def send(directory, sha):
-                self.assertNotEqual(directory, self.directory)
-                self.assertEqual((directory / r.TARBALL).read_bytes(), self.data)
-                self.assertEqual((directory / "central/test.aar").read_bytes(), b"android")
-                r.accepted(directory, sha, self.digest, args[-1])
-
-            with (
-                patch.object(r, "npm_exists", side_effect=[False, True]),
-                patch.object(r, "tag_exists", side_effect=replace_original),
-                patch.object(r, "central_exists", return_value=True),
-                patch.object(r, "publish_npm", side_effect=send) as publish,
-                patch.object(r.time, "sleep"),
-            ):
-                r.main()
-                publish.assert_called_once()
-                self.assertFalse(publish.call_args.args[0].exists())
-
     def test_tagged_release_gates(self):
         output = self.root / "output"
         env = dict(GITHUB_REPOSITORY=r.GITHUB, GITHUB_EVENT_NAME="push",
@@ -297,6 +212,8 @@ class ReleaseTest(unittest.TestCase):
     def test_joint_preflight(self):
         from itertools import permutations
         for channel, other, third in permutations(["npm", "tag", "central"]):
+            if channel == "tag":
+                continue
             for error in [ValueError("conflict"), TimeoutError("service unavailable")]:
                 with (
                     patch.object(r, channel + "_exists", return_value=False),
@@ -317,7 +234,9 @@ class ReleaseTest(unittest.TestCase):
             stack.enter_context(patch.dict(os.environ, {"CENTRAL_STATE_DIR": str(self.root)}))
             for channel in ["npm", "tag", "central"]:
                 stack.enter_context(patch.object(r, channel + "_exists",
-                                                 lambda *args, name=channel: name in writes))
+                                                 lambda *args, name=channel: name == "tag" or name in writes))
+                if channel == "tag":
+                    continue
                 stack.enter_context(patch.object(r, "publish_" + channel,
                                                  lambda *args, name=channel: writes.append(name)))
             marker.write_text("pending")
@@ -325,11 +244,11 @@ class ReleaseTest(unittest.TestCase):
                 r.run_channel("npm", self.directory, self.sha, "publish")
             self.assertEqual(writes, [])
             marker.unlink()
-            for name in ["npm", "npm", "central", "central", "tag", "tag"]:
+            for name in ["npm", "npm", "central", "central"]:
                 if "central" in writes:
                     marker.write_text("already public")
                 r.run_channel(name, self.directory, self.sha, "publish")
-            self.assertEqual(writes, ["npm", "central", "tag"])
+            self.assertEqual(writes, ["npm", "central"])
 
     @patch.object(r, "urlopen", side_effect=TimeoutError)
     def test_lost_upload_response(self, upload):
@@ -393,20 +312,18 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Previous upload"):
                 r.run_channel("central", self.directory, self.sha, "inspect")
 
-    @patch.object(r, "publish_tag")
     @patch.object(r.subprocess, "check_output")
-    def test_tag(self, command, publish):
+    def test_tag(self, command):
         ref = f"refs/tags/v{r.VERSION}"
         command.return_value = ""
         r.run_channel("tag", self.directory, self.sha, "inspect")
         with self.assertRaises(ValueError):
             r.run_channel("tag", self.directory, self.sha, "verify")
         command.return_value = f"other\t{ref}\n{self.sha}\t{ref}^{{}}"
-        r.run_channel("tag", self.directory, self.sha, "publish")
+        r.run_channel("tag", self.directory, self.sha, "verify")
         command.return_value = f"other\t{ref}"
         with self.assertRaises(ValueError):
-            r.run_channel("tag", self.directory, self.sha, "publish")
-        publish.assert_not_called()
+            r.run_channel("tag", self.directory, self.sha, "verify")
 
 
 if __name__ == "__main__":

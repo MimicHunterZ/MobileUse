@@ -18,7 +18,6 @@ export function macTimings(attempt: string, jobs: Job[]) {
     return time ? Date.parse(time) : start;
   }
   const selection = completed("Select checks");
-  const packageReady = completed("Darwin backends and CLI package");
   return jobs
     .flatMap((job) => {
       if (!job.labels.some((label) => /^macos-/i.test(label))) return [];
@@ -27,12 +26,7 @@ export function macTimings(attempt: string, jobs: Job[]) {
       // before the current attempt and did not queue for another runner.
       const began = Date.parse(job.started_at);
       const end = Date.parse(job.completed_at);
-      const ready = Math.max(
-        start,
-        selection,
-        Date.parse(job.created_at),
-        job.name.startsWith("Installed CLI / ") ? packageReady : start,
-      );
+      const ready = Math.max(start, selection, Date.parse(job.created_at));
       if (!(began >= ready && end >= began)) return [];
       return [
         {

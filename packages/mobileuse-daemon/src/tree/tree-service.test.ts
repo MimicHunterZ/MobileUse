@@ -1,7 +1,7 @@
 import type { PageNode, RawNode, UiGetTreeResult } from "@mimichunterz/mobileuse-protocol";
-import { checkSnapshotView } from "@mimichunterz/mobileuse-snapshot-test";
 import { describe, expect, it } from "vitest";
 import { parse as parseYaml } from "yaml";
+import { checkSnapshotView } from "../../test/snapshot.ts";
 import type { FrozenTree, GlobalRef } from "../snapshot/ref-space.ts";
 import { subtree } from "../snapshot/snapshot-nodes.ts";
 import { diffLines } from "./tree-diff.ts";
@@ -882,13 +882,13 @@ describe("snapshot grouping and compact text", () => {
     const expected = [{ ...business, children: [content] }, modal];
     const full = serializeTreeJson("snap", raw, { full: true });
     const compact = { ...serializeTreeJson("snap", raw), snapshotPath: "snapshot" };
-    checkSnapshotView(compact, [], full);
-    checkSnapshotView(parseYaml(serializeTreeYaml("snap", raw)), [], full);
+    checkSnapshotView(compact, "compact", full);
+    checkSnapshotView(parseYaml(serializeTreeYaml("snap", raw)), "compact", full);
     const pages = compact.pages;
     expect.assert(pages);
-    expect(() => checkSnapshotView({ ...compact, pages: pages.slice(0, 1) }, [], full)).toThrow(
-      "Missing page @14",
-    );
+    expect(() =>
+      checkSnapshotView({ ...compact, pages: pages.slice(0, 1) }, "compact", full),
+    ).toThrow("Missing page @14");
     expect(serializeTreeJson("snap", raw, { depth: 1 }).pages).toEqual(expected);
     expect(serializeTreeJson("snap", raw, { full: true }).pages).toEqual(raw.pages);
     for (const output of [serializeTreeText("snap", raw), serializeTreeYaml("snap", raw)]) {
@@ -947,10 +947,10 @@ describe("snapshot grouping and compact text", () => {
       expect(compact.pages).toEqual([{ ...parent, children: [modal] }]);
       expect(full.pages).toEqual(raw.pages);
       expect(selectSubtree(raw, 12).roots[0]).toEqual(root);
-      checkSnapshotView(compact, [], full);
+      checkSnapshotView(compact, "compact", full);
       const pages = full.pages;
       expect.assert(pages);
-      expect(() => checkSnapshotView({ ...compact, pages }, [], full)).toThrow(
+      expect(() => checkSnapshotView({ ...compact, pages }, "compact", full)).toThrow(
         "Unexpected hidden page @12",
       );
       for (const output of [serializeTreeText("snap", raw), serializeTreeYaml("snap", raw)]) {
@@ -989,7 +989,7 @@ describe("snapshot grouping and compact text", () => {
       snapshotPath: "snapshot",
       pages: [leaf],
     };
-    expect(() => checkSnapshotView(incorrect, [], full)).toThrow("Missing page @11");
+    expect(() => checkSnapshotView(incorrect, "compact", full)).toThrow("Missing page @11");
     expect(serializeTreeJson("snap", raw).pages).toEqual(raw.pages);
   });
 
@@ -1036,10 +1036,14 @@ describe("snapshot grouping and compact text", () => {
     const full = serializeTreeJson("snap", raw, { full: true });
     const compact = { ...serializeTreeJson("snap", raw), snapshotPath: "snapshot" };
     expect(compact.pages).toEqual([content, keptRootless]);
-    checkSnapshotView(compact, [], full);
-    checkSnapshotView(parseYaml(serializeTreeYaml("snap", raw)), [], full);
+    checkSnapshotView(compact, "compact", full);
+    checkSnapshotView(parseYaml(serializeTreeYaml("snap", raw)), "compact", full);
     expect(() =>
-      checkSnapshotView({ ...compact, pages: [content, emptyRootless, keptRootless] }, [], full),
+      checkSnapshotView(
+        { ...compact, pages: [content, emptyRootless, keptRootless] },
+        "compact",
+        full,
+      ),
     ).toThrow("Unexpected empty page @13");
   });
 

@@ -65,4 +65,4 @@
 
 ## 5. 验证
 
-用应用独立记录的按下位置、回调、滚动位移与页面状态区分正确命中、误点和拒绝发送。用例见 [Android](../../e2e/android/input.e2e.ts)、[iOS](../../e2e/ios/swiftui-tap.e2e.ts) 和 [Flutter](../../e2e/flutter/input.e2e.ts)。复查重复编号前先看[会话引用唯一性验证](../research/live-target-resolution.md#会话引用唯一性验证)中的触发条件。
+用应用独立记录的按下位置、回调、滚动位移与页面状态区分正确命中、误点和拒绝发送。复查重复编号前先看[会话引用唯一性验证](../research/live-target-resolution.md#会话引用唯一性验证)中的触发条件。

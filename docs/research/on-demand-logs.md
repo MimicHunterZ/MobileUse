@@ -1,6 +1,6 @@
 # 按需设备日志验收
 
-同一分支通过真实 CLI 和独立平台工具核对 [#115](https://github.com/MimicHunterZ/MobileUse/issues/115) 的三个阶段。设备入口见[日志套件](../../e2e/README.md#设备日志)。平台对照方法沿用[Logcat 实验](https://github.com/MimicHunterZ/MobileUse/blob/8b28ec56a8288e5c7a67871b10ad900fc0af57e1/docs/research/android-logcat-parity.md)和[模拟器实验](https://github.com/MimicHunterZ/MobileUse/blob/8b28ec56a8288e5c7a67871b10ad900fc0af57e1/docs/research/log-supplement.md)。
+同一分支通过真实 CLI 和独立平台工具核对 [#115](https://github.com/MimicHunterZ/MobileUse/issues/115) 的三个阶段。平台对照方法沿用[Logcat 实验](https://github.com/MimicHunterZ/MobileUse/blob/8b28ec56a8288e5c7a67871b10ad900fc0af57e1/docs/research/android-logcat-parity.md)和[模拟器实验](https://github.com/MimicHunterZ/MobileUse/blob/8b28ec56a8288e5c7a67871b10ad900fc0af57e1/docs/research/log-supplement.md)。
 
 ## 历史查询
 
@@ -45,7 +45,7 @@ Flutter iOS 同包重装后，`log show` 仍可能指向旧目录。早期实现
 | iOS 16.0 | 126 | 17.292s | 0.537s | 13.857s |
 | iOS 26.5 | 281 | 28.186s | 6.712s | 27.589s |
 
-在 API 37 上用 Code Mode 查历史。首个 `onRecord` 等到脚本捕获 `TIMEOUT` 后再返回，旧版仍会触发同批的 280 次回调。复测时，首个回调异步等待或同步阻塞至 500ms 超时，均未触发后续回调。在首个回调内同步执行 `mobileuse unlock` 也只触发一次回调。[脚本用例](../../e2e/shared/logs.ts)中，`onRecord` 的 `TypeError` 和异步 `onReady` 的 `RangeError` 分别定位到第 3、5 行。
+在 API 37 上用 Code Mode 查历史。首个 `onRecord` 等到脚本捕获 `TIMEOUT` 后再返回，旧版仍会触发同批的 280 次回调。复测时，首个回调异步等待或同步阻塞至 500ms 超时，均未触发后续回调。在首个回调内同步执行 `mobileuse unlock` 也只触发一次回调。脚本用例中，`onRecord` 的 `TypeError` 和异步 `onReady` 的 `RangeError` 分别定位到第 3、5 行。
 
 握手时暂停隔离的守护进程，执行 `logs --follow --timeout 120ms`。从源码启动 CLI 到退出的耗时从 3,087ms 降到 227ms。另在 Code Mode 中确认，日志请求超时后，共用连接的其他命令仍可执行。
 

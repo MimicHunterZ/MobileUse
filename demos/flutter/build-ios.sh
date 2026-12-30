@@ -6,7 +6,17 @@ sdk="$(cd ../../sdk && pwd)"
 pm="${MOBILEUSE_IOS_FLUTTER_PM:-spm}"
 linkage="${MOBILEUSE_IOS_COCOAPODS_LINKAGE:-dynamic}"
 
-app=$(node ../../e2e/flutter/ios-project.ts)
+# Xcode caches precompiled Flutter headers by project path.
+revision=$(flutter --version --machine | plutil -extract frameworkRevision raw -o - -)
+[[ $revision =~ ^[0-9a-f]{10,40}$ ]] || { echo "Missing Flutter revision" >&2; exit 1; }
+build="$src/build/${revision:0:12}"
+case "$pm" in
+    spm) app="$build/ios_snapshot_demo" ;;
+    cocoapods)
+        [[ $linkage == static || $linkage == dynamic ]] || { echo "Invalid MOBILEUSE_IOS_COCOAPODS_LINKAGE: $linkage" >&2; exit 1; }
+        app="$build/$linkage/ios_snapshot_demo_cocoapods" ;;
+    *) echo "Invalid MOBILEUSE_IOS_FLUTTER_PM: $pm" >&2; exit 1 ;;
+esac
 
 bash "$src/prepare.sh" ios "$app"
 cd "$app"

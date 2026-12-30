@@ -148,7 +148,7 @@ Android 的静态推断标记 `inferred: true`。自定义 `onInterceptTouchEven
 - 方法重写情况按运行时类弱引用缓存，继承的重写同样有效。代理和提供方每次按实例检查。API 29 起直接查询代理。API 24–28 通过字段检查，字段不可访问时仍读取无障碍节点以保留代理语义。
 - 未匹配适配器时，无障碍节点可补充文字、提示和标签。API 36 起读取无障碍节点的三态勾选值，部分勾选时省略 `checked`。`value` 依次取 View 的 `stateDescription`、无障碍节点的 `stateDescription`、`rangeInfo` 或 `progress/max`。
 - 带 `AccessibilityNodeProvider` 的自绘控件通过显式栈按深度优先顺序展开 `a11y` 虚拟子树。同一宿主内按虚拟编号去重，循环引用停止展开。遍历不设固定层数，枚举子节点和出栈时检查取消与超时。已声明的子节点无法读取时整次采集失败。
-- [自绘图表](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html#A20)通过 Android 无障碍接口公开各柱的范围、边界和点击能力。若业务信息只存在于对象属性中，可像[徽章适配器](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html#B06)一样将标题和标签映射到快照。适配器返回的普通虚拟对象沿用父节点边界，动作列表为空。
+- 自绘图表通过 Android 无障碍接口公开各柱的范围、边界和点击能力。若业务信息只存在于对象属性中，可像徽章适配器一样将标题和标签映射到快照。适配器返回的普通虚拟对象沿用父节点边界，动作列表为空。
 - 每个 `RpcSession` 保存弱身份映射。请求在独立注册表中补齐当前树，完成编码和有效性检查后发布。取消、失败或迟到响应不替换已发布的绑定。
 - 原生控件和适配器子对象按实例身份登记。Compose 另核对宿主和布局对象，无障碍虚拟节点还受提供方虚拟编号的生命周期约束。虚拟句柄只保留本次查询所需的元数据。
 
@@ -272,19 +272,21 @@ SwiftUI 的 `bounds` 保留布局来源。按钮有手势绑定处的布局时�
 
 SDK 用会话内编号描述节点、页面根和遮挡关系。`mobileuse-daemon` 只发布本次实际采集到的节点和页面，展示压缩不影响绑定。手势定位使用临时[节点索引](../../packages/mobileuse-daemon/src/snapshot/snapshot-nodes.ts)，保留祖先和窗口证据。各类查询的文件写入、编号发布、断连与差异基线见[实时节点查询](live-node-queries.md#1-引用文件与基线)。
 
-## 7. 设备验收
+## 7. 快照校验与计时
 
-[端到端测试](../../e2e/README.md) 通过真实 CLI 验证结构、局部展开、搜索、跨刷新复用与断连失效、混排坐标与超时恢复。[共享断言](../../packages/snapshot-test/src/index.ts) 读取 `snapshotPath` 的完整 JSON，校验节点和页面编号唯一、页面根和遮挡者引用可解析。压缩 YAML 只核对结构中的引用，正文可包含 `@数字`。搜索和按引用展开各自使用本次采集的完整快照，折叠与限深不改写完整文件。离线报告可点击编号对照截图，查看同一快照的压缩 YAML 与完整 JSON。
+[快照断言](../../packages/mobileuse-daemon/test/snapshot.ts)接收完整快照及其展示结果，校验节点和页面编号唯一、页面根和遮挡者引用可解析。压缩 YAML 只核对结构中的引用，正文可包含 `@数字`。搜索和按引用展开各自使用本次采集的完整快照，折叠与限深不改写完整文件。
 
-- [Android View 与 Compose](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html) 覆盖混排、裁剪、重叠、窗口、适配器和虚拟节点。
-- [Flutter](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html) 覆盖动作归属、透明遮挡、混排、双引擎重建和切页。复现命令见 [设备验收](../../e2e/README.md#flutter-双端设备与发布验收)。
+[历史快照样本](../research/tree-output.md#离线对照)包含以下场景。
+
+- Android View 与 Compose 覆盖混排、裁剪、重叠、窗口、适配器和虚拟节点。
+- Flutter 覆盖动作归属、透明遮挡、混排、双引擎重建和切页。
 - [iOS 模拟器](../research/ios-validation.md#双版本快照报告)覆盖应用会话、UIKit 控件与几何、SwiftUI 调试树、双向混排及搜索。[性能验收](../research/ios-performance.md)分别测量主线程采集、后台编码与完整响应帧大小。按引用展开和搜索均重新采集。
 
-[Android](../../e2e/android-performance.mjs) 和 [iOS](../../e2e/ios/performance.py) 性能脚本从 `snapshotPath` 的文件名 `tree-<时间戳>-<UUID>.json` 提取 `ui.getTree` 请求编号，只关联该编号的采集、分项计时、编码和 RPC 日志。并发请求与重连后的采集各有独立编号。
+从 `snapshotPath` 的文件名 `tree-<时间戳>-<UUID>.json` 提取 `ui.getTree` 请求编号，只关联该编号的采集、分项计时、编码和 RPC 日志。并发请求与重连后的采集各有独立编号。
 
 ### Android 快照计时
 
-在目标 Debug 应用前台运行 `node e2e/android-performance.mjs --device <serial> --app <appId> --out results.json`。[采集脚本](../../e2e/android-performance.mjs) 取得设备锁后保存并开启 `debug.mobileuse.perf`，释放锁前恢复原值。`--keep-prop` 会保留开启状态。更新脚本后需同步构建并重启本机 `mobileuse-daemon`。默认采集 11 次，汇总首轮和后 10 轮的中位数，单位为毫秒。逐次报告以纳秒记录耗时，必填字段缺失或格式错误时终止采集。
+Android Debug 应用通过 `debug.mobileuse.perf` 控制性能日志。下表的耗时单位为纳秒。
 
 | 字段 | 统计范围 |
 |---|---|

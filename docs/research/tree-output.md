@@ -4,7 +4,7 @@
 
 ## 信息缺失
 
-[Android 报告](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html#A20) A20 的 `snap_20` 中，默认输出是：
+[Android 报告](#离线对照) A20 的 `snap_20` 中，默认输出是：
 
 ```yaml
 - ChartBar @347 [click]: "一季度"
@@ -36,19 +36,19 @@ MobileUse 本地缓存同一页面的 snap_41 重放后有 86 行，包含页面
 
 ## 离线对照
 
-读取六份设备报告内嵌的 `cases[].states`，每个状态使用同一份 full 和 yaml。将 full.tree 作为 roots、沿用原 snapshotId 与报告路径，通过 [serializeTreeYaml](https://github.com/MimicHunterZ/MobileUse/blob/34144639843d44b7ab5782b9ff5a290df78592fd/packages/mobileuse-daemon/src/tree-service.ts#L473) 重放，去除首尾空白后 171 份均一致。按 Unicode 码点计字符，使用 js-tiktoken 1.0.21 的 o200k_base 对每份输出单独编码后求和。报告使用文件名代替绝对路径。样本中有跨版本重复场景，数字用于比较格式。
+六份设备报告来自提交 `1f27426d`，可从[历史报告索引](https://github.com/MimicHunterZ/MobileUse/blob/9cdcc70ef174e1e0aff2e9d641c40055420e9cbb/docs/research/tree-output.md#L43-L48)查阅。读取报告内嵌的 `cases[].states`，每个状态使用同一份 full 和 yaml。将 full.tree 作为 roots、沿用原 snapshotId 与报告路径，通过 [serializeTreeYaml](https://github.com/MimicHunterZ/MobileUse/blob/34144639843d44b7ab5782b9ff5a290df78592fd/packages/mobileuse-daemon/src/tree-service.ts#L473) 重放，去除首尾空白后 171 份均一致。按 Unicode 码点计字符，使用 js-tiktoken 1.0.21 的 o200k_base 对每份输出单独编码后求和。报告使用文件名代替绝对路径。样本中有跨版本重复场景，数字用于比较格式。
 
 | 报告 | 状态数 | YAML token | 紧凑文本 token |
 |---|---:|---:|---:|
-| [Android](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html) | 54 | 11,818 | 11,298 |
-| [Flutter Android](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html) | 25 | 6,294 | 5,641 |
-| [Flutter iOS 16](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-ios-16.0-review.html) | 26 | 7,676 | 6,937 |
-| [Flutter iOS 26.5](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-ios-26.5-review.html) | 26 | 7,688 | 6,953 |
-| [iOS 16](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-ios-16.0-review.html) | 20 | 5,739 | 5,193 |
-| [iOS 26.5](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-ios-26.5-review.html) | 20 | 5,754 | 5,238 |
+| Android | 54 | 11,818 | 11,298 |
+| Flutter Android | 25 | 6,294 | 5,641 |
+| Flutter iOS 16 | 26 | 7,676 | 6,937 |
+| Flutter iOS 26.5 | 26 | 7,688 | 6,953 |
+| iOS 16 | 20 | 5,739 | 5,193 |
+| iOS 26.5 | 20 | 5,754 | 5,238 |
 | 合计 | 171 | 44,969 | 41,260 |
 
-实验从原 YAML 逐行转换。用每层一个制表符替代列表缩进和短横线。对类名仅含 ASCII 字母、数字、下划线、点或美元符，且元数据无双引号和内部右方括号的标准节点行，将类名与 @ref 相连、移除元数据外括号，末项为 +N folded 时移至引用后写作 +N。复杂行保留原字段写法。以下两行来自 [Flutter 表单](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html#form)。
+实验从原 YAML 逐行转换。用每层一个制表符替代列表缩进和短横线。对类名仅含 ASCII 字母、数字、下划线、点或美元符，且元数据无双引号和内部右方括号的标准节点行，将类名与 @ref 相连、移除元数据外括号，末项为 +N folded 时移至引用后写作 +N。复杂行保留原字段写法。以下两行来自 Flutter 表单。
 
 ```text
 FilledButton@861+37 click:
@@ -103,7 +103,7 @@ FilledButton@861+37 click:
 
 ### UIKit
 
-[UIKitSnapshot](https://github.com/MimicHunterZ/MobileUse/blob/34144639843d44b7ab5782b9ff5a290df78592fd/sdk/ios/Sources/MobileUseUIKit/UIKitSnapshot.swift#L344-L393) 采集 subviews 及标识，标识还可能来自 SwiftUI 挂载。通过 [Bundle(for:)](https://developer.apple.com/documentation/foundation/bundle/init(for:)) 可定位类所属的映像资源包。项目用普通 UIView 搭布局时，实例仍具有 UIKit 的类型，如 [Controls.swift 中的 wrapper](https://github.com/MimicHunterZ/MobileUse/blob/34144639843d44b7ab5782b9ff5a290df78592fd/e2e/ios/Sources/Host/Controls.swift#L106-L115)。Apple 对 [subviews](https://developer.apple.com/documentation/uikit/uiview/subviews) 特别说明系统复合控件的内部结构可能变化。
+[UIKitSnapshot](https://github.com/MimicHunterZ/MobileUse/blob/34144639843d44b7ab5782b9ff5a290df78592fd/sdk/ios/Sources/MobileUseUIKit/UIKitSnapshot.swift#L344-L393) 采集 subviews 及标识，标识还可能来自 SwiftUI 挂载。通过 [Bundle(for:)](https://developer.apple.com/documentation/foundation/bundle/init(for:)) 可定位类所属的映像资源包。项目用普通 UIView 搭布局时，实例仍具有 UIKit 的类型，如 [Controls.swift 中的 wrapper](../../demos/ios/Sources/Host/Controls.swift#L106-L115)。Apple 对 [subviews](https://developer.apple.com/documentation/uikit/uiview/subviews) 特别说明系统复合控件的内部结构可能变化。
 
 Wikipedia 本机源码 0ef95c2，explore_feed 的 snap_26。对照 WMF Framework/ExploreCardCollectionViewCell.swift、Wikipedia/Code/ArticleFullWidthImageCollectionViewCell.swift 和 Wikipedia/Code/WMFDailyGameExploreCell.swift，确认四个未展示的分支节点属于三种项目 Cell。只有 @25406 有标识，@25389、@25427、@25444 均无标识。相同的分支判断也命中系统导航栏内部容器。仅凭分叉数量会混入框架结构。
 
@@ -113,7 +113,7 @@ Wikipedia 本机源码 0ef95c2，explore_feed 的 snap_26。对照 WMF Framework
 
 [解析入口](https://github.com/MimicHunterZ/MobileUse/blob/34144639843d44b7ab5782b9ff5a290df78592fd/sdk/ios/Sources/MobileUseUIKit/SwiftUIProvider.swift#L196-L223) 已读取限定类型名并判断自定义 View 候选，但[组装节点](https://github.com/MimicHunterZ/MobileUse/blob/34144639843d44b7ab5782b9ff5a290df78592fd/sdk/ios/Sources/MobileUseUIKit/SwiftUIProvider.swift#L885-L899)时 className 使用短名，simpleName 还可能改为按钮展示名。本机 iPhoneSimulator 26.5 SDK 的 SwiftUICore.swiftinterface 中，_ViewDebug.Properties 提供 type、value、position、size、transform 等，未列出每个实例的源码创建位置。限定类型只能用于识别类型归属，应用声明的标准 Stack 仍属于框架类型。
 
-[iOS 26.5 报告](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-ios-26.5-review.html#overlay) overlay 对照 [Overlap 源码](https://github.com/MimicHunterZ/MobileUse/blob/34144639843d44b7ab5782b9ff5a290df78592fd/e2e/ios/Sources/Host/Interactions.swift#L32-L46)。源码声明 VStack @19 和 ZStack @21，分支出现在它们的直接子节点 Tree @20、@22。两个按钮还引入 VStack @33、@83 和 HStack @60、@110。按类名会补入六个 Stack，按紧邻 Tree 的有效分支归回 Stack 则恢复两个。按钮 @23 和 @74 的 className 都是 AccessibilityAttachmentModifier，simpleName 是 Button。
+iOS 26.5 报告 overlay 对照 [Overlap 源码](../../demos/ios/Sources/Host/Interactions.swift#L39-L53)。源码声明 VStack @19 和 ZStack @21，分支出现在它们的直接子节点 Tree @20、@22。两个按钮还引入 VStack @33、@83 和 HStack @60、@110。按类名会补入六个 Stack，按紧邻 Tree 的有效分支归回 Stack 则恢复两个。按钮 @23 和 @74 的 className 都是 AccessibilityAttachmentModifier，simpleName 是 Button。
 
 候选规则为只跨过无独立信息的结构记录，遇到动作、手势、标识、独立状态、宿主或页面边界就停止。在目标路径上保留能解释多条分支的最近布局节点。若结构不匹配，保留完整树供展开。实验只验证了 Stack 与直接相邻 Tree 这一种形态。IceCubes 的 18 个候选缺少逐项源码对照。另有 14 个未展示 SwiftUI 节点在有效路径上带 ext.gesture，手势归属应单独验证，不宜按空动作表删除。
 
@@ -136,7 +136,7 @@ Wikipedia 本机源码 0ef95c2，explore_feed 的 snap_26。对照 WMF Framework
 
 - Wikipedia 的 explore_feed 恢复外层卡片 @25389 和 @25427。底栏 @25732 和 @25756 的范围重合，只按重复结构会同时保留。两个内层 Cell 在各自父级下均无匹配，继续折叠。
 - Signal 的 C-bottom 恢复表情容器 @269742 和 @269738。J-a 的工具栏、回到底部和输入区彼此分离，但内容结构不同，未新增分组。
-- [SwiftUI layers 源码](https://github.com/MimicHunterZ/MobileUse/blob/34144639843d44b7ab5782b9ff5a290df78592fd/e2e/ios/Sources/Host/Interactions.swift#L48-L72)中有三组双按钮叠放。iOS 16.0 和 26.5 均恢复这三组 ZStack。单组 overlay 没有同级匹配，仍可按原始路径查看。
+- [SwiftUI layers 源码](../../demos/ios/Sources/Host/Interactions.swift#L55-L79)中有三组双按钮叠放。iOS 16.0 和 26.5 均恢复这三组 ZStack。单组 overlay 没有同级匹配，仍可按原始路径查看。
 
 这些反例修正了前文按组件类型直接决定去留的初步建议。平台类型信息仍可辅助定位，分组匹配只使用当前树中的相对关系和字段相等性。
 
@@ -201,7 +201,7 @@ Wikipedia 本机源码 0ef95c2，explore_feed 的 snap_26。对照 WMF Framework
 
 1. 同一外观分别使用双击回调开关、禁用态、仅 pointerInput、无语义叶子和同一处理器挂载多处。对照两版 Compose 运行时能读取的属性、节点归属和读取成本。自定义业务条件按本轮范围排除。
 2. 区分滚动、拖动、长按拖动、系统拖放会话和仅消费平移的变换回调。iOS 增加标准识别器与 SwiftUI 包装对照。逐项记录采集声明、真实输入和实际触发的回调，检查误报与漏报。
-3. 页面摘要对照引导页、Tab 切换、导航按钮、分栏、隐藏卡片和弹窗，核对每个保留引用展开的节点集合及原有操作入口。沿用[页面验收](../../e2e/ios/pages.e2e.ts)的快照一致性检查。
+3. 页面摘要对照引导页、Tab 切换、导航按钮、分栏、隐藏卡片和弹窗，核对每个保留引用展开的节点集合及原有操作入口。沿用页面验收的快照一致性检查。
 
 ## 手势与页面摘要的运行验证
 
@@ -230,7 +230,7 @@ Wikipedia 本机源码 0ef95c2，explore_feed 的 snap_26。对照 WMF Framework
 
 ### iPad 页面实验
 
-iPad Pro 13 英寸 M5，iPadOS 26.5。先构建 CLI，再执行 [pages.e2e.ts](../../e2e/ios/pages.e2e.ts)。首次在切换同级窗口后遇到 STALE_REF，常规流程复跑通过，含五份成功快照、导航页引用、模态弹窗、Tab 切换、全部窗口隐藏时的 APP_NOT_FOREGROUND 及恢复。额外设置 MOBILEUSE_IOS_MULTISCENE=1 时，最后一步实际返回新场景快照。模拟器 backboardd 日志显示原场景在 12:22:21.835 转为 inactive，新场景在 12:22:21.960 转为 foreground，未形成两个同时活跃的场景。随后在 iPad Pro 11 英寸第三代、iPadOS 16.0 上执行同一双场景测试，首次出现 STALE_REF，重跑通过，最终返回 AMBIGUOUS，消息中含两个前台场景编号。另 5 份 iPadOS 16.0 快照的 26 个引用均正确，保留 28 个已展示动作节点，末级方案漏掉 27 个按页入口对应的动作节点。
+iPad Pro 13 英寸 M5，iPadOS 26.5。使用 CLI 查询页面。首次在切换同级窗口后遇到 STALE_REF，常规流程复跑通过，含五份成功快照、导航页引用、模态弹窗、Tab 切换、全部窗口隐藏时的 APP_NOT_FOREGROUND 及恢复。额外设置 MOBILEUSE_IOS_MULTISCENE=1 时，最后一步实际返回新场景快照。模拟器 backboardd 日志显示原场景在 12:22:21.835 转为 inactive，新场景在 12:22:21.960 转为 foreground，未形成两个同时活跃的场景。随后在 iPad Pro 11 英寸第三代、iPadOS 16.0 上执行同一双场景测试，首次出现 STALE_REF，重跑通过，最终返回 AMBIGUOUS，消息中含两个前台场景编号。另 5 份 iPadOS 16.0 快照的 26 个引用均正确，保留 28 个已展示动作节点，末级方案漏掉 27 个按页入口对应的动作节点。
 
 独立 UISplitViewController 双栏宿主分别放置 master 与 detail 按钮。第一次详情按钮位于主栏后方，采集标为 blocked。第二次将详情按钮移到外露区域，两个按钮均有 click 且未标遮挡。上述五份常规快照加两份双栏快照共 36 个页面，全部引用指向原根，对照方案保留两个分支、弹窗和切换后的页面，66 个已展示动作节点均保留。只留末级会有 41 个动作节点失去按页入口。
 
@@ -271,7 +271,7 @@ View 另用 `adb shell input draganddrop 200 300 200 1000 1200` 执行真实拖�
 
 ### 折叠未解析手势的对照
 
-在内存副本里移除 `tree.kind=unknown` 的手势扩展，保持其余字段不变，再运行原版压缩。原生 iOS E2E 两版各折叠 55 个修饰符，Wikipedia 折叠 4 个，IceCubes 原始 214 个绑定中仅 12 个在默认视图出现，折叠 12 个。四份报告共 46 份快照，动作、已识别手势和 blocked 节点的引用序列保持一致。真实应用存档没有运行时类型，不能由所在层级还原类型。
+在内存副本里移除 `tree.kind=unknown` 的手势扩展，保持其余字段不变，再运行原版压缩。原生 iOS 示例在两版系统中各折叠 55 个修饰符，Wikipedia 折叠 4 个，IceCubes 原始 214 个绑定中仅 12 个在默认视图出现，折叠 12 个。四份报告共 46 份快照，动作、已识别手势和 blocked 节点的引用序列保持一致。真实应用存档没有运行时类型，不能由所在层级还原类型。
 
 同一实验应用到新增的 10 份独立 SwiftUI 样本，每份仅有的一个手势绑定都会被折叠，且没有任何节点声明 actions。对原有报告只检查动作节点数量会漏掉这类回归。应先识别能读取的标准手势，保留未解析独立绑定的定位信息，再处理控件内部的重复信息。
 
@@ -314,7 +314,7 @@ View 另用 `adb shell input draganddrop 200 300 200 1000 1200` 执行真实拖�
 | IceCubes 视频流首屏 | 739.63 / 777.36 | 748.92 / 802.26 | 17,057 |
 | IceCubes 滚动后 | 459.18 / 480.40 | 437.30 / 484.34 | 10,844 → 10,350 |
 
-- Android 37，逐版重建同一宿主，每个场景先预热 40 次，再以 5 Hz 采 40 次，按 [SDK 计时校验](../../e2e/android-performance.mjs)检查 240 份正式样本。Signal 的 2,000 条测试消息单聊和 Operit 协议页的节点、动作与坐标一致，只有 Signal 的相对时间随时钟改变。未接受 Operit 用户协议。并发构建时曾出现明显尾延迟，表中只比较最终一致条件下的复测。
+- Android 37，逐版重建同一宿主，每个场景先预热 40 次，再以 5 Hz 采 40 次，按 SDK 计时校验检查 240 份正式样本。Signal 的 2,000 条测试消息单聊和 Operit 协议页的节点、动作与坐标一致，只有 Signal 的相对时间随时钟改变。未接受 Operit 用户协议。并发构建时曾出现明显尾延迟，表中只比较最终一致条件下的复测。
 - Compose 120 个无语义布局探针，预热 100 次、计时 500 次。与本轮最初的 getModifierInfo 实现对比，改用修饰符链后，1.7.8 每次分配 49,184 → 27,557 B，1.12.1 为 44,204 → 22,740 B。双击、单轴和二维拖动及禁用回归均通过。
 - iOS 26.5，使用同一宿主分别链接两套静态库，每场景预热一次、测量 20 次。IceCubes 首屏节点数一致，动态内容有变化，滚动后两次加载范围不同。首屏旧版 142 个 unknown 在新版均识别为内部按键绑定，124 个独立手势修饰符新增 click，默认树带 click 的节点从 13 个增至 20 个。完整页面 7 项，旧 SDK 的摘要 5 项，新版 3 项。另一台存在无障碍虚拟节点的设备上，旧版两次因 CGRect.null 编码失败，新版首屏和滚动后各 20 次均成功，各保留一个位置不可用的节点。
 - Wikipedia 探索首页按类名、来源、坐标、标识和文本匹配 748 个节点。6 个卡片集合新增 drag，摘要可见 2 个。业务 CollectionViewEditController 注册平移与 50 ms 长按，实际回调还检查命中条目、方向和编辑状态。新旧 SDK 在同一新版 CLI 上都是 11 个完整入口、7 个摘要入口，4 个隐藏根由展示层省略。引导页保留 2 个入口。
@@ -323,6 +323,6 @@ iOS 示例主线程和 Debug 包体的同源对照见[性能复测](ios-performa
 
 ### 离线报告与输入结果
 
-[Android 原生](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-android-demo-review.html) 54 份、[Android Flutter](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-demo-review.html) 25 份、[iOS 16.0](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-ios-16.0-review.html) 和 [26.5](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-ios-26.5-review.html) 各 20 份、[Flutter iOS 16.0](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-ios-16.0-review.html) 和 [26.5](https://github.com/MimicHunterZ/MobileUse/blob/1f27426d0c6b8bfe04acd772d498f50bd3e90cf5/e2e/mobileuse-flutter-ios-26.5-review.html) 各 26 份。逐份调用当前序列化器校验文本与 YAML，共 171 份一致，262 个完整页面引用均能定位原根。Android Switch 展示 click 和水平 drag，SeekBar 展示 setProgress。两版原生 iOS 各 55 个内部按键绑定保留在 JSON，默认树无 gesture=，模态内部平移不再输出 drag。
+Android 原生 54 份、Android Flutter 25 份、iOS 16.0 和 26.5 各 20 份、Flutter iOS 16.0 和 26.5 各 26 份。逐份调用当前序列化器校验文本与 YAML，共 171 份一致，262 个完整页面引用均能定位原根。Android Switch 展示 click 和水平 drag，SeekBar 展示 setProgress。两版原生 iOS 各 55 个内部按键绑定保留在 JSON，默认树无 gesture=，模态内部平移不再输出 drag。
 
 iOS 每版执行 47 点独立输入并核对最终快照的触点计划。16.0 一致 43 点、26.5 一致 46 点，差异同上节。已开启辅助功能的 16.0 设备在基线和新版均出现额外的无障碍点击节点，原脚本的精确断言失败。完整报告使用默认设置的同型号模拟器，未放宽断言。

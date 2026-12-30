@@ -178,18 +178,6 @@ importers:
       '@lumis-sh/wasm-swift':
         specifier: ~0.26.7
         version: 0.26.7
-      '@mimichunterz/mobileuse-daemon':
-        specifier: workspace:*
-        version: link:packages/mobileuse-daemon
-      '@mimichunterz/mobileuse-protocol':
-        specifier: workspace:*
-        version: link:packages/protocol
-      '@mimichunterz/mobileuse-rpc':
-        specifier: workspace:*
-        version: link:packages/rpc
-      '@mimichunterz/mobileuse-snapshot-test':
-        specifier: workspace:*
-        version: link:packages/snapshot-test
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.4
@@ -233,9 +221,6 @@ importers:
         specifier: 2.3.2
         version: 2.3.2
     devDependencies:
-      '@mimichunterz/mobileuse-snapshot-test':
-        specifier: workspace:*
-        version: link:../snapshot-test
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
@@ -251,10 +236,6 @@ importers:
       yaml:
         specifier: ^2.9.1
         version: 2.9.1
-    devDependencies:
-      '@mimichunterz/mobileuse-snapshot-test':
-        specifier: workspace:*
-        version: link:../snapshot-test
 
   packages/protocol:
     dependencies:
@@ -263,12 +244,6 @@ importers:
         version: 0.34.52
 
   packages/rpc:
-    dependencies:
-      '@mimichunterz/mobileuse-protocol':
-        specifier: workspace:*
-        version: link:../protocol
-
-  packages/snapshot-test:
     dependencies:
       '@mimichunterz/mobileuse-protocol':
         specifier: workspace:*

@@ -40,7 +40,5 @@ Pods/
 .env
 .env.*
 
-# Device test results
+# Build artifacts
 /artifacts/
-/e2e/mobileuse-*-review.html
-/e2e/mobileuse-*-performance.json

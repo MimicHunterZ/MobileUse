@@ -15,7 +15,12 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveMobileUsePaths } from "@mimichunterz/mobileuse-daemon/client";
-import { DaemonMethod, type JsonValue, MAX_FRAME_BYTES } from "@mimichunterz/mobileuse-protocol";
+import {
+  type CliHelloResult,
+  DaemonMethod,
+  type JsonValue,
+  MAX_FRAME_BYTES,
+} from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { hello, listen, type Reply } from "../test/daemon.ts";
@@ -1079,4 +1084,71 @@ it("requires separate command words before dispatching a daemon request", async 
   expect(requests).toHaveLength(0);
   expect((await runCli(["daemon", "stop"], { paths, env: {} })).exitCode).toBe(0);
   expect(requests.at(-1)?.method).toBe(DaemonMethod.DAEMON_STOP);
+});
+
+it("documents the four device keys and rejects invalid arguments before dispatch", async () => {
+  const help = await runCli(["key", "--help"], { env: {} });
+  expect(help.exitCode).toBe(0);
+  const commands: string[] = JSON.parse(help.stdout).data.commands;
+  expect(commands.filter((line) => line.startsWith("key "))).toEqual([
+    "key <HOME|BACK|ENTER|DELETE> (BACK Android only, DELETE is backspace; iOS simulator requires Indigo) [--format text|json]",
+  ]);
+  for (const args of [
+    [],
+    ["DEL"],
+    ["home"],
+    ["ENTER", "@1"],
+    ["HOME", "1,2"],
+    ["BACK", "HOME"],
+    ["DELETE", "--duration", "1"],
+    ["DELETE", "--interval", "1"],
+    ["ENTER", "--app", "demo", "-a", "other"],
+    ["HOME", "--id", "a"],
+  ]) {
+    const result = await runCli(["key", ...args], { env: {} });
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      command: "key",
+      error: { code: "INVALID_ARGS", data: { delivery: "not_sent" } },
+    });
+  }
+});
+
+it("rejects replies that belong to a different request on the daemon socket", async () => {
+  const snapshot = { snapshotId: "snap_01", snapshotPath: "tree.json" };
+  const sent = { deviceId: "dev", via: "adb", delivery: "sent" };
+  const point = { x: 1, y: 2 };
+  let reply: JsonValue = null;
+  let handshake: CliHelloResult = hello;
+  const { paths } = await listen((_, { method }) =>
+    method === DaemonMethod.CLI_HELLO ? handshake : reply,
+  );
+  const cases: [string[], JsonValue][] = [
+    [["tree"], { ...snapshot, yaml: "tree: []" }],
+    [["tree", "--format", "json"], { ...snapshot, yaml: "tree: []" }],
+    [["tree", "--format", "yaml"], { ...snapshot, text: "tree" }],
+    [["eval", "@2", "self"], { target: "@3", thread: "main", value: null }],
+    [["eval", "--thread", "worker", "1"], { thread: "main", value: 1 }],
+    [["eval", "1"], { thread: "worker" }],
+    [["key", "ENTER"], { ...sent, key: "HOME" }],
+    [["tap", "@2"], { ...sent, point, target: "@3" }],
+    [["drag", "1,2", "@3"], { ...sent, point, end: { x: 3, y: 4 }, endTarget: "@4" }],
+    [["drag", "@2", "@3"], { ...sent, point, end: { x: 3, y: 4 }, target: "@2" }],
+    [["drag", "1,2", "down"], { ...sent, point }],
+    [["swipe", "down"], { ...sent, point }],
+    [["longpress", "1,2"], { ...sent, point, end: { x: 1, y: 4 } }],
+  ];
+  for (const [args, result] of cases) {
+    reply = result;
+    const response = await runCli(args, { paths, env: {} });
+    expect(response.exitCode, args.join(" ")).toBe(6);
+    expect(JSON.parse(response.stdout)).toMatchObject({
+      ok: false,
+      error: { code: "PROTOCOL_MISMATCH" },
+    });
+  }
+  handshake = { ...hello, protocol: hello.protocol + 1 };
+  reply = { apps: [] };
+  const response = await runCli(["apps"], { paths, env: {} });
+  expect(response.exitCode).toBe(6);
 });

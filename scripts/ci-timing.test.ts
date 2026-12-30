@@ -15,14 +15,10 @@ test("measures runner queue only after job creation and all dependencies", () =>
   const jobs = [
     { ...job("Select checks", 0, 4, 17), labels: ["ubuntu-latest"] },
     job("Darwin backends and CLI package", 0, 119, 180),
-    job("Installed CLI / ios-18-5-input", 17, 483, 1158),
-    job("Installed CLI / ios-26-0-input", 180, 183, 1059),
-    { ...job("Simulator / flutter-ios-26-0", 17, 19, 692), conclusion: "failure" },
+    { ...job("iOS / Swift SDK", 30, 32, 705), conclusion: "failure" },
   ];
   expect(macTimings(time(0), jobs)).toEqual([
-    { name: jobs[2]?.name, before: 180, queue: 303, execution: 675, elapsed: 1158 },
-    { name: jobs[3]?.name, before: 180, queue: 3, execution: 876, elapsed: 1059 },
-    { name: jobs[4]?.name, before: 17, queue: 2, execution: 673, elapsed: 692 },
+    { name: jobs[2]?.name, before: 30, queue: 2, execution: 673, elapsed: 705 },
     { name: jobs[1]?.name, before: 17, queue: 102, execution: 61, elapsed: 180 },
   ]);
 });

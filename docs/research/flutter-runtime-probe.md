@@ -64,4 +64,4 @@
 
 ## 命令回归
 
-正式实现与双端回归由 [Flutter eval 端到端套件](../../e2e/flutter/eval.e2e.ts) 覆盖，同时运行于 Android 与 iOS 模拟器，涵盖无绑定、4 变量绑定修改界面且冻结快照不变、`--library` 跨库、跨短连接 `obj_…` 句柄、`>64 KB` 分片直读与全边界编码、错误分类与 `pin` 释放、原生与 Flutter 自动路由及多引擎消歧、Android/iOS 前后台差异，以及与真实 `flutter attach` 的 DDS 302 协同共存和热重载验证。
+当时在 Android 与 iOS 模拟器上验证了无绑定、4 变量绑定修改界面且冻结快照不变、`--library` 跨库、跨短连接 `obj_…` 句柄、`>64 KB` 分片直读与全边界编码、错误分类与 `pin` 释放、原生与 Flutter 自动路由及多引擎消歧、Android/iOS 前后台差异，以及与真实 `flutter attach` 的 DDS 302 协同共存和热重载验证。

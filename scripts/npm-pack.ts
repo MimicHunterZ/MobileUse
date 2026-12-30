@@ -20,8 +20,8 @@ const { name, version, license, type, bin, exports } = JSON.parse(
   readFileSync(join(cli, "package.json"), "utf8"),
 );
 const { engines } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-// The E2E launcher builds the workspace before loading any tests.
-export function packBuiltCli(dest: string) {
+
+function packBuiltCli(dest: string) {
   // Only the staged manifest is publishable. Keep workspace dependencies in the build graph.
   const cwd = mkdtempSync(join(tmpdir(), "mobileuse-pack-"));
   try {

@@ -35,4 +35,4 @@ Android SDK 在采集 UI 快照时需要并发请求多个 Flutter 引擎、按�
   - 保留 `CompletableFuture` 并手写取消回调与 fail-fast 批等待：虽可维持零运行时依赖，但后续 M1.5/M2 的触摸观察超时、多引擎交互与异步脚本仍需继续扩展自研并发原语，且与 iOS 端模型割裂。
   - 仅在 `UiModule` 内部引入协程：外层仍需保留 `RequestCancellation`、`MainThread` 与线程池并在入口 `runBlocking` 桥接，同时承担依赖成本与双套并发复杂度。
 - **代价**：异步 `NodeProvider` 面向 Kotlin 实现，不再支持纯 Java 直接实现 `suspend` 回调；宿主扩展点统一收口为 `NodeProvider` 与 `NodeAdapter`。
-- **验证**：单元测试覆盖单请求取消、超时、会话断连取消、`MobileUseException` 错误码透传、批内快失败立即取消慢任务，以及取消后迟到回包不触发解码；并通过 Android 与 Flutter 端到端回归。
+- **验证**：单元测试覆盖单请求取消、超时、会话断连取消、`MobileUseException` 错误码透传、批内快失败立即取消慢任务，以及取消后迟到回包不触发解码；当时也在 Android 与 Flutter 上验证了这些行为。

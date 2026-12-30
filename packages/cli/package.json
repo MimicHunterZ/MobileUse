@@ -28,7 +28,6 @@
     "es-module-lexer": "2.3.2"
   },
   "devDependencies": {
-    "@mimichunterz/mobileuse-snapshot-test": "workspace:*",
     "yaml": "^2.9.1"
   }
 }

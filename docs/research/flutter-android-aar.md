@@ -89,17 +89,16 @@
 
 **版本冲突。** 在隔离仓库额外提供一个可解析的 `mobileuse-core:99.0.0`。App 直接声明严格版本时可以覆盖插件传递的严格约束。改为核对 App 的实际运行依赖后，普通请求、严格请求和 `force` 都会报告期望版本及选中的错版坐标。另将专用仓库清空，并在第二个仓库保留同版文件。Debug 报缺失的两个坐标，Release 和 Profile 不需要这两个 AAR。Profile 保留注册时，反汇编确认两个回调都只有 `return-void`。
 
-**设备与分发。** 在 ARM64 模拟器使用显式 stdlib 2.0.0，复验混排、双引擎与重建、引用、异步取消、Dart 和原生求值。3.47.6 的 2.5.0 压力组在 API 24 和 37 都能让 Dart `40 + 2` 返回 42。另用同一份本地候选的 CLI、Git 插件和 Maven 产物运行 [Android 与 Flutter Android 分发验收](../../e2e/distribution/README.md)，在 API 37 确认两个应用的点击回调均记录 `Confirmed`。这些结果未覆盖真实注册表发布。
+**设备与分发。** 在 ARM64 模拟器使用显式 stdlib 2.0.0，复验混排、双引擎与重建、引用、异步取消、Dart 和原生求值。3.47.6 的 2.5.0 压力组在 API 24 和 37 都能让 Dart `40 + 2` 返回 42。另用同一份本地候选的 CLI、Git 插件和 Maven 产物运行 Android 与 Flutter Android 分发验收，在 API 37 确认两个应用的点击回调均记录 `Confirmed`。这些结果未覆盖真实注册表发布。
 
 ## 复验方法
 
-[本地 Maven 产物与宿主矩阵](../development.md#flutter-android-本地-maven-产物)说明如何运行桥接单测、构建对照和 Git 验收。发布模块使用固定的最低版本 embedding，无需传入开发机的引擎版本。
+[本地 Maven 产物与宿主矩阵](../development.md#flutter-android-本地-maven-产物)说明如何运行桥接单测和构建对照。发布模块使用固定的最低版本 embedding，无需传入开发机的引擎版本。
 
-用 [Flutter Demo](../../demos/flutter/build.sh) 在设备上复测。以下命令适用于 Flutter 3.47.6，`stress` 在新生成的宿主中选用外置 KGP 2.5.0 和 stdlib 2.0.0。3.35.0 用 `minimum`，3.47.6 模板默认 KGP 用 `current`，3.50.3 内置 Kotlin 用 `builtin`。省略 `MOBILEUSE_FLUTTER_ANDROID_HOST` 保留模板默认工具链。
+用 [Flutter Demo](../../demos/flutter/build.sh) 构建对照宿主。以下命令适用于 Flutter 3.47.6，`stress` 在新生成的宿主中选用外置 KGP 2.5.0 和 stdlib 2.0.0。3.35.0 用 `minimum`，3.47.6 模板默认 KGP 用 `current`，3.50.3 内置 Kotlin 用 `builtin`。省略 `MOBILEUSE_FLUTTER_ANDROID_HOST` 保留模板默认工具链。
 
 ```bash
-MOBILEUSE_FLUTTER_ANDROID_HOST=stress pnpm e2e flutter --platform android \
-  --device "$SERIAL" --suite catalog --suite eval
+MOBILEUSE_FLUTTER_ANDROID_HOST=stress bash demos/flutter/build.sh
 ```
 
-核对构建输出中的 Maven 摘要和 `e2e/flutter/build/snapshot_demo/android/versions.txt` 中的实际编译器、标准库与引擎版本。只复测多引擎和求值路由时可加 `--test 'hybrid|dual|rebuild|enforces native vs Flutter'`。完整套件还会核对应用回调、像素、引用和异步释放。
+核对构建输出中的 Maven 摘要和 `demos/flutter/build/snapshot_demo/android/versions.txt` 中的实际编译器、标准库与引擎版本。

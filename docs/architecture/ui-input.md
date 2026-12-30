@@ -230,4 +230,4 @@ AOSP 从 Android 10（API 29）开始支持独立按下和抬起，运行时按�
 
 设备后端确认按下、抬起或按键发送后，系统仍可能将事件交给其他窗口、遮罩或父控件。操作后界面也可能包含异步更新。验收时分别核对位置、触摸接收者和业务回调，见[三端实验](../research/ui-input.md#可达区域与实际命中)。
 
-点击验证见[设备验收](../../e2e/README.md#点击验收)。当前[回执](../../.agents/skills/mobileuse/SKILL.md#判断输入结果)报告发送状态和可取得的界面变化。按手势关联接收事件的方案见[观测调研](../research/ui-input.md#观察能确认的内容)与 [#53](https://github.com/MimicHunterZ/MobileUse/issues/53)。
+当前[回执](../../.agents/skills/mobileuse/SKILL.md#判断输入结果)报告发送状态和可取得的界面变化。按手势关联接收事件的方案见[观测调研](../research/ui-input.md#观察能确认的内容)与 [#53](https://github.com/MimicHunterZ/MobileUse/issues/53)。

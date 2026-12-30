@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 src="$PWD"
 sdk="$(cd ../../sdk && pwd)"
-app="$src/../../e2e/flutter/build/snapshot_demo"
+app="$src/build/snapshot_demo"
 bash "$src/prepare.sh" android "$app"
 bash "$src/../../scripts/flutter-android-repo.sh" "$app"
 cd "$app"

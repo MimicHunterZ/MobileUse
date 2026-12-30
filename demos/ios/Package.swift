@@ -4,7 +4,6 @@ import PackageDescription
 
 let environment = ProcessInfo.processInfo.environment
 let linkSDK = environment["LINK_MOBILEUSE"] == "1"
-let checkStartup = environment["CHECK_STARTUP"] == "1"
 var settings: [SwiftSetting] = []
 if let host = environment["MOBILEUSE_IOS_HOST"] {
     settings.append(.define(host))
@@ -12,10 +11,6 @@ if let host = environment["MOBILEUSE_IOS_HOST"] {
 var dependencies: [Target.Dependency] = []
 if linkSDK {
     dependencies.append(.product(name: "MobileUse", package: "MobileUse"))
-}
-if checkStartup {
-    dependencies.append("StartupCheck")
-    settings.append(.define("CHECK_STARTUP"))
 }
 
 let package = Package(
@@ -29,6 +24,5 @@ let package = Package(
             swiftSettings: settings,
             linkerSettings: linkSDK ? [.unsafeFlags(["-Xlinker", "-ObjC"])] : []
         ),
-        .target(name: "StartupCheck", publicHeadersPath: "."),
     ]
 )

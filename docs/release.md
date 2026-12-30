@@ -105,11 +105,10 @@ test -n "$run_id" && gh run watch "$run_id" --exit-status
 |---|---|
 | `candidate` | 提交属于 `main`，标签与 `VERSION` 一致。通过检查、npm 离线安装验证，生成包含 npm 包、Maven 文件和清单的 `candidate` artifact。 |
 | `central` | 核对清单摘要、远端标签及注册表，签名上传并逐字节复验[发布清单](../sdk/android/central/bundle.py)中的 Android 模块、XML Locate 插件和 Marker。 |
-| `flutter-android` | 通过已推送的 Git 标签和 Maven Central 构建隔离的 [Flutter Android 宿主](../e2e/flutter/git-release.ts)，核对标签、提交、原生依赖、注册和调试隔离。 |
 | `npm` | 复核 Central 产物，通过 OIDC 发布并核对 tarball、SHA-512 和 dist-tag。正式版指向 `latest`，预发布指向 `beta` 或 `rc`。 |
 | `release` | 用 CHANGELOG 正文创建 GitHub Release，beta 和 rc 标为预发布。 |
 
-**Flutter Android 发布边界。** [发布清单](../sdk/android/central/bundle.py)覆盖六个 SDK 模块（含 `mobileuse-flutter`）、XML Locate 插件和 Marker，共 36 个 Maven 主文件。Git 标签可能先于 Maven 产物可见。等到同版产物与候选逐字节一致、发布标签的消费验证通过并完成后续作业，再宣布可用。缺包时按[失败恢复](#失败恢复)处理。
+**Flutter Android 发布边界。** [发布清单](../sdk/android/central/bundle.py)覆盖六个 SDK 模块（含 `mobileuse-flutter`）、XML Locate 插件和 Marker，共 36 个 Maven 主文件。Git 标签可能先于 Maven 产物可见。等到同版产物与候选逐字节一致并完成后续作业，再宣布可用。缺包时按[失败恢复](#失败恢复)处理。
 
 ```bash
 gh run view "$run_id" --json headSha,conclusion,url
@@ -117,7 +116,7 @@ gh release view "$tag" --json tagName,isDraft,isPrerelease,url
 npm view "@mimichunterz/mobileuse@$version" version bin dist-tags --registry=https://registry.npmjs.org/
 ```
 
-核对提交、版本、`mobileuse` 命令和发布类型，交付 Release 及工作流链接。需要在真实宿主验证同一批产物时，按[五宿主验收](../e2e/distribution/README.md)执行。
+核对提交、版本、`mobileuse` 命令和发布类型，交付 Release 及工作流链接。
 
 ## 失败恢复
 

@@ -38,12 +38,12 @@ description: 维护 MobileUse 的领域术语、架构决策和项目文档。�
 ## 同步命令手册
 
 1. 按 [ADR 0021](../../../docs/adr/0021-cli-skill-generation.md) 对照解析、帮助、协议与实际回执更新定义。跨参数校验保留在 [commands](../../../packages/cli/src/commands/)，同步更新约束说明和合法、非法调用用例。
-2. 复核 [入口源文](../../../packages/cli/skill/SKILL.md)和 [references](../../../packages/cli/skill/references/) 中的目标选择、操作顺序、示例、失败状态和重试条件。命令路径中的空格映射为文件名中的连字符。增删或改名时同步处理分派、源文和项目文档链接。实现机制与设备验收分别留在架构和 E2E 文档。
+2. 复核 [入口源文](../../../packages/cli/skill/SKILL.md)和 [references](../../../packages/cli/skill/references/) 中的目标选择、操作顺序、示例、失败状态和重试条件。命令路径中的空格映射为文件名中的连字符。增删或改名时同步处理分派、源文和项目文档链接。实现机制保留在架构文档中。
 3. 运行 `pnpm run skills:generate`，检查 [分发目录](../mobileuse/) 中的索引、用法、字段和包内链接。生成器报告人工编辑或未知文件时先核对内容，将需保留的改动移回源文件。仅分发完整的 `mobileuse/`，随定义、源文一起提交生成结果。
 4. 运行 `pnpm run skills:check` 和 `pnpm run check`。涉及协议时用 `pnpm run codegen` 同步生成协议与手册。另将分发目录单独复制到仓库外，按实际 CLI 验证示例和操作判断。开发环境已安装 `skill-creator` 时，对副本运行其 `scripts/quick_validate.py`。
 
 ## 验证
 
 - 渲染改动过的 Mermaid 图，核对跨线程与跨进程的先后关系。
-- 按真实 schema、序列化逻辑或 CLI 输出核对 YAML/JSON 示例；对照同一快照时只采集一次，从 `snapshotPath` 读取完整 JSON 核对。设备报告可按 [示例验收技能](../mobileuse-snapshot-review/SKILL.md) 刷新。
+- 按真实 schema、序列化逻辑或 CLI 输出核对 YAML/JSON 示例；对照同一快照时只采集一次，从 `snapshotPath` 读取完整 JSON 核对。
 - 运行 `pnpm exec vitest run scripts/docs.test.ts` 和 `git diff --check`。

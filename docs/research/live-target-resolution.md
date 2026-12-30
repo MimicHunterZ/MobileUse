@@ -61,7 +61,7 @@ Dart 端保存原 `Element` 的弱引用后，可以在操作前按原对象查�
 
 [Android](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/FlutterProvider.kt) 和 [iOS](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/FlutterProvider.swift) 的 `FlutterNodeHandle` 当时已保存宿主弱引用、Dart 局部编号和源码位置表。两个平台的 `target` 都指向宿主，Dart 通道当时只处理 `snapshot`。原方案建议沿用 `SnapshotStore.locateTarget` 的 `generation + localId` 查 SDK 句柄，在请求和回包时复核原宿主、引擎、UI isolate、视图和挂载代次。Dart 端按 `generation` 隔离 `Dart 局部编号 → WeakReference<Element>`，实时查询按原表取回对象，避免按新树前序号重找。
 
-现行 [Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart#L50-L58)为存活的 `Element` 复用编号并保留弱引用。[双引擎验收](../../e2e/flutter/catalog.e2e.ts#L581-L598)要求重建一个引擎后，另一引擎的引用仍可定位。对重建前的旧目标执行 `locate` 返回 `STALE_REF` 或 `NOT_HITTABLE`。
+现行 [Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart#L50-L58)为存活的 `Element` 复用编号并保留弱引用。双引擎验收要求重建一个引擎后，另一引擎的引用仍可定位。对重建前的旧目标执行 `locate` 返回 `STALE_REF` 或 `NOT_HITTABLE`。
 
 ### 离线实验
 
@@ -140,9 +140,9 @@ MobileUse `d6abfcb`，Flutter 3.47.6（`5fc346839b5`），Dart 3.13.5。临时�
 
 ### 源码位置的覆盖范围与采集耗时
 
-**24/28 统计跨更新识别，28 个样例均未启用正式的源码打标。** 当前 [SwiftUI 源码定位](../../sdk/ios/README.md#swiftui-与-interface-builder)需在构建时为选定文件生成 VFS 副本。[工具](../../sdk/ios/locate/Sources/MarkViews/main.swift)标记 `body` 或显式 `@ViewBuilder` 内独立的构造表达式及修饰链。变量和工厂调用可能没有独立位置，子节点也可能继承外层调用。[同名按钮验收](../../e2e/ios/locate.e2e.ts#L35-L46)核对两个按钮分别位于[第 10、13 行](../../demos/ios/Sources/Host/SwiftUISample.swift#L10-L13)。
+**24/28 统计跨更新识别，28 个样例均未启用正式的源码打标。** 当前 [SwiftUI 源码定位](../../sdk/ios/README.md#swiftui-与-interface-builder)需在构建时为选定文件生成 VFS 副本。[工具](../../sdk/ios/locate/Sources/MarkViews/main.swift)标记 `body` 或显式 `@ViewBuilder` 内独立的构造表达式及修饰链。变量和工厂调用可能没有独立位置，子节点也可能继承外层调用。同名按钮验收核对两个按钮分别位于[第 10、13 行](../../demos/ios/Sources/Host/SwiftUISample.swift#L10-L13)。
 
-另一个[分支切换示例](../../demos/ios/Sources/Host/Locate.swift#L12-L17)会在原位置重建同名文字。`d6abfcb` 上切换后旧引用仍返回第 14 行，重新采集才读到第 12 行。[现行验收](../../e2e/ios/locate.e2e.ts#L49-L85)要求旧引用的 `locate`、`tree` 和 `tap` 均返回 `NOT_HITTABLE`，点击未发送。新引用定位到第 12 行。列表重排后第 1 项保留原引用，两项仍共用第 17 行。
+另一个[分支切换示例](../../demos/ios/Sources/Host/Locate.swift#L12-L17)会在原位置重建同名文字。`d6abfcb` 上切换后旧引用仍返回第 14 行，重新采集才读到第 12 行。后续验证要求旧引用的 `locate`、`tree` 和 `tap` 均返回 `NOT_HITTABLE`，点击未发送。新引用定位到第 12 行。列表重排后第 1 项保留原引用，两项仍共用第 17 行。
 
 在 `d6abfcb` 上，`tree @ref` 展开已有快照，`find` 仅在缺少有效快照时采集，引用手势使用快照几何，`locate` 向 SDK 查询采集时保存的标记。
 
@@ -181,9 +181,9 @@ SDK 计时从请求解码到写完响应。CLI 的计时已包含两次 SDK 请�
 
 **设备验证**　2026-12-20 在 `d280c1d` 上使用未修改的 Demo。Android API 37 覆盖 46 个目录场景，iOS 16.0 覆盖 21 个原生场景和 6 个 Flutter 场景（使用本地已有的 Flutter 构建）。另测 Android 适配器和计数器各一次，共 73 个场景、75 组操作。
 
-每组从新应用会话的 `find` 开始，执行两次点击或双击，按需重新查找目标。75 组首次均返回 `full`，随后均返回以该记录为基线的 `diff`。逐份读取 `snapshotPath`，遍历完整树并用 [`assertSnapshotIntegrity`](../../packages/snapshot-test/src/index.ts) 交叉检查。229 份快照中的 21,405 条节点和页面定义均未发现重复编号。另查 571 份含早期版本的历史快照，也未发现重复定义。
+每组从新应用会话的 `find` 开始，执行两次点击或双击，按需重新查找目标。75 组首次均返回 `full`，随后均返回以该记录为基线的 `diff`。逐份读取 `snapshotPath`，遍历完整树并用 [`assertSnapshotIntegrity`](../../packages/mobileuse-daemon/test/snapshot.ts) 交叉检查。229 份快照中的 21,405 条节点和页面定义均未发现重复编号。另查 571 份含早期版本的历史快照，也未发现重复定义。
 
-**日常验收**　[设备用例](../../e2e/shared/cli.ts)从 `find`、结构化 `tree` 和操作后 `full`、`diff` 的 `snapshotPath` 读取完整树，统一检查编号和引用。[首次操作用例](../../e2e/android/input.e2e.ts)还会核对下一次 `diff` 的 `baseSnapshotId` 和同一节点的实际变化。
+**历史核对方法**　从 `find`、结构化 `tree` 和操作后 `full`、`diff` 的 `snapshotPath` 读取完整树，统一检查编号和引用。首次操作后还会核对下一次 `diff` 的 `baseSnapshotId` 和同一节点的实际变化。
 
 **复查条件**　运行时未对首次 `full` 单独查重、人工注入相同 `localId`、假设自定义适配器重复返回同一实例，均已纳入本次评估。没有新依据时，结束该项审查，无需重复注入或启动模拟器。
 

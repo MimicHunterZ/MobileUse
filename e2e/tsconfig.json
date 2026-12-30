@@ -1,6 +1,0 @@
-{
-  "extends": "../tsconfig.base.json",
-  "compilerOptions": { "allowJs": true, "allowImportingTsExtensions": true, "noEmit": true },
-  "include": ["**/*.ts"],
-  "exclude": ["**/build", "**/.build", "**/node_modules"]
-}

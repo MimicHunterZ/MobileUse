@@ -1,4 +1,4 @@
-"""Build a release inventory, inspect public channels, or publish one accepted candidate."""
+"""Build a release inventory, inspect public channels, or publish a tagged candidate."""
 import argparse
 import base64
 import hashlib
@@ -20,9 +20,6 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "sdk/android/central"))
 import bundle
-
-sys.path.insert(0, str(ROOT / "e2e/distribution"))
-import evidence
 
 VERSION = bundle.VERSION
 PACKAGE = "@mimichunterz/mobileuse"
@@ -54,9 +51,9 @@ def notes(source, version):
 
 
 def check_commit(sha):
-    require(re.fullmatch("[a-f0-9]{40}", sha), "Specify the full accepted commit")
+    require(re.fullmatch("[a-f0-9]{40}", sha), "Specify the full release commit")
     require(subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() == sha,
-            "HEAD differs from accepted commit")
+            "HEAD differs from release commit")
     require(not subprocess.check_output(["git", "status", "--porcelain"]), "Dirty checkout")
     subprocess.run(["node", "scripts/version.ts", "--check"], check=True)
 
@@ -119,37 +116,6 @@ def verify(directory, sha, digest):
     manifest = json.loads(data)
     require(manifest == inventory(directory, sha), "Candidate mismatch")
     return manifest
-
-
-def accepted(directory, sha, digest, acceptance_digest):
-    manifest = verify(directory, sha, digest)
-    require(any(name.startswith("central/") for name in manifest["sha256"]), "Missing local Maven candidate")
-    record = directory.parent / "distribution/acceptance.json"
-    require(record.is_file() and not record.is_symlink(), "Missing P5 acceptance")
-    data = record.read_bytes()
-    require(sha256(data) == acceptance_digest, "Unapproved P5 acceptance digest")
-    evidence.validate(json.loads(data), manifest, digest)
-
-
-def publish_snapshot(args):
-    with tempfile.TemporaryDirectory(prefix="mobileuse-release-") as tmp:
-        directory = Path(tmp) / "candidate"
-        directory.mkdir()
-        for name in (TARBALL, "manifest.json"):
-            shutil.copyfile(CANDIDATE / name, directory / name)
-        shutil.copytree(CANDIDATE / "central", directory / "central", symlinks=True)
-        record = CANDIDATE.parent / "distribution/acceptance.json"
-        require(record.is_file() and not record.is_symlink(), "Missing P5 acceptance")
-        target = Path(tmp) / "distribution/acceptance.json"
-        target.parent.mkdir()
-        shutil.copyfile(record, target)
-        for path in Path(tmp).rglob("*"):
-            require(not path.is_symlink(), "Unexpected symlink in candidate")
-            if path.is_file():
-                path.chmod(0o400)
-        accepted(directory, args.commit, args.digest, args.acceptance_digest)
-        print(args.commit, VERSION, args.digest, args.acceptance_digest, flush=True)
-        run_channel(args.channel, directory, args.commit, "publish")
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -230,11 +196,6 @@ def publish_npm(directory, sha):
                     "--tag", dist_tag(VERSION)], check=True)
 
 
-def publish_tag(directory, sha):
-    subprocess.run(["gh", "api", "--method", "POST", f"repos/{GITHUB}/git/refs",
-                    "-f", f"ref=refs/tags/v{VERSION}", "-f", f"sha={sha}"], check=True)
-
-
 def central_state():
     state = Path(os.environ.get("CENTRAL_STATE_DIR", ""))
     require(state.is_absolute() and state.is_dir() and not state.resolve().is_relative_to(ROOT),
@@ -292,9 +253,8 @@ def upload_once(request, sha, state):
 
 
 def run_channel(channel, directory, sha, mode):
-    channels = {"npm": (npm_exists, publish_npm), "tag": (tag_exists, publish_tag),
-                "central": (central_exists, publish_central)}
-    exists, publish = channels[channel]
+    channels = {"npm": npm_exists, "tag": tag_exists, "central": central_exists}
+    exists = channels[channel]
     if exists(directory, sha):
         print(channel, "verified, skipping")
         return
@@ -304,10 +264,11 @@ def run_channel(channel, directory, sha, mode):
         print(channel, "absent")
         return
     require(mode == "publish", f"{channel} is not publicly available")
-    for name, (probe, _) in channels.items():
+    require(channel in ("central", "npm"), "Push the release tag via Git")
+    publish = publish_central if channel == "central" else publish_npm
+    for name, probe in channels.items():
         if name != channel:
             present = probe(directory, sha)
-            # Local publishing checks the persistent upload record.
             if name == "central" and not present and (
                 os.environ.get("CENTRAL_STATE_DIR") or not os.environ.get("GITHUB_ACTIONS")
             ):
@@ -315,7 +276,7 @@ def run_channel(channel, directory, sha, mode):
             print(name, "verified" if present else "absent")
     publish(directory, sha)
     # npm can accept a package several minutes before its public metadata appears.
-    attempts, interval = {"central": (20, 60), "npm": (40, 15), "tag": (6, 5)}[channel]
+    attempts, interval = {"central": (20, 60), "npm": (40, 15)}[channel]
     for _ in range(attempts):
         time.sleep(interval)
         try:
@@ -357,11 +318,10 @@ def tagged_release(channel, sha, digest, *, preflight=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["candidate", "inspect", "verify", "publish", "notes",
+    parser.add_argument("mode", choices=["candidate", "inspect", "verify", "notes",
                                         "preflight-tagged", "publish-tagged"])
     parser.add_argument("--commit", default="")
     parser.add_argument("--digest")
-    parser.add_argument("--acceptance-digest")
     parser.add_argument("--channel", choices=["npm", "central", "tag"])
     parser.add_argument("--changelog", type=Path, default=ROOT / "CHANGELOG.md")
     args = parser.parse_args()
@@ -376,10 +336,6 @@ def main():
     require(args.channel, "Specify one channel")
     if args.mode in ("preflight-tagged", "publish-tagged"):
         tagged_release(args.channel, args.commit, args.digest, preflight=args.mode == "preflight-tagged")
-        return
-    if args.mode == "publish":
-        require(args.acceptance_digest, "Specify --acceptance-digest from P5")
-        publish_snapshot(args)
         return
     verify(CANDIDATE, args.commit, args.digest)
     if args.channel == "central":

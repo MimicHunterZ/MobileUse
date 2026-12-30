@@ -45,4 +45,4 @@ JDK、Android SDK 与 D8 由开发机提供。沿用[平台类路径与反射](0
 
 ## 验证边界
 
-用真实片段模板、JDK 17、Android 37.1 平台和 D8 36.0.0 验证过所选组合。无需内部开关，`42`、`suspendCoroutine`、`callSuspend` 均生成面向 API 24 的 DEX。在 JVM 上用替身 Application、真实 Continuation 和 stdlib 2.0.0 验证了返回值与挂起恢复，`Uuid.generateV7()` 在编译期被拒绝。集成验收见[发布消费测试](../../sdk/android/check-maven.py)、[安装包测试](../../scripts/npm-android.ts)和[设备求值套件](../../e2e/README.md#应用内求值)。
+用真实片段模板、JDK 17、Android 37.1 平台和 D8 36.0.0 验证过所选组合。无需内部开关，`42`、`suspendCoroutine`、`callSuspend` 均生成面向 API 24 的 DEX。在 JVM 上用替身 Application、真实 Continuation 和 stdlib 2.0.0 验证了返回值与挂起恢复，`Uuid.generateV7()` 在编译期被拒绝。集成验收见[发布消费测试](../../sdk/android/check-maven.py)和[安装包测试](../../scripts/npm-android.ts)。

@@ -39,9 +39,9 @@ import {
   RpcProtocolError,
   type RpcReplyOptions,
 } from "@mimichunterz/mobileuse-rpc";
-import { assertSnapshotIntegrity, checkSnapshotView } from "@mimichunterz/mobileuse-snapshot-test";
 import { describe, expect, expectTypeOf, it, onTestFinished } from "vitest";
 import { requestDaemon } from "../../test/request-daemon.ts";
+import { assertSnapshotIntegrity, checkSnapshotView } from "../../test/snapshot.ts";
 import {
   type DeviceDiscoveryBackend,
   parseDeviceLines,
@@ -635,9 +635,9 @@ it("freezes deeply nested gestures in px and reports the SDK path on a failed re
     ...serializeTreeJson(snapshot.snapshotId, snapshot.raw, { full: true }),
     snapshotPath: snapshot.snapshotPath,
   };
-  checkSnapshotView(view, ["tree", "--full", "--format", "json"], saved);
+  checkSnapshotView(view, "full", saved);
   current.minimumDistance = 13;
-  expect(() => checkSnapshotView(view, ["tree", "--full", "--format", "json"], saved)).toThrow();
+  expect(() => checkSnapshotView(view, "full", saved)).toThrow();
   const files = readdirSync(dir);
   Object.assign(leaf, { minimumDistance: "bad" });
   await expect(store.refresh(connection, signal, 10000, treeQuery())).rejects.toMatchObject({

@@ -21,7 +21,6 @@ android {
         applicationId = "io.github.mimichunterz.mobileuse.demo"
         minSdk = 24
         targetSdk = 35
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = 1
         versionName = "0.1.0"
     }
@@ -46,8 +45,6 @@ android {
 tasks.named("preBuild") { dependsOn(scenarioAssets) }
 
 dependencies {
-    androidTestImplementation("androidx.test:runner:1.6.2")
-    androidTestImplementation("androidx.test:core:1.6.1")
     add("logsCompileOnly", "androidx.compose.runtime:runtime:1.7.8")
     releaseCompileOnly("androidx.compose.runtime:runtime:1.7.8")
     debugImplementation(project(":mobileuse-sdk"))

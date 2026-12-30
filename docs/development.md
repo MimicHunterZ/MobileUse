@@ -28,37 +28,22 @@ mobileuse devices
 
 日常改动通过 PR 合入 `main`。[CI](../.github/workflows/ci.yml) 比较两个分支的共同祖先与 PR 最新提交。同一 PR 推送新提交时，取消上一轮检查。合入前需与最新 `main` 同步并通过 `CI result`。该检查汇总所有作业的结果。按范围跳过的平台不影响合入，任何作业失败或取消都会阻止合入。
 
-[选择脚本](../scripts/ci-changes.ts)合并所有路径的影响范围，移动文件时同时考虑新旧路径。只改普通文档时，`Select checks` 在 Ubuntu 校验版本、链接和索引。其他 PR 都运行 `pnpm run check`，再执行命中的主机、产物和设备任务。用下列命令在本地预览矩阵和待验项。
+[选择脚本](../scripts/ci-changes.ts)合并变更路径，文件移动时同时检查新旧路径。只改普通文档时，`Select checks` 在 Ubuntu 校验版本、链接和索引。其他 PR 都运行 `pnpm run check`，并按改动选择下表中的检查。可在本地预览选择结果。
 
 ```sh
-node scripts/ci-changes.ts --dry-run e2e/ios/logs.e2e.ts e2e/input.ts
+node scripts/ci-changes.ts --dry-run sdk/ios/Sources/MobileUseCore/NodeRegistry.swift
 ```
 
-排查 Mac 耗时先看 `CI result` 的[时间表](../scripts/ci-timing.ts)。从本轮启动到作业创建且依赖完成为前置等待，之后到作业开始为排队和调度，再到作业结束为执行。表格按完成时间从晚到早排序，重跑只计本轮实际执行的任务。并行任务的执行时长相加得到 Mac 占用时间。判断 PR 等了多久要看整个工作流的起止时间。统计使用只读的 Actions 元数据，读取失败不影响测试判定。
-
-iOS 矩阵按 CoreSimulator 的主版本和次版本选择唯一设备。实际镜像可能包含补丁版本，例如 `iOS-26-0` 对应 `26.0.1`。每批验收记录设备报告的完整版本，同一任务中必须保持一致。
-
-需要编译 Swift 与 Flutter 桥接代码时，优先复用 Flutter iOS 作业已安装的工具链，在开机前编译。未选中 Flutter iOS 时由 Swift SDK 作业编译。SwiftPM 测试和协议边界检查仍在 Swift SDK 作业上运行。汇总会校验桥接编译的执行位置和成功状态。
-
-| 改动示例 | 工作区检查之外的验证 |
+| 改动范围 | 检查 |
 |---|---|
-| CLI 帮助、树文本格式或普通 TypeScript 单测 | 无需模拟器。Darwin 专有用例在 Mac 上运行 |
-| CLI Skill 源文、生成物 | 在 Mac 上打包并离线安装，校验入口和二进制 |
-| 仅改 CLI Code Mode 实现 | 跑脚本、日志和输入链路，Eval 只跑各宿主的 `mobileuse run` 用例。同时修改 Eval 实现或测试时，完整运行受影响的 Eval 套件 |
-| 仅 `e2e/ios/logs.e2e.ts` | iOS 26.0 的 logs，全文件收集 |
-| `packages/mobileuse-daemon/src/logs/ios.ts` | Darwin 主机、原生 iOS 与 Flutter iOS 日志 |
-| 仅 `e2e/android/locate-apk.e2e.ts` | Linux 构建并核对 APK，修改构建夹具还会跑设备 XML 定位 |
-| Flutter Android 桥接模块 | SDK 打包、协议可见性、三版 Flutter 宿主对照、Demo 和 Git 宿主的 APK 隔离。真机或 ARM64 模拟器验收单列 |
-| Android Compose 采集 | JVM、Android 构建和模拟器。instrumentation 核对完整目录初态，CLI 对混排和弹窗做交互验收 |
-| iOS SDK 测试 | SwiftPM 测试。修改 SDK 源码时增加桥接编译和对应设备套件 |
+| CLI 安装包、原生工具、命令手册 | 在 Mac 上构建并离线安装 npm 包，核对入口和二进制 |
+| Darwin 日志或输入后端 | 在 Mac 上运行对应的主机测试 |
+| Android SDK、Compose 或示例应用 | JVM 测试、Android 编译、Maven 产物和依赖校验 |
+| iOS SDK | SwiftPM 测试。修改 SDK 源码时增加协议边界检查和 Flutter 桥接编译 |
+| Flutter Dart 包 | 三个 Flutter 版本的静态分析、组件测试和协议边界检查 |
+| Flutter Android 桥接或共用 Android 模块 | 构建 SDK 和桥接模块，在三个 Flutter 版本上核对宿主依赖 |
 
-[路径规则](../scripts/ci-e2e.ts)决定受影响的套件，[设备矩阵](../scripts/ci-matrix.ts)决定宿主与系统版本。直接修改整套测试优先于场景抽样。新增套件时登记[平台和设备要求](../e2e/suites.ts)。移动或删除套件时，在路径规则的 `consumers` 中将旧路径指向接手的套件。确需撤销覆盖时显式登记空列表并写明原因。
-
-原生 Android 使用临时 API 35 x86_64 模拟器。Mac 上并行构建工作区并查找模拟器，构建完成后再开机，避免编译原生工具与系统启动争用资源。只有安装包验收等待正式 tarball。iOS 26.0 前两次启动若连续 60 秒停在 BackBoard，回收该次启动。其余情况保留 150 秒上限，最多启动 3 次。已进入用例后不会自动重发操作。
-
-每个任务按[验收计划](../e2e/README.md#定向执行)运行，`CI result` 核对必跑作业、Flutter 工具链版本、实际用例和提交。Flutter Android 的 ARM64、双 iPhone 与跨端隔离在摘要中单列待验项和命令。
-
-共享协议、`VERSION`、工作流、选择器、未识别路径、空改动或无法可靠比较时执行 `Full CI`。它保留所有主机检查、原生和 Flutter Android APK、原生 Android 模拟器、iOS 18.5 与 26.0 的定位、身份、安装包、输入及重连，以及 iOS 26.0 差异链、会话和 Flutter iOS 冒烟。明确命中的其他套件仍会执行。完整设备回归见[验收入口](../e2e/README.md)，正式候选包另做[分发验收](../e2e/distribution/README.md)。
+共享协议、`VERSION`、工作流、选择器、未识别路径、空改动或无法可靠比较时执行 `Full CI`。`CI result` 核对所选作业和 Swift 桥接编译的结果。Mac 作业的[时间表](../scripts/ci-timing.ts)分别列出前置等待、排队和执行时间。重跑时只统计本轮执行的作业。
 
 普通 PR 合入后不再触发 CI。`main` 上修改 `VERSION` 时，自动对[待发布提交](release.md#等待-ci-并正式发布)执行全量检查。需要手动跑全量时，在 Actions 选择 **CI → Run workflow**，或执行 `gh workflow run ci.yml --ref main`。这不会发布软件包。
 
@@ -66,7 +51,7 @@ iOS 矩阵按 CoreSimulator 的主版本和次版本选择唯一设备。实际�
 
 ## 读取界面并点击一次
 
-在同一终端将 `MOBILEUSE_DEVICE` 设为 `devices` 返回的设备 `id`。已有 Debug 应用时，启动应用并保持前台。也可以按[设备验收](../e2e/README.md)安装 Demo。退出已运行的 Demo，再选择下方对应平台的命令启动示例。
+在同一终端将 `MOBILEUSE_DEVICE` 设为 `devices` 返回的设备 `id`。已有 Debug 应用时，启动应用并保持前台。如果设备中已安装仓库的示例应用，可先退出示例，再用下方命令启动指定页面。
 
 ```sh
 export MOBILEUSE_DEVICE='<设备 id>'
@@ -120,7 +105,7 @@ diff:
 
 ### Flutter Android 本地 Maven 产物
 
-运行 `bash demos/flutter/build.sh` 或 [Flutter Android E2E](../e2e/README.md) 时，[脚本](../scripts/flutter-android-repo.sh)用 `stageSdk` 在生成的宿主内准备独立 Maven 仓库。它通过 `exclusiveContent` 限定 MobileUse 的来源，核对 App 解析的五个运行时文件并打印 SHA-256。仅改 Pub 的 `path` 无法选择原生产物。CI 在 `flutter-aar` 作业构建一次，三个 Flutter 版本共用相同文件。[分发验收](../e2e/distribution/README.md#选择候选包)直接传入候选清单的原文件。
+运行 `bash demos/flutter/build.sh` 时，[脚本](../scripts/flutter-android-repo.sh)用 `stageSdk` 在生成的宿主内准备独立 Maven 仓库。它通过 `exclusiveContent` 限定 MobileUse 的来源，核对 App 解析的五个运行时文件并打印 SHA-256。仅改 Pub 的 `path` 无法选择原生产物。CI 在 `flutter-aar` 作业构建一次，三个 Flutter 版本共用相同文件。
 
 在仓库根目录可分别检查最低引擎下的桥接单测、协议可见性和指定 Flutter SDK 的真实消费。切换 Flutter 版本时同步更新 `PATH` 和已设置的 `FLUTTER_ROOT`。
 
@@ -128,11 +113,9 @@ diff:
 bash scripts/check-flutter-bridge.sh android
 # Flutter 3.47.6 的模板默认版本及 KGP 2.5.0 压力组
 bash scripts/check-flutter-bridge.sh android-host-current
-# 在包含本次变更的干净提交验证 Git 插件、缺包、错版及各构建模式
-node e2e/flutter/git-release.ts "file://$PWD" "$(git rev-parse HEAD)" android
 ```
 
-Flutter 3.35.0 用 `android-host`，3.50.3 用 `android-host-builtin`。若需跨版本复用一次构建，可先运行 `sdk/android/gradlew -p sdk/android stageSdk`，在相应命令前设置 `MOBILEUSE_ANDROID_REPO="$PWD/sdk/android/build/central"`。指定后不会重新打包或从其他仓库补齐。设备压力组见[复验方法](research/flutter-android-aar.md#复验方法)。
+Flutter 3.35.0 用 `android-host`，3.50.3 用 `android-host-builtin`。若需跨版本复用一次构建，可先运行 `sdk/android/gradlew -p sdk/android stageSdk`，在相应命令前设置 `MOBILEUSE_ANDROID_REPO="$PWD/sdk/android/build/central"`。指定后不会重新打包或从其他仓库补齐。工具链压力组见[复验方法](research/flutter-android-aar.md#复验方法)。
 
 ## 维护命令手册
 

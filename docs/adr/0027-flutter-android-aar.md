@@ -43,6 +43,6 @@ mobileuse_flutter（Git 插件，MobileUsePlugin.java）
 
 外部项目只支持已发布的 Git 标签。两个坐标读取同一份 [VERSION](../../VERSION)，经 Maven Central 解析。App 直接声明的严格版本或强制选择可能覆盖传递约束，因此在包含插件的 App 运行时依赖图上核对最终选中的 MobileUse 版本。普通用户无需再添加原生依赖、导入 Dart 包或修改应用入口。对 `main` 和任意未发布提交不承诺直接可用。
 
-仓库开发、Demo 和 CI 自动从当前源码生成隔离的本地 Maven 仓库。分发验收直接使用同一候选清单中的 Maven 文件。两者都限定 MobileUse 的解析来源，避免命中公开同版本的旧文件。缺包或版本不一致时明确报告失败，不回退到源码、其他仓库或旧版本。Release 和 Profile 应能在缺少这两个 AAR 时构建。
+仓库开发、Demo 和 CI 自动从当前源码生成隔离的本地 Maven 仓库，并限定 MobileUse 的解析来源，避免命中公开同版本的旧文件。缺包或版本不一致时明确报告失败，不回退到源码、其他仓库或旧版本。Release 和 Profile 应能在缺少这两个 AAR 时构建。
 
-代价是 Git 标签与 Maven 产物必须配套。推送标签会先触发[发布流程](../release.md#跟踪和验证)，此时 Git 可能已可拉取。只有 Central 同版产物可下载、核对一致且消费验证通过后，才宣布 Flutter Android 版本可用。
+代价是 Git 标签与 Maven 产物必须配套。推送标签会先触发[发布流程](../release.md#跟踪和验证)，此时 Git 可能已可拉取。待 Central 同版产物可下载、与发布清单核对一致且发布流程完成后，再宣布 Flutter Android 版本可用。

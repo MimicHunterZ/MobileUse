@@ -87,6 +87,6 @@ Android 依据已启动且未停止的 Activity 判断前台，iOS 依据应用�
 
 ## 验证与决策
 
-[设备验收](../e2e/README.md)用真实 CLI 和 Debug 应用核对界面、落点及应用回调。[离线报告](../e2e/README.md#报告与失败排查)从同一份完整 JSON 生成展示结果，可对照采集时的截图与引用。平台实验记录见 [调研目录](research/)。
+[本地开发](development.md)介绍如何构建 CLI 并观察应用回调。平台实验记录见 [调研目录](research/)。
 
 [架构决策记录](adr/)保留当时的方案和代价。查阅快照生命周期、输入几何和源码证据的旧决策时，先看 [ADR 0017 的替代关系](adr/0017-session-node-references.md#代价与替代关系)。术语见[术语表](../GLOSSARY.md)。

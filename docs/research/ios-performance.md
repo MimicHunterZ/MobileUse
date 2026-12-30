@@ -4,11 +4,11 @@
 
 按[现行查询规则](../../.agents/skills/mobileuse/references/tree.md#选择查询范围)，`tree`、`find` 和 `tree @ref` 每次都会完整采集。只需复查同一时刻的数据时，直接读取该次结果的 `snapshotPath`，避免重复采集。
 
-环境为 Apple M5、macOS 26.5、Xcode 26.6（17F113）、iOS SDK 26.5、Swift 6.3.3、Python 3.15、Node.js 24.21.0、pnpm 12.11.2、JDK 21。下方原交付数据对应 [16.0 历史记录](https://github.com/MimicHunterZ/MobileUse/blob/b546f38235429885b5aa418515ab63003ee1c0cc/e2e/mobileuse-ios-16.0-performance.json) 与 [26.5 历史记录](https://github.com/MimicHunterZ/MobileUse/blob/b546f38235429885b5aa418515ab63003ee1c0cc/e2e/mobileuse-ios-26.5-performance.json)。两种机型、模拟器调度和系统缓存都会影响耗时。数据用于同一示例回归，不设性能门槛。
+环境为 Apple M5、macOS 26.5、Xcode 26.6（17F113）、iOS SDK 26.5、Swift 6.3.3、Python 3.15、Node.js 24.21.0、pnpm 12.11.2、JDK 21。下方原交付数据来自 `b546f382` 的 [iOS 16.0 和 26.5 测量记录](https://github.com/MimicHunterZ/MobileUse/blob/9cdcc70ef174e1e0aff2e9d641c40055420e9cbb/docs/research/ios-performance.md#L7)。两种机型、模拟器调度和系统缓存都会影响耗时。数据用于同一示例回归，不设性能门槛。
 
 ## 统一动作和页面摘要复测
 
-2026-12-16，在 iPhone 17 Pro 模拟器上交替安装 `b546f38` 和工作区的同源 Performance 宿主，使用同一新版 CLI。按基线、新版、新版、基线和相反顺序各执行一轮。每次启动后以 [performance.py](../../e2e/ios/performance.py) 采集 11 次，排除首次后每版每场景 40 次。以下为 P50 / P95，单位为毫秒。稳定页和列表在两版分别保持 155 和 254 个节点。
+2026-12-16，在 iPhone 17 Pro 模拟器上交替安装 `b546f38` 和工作区的同源 Performance 宿主，使用同一新版 CLI。按基线、新版、新版、基线和相反顺序各执行一轮。每次启动后采集 11 次，排除首次后每版每场景 40 次。以下为 P50 / P95，单位为毫秒。稳定页和列表在两版分别保持 155 和 254 个节点。
 
 | 场景 | 基线主线程 | 新版主线程 | 基线 CLI | 新版 CLI |
 |---|---:|---:|---:|---:|
@@ -17,7 +17,7 @@
 
 主线程分批耗时波动明显，稳定页前两批基线的合并中位数为 2.37 ms，新版为 6.52 ms，调换运行顺序后差距缩小。使用同工具链重建基线，UIKit、SwiftUI、混排 Debug 包分别增加 16,720、16,704、16,656 B。Release 和未链接对照包大小与历史记录一致。
 
-这轮复测的原始记录见 [iOS 16.0](https://github.com/MimicHunterZ/MobileUse/blob/405cf7c48fda3a313fc9523d4b2659cc403ee7a7/e2e/mobileuse-ios-16.0-performance.json) 和 [iOS 26.5](https://github.com/MimicHunterZ/MobileUse/blob/405cf7c48fda3a313fc9523d4b2659cc403ee7a7/e2e/mobileuse-ios-26.5-performance.json)。真实应用对照见[统一动作与页面摘要验收](tree-output.md#统一动作与页面摘要验收)。以下各节保留最初交付时的测量。
+这轮复测的 [iOS 16.0 和 26.5 测量记录](https://github.com/MimicHunterZ/MobileUse/blob/9cdcc70ef174e1e0aff2e9d641c40055420e9cbb/docs/research/ios-performance.md#L20)来自 `405cf7c4`。真实应用对照见[统一动作与页面摘要验收](tree-output.md#统一动作与页面摘要验收)。以下各节保留最初交付时的测量。
 
 ## 冷启动与持续渲染
 
@@ -51,7 +51,7 @@
 
 ## 包体与 Release 隔离
 
-[构建脚本](../../e2e/ios/startup.py)使用 SwiftPM、arm64 模拟器目标、`-dead_strip` 和本地签名，接入版另加 `-ObjC`。下表按未加计时的同源宿主 `.app` 内文件大小求和，单位为字节，增量只对比两个 Debug 构建。
+当时使用 SwiftPM、arm64 模拟器目标、`-dead_strip` 和本地签名，接入版另加 `-ObjC`。下表按未加计时的同源宿主 `.app` 内文件大小求和，单位为字节，增量只对比两个 Debug 构建。
 
 | 宿主 | Debug 未链接 | Debug 已链接 | 增量 | Release 未链接 |
 |---|---:|---:|---:|---:|
@@ -85,7 +85,6 @@ for root in .build/lsp-ios .build/device-ios; do
   for object in "$root"/debug/MobileUse*.build/*.o; do xcrun vtool -show-build "$object"; done
 done
 (cd sdk/android && ./gradlew :mobileuse-protocol:test :mobileuse-core:assembleDebug :mobileuse-sdk:assembleDebug :demo-app:assembleDebug)
-pnpm e2e android --device "<Android 设备 ID>"
 ```
 
 本机另用 `lsp-diagnostics` 检查变更的 Swift 文件。先按上节构建模拟器依赖，再编译包含计时代码的独立宿主，最后运行诊断。
