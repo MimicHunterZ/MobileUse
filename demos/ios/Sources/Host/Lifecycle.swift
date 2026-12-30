@@ -8,8 +8,18 @@ final class Lifecycle: UIResponder, UIApplicationDelegate {
     private let toggle = UISwitch(frame: CGRect(x: 20, y: 80, width: 50, height: 30))
     private let field = UITextField(frame: CGRect(x: 20, y: 130, width: 240, height: 40))
     private let scroll = UIScrollView(frame: CGRect(x: 20, y: 200, width: 240, height: 160))
+    private var events: [String] = []
+
+    private func record(_ event: String) {
+        events.append(event)
+        saveCallbacks(events)
+    }
 
     @objc private func recordPan(_ pan: UIPanGestureRecognizer) {
+        if pan.state == .ended && pan.numberOfTouches == 0 {
+            record("ended")
+            return
+        }
         guard pan.state == .began else { return }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("pan-\(getpid())")
         try! Data().write(to: file, options: .atomic)
@@ -23,20 +33,17 @@ final class Lifecycle: UIResponder, UIApplicationDelegate {
         let root = UIViewController()
         root.view.backgroundColor = .systemBackground
         toggle.accessibilityIdentifier = "toggle"
-        var changes: [String] = []
         toggle.addAction(UIAction { [weak self] _ in
             guard let self else { return }
-            changes.append(toggle.isOn ? "on" : "off")
-            saveCallbacks(changes)
+            record(toggle.isOn ? "on" : "off")
         }, for: .valueChanged)
         let button = UIButton(type: .system)
         button.frame = CGRect(x: 142, y: 80, width: 100, height: 28)
         button.accessibilityIdentifier = "confirm"
         button.setTitle("Confirm", for: .normal)
-        button.addAction(UIAction { [weak button] _ in
+        button.addAction(UIAction { [weak self, weak button] _ in
             button?.isSelected = true
-            changes.append("button")
-            saveCallbacks(changes)
+            self?.record("button")
         }, for: .touchUpInside)
         field.accessibilityIdentifier = "field"
         field.text = "Draft"
