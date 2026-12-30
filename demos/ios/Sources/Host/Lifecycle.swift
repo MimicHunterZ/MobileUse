@@ -31,11 +31,10 @@ final class Lifecycle: UIResponder, UIApplicationDelegate {
         }, for: .valueChanged)
         let button = UIButton(type: .system)
         button.frame = CGRect(x: 142, y: 80, width: 100, height: 28)
-        button.accessibilityIdentifier = "toggle-button"
-        button.setTitle("Toggle", for: .normal)
-        button.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            toggle.isOn.toggle()
+        button.accessibilityIdentifier = "confirm"
+        button.setTitle("Confirm", for: .normal)
+        button.addAction(UIAction { [weak button] _ in
+            button?.isSelected = true
             changes.append("button")
             saveCallbacks(changes)
         }, for: .touchUpInside)
