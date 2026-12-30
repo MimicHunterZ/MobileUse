@@ -32,8 +32,8 @@ prepare_workspace &
 prepare_pid=$!
 udid=""
 cleanup() {
-  if [[ -s "$RUNNER_TEMP/lldb-process.log" ]]; then
-    grep -E 'timed out|execution interrupted|SIGSTOP|RunThreadPlan.*(Resuming thread|about to wait|got event: stopped|completed)' "$RUNNER_TEMP/lldb-process.log" | cut -c1-231 || true
+  if [[ $? -ne 0 && -s "$RUNNER_TEMP/lldb-process.log" ]]; then
+    grep -E 'timed out|execution interrupted|SIGSTOP' "$RUNNER_TEMP/lldb-process.log" || true
   fi
   if [[ -n "$prepare_pid" ]]; then wait "$prepare_pid" || true; fi
   if [[ -n "$udid" ]]; then xcrun simctl shutdown "$udid" || true; fi
