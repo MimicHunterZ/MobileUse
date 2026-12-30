@@ -5,7 +5,7 @@ import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { beforeEach, test } from "vitest";
 import { parseMobileUseJson } from "../shared/cli.ts";
-import { firstTap, markRecovery, record, variants } from "./delivery-probe.ts";
+import { directProbe, modes } from "./delivery-probe.ts";
 import {
   checkedDiff,
   dataFile,
@@ -37,6 +37,8 @@ function appTest(host: string, args: string[]) {
 
 beforeEach<{ callbacks: string }>(({ callbacks }) => rmSync(callbacks, { force: true }));
 
+appTest("Lifecycle", []).for(modes)("direct %s", directProbe);
+
 appTest("Demo", ["-scenario", "gestures"])(
   "SwiftUI horizontal drag and vertical scroll",
   async ({ session: { tree, query }, callbacks: file }) => {
@@ -67,7 +69,7 @@ appTest("Demo", ["-scenario", "gestures"])(
   },
 );
 
-appTest("Lifecycle", []).for(variants)(
+appTest("Lifecycle", []).for(["swipe", "gesture"])(
   "UIKit %s interruption, lock expiry and recovery",
   async (kind, { session, callbacks }) => {
     const { tree, mobileuse, pid, query, expand } = session;
@@ -92,7 +94,6 @@ appTest("Lifecycle", []).for(variants)(
     view = tree();
     assert(node(view, "marker").bounds.y < marker.bounds.y);
     for (const action of ["cancel", "timeout", "unlock", "expiry", "disconnect"] as const) {
-      if (firstTap(kind) && action !== "cancel") break;
       const lock = (...args: string[]) => {
         session.lock = mobileuse("lock", "-d", device, ...args).lockId;
       };
@@ -102,14 +103,15 @@ appTest("Lifecycle", []).for(variants)(
       }
       const helper = action === "disconnect" ? helperPid(mobileuse, device) : 0;
       rmSync(pan, { force: true });
-      const args = kind.startsWith("swipe")
-        ? ["swipe", scroll(), "up", "--distance", "0.8", "--duration", "3000", ...session.target]
-        : [
-            "gesture",
-            scroll(),
-            "[[[0,0.35,0.9],[3000,0.35,0.1]],[[0,0.65,0.9],[3000,0.65,0.1]]]",
-            ...session.target,
-          ];
+      const args =
+        kind === "swipe"
+          ? ["swipe", scroll(), "up", "--distance", "0.8", "--duration", "3000", ...session.target]
+          : [
+              "gesture",
+              scroll(),
+              "[[[0,0.35,0.9],[3000,0.35,0.1]],[[0,0.65,0.9],[3000,0.65,0.1]]]",
+              ...session.target,
+            ];
       if (action === "timeout") args.push("--timeout", "1500ms");
       let baseline = view;
       const proc = mobileuse.start(...args);
@@ -119,10 +121,7 @@ appTest("Lifecycle", []).for(variants)(
           assert(proc.exitCode === null && Date.now() < end, action);
           await sleep(10);
         }
-        if (action === "cancel") {
-          console.log("kill", kind, 0, 0, pid, Date.now());
-          proc.kill();
-        }
+        if (action === "cancel") proc.kill();
         if (action === "unlock") {
           mobileuse("unlock", "-d", device, "--force");
           lock();
@@ -154,9 +153,7 @@ appTest("Lifecycle", []).for(variants)(
       }
       const toggle = node(view, "toggle");
       const next = !toggle.state.checked;
-      const issued = markRecovery(kind, pid, callbacks);
       const tap = query("tap", ref(toggle));
-      const replied = Date.now();
       assert.equal(tap.delivery, "sent", action);
       const delta = checkedDiff(tap, baseline);
       const captured = node(saved(delta), "toggle");
@@ -166,24 +163,6 @@ appTest("Lifecycle", []).for(variants)(
       const events = existsSync(callbacks) ? readFileSync(callbacks, "utf8") : "";
       expected.push(next ? "on" : "off");
       const detail = `${kind} after ${action}: frame=${captured.state.checked} tree=${current.state.checked} callbacks=${events}`;
-      record(
-        {
-          kind,
-          action,
-          issued,
-          replied,
-          pid,
-          point: tap.point,
-          bounds: toggle.bounds,
-          changed: delta.changed[ref(toggle)],
-          detail,
-        },
-        callbacks,
-        events !== expected.join("、") ||
-          captured.state.checked !== next ||
-          current.state.checked !== next ||
-          delta.changed[ref(toggle)]?.state?.checked !== next,
-      );
       assert.equal(events, expected.join("、"), detail);
       assert.equal(current.id, toggle.id, detail);
       assert.equal(current.state.checked, next, detail);

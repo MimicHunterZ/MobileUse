@@ -1,5 +1,5 @@
 name: CI
-run-name: "AQ - iOS 26 prior lifecycle edits and first recovery tap on fresh app launches"
+run-name: "AR - iOS 26 first tap without preceding pan, control, hit position and event delivery"
 
 on:
   # push:
