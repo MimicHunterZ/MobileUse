@@ -68,10 +68,8 @@ async function prepareSubmission<D extends DiscoveredDevice>(
 ): Promise<PreparedInput<InputResult>> {
   const deviceId = device.id;
   if ("editor" in input) {
-    if (!backend.verifyFocus)
-      throw new RpcProtocolError("UNSUPPORTED", "Cannot verify editor focus");
     const editor = prepareEditor(input.app, input.editor, input.checkBeforeSend);
-    await backend.verifyFocus(device, input.app, signal);
+    await backend.verifyFocus?.(device, input.app, signal);
     return editor;
   }
   if ("key" in input) {

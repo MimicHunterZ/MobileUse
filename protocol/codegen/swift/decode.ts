@@ -165,9 +165,10 @@ export function emitSwiftTypeDecoder(def: PlanType, cfg: SwiftDecoderConfig): st
       const read = def.strictKeys
         ? `strictObject(value, "${def.name}", keys${def.name})`
         : `asObject(value, "${def.name}")`;
+      const binding = def.fields.length === 0 ? "_" : "let obj";
       lines.push(
         `    ${cfg.visibility} static func decode${def.name}(_ value: ${cfg.valueType}) throws -> ${def.name} {`,
-        `        let obj = try ${h}${read}`,
+        `        ${binding} = try ${h}${read}`,
       );
       for (const field of def.literalFields) {
         lines.push(

@@ -27,7 +27,7 @@ Agent 不必仅凭截图猜测控件来自哪里，也不必为了每次检查�
 | 🔍 | **UI Inspection · UI 检查** | 读取真实组件层级，按文本、类名或标识查找控件，检查可见性、动作和几何信息。 |
 | 📍 | **Source Location · 源码定位** | 从界面节点追踪到创建调用、资源声明或创建栈。 |
 | ⚡ | **Runtime Evaluation · 运行态求值** | 在运行中的 Debug 应用内执行 Kotlin、Swift 或 Dart，查询对象、读取或修改业务状态。 |
-| 🎯 | **UI Interaction · UI 操作** | 按引用或坐标操作控件，发送按键，编辑 Android 输入框，并观察界面变化。 |
+| 🎯 | **UI Interaction · UI 操作** | 按引用或坐标操作控件，发送按键，编辑输入框，并观察界面变化。 |
 | 📋 | **[Device Logs · 设备日志](.agents/skills/mobileuse/references/logs.md)** | 无需 SDK，查询系统保留的日志、监听新增记录，或在启动应用时采集输出。 |
 | ⌘ | **Code Mode · 代码模式** | 用 TypeScript 编排多个命令，在本地搜索冻结快照，仅返回所需数据。 |
 
@@ -136,7 +136,7 @@ mobileuse key ENTER
 
 各命令是独立的操作示例，执行前根据当前界面选择正确目标。
 
-Android View、Compose 和 Flutter 可通过支持编辑的 Debug SDK 操作当前输入框。例如先点击搜索框，再将全文替换为「移动」，在光标处追加「应用」，最后触发搜索。用 `mobileuse fill ""` 可清空当前框。
+Android（View、Compose、Flutter）和 iOS 模拟器（UIKit、SwiftUI、Flutter）可通过支持编辑的 Debug SDK 操作当前输入框。例如先点击搜索框，再将全文替换为「移动」，在光标处追加「应用」，最后触发搜索。用 `mobileuse fill ""` 可清空当前框。
 
 ```bash
 mobileuse tap @12

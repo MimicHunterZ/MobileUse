@@ -47,11 +47,10 @@ Flutter 3.47.6 的 Dart 注册器在用户 `main()` 前执行。[Dart 采集器]
 
 两端在请求发出和回填时核对宿主、引擎与引擎报告的 UI isolate ID。采集期间，宿主视图从窗口移除或从引擎解绑会使挂载失效。即使重新挂回原对象，本次采集也以 `TIMEOUT` 结束，避免将旧回包与新挂载混用。Android 按 FlutterView 监听窗口和引擎解绑。iOS 仅在模拟器 Debug 构建中，由插件的 Objective-C 桥跟踪 Flutter 宿主类的 `willMoveToWindow:` 与引擎的 `setViewController:`。窗口变动或重设控制器时，桥清除挂载标记，通知仍在等待该标记的采集请求立即结束。销毁引擎可能丢弃未回复的消息。其他挂载和已发布的冻结记录保持不变。
 
-### Android 编辑客户端
+### 编辑客户端
 
-Flutter 输入框失焦后，Android 的 `FlutterView` 可能仍有焦点并保留旧编辑连接。API 24 上，搜索提交后 Dart 已经释放客户端，此时旧连接仍会接受文本，输入框却没有变化。仅检查 Android 窗口、宿主 View 和连接身份会漏掉此状态。
-
-[FlutterProvider](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/FlutterProvider.kt) 通过 `InputConnectionGuard` 参与[编辑前复核](ui-input.md#android-编辑操作)。对于 `FlutterView` 上的 `InputConnectionAdaptor`，[客户端检查](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/FlutterEditor.kt)要求当前目标为 `FRAMEWORK_CLIENT`、客户端 ID 匹配且双方持有同一个编辑对象。失效返回 `NOT_FOUND`，无法读取 embedding 内部字段返回 `UNSUPPORTED`。嵌入的原生输入框继续走 Android 检查。纯原生应用无需引入 Flutter。
+- **Android**：Flutter 输入框失焦后，`FlutterView` 可能仍有焦点并保留旧编辑连接。API 24 上，搜索提交后 Dart 已经释放客户端，此时旧连接仍会接受文本，输入框却没有变化。仅检查 Android 窗口、宿主 View 和连接身份会漏掉此状态。[FlutterProvider](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/FlutterProvider.kt) 通过 `InputConnectionGuard` 参与[编辑前复核](ui-input.md#编辑操作)。对于 `FlutterView` 上的 `InputConnectionAdaptor`，[客户端检查](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/FlutterEditor.kt)要求当前目标为 `FRAMEWORK_CLIENT`、客户端 ID 匹配且双方持有同一个编辑对象。失效返回 `NOT_FOUND`，无法读取 embedding 内部字段返回 `UNSUPPORTED`。嵌入的原生输入框继续走 Android 检查。纯原生应用无需引入 Flutter。
+- **iOS 模拟器**：无需 Flutter 桥接拦截或私有字段访问。`FlutterTextInputView` 遵守公开协议 `UITextInput` 与 `UITextInputTraits`，其 `canBecomeFirstResponder` 直接反映底层 `_textInputClient != 0`，iOS SDK 在 `@MainActor` 检查 `canBecomeFirstResponder == true` 即可在 Dart `clearClient` 到 `hide` 的短窗口内拒绝已失效客户端并返回 `NOT_FOUND`。`type` 直接调用 `insertText` 走 Dart `TextInputFormatter` 与 `onChanged`（不先调用 `shouldChangeText`，避免 `\n` 误触发提交）；`fill` 单次调用 `replace(all, withText:)`，在 `enableInteractiveSelection: false` 上仍生效且拒绝清空时不残留选区；`key action` 在非 `.default` 的 `returnKeyType` 下调用 `shouldChangeText(in:replacementText: "\n")` 派发单次提交（`TextInputAction.newline` 映射为 `.default`，返回 `UNSUPPORTED`）。`MobileUse` / `MobileUseUIKit` 保持零 Flutter 依赖。
 
 ## 3. Dart 子树
 

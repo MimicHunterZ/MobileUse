@@ -160,6 +160,14 @@
     "host": "review"
   },
   {
+    "id": "editor",
+    "title": "编辑器输入",
+    "group": "输入焦点",
+    "description": "覆盖 UIKit 与 SwiftUI 输入框的插入、替换、清空、过滤与编辑器动作。",
+    "report": false,
+    "host": "basic"
+  },
+  {
     "id": "transforms",
     "title": "手势与变换",
     "group": "手势竞争",

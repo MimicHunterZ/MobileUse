@@ -11,14 +11,20 @@ public final class SimulatorServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "io.github.mimichunterz.mobileuse.simulator")
     private let ports: ClosedRange<UInt16>
     private let uiService: (any UiService)?
+    private let inputService: (any InputService)?
     private var flutterEvalService: (any FlutterEvalService)?
     private var listener: NWListener?
     private var session: SimulatorSession?
     private var keyboard: SessionKeyboardParams?
     private var foreground = false
 
-    public init(ports: ClosedRange<UInt16>, uiService: (any UiService)?) {
+    public init(
+        ports: ClosedRange<UInt16>,
+        uiService: (any UiService)?,
+        inputService: (any InputService)? = nil
+    ) {
         self.uiService = uiService
+        self.inputService = inputService
         self.ports = ports
     }
 
@@ -48,6 +54,7 @@ public final class SimulatorServer: @unchecked Sendable {
         onReady: @Sendable @escaping (UInt16) -> Void
     ) {
         let hasUiService = self.uiService != nil
+        let hasInputService = self.inputService != nil
         queue.async {
             if !self.foreground {
                 self.foreground = true
@@ -58,7 +65,8 @@ public final class SimulatorServer: @unchecked Sendable {
             self.listen(self.ports.lowerBound, hello: { foreground, hasFlutterEvalService in
                 let modules = GeneratedDispatcher.descriptors(
                     hasUiService: hasUiService,
-                    hasFlutterEvalService: hasFlutterEvalService
+                    hasFlutterEvalService: hasFlutterEvalService,
+                    hasInputService: hasInputService
                 )
                 return SessionHelloParams(
                     protocol: ProtocolConstants.protocolVersion,
@@ -133,6 +141,7 @@ public final class SimulatorServer: @unchecked Sendable {
                     connection: connection,
                     queue: self.queue,
                     uiService: self.uiService,
+                    inputService: self.inputService,
                     flutterEvalService: flutterEvalService
                 )
                 self.session = session

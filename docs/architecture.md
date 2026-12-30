@@ -1,13 +1,13 @@
 # MobileUse 系统架构
 
-`mobileuse` 每次调用只执行一条命令。开发机上的 `mobileuse-daemon` 跨命令管理设备、应用连接和界面记录。触摸与物理按键通过设备系统发送。Debug SDK 在应用内读取框架对象，并在 Android 上通过当前输入框的编辑连接提交文本和编辑器动作。
+`mobileuse` 每次调用只执行一条命令。开发机上的 `mobileuse-daemon` 跨命令管理设备、应用连接和界面记录。触摸与物理按键通过设备系统发送。Debug SDK 在应用内读取框架对象，并在 Android 和 iOS 模拟器上操作当前输入框提交文本和编辑器动作。
 
 ## 1. 进程与数据流
 
 ```mermaid
 flowchart TB
     C["mobileuse CLI"] <-->|"Unix socket"| D["mobileuse-daemon · 目标选择与设备队列"]
-    D <-->|"SDK 会话 · 查询、求值与 Android 编辑"| S["应用进程 · Debug SDK"]
+    D <-->|"SDK 会话 · 查询、求值与编辑"| S["应用进程 · Debug SDK"]
     D -->|"设备输入"| B["adb 或模拟器 HID"]
     B --> O["系统输入分发"]
     O --> A["应用窗口"]
@@ -30,7 +30,7 @@ flowchart TB
 | 完整文件里的节点为何没有显示在终端 | [展示压缩](architecture/tree-compression.md) | [tree](../.agents/skills/mobileuse/references/tree.md) |
 | 哪些查询复用引用、写入文件或推进基线 | [实时节点查询](architecture/live-node-queries.md) | [操作回执与差异](../.agents/skills/mobileuse/SKILL.md#判断输入结果) |
 | 从引用到落点，手势中断后如何释放 | [UI 操作](architecture/ui-input.md) | [输入失败回执](architecture/ui-input.md#输入失败回执) |
-| 如何选择当前输入框和触发搜索 | [Android 编辑操作](architecture/ui-input.md#android-编辑操作) | [type](../.agents/skills/mobileuse/references/type.md) · [fill](../.agents/skills/mobileuse/references/fill.md) · [key action](../.agents/skills/mobileuse/references/key.md#触发编辑器动作) |
+| 如何选择当前输入框和触发搜索 | [编辑操作](architecture/ui-input.md#编辑操作) | [type](../.agents/skills/mobileuse/references/type.md) · [fill](../.agents/skills/mobileuse/references/fill.md) · [key action](../.agents/skills/mobileuse/references/key.md#触发编辑器动作) |
 | 如何复核源码位置、绑定对象和选择运行时 | [源码定位与代码求值](architecture/runtime.md) | [locate](../.agents/skills/mobileuse/references/locate.md) · [eval](../.agents/skills/mobileuse/references/eval.md) |
 
 ## 2. 状态归属
@@ -70,7 +70,7 @@ CLI 和应用分别与 `mobileuse-daemon` 建立连接。两条链路共用 [RPC
 
 SDK 在 [`session.hello`](../protocol/schema/session.ts) 中报告应用、前台状态和模块能力。`mobileuse-daemon` 核对版本与归属，通过后先发送 `session.welcome`，再为前台会话启动心跳。Android 和 iOS SDK 等待握手时只接受版本匹配的 `session.welcome` 或拒绝连接的 `session.reject`。提前到达的心跳、请求、取消消息和握手后的重复握手都会导致断连。命令所需能力缺失时返回 `UNSUPPORTED`。握手中的屏幕参数只用于初始化，采集时重新读取。
 
-Android 依据已启动且未停止的 Activity 判断前台，iOS 依据应用激活与失活通知更新。界面查询、源码定位和限定应用的输入要求前台。Android 输入还要核对焦点窗口，例如系统权限框出现时，应用可以仍在前台但已失去焦点。
+Android 依据已启动且未停止的 Activity 判断前台，iOS 依据应用激活与失活通知更新。界面查询、源码定位和限定应用的输入要求前台。Android 输入还要在设备侧核对焦点窗口（例如系统权限框出现时，应用可以仍在前台但已失去焦点）；iOS 模拟器编辑输入由 SDK 在 `@MainActor` 核对应用活跃状态与唯一前景场景。
 
 后台或 iOS 原生调试器附着期间暂停心跳计时，连接关闭仍然生效。SDK 同时只保留一个活跃会话。另一个守护进程连接同一应用时会替换旧会话。断连或心跳超时后，`mobileuse-daemon` 注销应用并释放对应资源，下次访问时重新发现。
 

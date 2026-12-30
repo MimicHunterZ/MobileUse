@@ -65,9 +65,9 @@ TS
 
 `delivery=sent` 且 `ui.kind=unavailable` 表示输入已发送、观察失败。先查询应用状态，避免重复点击。成功取得全局界面时，即使脚本只返回发送状态，也会更新同一会话的差异基线。脚本失败后，按 `error.data.commands` 中的 `data.delivery` 和 `data.release` [判断输入结果](../SKILL.md#判断输入结果)。写出后尚未收到确定回执的输入记为 `pending` 和 `delivery=unknown`。
 
-## Android 文本输入
+## 文本输入
 
-选定接入 Android Debug SDK 的前台应用并持锁。假设当前搜索框引用为 `@12`，应用接受原样输入，替换后光标位于末尾。下面的脚本输入「移动应用」后触发搜索。
+选定接入支持编辑输入的 Debug SDK（Android 或 iOS 模拟器）的前台应用并持锁。假设当前搜索框引用为 `@12`，应用接受原样输入，替换后光标位于末尾。下面的脚本输入「移动应用」后触发搜索。
 
 ```sh
 mobileuse run <<'TS'

@@ -44,7 +44,7 @@ export function prepareEditor(
 ): PreparedInput<InputResult> {
   const { name, method, params } = editorRequest(input);
   if (!app.hello.modules.some((m) => m.name === SdkModule.INPUT.NAME && m.methods.includes(name))) {
-    throw new RpcProtocolError("UNSUPPORTED", `Android Debug SDK does not support ${method}`);
+    throw new RpcProtocolError("UNSUPPORTED", `Debug SDK does not support ${method}`);
   }
   return {
     checkBeforeSend,

@@ -238,6 +238,7 @@ final class DemoScene: UIResponder, UIWindowSceneDelegate {
         case .basic: break
         }
         if scenario.id == "swiftui" { return UIHostingController(rootView: SwiftUISample()) }
+        if scenario.id == "editor" { return makeEditorDemoController() }
         let root = UIViewController()
         root.view.backgroundColor = .systemBackground
         let button = UIButton(type: .system)

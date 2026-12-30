@@ -19,8 +19,8 @@ flowchart TB
         Q -->|"显式坐标"| G
         V --> B["设备输入后端"]
     end
-    Q -->|"当前输入框"| E["Android SDK 编辑服务"]
-    E -->|"InputConnection"| A
+    Q -->|"当前输入框"| E["Debug SDK 编辑服务"]
+    E -->|"InputConnection / UITextInput"| A
     B -->|"adb 或模拟器 HID"| OS["系统输入分发"]
     OS --> A["App 窗口与控件"]
     A -.->|"操作后刷新"| SDK
@@ -115,7 +115,7 @@ iOS 模拟器点击使用随 `mobileuse-daemon` 分发的 macOS 辅助程序，�
 
 ### 输入失败回执
 
-`tap`、`doubletap`、`longpress`、`swipe`、`drag`、`gesture` 和物理按键失败时，CLI 在 `error.data` 中报告[输入发送状态与释放状态](../../GLOSSARY.md#ui-操作)。[Android 编辑操作](#android-编辑操作)沿用下表的 `delivery`，省略 `release`。
+`tap`、`doubletap`、`longpress`、`swipe`、`drag`、`gesture` 和物理按键失败时，CLI 在 `error.data` 中报告[输入发送状态与释放状态](../../GLOSSARY.md#ui-操作)。[编辑操作](#编辑操作)沿用下表的 `delivery`，省略 `release`。
 
 | 失败时机 | 错误码 | 回执 |
 |---|---|---|
@@ -179,19 +179,41 @@ SwiftUI 在当前宿主采集期间解析[挂载与布局](ui-snapshot.md#swiftu
 
 模拟器 Debug SDK 监听 UIKit 键盘位置和隐藏通知，握手后按连接推送最近的键盘区域。该事件独立于只读 UI 模块。引用点击只使用与当前屏幕尺寸和方向相符的区域，按屏幕比例换算成 px。准备前后区域发生变化时停止发送。没有有效通知时不推算键盘位置。窗口内的几何信息只在按下前查询一次。
 
-### Android 编辑操作
+### 编辑操作
 
-[`type`](../../.agents/skills/mobileuse/references/type.md)、[`fill`](../../.agents/skills/mobileuse/references/fill.md) 和 [`key action`](../../.agents/skills/mobileuse/references/key.md#触发编辑器动作) 在设备队列里重新选择应用。省略 `--app` 时也先扫描，所有已连接进程参与唯一性判断。[守护进程](../../packages/mobileuse-daemon/src/input/editor.ts)检查 SDK 声明的方法，核对默认屏焦点窗口的包名与 PID，提交前复核设备、原连接、前台和剩余时间。编辑命令不解析节点引用，也不主动点击。应用可在响应输入或动作时切换焦点。
+[`type`](../../.agents/skills/mobileuse/references/type.md)、[`fill`](../../.agents/skills/mobileuse/references/fill.md) 和 [`key action`](../../.agents/skills/mobileuse/references/key.md#触发编辑器动作) 在设备队列里重新选择应用。省略 `--app` 时也先扫描，所有已连接进程参与唯一性判断。[守护进程](../../packages/mobileuse-daemon/src/input/editor.ts)检查 SDK 声明的 `input.{type,fill,performEditorAction}` 能力，提交前复核设备、原连接、前台和剩余时间。协议版本 2 向后兼容：旧版未声明 `input` 模块的 SDK 会在发送前返回 `UNSUPPORTED`（`delivery=not_sent`）。编辑命令不解析节点引用，也不主动点击。应用可在响应输入或动作时切换焦点。
 
-[Android SDK](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/ServedEditor.kt) 在主线程定位有焦点的窗口与 View，核对输入法管理器正在服务该 View 且接受文本，读取当前连接和编辑器信息。连接只供本次请求使用。缺少编辑连接返回 `NOT_FOUND`，系统内部字段不可用返回 `UNSUPPORTED`。[编辑服务](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/InputModule.kt) 使用连接指定的 Handler，未指定时使用宿主 View 的 Handler。每次写入前检查取消状态，复核原窗口、View、连接和编辑器信息。Flutter 在此时额外[检查编辑客户端](flutter.md#android-编辑客户端)。
+两端有两处平台差异：Android 由守护进程经 `dumpsys window` 核对默认屏焦点窗口的包名与 PID，SDK 在编辑连接指定的 Handler 上执行；iOS 模拟器无 `dumpsys` 焦点窗口查询，守护进程复核设备在线、会话连接与前台状态，应用是否处于活跃前台、是否唯一前景场景以及当前有效焦点由 iOS SDK 在 `@MainActor` 主线程原子核对。
 
-| 操作 | 编辑器收到的请求 |
+#### Android
+
+[Android SDK](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/ServedEditor.kt) 在主线程定位有焦点的窗口与 View，核对输入法管理器正在服务该 View 且接受文本，读取当前连接和编辑器信息。连接只供本次请求使用。缺少编辑连接返回 `NOT_FOUND`，系统内部字段不可用返回 `UNSUPPORTED`。[编辑服务](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/InputModule.kt) 使用连接指定的 Handler，未指定时使用宿主 View 的 Handler。每次写入前检查取消状态，复核原窗口、View、连接和编辑器信息。Flutter 在此时额外[检查编辑客户端](flutter.md#编辑客户端)。
+
+| 操作 | Android 编辑器收到的请求 |
 |---|---|
 | `type` | 结束组字，保留框内已有文字。在光标或选区调用一次 `commitText(text, 1)`。 |
 | `fill` | 结束组字并请求全选。分别读取选区前后一个字符，仅在两侧都明确为空时提交一次文本。空串用于清空。Compose 的全选返回值可能与实际选区不同。 |
 | `key action` | 优先使用带标签的自定义动作，否则从 `imeOptions` 提取明确动作。调用一次 `performEditorAction`，无明确动作返回 `UNSUPPORTED`。 |
 
-CLI 和守护进程分别跟踪各自的 RPC 写入。编辑请求写出后，只有 SDK 明确确认尚未执行时才能报告 `not_sent`。结束组字和全选都可能触发应用回调，此后中断按 `unknown` 处理。收到有效成功响应后返回 `via=sdk`、`delivery=sent`，继续[观察界面](live-node-queries.md)。采集失败保留回执并标明 `ui.kind=unavailable`。应用仍可过滤或拒绝文本，业务动作需单独核实。取舍见 [ADR 0028](../adr/0028-android-editor-input.md)。
+#### iOS 模拟器
+
+[iOS 编辑服务](../../sdk/ios/Sources/MobileUseUIKit/UIKitInputService.swift)（编辑状态机见 [InputEditorEngine.swift](../../sdk/ios/Sources/MobileUseUIKit/InputEditorEngine.swift)）仅使用公开 API（`UIResponder`、`UITextInput`、`UITextInputTraits`），不依赖 iOS 私有 API 或 Flutter 私有字段，`MobileUse` / `MobileUseUIKit` 保持零 Flutter 依赖。覆盖 UIKit（iOS 15+）、SwiftUI（iOS 16+）与 Flutter（3.35+，iOS 16+ 模拟器）。
+
+执行全部在 `@MainActor` 同步完成，先按以下规则定位当前编辑器：
+
+1. 复用 [`UIKitSnapshot.activeWindows()`](../../sdk/ios/Sources/MobileUseUIKit/UIKitSnapshot.swift) 规则校验 `UIApplication.shared.applicationState == .active` 与唯一前景 `UIWindowScene`：非 `.active`（含后台或系统弹窗遮挡）或无可见前景应用窗口返回 `APP_NOT_FOREGROUND`；多个前景场景同时含可见非 `UITextEffectsWindow` 窗口返回 `AMBIGUOUS`。
+2. 通过公开 `UIApplication.shared.sendAction(_:to: nil, from: nil, for: nil)` 捕获当前 `firstResponder`。
+3. 核对 `firstResponder` 遵守 `UITextInput`、所属可见窗口位于本次 `activeWindows()` 中，且 `canBecomeFirstResponder == true`（在 Flutter 失焦短窗口内拦截已失效客户端，见[Flutter 编辑客户端](flutter.md#编辑客户端)）。任一条件不满足返回 `NOT_FOUND`。SwiftUI `@FocusState = nil` 在下一帧生效，以到达 `@MainActor` 时的实时状态为准，不加固定等待。
+
+| 操作 | iOS 模拟器编辑器收到的请求 |
+|---|---|
+| `type` | 校验 `selectedTextRange` 非空（否则 `UNSUPPORTED`）。越过写入边界后，若存在 `markedTextRange` 先调 `unmarkText()` 保留组字文字；对 `UITextField` / `UITextView` 按 UTF-16 `NSRange` 预检 `delegate` 的 `shouldChange*`（返回 `false` 立即停止并报告 `delivery=sent`，保留应用拦截或改写）；密码 `UITextField`（含 SwiftUI `SecureField`）通过 `replace(selectedTextRange, withText: text)` 仅修改当前选区，避免 UIKit 内部状态在 `insertText` 时清空既有内容；其余标准框与非 UIKit 编辑框（如 `FlutterTextInputView`，跳过 `shouldChangeText` 以免 `type "\n"` 误触发提交）调用一次 `insertText(text)`。 |
+| `fill` | 校验文档起止范围 `all` 非空（否则 `UNSUPPORTED`）。`markedTextRange == nil && all.isEmpty && text.isEmpty` 时直接返回 `delivery=sent`，避免空框重复清空触发多余回调。越过写入边界后，先 `unmarkText()` 并重算全文 UTF-16 范围；对 `UITextField` / `UITextView` 预检 `delegate` 的 `shouldChange*`；通过后单次原子调用 `replace(all, withText: text)`，兼容 Flutter `enableInteractiveSelection: false` 且拒绝清空时不残留全选选区。 |
+| `key action` | 核对遵守 `UITextInputTraits` 且 `returnKeyType != .default`，且非多行 `UITextView`（含 SwiftUI `TextEditor`），否则返回 `UNSUPPORTED`。`UITextField`（含 SwiftUI `TextField` / `SecureField`）先查 `delegate?.textFieldShouldReturn?(tf) ?? true`，返回 `true` 时再调 `insertText("\n")` 以覆盖 `.primaryActionTriggered` 与 `.onSubmit`，无双触发且不插换行；其他 `UITextInput`（含 `FlutterTextInputView`）在写入前确认响应 `shouldChangeText(in:replacementText:)` 且 `selectedTextRange` 非空，再调用一次 `shouldChangeText(in: range, replacementText: "\n")` 派发动作。 |
+
+#### 发送确认与失败语义
+
+CLI 和守护进程分别跟踪各自的 RPC 写入。编辑请求写出后，只有 SDK 明确确认尚未越过写入边界（包括参数/解码错误、缺能力、非活跃前台、多前景、无有效焦点、无明确动作、多行拒绝、提前取消）时才报告 `delivery=not_sent`。一旦进入写入边界（结束组字、全选、委托预检、文本写入或提交动作均可能触发应用回调），此后发生异常、取消或超时均报告 `delivery=unknown`，省略 `release`，不自动重发。收到有效成功响应后返回 `via=sdk`、`delivery=sent`，继续[观察界面](live-node-queries.md)。采集失败保留回执并标明 `ui.kind=unavailable`。应用仍可过滤或拒绝文本，业务动作需单独核实。Android 方案取舍见 [ADR 0028](../adr/0028-android-editor-input.md)。
 
 ### 设备按键
 

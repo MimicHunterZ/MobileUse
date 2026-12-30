@@ -29,6 +29,17 @@ public protocol UiService: Sendable {
     func locate(_ params: UiLocateParams, registry: NodeRegistry) throws -> UiLocateResult
 }
 
+public protocol InputService: Sendable {
+    @MainActor
+    func type(_ text: String) async throws -> InputEditResult
+
+    @MainActor
+    func fill(_ text: String) async throws -> InputEditResult
+
+    @MainActor
+    func performEditorAction() async throws -> InputEditResult
+}
+
 @MainActor
 public protocol EvalNodeLookup: Sendable {
     func evalHandle(_ id: Int) throws -> (any WeakEvalHandle)?
@@ -57,6 +68,18 @@ public struct CaptureError: Error, Equatable, Sendable {
     public init(_ code: ErrorCode, _ message: String) {
         self.code = code
         self.message = message
+    }
+}
+
+public struct InputEditError: Error, Equatable, Sendable {
+    public let code: ErrorCode
+    public let message: String
+    public let delivery: InputEditFailure
+
+    public init(_ code: ErrorCode, _ message: String, delivery: InputEditFailure) {
+        self.code = code
+        self.message = message
+        self.delivery = delivery
     }
 }
 #endif

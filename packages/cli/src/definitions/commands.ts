@@ -103,7 +103,7 @@ export function createCommands(
   const edit = {
     options: inputOptions,
     conditions: [
-      "必须持有设备锁，唯一匹配接入 Android Debug SDK 的前台应用，且有聚焦的可编辑输入框。",
+      "必须持有设备锁，唯一匹配接入支持编辑输入的 Android 或 iOS 模拟器 Debug SDK 的前台应用，且有聚焦的可编辑输入框。",
     ],
     constraints: [
       "仅接收一段文本。单个 @12 按字面输入，不接受引用加文本的形式。正文以连字符开头时，将选项写在 -- 之前，正文写在其后。",
@@ -158,31 +158,31 @@ export function createCommands(
       output: { format: "input", result: "longpress", fields: pressFields },
     },
     type: {
-      summary: "在 Android 当前输入框的光标处插入文字，或替换选区。",
+      summary: "在当前输入框的光标处插入文字，或替换选区。",
       ...edit,
       usages: [
         {
           args: [{ syntax: "<text>", description: "非空文本，保留空白和换行" }],
-          note: "Android SDK",
+          note: "Debug SDK",
           options: [],
         },
       ],
       output: { format: "input", result: "type", fields: textFields },
     },
     fill: {
-      summary: "替换 Android 当前输入框的全部内容，传空串可清空。",
+      summary: "替换当前输入框的全部内容，传空串可清空。",
       ...edit,
       usages: [
         {
           args: [{ syntax: "<text>", minLength: 0, description: '新全文。清空时显式传 ""' }],
-          note: "Android SDK",
+          note: "Debug SDK",
           options: [],
         },
       ],
       output: { format: "input", result: "fill", fields: textFields },
     },
     key: {
-      summary: "发送一次设备按键，或触发 Android 当前编辑器声明的动作。",
+      summary: "发送一次设备按键，或触发当前编辑器声明的动作。",
       options: inputOptions,
       usages: [
         {
@@ -192,14 +192,14 @@ export function createCommands(
         },
         {
           args: [choice(["action"] as const, "触发当前编辑器声明的动作，例如搜索或下一项")],
-          note: "Android SDK",
+          note: "Debug SDK",
           options: [],
         },
       ],
       conditions: [
         "必须持有设备锁。通过 --app 或 MOBILEUSE_APP 限定应用时，需唯一匹配已连接的前台应用。Android 还会检查焦点窗口归属。",
         "未限定应用的设备按键直接操作设备，无需 SDK，只返回设备回执。",
-        "action 始终需要唯一匹配接入 Android Debug SDK 的前台应用，且有聚焦的可编辑输入框。",
+        "action 始终需要唯一匹配接入支持编辑输入的 Android 或 iOS 模拟器 Debug SDK 的前台应用，且有聚焦的可编辑输入框。",
       ],
       constraints: ["只接受一个设备键名或 action，不接受节点引用、坐标或手势参数。"],
       output: { format: "input", result: "key", fields: keyFields },

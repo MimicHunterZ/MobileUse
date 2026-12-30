@@ -88,6 +88,9 @@ func simulatorSession() async throws {
         (ProtocolMethods.runtimeRelease, "Invalid eval release request"),
         (ProtocolMethods.runtimeFlutterResolve, "Invalid Flutter eval resolve request"),
         (ProtocolMethods.runtimeFlutterRelease, "Invalid Flutter eval release request"),
+        (ProtocolMethods.inputType, "Invalid editor request"),
+        (ProtocolMethods.inputFill, "Invalid editor request"),
+        (ProtocolMethods.inputPerformEditorAction, "Invalid editor request"),
     ] {
         try client.send(.request(.init(id: method, method: method, params: ["extra": .bool(true)], timeoutMs: nil)))
         guard case .errorResponse(let invalid) = try await client.readMessage() else {
@@ -99,6 +102,8 @@ func simulatorSession() async throws {
         #expect(invalid.error.message == message)
         if method == ProtocolMethods.runtimeExecute {
             #expect(invalid.error.data == ["execution": .string("not_started")])
+        } else if method == ProtocolMethods.inputType || method == ProtocolMethods.inputFill || method == ProtocolMethods.inputPerformEditorAction {
+            #expect(invalid.error.data == ["delivery": .string("not_sent")])
         } else {
             #expect(invalid.error.data == nil)
         }
@@ -615,5 +620,260 @@ func simulatorServerReleasesWithoutRetainCycleAfterStart() async throws {
         try await Task.sleep(nanoseconds: 10_000_000)
     }
     #expect(box.value == nil)
+}
+
+private struct ClosureInputService: InputService {
+    let onType: @MainActor @Sendable (String) async throws -> InputEditResult
+    let onFill: @MainActor @Sendable (String) async throws -> InputEditResult
+    let onPerformEditorAction: @MainActor @Sendable () async throws -> InputEditResult
+
+    @MainActor
+    func type(_ text: String) async throws -> InputEditResult {
+        try await onType(text)
+    }
+
+    @MainActor
+    func fill(_ text: String) async throws -> InputEditResult {
+        try await onFill(text)
+    }
+
+    @MainActor
+    func performEditorAction() async throws -> InputEditResult {
+        try await onPerformEditorAction()
+    }
+}
+
+private struct UnexpectedInputFailure: Error {}
+
+@Test(.timeLimit(.minutes(1)))
+func simulatorSessionInputEditRoutingAndReceipts() async throws {
+    let screen = ScreenInfo(width: 393, height: 852, unit: .pt, scale: 3, rotation: 0)
+    let hello = SessionHelloParams(
+        protocol: ProtocolConstants.protocolVersion,
+        sdk: SdkInfo(version: "1", platform: .ios),
+        app: AppInfo(id: "test", name: "Test", version: "1", pid: Int(getpid())),
+        device: DeviceInfo(osVersion: "16", model: "Simulator", simulatorUdid: UUID().uuidString),
+        screen: screen,
+        modules: [],
+        foreground: true
+    )
+
+    // 1. Server without inputService omits input module and rejects all input.* with delivery=not_sent.
+    do {
+        let server = SimulatorServer(ports: 49152...65535, uiService: nil, inputService: nil)
+        defer { server.stop() }
+        let port = try await SimulatorTestClient.startServer(server, hello: hello)
+        let client = try SimulatorTestClient(port: port)
+        defer { client.close() }
+
+        guard case .event(let helloEvent) = try await client.readMessage() else {
+            Issue.record("Expected session hello")
+            return
+        }
+        let announced = try GeneratedWireCodec.decodeSessionHelloParams(.object(helloEvent.params ?? [:]))
+        #expect(!announced.modules.contains { $0.name == ProtocolMethods.inputModule })
+
+        try client.send(try SimulatorTestClient.welcomeFrame())
+
+        for (id, method, params) in [
+            ("no_svc_type", ProtocolMethods.inputType, ["text": JsonValue.string("hi")] as [String: JsonValue]?),
+            ("no_svc_fill", ProtocolMethods.inputFill, ["text": JsonValue.string("")] as [String: JsonValue]?),
+            ("no_svc_action", ProtocolMethods.inputPerformEditorAction, nil as [String: JsonValue]?),
+        ] {
+            try client.send(.request(.init(id: id, method: method, params: params, timeoutMs: nil)))
+            guard case .errorResponse(let err) = try await client.readMessage() else {
+                Issue.record("Expected unsupported error for \(id)")
+                return
+            }
+            #expect(err.id == id)
+            #expect(err.error.code == .unsupported)
+            #expect(err.error.data == ["delivery": .string("not_sent")])
+        }
+
+        try client.send(.request(.init(id: "bad_timeout", method: ProtocolMethods.inputType, params: ["text": .string("x")], timeoutMs: 0)))
+        guard case .errorResponse(let badTimeout) = try await client.readMessage() else {
+            Issue.record("Expected invalidArgs for timeoutMs <= 0")
+            return
+        }
+        #expect(badTimeout.error.code == .invalidArgs)
+        #expect(badTimeout.error.data == ["delivery": .string("not_sent")])
+    }
+
+    // 2. Server with inputService announces input module and encodes success, typed failures, unexpected errors, timeout, and cancel.
+    @MainActor final class InputLog {
+        var calls: [String] = []
+    }
+    let log = await MainActor.run { InputLog() }
+    let (cancelEvents, cancelProgress) = AsyncStream<String>.makeStream()
+    var cancelIterator = cancelEvents.makeAsyncIterator()
+
+    let inputService = ClosureInputService(
+        onType: { text in
+            log.calls.append("type:\(text)")
+            switch text {
+            case "err_not_sent":
+                throw InputEditError(.notFound, "No focused text input", delivery: .not_sent)
+            case "err_unknown":
+                throw InputEditError(.unsupported, "Lost selection after unmark", delivery: .unknown)
+            case "err_capture":
+                throw CaptureError(.internal, "Unexpected capture error")
+            case "err_unexpected":
+                throw UnexpectedInputFailure()
+            case "hang":
+                try await Task.sleep(nanoseconds: 10_000_000_000)
+                return InputEditResult()
+            default:
+                return InputEditResult()
+            }
+        },
+        onFill: { text in
+            log.calls.append("fill:\(text)")
+            if text == "cancel_me" {
+                cancelProgress.yield("started")
+                do {
+                    try await Task.sleep(nanoseconds: 10_000_000_000)
+                } catch is CancellationError {
+                    cancelProgress.yield("cancelled")
+                    throw CancellationError()
+                }
+            }
+            return InputEditResult()
+        },
+        onPerformEditorAction: {
+            log.calls.append("action")
+            return InputEditResult()
+        }
+    )
+
+    let server = SimulatorServer(ports: 49152...65535, uiService: nil, inputService: inputService)
+    defer { server.stop() }
+    let port = try await SimulatorTestClient.startServer(server, hello: hello)
+    let client = try SimulatorTestClient(port: port)
+    defer { client.close() }
+
+    guard case .event(let helloEvent) = try await client.readMessage() else {
+        Issue.record("Expected session hello")
+        return
+    }
+    let announced = try GeneratedWireCodec.decodeSessionHelloParams(.object(helloEvent.params ?? [:]))
+    #expect(announced.modules.contains(ModuleDescriptor(
+        name: ProtocolMethods.inputModule,
+        version: 1,
+        methods: [
+            ProtocolMethods.inputTypeMethod,
+            ProtocolMethods.inputFillMethod,
+            ProtocolMethods.inputPerformEditorActionMethod,
+        ]
+    )))
+
+    try client.send(try SimulatorTestClient.welcomeFrame())
+
+    // Empty text on input.type violates InputTypeParamsSchema (minLength: 1) -> INVALID_ARGS + not_sent, never invokes service
+    try client.send(.request(.init(id: "t_empty", method: ProtocolMethods.inputType, params: ["text": .string("")], timeoutMs: nil)))
+    guard case .errorResponse(let emptyTypeErr) = try await client.readMessage() else {
+        Issue.record("Expected invalidArgs for empty input.type text")
+        return
+    }
+    #expect(emptyTypeErr.id == "t_empty")
+    #expect(emptyTypeErr.error.code == .invalidArgs)
+    #expect(emptyTypeErr.error.message == "Invalid editor request")
+    #expect(emptyTypeErr.error.data == ["delivery": .string("not_sent")])
+
+    // Success paths
+    try client.send(.request(.init(id: "t1", method: ProtocolMethods.inputType, params: ["text": .string("中A🙂")], timeoutMs: nil)))
+    guard case .successResponse(let t1) = try await client.readMessage() else {
+        Issue.record("Expected input.type success")
+        return
+    }
+    #expect(try GeneratedWireCodec.decodeInputEditResult(t1.result) == InputEditResult())
+
+    try client.send(.request(.init(id: "f1", method: ProtocolMethods.inputFill, params: ["text": .string("")], timeoutMs: nil)))
+    guard case .successResponse(let f1) = try await client.readMessage() else {
+        Issue.record("Expected input.fill success")
+        return
+    }
+    #expect(try GeneratedWireCodec.decodeInputEditResult(f1.result) == InputEditResult())
+
+    try client.send(.request(.init(id: "a1", method: ProtocolMethods.inputPerformEditorAction, params: [:], timeoutMs: nil)))
+    guard case .successResponse(let a1) = try await client.readMessage() else {
+        Issue.record("Expected input.performEditorAction success")
+        return
+    }
+    #expect(try GeneratedWireCodec.decodeInputEditResult(a1.result) == InputEditResult())
+
+    // InputEditError(.not_sent)
+    try client.send(.request(.init(id: "e1", method: ProtocolMethods.inputType, params: ["text": .string("err_not_sent")], timeoutMs: nil)))
+    guard case .errorResponse(let e1) = try await client.readMessage() else {
+        Issue.record("Expected InputEditError not_sent")
+        return
+    }
+    #expect(e1.error.code == .notFound)
+    #expect(e1.error.message == "No focused text input")
+    #expect(e1.error.data == ["delivery": .string("not_sent")])
+
+    // InputEditError(.unknown)
+    try client.send(.request(.init(id: "e2", method: ProtocolMethods.inputType, params: ["text": .string("err_unknown")], timeoutMs: nil)))
+    guard case .errorResponse(let e2) = try await client.readMessage() else {
+        Issue.record("Expected InputEditError unknown")
+        return
+    }
+    #expect(e2.error.code == .unsupported)
+    #expect(e2.error.message == "Lost selection after unmark")
+    #expect(e2.error.data == ["delivery": .string("unknown")])
+
+    // Unexpected CaptureError -> delivery=unknown
+    try client.send(.request(.init(id: "e3", method: ProtocolMethods.inputType, params: ["text": .string("err_capture")], timeoutMs: nil)))
+    guard case .errorResponse(let e3) = try await client.readMessage() else {
+        Issue.record("Expected CaptureError mapped to delivery=unknown")
+        return
+    }
+    #expect(e3.error.code == .internal)
+    #expect(e3.error.data == ["delivery": .string("unknown")])
+
+    // Unexpected Swift Error -> INTERNAL + delivery=unknown
+    try client.send(.request(.init(id: "e4", method: ProtocolMethods.inputType, params: ["text": .string("err_unexpected")], timeoutMs: nil)))
+    guard case .errorResponse(let e4) = try await client.readMessage() else {
+        Issue.record("Expected unexpected error mapped to delivery=unknown")
+        return
+    }
+    #expect(e4.error.code == .internal)
+    #expect(e4.error.data == ["delivery": .string("unknown")])
+
+    // Timeout -> TIMEOUT + delivery=unknown
+    try client.send(.request(.init(id: "to1", method: ProtocolMethods.inputType, params: ["text": .string("hang")], timeoutMs: 40)))
+    guard case .errorResponse(let to1) = try await client.readMessage() else {
+        Issue.record("Expected timeout error")
+        return
+    }
+    #expect(to1.error.code == .timeout)
+    #expect(to1.error.data == ["delivery": .string("unknown")])
+
+    // Caller cancel -> no response emitted, task cancelled, id reusable
+    try client.send(.request(.init(id: "c1", method: ProtocolMethods.inputFill, params: ["text": .string("cancel_me")], timeoutMs: nil)))
+    #expect(await cancelIterator.next() == "started")
+    try client.send(.cancel(.init(id: "c1")))
+    #expect(await cancelIterator.next() == "cancelled")
+
+    try client.send(.request(.init(id: "c1", method: ProtocolMethods.inputFill, params: ["text": .string("after_cancel")], timeoutMs: nil)))
+    guard case .successResponse(let afterCancel) = try await client.readMessage() else {
+        Issue.record("Expected reused id after cancel to succeed")
+        return
+    }
+    #expect(afterCancel.id == "c1")
+    #expect(try GeneratedWireCodec.decodeInputEditResult(afterCancel.result) == InputEditResult())
+
+    let recorded = await MainActor.run { log.calls }
+    #expect(recorded == [
+        "type:中A🙂",
+        "fill:",
+        "action",
+        "type:err_not_sent",
+        "type:err_unknown",
+        "type:err_capture",
+        "type:err_unexpected",
+        "type:hang",
+        "fill:cancel_me",
+        "fill:after_cancel",
+    ])
 }
 #endif

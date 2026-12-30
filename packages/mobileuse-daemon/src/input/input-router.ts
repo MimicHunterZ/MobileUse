@@ -51,8 +51,6 @@ export class InputRouter {
     if (device?.state !== "online") {
       throw new RpcProtocolError("DISCONNECTED", `Device ${context.deviceId} is not online`);
     }
-    if (device.platform !== "android" && isEditorInput(params))
-      throw new RpcProtocolError("UNSUPPORTED", "Editor input requires an Android Debug SDK");
     return { device, plan: (display) => this.plan(params, context, device, display) };
   }
 

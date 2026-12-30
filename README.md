@@ -27,7 +27,7 @@ Instead of guessing which component is on screen or repeatedly adding logs and r
 | 🔍 | **UI Inspection** | Read the actual component hierarchy, find controls by text, class or ID, and inspect visibility, actions and geometry. |
 | 📍 | **Source Location** | Trace a UI node back to a creation call, resource declaration or creation stack. |
 | ⚡ | **Runtime Evaluation** | Execute Kotlin, Swift or Dart in the running debug app; inspect live objects and modify state. |
-| 🎯 | **UI Interaction** | Target controls by reference or coordinates, send gestures and keys, edit Android text fields, and inspect UI changes. |
+| 🎯 | **UI Interaction** | Target controls by reference or coordinates, send gestures and keys, edit text fields, and inspect UI changes. |
 | 📋 | **[Device Logs](.agents/skills/mobileuse/references/logs.md)** | Read system history, follow new records, or capture output at launch without integrating the SDK. |
 | ⌘ | **Code Mode** | Orchestrate multiple commands in TypeScript, query a frozen snapshot locally, and return selected data. |
 
@@ -139,7 +139,7 @@ mobileuse key ENTER
 
 Each example is a separate operation; choose targets appropriate to the current UI.
 
-On Android, a Debug SDK with editor support can edit the focused field in View, Compose or Flutter. Tap a search field, replace its contents, append at the cursor and invoke its search action. Use `mobileuse fill ""` to clear the field.
+On Android and iOS simulators, a Debug SDK with editor support can edit the focused field in View, Compose, UIKit, SwiftUI or Flutter. Tap a search field, replace its contents, append at the cursor and invoke its search action. Use `mobileuse fill ""` to clear the field.
 
 ```bash
 mobileuse tap @12
