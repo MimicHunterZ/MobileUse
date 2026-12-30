@@ -181,9 +181,13 @@ appTest("Lifecycle", []).for(["swipe", "gesture", "swipeLate", "gestureLate"])(
           );
           assert.equal(error.data.delivery, "unknown", body);
           if (action === "timeout" && error.data.release === "unknown") {
-            // The daemon waits 100 ms for confirmation. Only an end after the reply can explain a late release here.
+            // A local RPC timeout also reports unknown but carries no device receipt.
+            assert.equal(
+              error.message,
+              "Input deadline exceeded while awaiting the device receipt",
+              body,
+            );
             assert(meta.ms >= timeoutMs + 100, body);
-            assert.equal(readEvents(), expected.join("、"), body);
           } else {
             assert.equal(error.data.release, "confirmed", body);
           }

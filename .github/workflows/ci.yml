@@ -1,5 +1,5 @@
 name: CI
-run-name: "AU - verify on-time receipts and suspend real HID until CLI timeout on two iOS versions"
+run-name: "AV - Identify late device receipts separately from CLI RPC timeouts"
 
 on:
   # push:
