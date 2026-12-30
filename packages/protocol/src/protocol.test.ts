@@ -66,7 +66,15 @@ describe("@mimichunterz/mobileuse-protocol", () => {
     const observed = { ...result, target: "@12", ui };
     const method = DaemonMethod.INPUT;
     expect(checkSchema(InputParamsSchema, bound)).toBe(true);
+    for (const endAction of ["up", "cancel"] as const) {
+      expect(checkSchema(InputParamsSchema, { ...bound, endAction })).toBe(true);
+      expect(matchesDaemonResult(method, { ...bound, endAction }, observed)).toBe(true);
+    }
+    expect(checkSchema(InputParamsSchema, { ...input, endAction: "stop" })).toBe(false);
     expect(checkSchema(InputParamsSchema, { ...input, target: { x: 1, y: 2 } })).toBe(false);
+    expect(
+      matchesDaemonResult(method, { ...input, endAction: "cancel" }, { ...result, via: "indigo" }),
+    ).toBe(false);
     expect(gestureDurationMs(tracks)).toBe(550.5);
     expect(matchesDaemonResult(method, input, result)).toBe(true);
     expect(matchesDaemonResult(method, bound, observed)).toBe(true);

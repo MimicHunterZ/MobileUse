@@ -52,7 +52,7 @@ const packages = [
 
 const inputDir = "packages/mobileuse-daemon/src/input/";
 const transportOwners = new Set([
-  "adb-drag.ts",
+  "adb-touch.ts",
   "adb-input.ts",
   "adb-shell.ts",
   "input-dispatch.ts",

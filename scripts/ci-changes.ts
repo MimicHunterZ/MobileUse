@@ -74,7 +74,7 @@ function affected(path: string): readonly Check[] {
   if (under("demos/ios")) return ["ios"];
   if (path === "scripts/test-indigo.sh") return ["darwin"];
   if (under("packages/mobileuse-daemon/native"))
-    return /\/(MobileUse(?:Drag|Gesture|Touch)|build-drag)/.test(path) ? ["tarball"] : ["darwin"];
+    return /\/(MobileUse(?:Gesture|Touch)|build-touch)/.test(path) ? ["tarball"] : ["darwin"];
   if (
     /^packages\/mobileuse-daemon\/src\/(logs\/(ios|platform)|input\/(doubletap|simulator-input))/.test(
       path,

@@ -1,23 +1,14 @@
-import { createInterface } from "node:readline";
-import type { Readable, Writable } from "node:stream";
 import type { DeviceKey, Point, Rect } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { AndroidDevice } from "../discovery/device.ts";
 import type { ConnectedApp } from "../session/registry.ts";
-import { sendDrag, sendTracks } from "./adb-drag.ts";
+import { pointPlan } from "./adb-plan.ts";
 import { adbError, adbShell } from "./adb-shell.ts";
-import { DoubleTap } from "./doubletap.ts";
-import {
-  type GestureSubmission,
-  type InputBackend,
-  type InputExchange,
-  receiveInputLine,
-  type SendKey,
-  type StartExchange,
-} from "./input-backend.ts";
+import { AdbTouches } from "./adb-touch.ts";
+import type { GestureSubmission, InputBackend, SendKey } from "./input-backend.ts";
 import type { InputScreen } from "./input-display.ts";
-import type { ActiveInput, InputSubmission } from "./input-execution.ts";
-import type { PointGesture, PreparedGesture } from "./input-gesture.ts";
+import type { InputSubmission } from "./input-execution.ts";
+import type { PointGesture } from "./input-gesture.ts";
 import type { PreparedTracks } from "./tracks.ts";
 
 const FLAG_NOT_TOUCHABLE = 0x10;
@@ -127,90 +118,27 @@ function checkFocus(dump: string, app: FocusOwner): void {
   }
 }
 
-export function supportsMotionEvents(help: string): boolean {
-  // Android 10 labels motionevent as "event" in its usage text.
-  return /^\s*(?:motion)?event\s+<DOWN\|UP\|MOVE[>|]/m.test(help);
-}
-
 interface AdbScreen extends InputScreen {
-  supportsMotionEvents?: boolean;
   focusOwner?: FocusOwner;
-}
-
-function doubletapCommand(point: string, intervalMs: number, checkWindow: boolean): string {
-  const focus = checkWindow
-    ? "dumpsys window | grep -E 'mCurrentFocus=|Window #|mDisplayId=|mOwnerUid=|mSession=Session' | sed 's/^/focus /'"
-    : "";
-  return `input tap ${point} || exit 1
-          echo tap 1
-          if read -t ${(intervalMs / 1000).toFixed(3)} interrupt; then echo interrupted; exit; fi
-          ${focus}
-          echo ready
-          if ! read reply || [ "$reply" != continue ]; then echo interrupted; exit; fi
-          input tap ${point} || exit 1
-          echo tap 2
-          echo sent`;
-}
-
-function doubletapExchange(input: ActiveInput, owner: FocusOwner | undefined): InputExchange {
-  const taps = new DoubleTap(input);
-  if (!owner) return taps;
-  const windows: string[] = [];
-  return {
-    receive(line) {
-      if (line.startsWith("focus ")) {
-        windows.push(line.slice("focus ".length));
-        return "progress";
-      }
-      if (line === "ready") checkFocus(windows.join("\n"), owner);
-      return taps.receive(line);
-    },
-  };
-}
-
-export function readAdbReceipt(exchange: InputExchange, stdin: Writable, stdout: Readable) {
-  let failure: unknown;
-  let terminal: string | undefined;
-  const fail = (error: unknown) => {
-    failure ??= error;
-    stdin.end();
-  };
-  stdin.on("error", fail);
-  const lines = createInterface({ input: stdout });
-  lines.on("error", fail);
-  lines.on("line", (line) => {
-    if (failure) return;
-    try {
-      if (terminal !== undefined)
-        throw new RpcProtocolError("PROTOCOL_MISMATCH", "Unexpected adb output after receipt");
-      if (receiveInputLine(exchange, line, stdin)) terminal = line;
-    } catch (error) {
-      fail(error);
-    }
-  });
-  return (signal: AbortSignal) => {
-    if (failure) throw failure;
-    if (terminal === "sent") return;
-    signal.throwIfAborted();
-    throw new RpcProtocolError("PROTOCOL_MISMATCH", "Incomplete adb gesture receipt");
-  };
-}
-
-function longpressCommand(point: string, durationMs: number, screen: AdbScreen): string {
-  if (!screen.supportsMotionEvents) return `input swipe ${point} ${point} ${durationMs}`;
-  return `input motionevent DOWN ${point} || exit 1
-          read -t ${(durationMs / 1000).toFixed(3)} interrupt
-          status=$?
-          input motionevent UP ${point} || exit 1
-          if [ "$status" -le 128 ]; then echo interrupted; fi`;
 }
 
 export class AdbInput implements InputBackend<AndroidDevice> {
   public readonly platform = "android";
   private readonly adbPath: string;
 
-  constructor(adbPath: string) {
+  private readonly touches: AdbTouches;
+
+  constructor(adbPath: string, helper = new URL("./mobileuse-touch.jar", import.meta.url)) {
+    this.touches = new AdbTouches(adbPath, helper);
     this.adbPath = adbPath;
+  }
+
+  retainDevices(devices: AndroidDevice[]) {
+    this.touches.retainDevices(devices);
+  }
+
+  close() {
+    return this.touches.close();
   }
 
   private async query(device: AndroidDevice, command: string, signal: AbortSignal) {
@@ -232,7 +160,7 @@ export class AdbInput implements InputBackend<AndroidDevice> {
   ): Promise<SendKey> {
     if (app) checkFocus(await this.query(device, "dumpsys window", signal), app);
     const code = key === "DELETE" ? "DEL" : key;
-    return (options) => this.send(device, `input keyevent KEYCODE_${code}`, 0, options);
+    return (options) => this.sendKey(device, `input keyevent KEYCODE_${code}`, options);
   }
 
   public async screen(
@@ -240,21 +168,17 @@ export class AdbInput implements InputBackend<AndroidDevice> {
     app: ConnectedApp | undefined,
     signal: AbortSignal,
     readRegions: boolean,
-    prepareAction?: PreparedGesture["action"],
   ): Promise<AdbScreen> {
     const dump = readRegions
       ? "dumpsys window -a && dumpsys display && dumpsys input"
       : app
         ? "dumpsys window && dumpsys display"
         : "dumpsys display";
-    const probe = prepareAction === "longpress";
-    const command = probe ? `input help 2>&1; ${dump}` : dump;
-    const stdout = await this.query(device, command, signal);
+    const stdout = await this.query(device, dump, signal);
     if (app) checkFocus(stdout, app);
     return {
       ...viewport(stdout),
       ...(app && { focusOwner: { appId: app.appId, pid: app.pid } }),
-      ...(probe && { supportsMotionEvents: supportsMotionEvents(stdout) }),
       ...(readRegions &&
         app && {
           imeRegions: keyboardRegions(stdout),
@@ -264,7 +188,7 @@ export class AdbInput implements InputBackend<AndroidDevice> {
   }
 
   public quantize(point: Point): Point {
-    // Android's input command parses coordinates as floats.
+    // MotionEvent stores coordinates as floats.
     return { x: Math.fround(point.x), y: Math.fround(point.y) };
   }
 
@@ -279,7 +203,8 @@ export class AdbInput implements InputBackend<AndroidDevice> {
         "UNSUPPORTED",
         `Android allows 16 simultaneous contacts, got ${gesture.peak}`,
       );
-    return sendTracks(this.adbPath, device, gesture, options);
+    const actualDurationMs = await this.touches.send(device, gesture, options);
+    return { via: "adb" as const, actualDurationMs };
   }
 
   public async sendPointGesture(
@@ -288,73 +213,27 @@ export class AdbInput implements InputBackend<AndroidDevice> {
     screen: AdbScreen,
     options: GestureSubmission,
   ): Promise<"adb"> {
-    const {
-      point: { x, y },
-      durationMs,
-    } = gesture;
-    const point = `${x} ${y}`;
-    let command: string;
-    switch (gesture.action) {
-      case "tap":
-        command = `input tap ${point}`;
-        break;
-      case "doubletap":
-        return this.send(
-          device,
-          doubletapCommand(point, gesture.intervalMs, !!screen.focusOwner),
-          gesture.intervalMs,
-          options,
-          (input) => doubletapExchange(input, screen.focusOwner),
-        );
-      case "drag":
-        return sendDrag(this.adbPath, device, gesture, options);
-      case "longpress":
-        command = longpressCommand(point, gesture.durationMs, screen);
-        break;
-      case "swipe":
-        command = `input swipe ${point} ${gesture.end.x} ${gesture.end.y} ${gesture.durationMs}`;
-        break;
-    }
-    return this.send(device, command, durationMs ?? 0, options);
+    const recheckFocus = async () => {
+      if (screen.focusOwner)
+        checkFocus(await this.query(device, "dumpsys window", options.signal), screen.focusOwner);
+    };
+    await this.touches.send(device, pointPlan(gesture), options, recheckFocus);
+    return "adb";
   }
 
-  private async send(
+  private async sendKey(
     device: AndroidDevice,
     command: string,
-    durationMs: number,
-    { deadlineMs, signal, onSubmit }: InputSubmission,
-    start?: StartExchange,
+    { deadlineMs, onSubmit }: InputSubmission,
   ): Promise<"adb"> {
-    // Android input swipe owns its UP. Keep the queue until it finishes.
-    const timeout = Math.min(0x7fffffff, Math.max(1, deadlineMs - Date.now()) + durationMs);
-    const submission = adbShell(this.adbPath, device, command, {
-      timeout,
-      ...(start && { maxBuffer: Infinity }),
+    const timeout = Math.min(0x7fffffff, Math.max(1, deadlineMs - Date.now()));
+    const submission = adbShell(this.adbPath, device, command, { timeout });
+    if (submission.child.pid !== undefined) onSubmit();
+    const { stderr } = await submission.catch((error) => {
+      if (error.killed) throw new RpcProtocolError("TIMEOUT", "adb input timed out");
+      throw adbError(error);
     });
-    const { stdin, stdout, pid } = submission.child;
-    const interrupt = () => {
-      if (start && !stdin?.writableEnded) stdin?.write("cancel\n");
-      stdin?.end();
-    };
-    const active = pid === undefined ? undefined : onSubmit();
-    const receipt =
-      active && start && stdin && stdout ? readAdbReceipt(start(active), stdin, stdout) : undefined;
-    signal.addEventListener("abort", interrupt, { once: true });
-    try {
-      const { stdout, stderr } = await submission.catch((error) => {
-        if (error.killed) throw new RpcProtocolError("TIMEOUT", "adb input timed out");
-        throw adbError(error);
-      });
-      receipt?.(signal);
-      if (stderr.trim()) throw new RpcProtocolError("INTERNAL", stderr.trim());
-      if (stdout.trim() === "interrupted" && !signal.aborted) {
-        throw new RpcProtocolError("DISCONNECTED", "adb press interrupted", {
-          release: "confirmed",
-        });
-      }
-      return "adb";
-    } finally {
-      signal.removeEventListener("abort", interrupt);
-    }
+    if (stderr.trim()) throw new RpcProtocolError("INTERNAL", stderr.trim());
+    return "adb";
   }
 }

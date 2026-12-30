@@ -376,6 +376,8 @@ const drag = {
   durationMs: GestureDurationSchema,
   pauseMs: GestureDelaySchema,
 };
+const gestureEnd = Type.Union([Type.Literal("up"), Type.Literal("cancel")]);
+export const GestureEndActions = Object.freeze(gestureEnd.anyOf.map((option) => option.const));
 export const GestureTracksSchema = Type.Array(
   Type.Array(Type.Tuple([Type.Number({ minimum: 0 }), Type.Number(), Type.Number()]), {
     minItems: 2,
@@ -393,6 +395,7 @@ export const InputParamsSchema = Type.Union(
         action: Type.Literal("gesture"),
         target: Type.Optional(inputRef),
         tracks: GestureTracksSchema,
+        endAction: Type.Optional(gestureEnd),
       },
       strict,
     ),

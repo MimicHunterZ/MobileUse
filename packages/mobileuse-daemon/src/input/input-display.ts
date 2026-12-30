@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import type { InputParams, Point, Rect } from "@mimichunterz/mobileuse-protocol";
+import type { Point, Rect } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { ConnectedApp } from "../session/registry.ts";
 
@@ -13,11 +13,7 @@ export interface InputScreen {
 
 export interface InputDisplay {
   quantize(point: Point): Point;
-  screen(
-    app: ConnectedApp | undefined,
-    readRegions: boolean,
-    action?: Exclude<InputParams["action"], "key">,
-  ): Promise<InputScreen>;
+  screen(app: ConnectedApp | undefined, readRegions: boolean): Promise<InputScreen>;
 }
 
 export function pathPoint(

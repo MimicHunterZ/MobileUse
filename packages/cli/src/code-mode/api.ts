@@ -46,6 +46,11 @@ type InputTarget = string | { x: number; y: number };
 type InputOptions = Pick<InputParams, "device" | "app" | "lock">;
 
 type Direction = (typeof GestureDirections)[number];
+type GestureOptions = InputOptions & {
+  target?: string;
+  tracks: GestureTracks;
+  end?: Extract<InputParams, { action: "gesture" }>["endAction"];
+};
 type MoveOptions = InputOptions & { duration?: number; distance?: number };
 type DragOptions = MoveOptions & { hold?: number; pause?: number };
 type SwipeArgs =
@@ -85,9 +90,8 @@ export function createMobileUse(execution: Execution) {
       },
       drag: (start: InputTarget, end: InputTarget, ...args: Options<DragOptions>) =>
         execution.call("drag", [inputOperand(start), inputOperand(end)], args),
-      gesture: (
-        ...args: [options: WithTimeout<InputOptions & { target?: string; tracks: GestureTracks }>]
-      ) => execution.call("gesture", [], args),
+      gesture: (...args: [options: WithTimeout<GestureOptions>]) =>
+        execution.call("gesture", [], args),
       key: (key: DeviceKey, ...args: Options<InputOptions>) => execution.call("key", [key], args),
     },
     devices: (...args: []) => execution.call("devices", args, []),

@@ -10,14 +10,24 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
 
-public final class MobileUseGesture extends MobileUseTouch {
+public final class MobileUseGesture {
+    private final MobileUseTouch touch;
+    private final long id;
+    private final boolean immediate;
     private final ArrayList<Contact> active = new ArrayList<>();
     private long downTime;
     private double deadline;
     private double lastSend;
     private boolean started;
 
-    private MobileUseGesture() throws ReflectiveOperationException {
+    private MobileUseGesture(MobileUseTouch touch, long id, boolean immediate) {
+        this.touch = touch;
+        this.id = id;
+        this.immediate = immediate;
+    }
+
+    private void reply(String message) {
+        System.out.println(id + " " + message);
     }
 
     private static final class Contact {
@@ -61,7 +71,7 @@ public final class MobileUseGesture extends MobileUseTouch {
 
     private void check(double delay) throws ErrnoException, InterruptedException {
         double remaining = deadline - now();
-        if (remaining <= 0 || !waitFor((int) Math.ceil(Math.min(delay, remaining))) || now() >= deadline)
+        if (remaining <= 0 || !touch.waitFor((int) Math.ceil(Math.min(delay, remaining))) || now() >= deadline)
             throw new InterruptedException();
     }
 
@@ -74,21 +84,22 @@ public final class MobileUseGesture extends MobileUseTouch {
             properties[index] = contact.properties;
             positions[index] = contact.coords;
         }
-        inject(MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), action, count,
+        long eventTime = immediate && action != MotionEvent.ACTION_CANCEL ? downTime : SystemClock.uptimeMillis();
+        touch.inject(MotionEvent.obtain(downTime, eventTime, action, count,
                 properties, positions, 0, 0, 1, 1, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0));
         lastSend = now();
     }
 
     private void reportContacts() throws JSONException {
         if (active.isEmpty()) {
-            System.out.println("idle");
+            reply("idle");
             return;
         }
         JSONArray contacts = new JSONArray().put(downTime);
         for (Contact contact : active) {
             contacts.put(new JSONArray().put(contact.properties.id).put(contact.coords.x).put(contact.coords.y));
         }
-        System.out.println("contacts " + contacts);
+        reply("contacts " + contacts);
     }
 
     private int indexOf(int id) {
@@ -139,11 +150,11 @@ public final class MobileUseGesture extends MobileUseTouch {
         boolean moving = false;
         for (Contact contact : active)
             moving |= contact.x != contact.endX || contact.y != contact.endY;
-        double nextMove = anchor + FRAME_MS;
+        double nextMove = anchor + MobileUseTouch.FRAME_MS;
         while (true) {
             double current = now();
             double remaining = target - previous - (current - anchor);
-            double delay = moving && remaining > FRAME_MS
+            double delay = moving && remaining > MobileUseTouch.FRAME_MS
                     ? Math.min(nextMove - current, remaining) : remaining;
             check(Math.max(0, delay));
             double sample = now();
@@ -152,26 +163,43 @@ public final class MobileUseGesture extends MobileUseTouch {
             for (Contact contact : active) changed |= contact.advance(time);
             if (changed || (moveOnly && time >= target)) send(MotionEvent.ACTION_MOVE);
             if (time >= target) return;
-            nextMove = sample + FRAME_MS;
+            nextMove = sample + MobileUseTouch.FRAME_MS;
         }
     }
 
-    private void play(JSONArray frames) throws Exception {
+    private void secondTap(BufferedReader reader) throws Exception {
+        check(0);
+        reply("next");
+        double remaining = deadline - now();
+        if (remaining <= 0 || touch.waitFor((int) Math.ceil(remaining))
+                || !(id + " next").equals(reader.readLine())) throw new InterruptedException();
+    }
+
+    private void play(JSONArray frames, boolean doubleTap, boolean endCancel, BufferedReader reader) throws Exception {
         double start = now();
         double anchor = start;
         double previous = 0;
         for (int i = 0; i < frames.length(); i++) {
             JSONObject frame = frames.getJSONObject(i);
             double time = frame.getDouble("time");
-            advance(previous, time, anchor, frame.optBoolean("moveOnly"));
-            update(time, frame.getJSONArray("up"), frame.getJSONArray("segments"));
-            // A blocked progress pipe must not extend the measured touch lifetime.
-            anchor = lastSend;
-            System.out.println("frame " + i + " " + (anchor - start));
+            double priorSend = lastSend;
+            if (!immediate || time > previous) advance(previous, time, anchor, frame.optBoolean("moveOnly"));
+            if (doubleTap && i == 2) secondTap(reader);
+            if (endCancel && i == frames.length() - 1) {
+                check(0);
+                cancel();
+                reportContacts();
+            } else {
+                update(time, frame.getJSONArray("up"), frame.getJSONArray("segments"));
+            }
+            // A synthetic hold boundary has no event. Start its movement after the wait.
+            anchor = lastSend == priorSend ? now() : lastSend;
+            reply("frame " + i + " " + (anchor - start));
+            check(0);
             previous = time;
         }
         if (!active.isEmpty()) throw new IllegalStateException("Unreleased gesture contacts");
-        System.out.println("sent");
+        reply("sent");
     }
 
     private void cancel() throws Exception {
@@ -191,29 +219,45 @@ public final class MobileUseGesture extends MobileUseTouch {
         System.out.println("released");
     }
 
+    private boolean execute(JSONObject plan, BufferedReader reader) throws Exception {
+        JSONArray frames = plan.getJSONArray("frames");
+        boolean doubleTap = "doubletap".equals(plan.getString("action"));
+        boolean endCancel = "cancel".equals(plan.optString("endAction"));
+        double ready = now();
+        reply("ready");
+        String command = reader.readLine();
+        String prefix = id + " continue ";
+        if (command == null || !command.startsWith(prefix)) return false;
+        deadline = ready + Double.parseDouble(command.substring(prefix.length()));
+        try {
+            play(frames, doubleTap, endCancel, reader);
+            return true;
+        } catch (InterruptedException interrupted) {
+            cancel();
+            reply(started ? "released" : "expired");
+            return false;
+        } catch (Exception error) {
+            cancel();
+            reply("failed_released");
+            throw error;
+        }
+    }
+
     public static void main(String[] args) throws Exception {
-        MobileUseGesture gesture = new MobileUseGesture();
+        MobileUseTouch touch = new MobileUseTouch();
         BufferedReader reader = new BufferedReader(new InputStreamReader(System.in));
-        JSONArray data = new JSONArray(reader.readLine());
         if (args.length == 1 && "cancel".equals(args[0])) {
-            gesture.recover(data);
+            new MobileUseGesture(touch, 0, false).recover(new JSONArray(reader.readLine()));
             return;
         }
-        // Revalidation and delivery of continue must consume the same remaining budget.
-        double ready = now();
-        System.out.println("ready");
-        String command = reader.readLine();
-        if (command == null || !command.startsWith("continue ")) return;
-        try {
-            gesture.deadline = ready + Double.parseDouble(command.substring("continue ".length()));
-            gesture.play(data);
-        } catch (InterruptedException interrupted) {
-            gesture.cancel();
-            System.out.println(gesture.started ? "released" : "expired");
-        } catch (Exception error) {
-            gesture.cancel();
-            System.out.println("failed_released");
-            throw error;
+        String line;
+        long id = 0;
+        while ((line = reader.readLine()) != null) {
+            JSONObject plan = new JSONObject(line);
+            if (plan.getLong("id") != ++id) throw new IllegalArgumentException("Unexpected request ID");
+            String action = plan.getString("action");
+            boolean immediate = "tap".equals(action) || "doubletap".equals(action);
+            if (!new MobileUseGesture(touch, id, immediate).execute(plan, reader)) return;
         }
     }
 }

@@ -118,7 +118,12 @@ async function gestureAction(args: CommandArgs<"gesture">, deadlineMs: number) {
     );
   if (ref === undefined && tracks.some((track) => track.some(([, x, y]) => x < 0 || y < 0)))
     throw new RpcProtocolError("INVALID_ARGS", "Screen coordinates must be nonnegative");
-  return { action: args.path, tracks, ...(ref !== undefined && { target: { ref } }) };
+  return {
+    action: args.path,
+    tracks,
+    endAction: args.values.end,
+    ...(ref !== undefined && { target: { ref } }),
+  };
 }
 
 export async function parseInput(

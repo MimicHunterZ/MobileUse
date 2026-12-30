@@ -10,7 +10,7 @@ import java.io.FileDescriptor;
 import java.io.IOException;
 import java.lang.reflect.Method;
 
-abstract class MobileUseTouch {
+final class MobileUseTouch {
     private static final int WAIT_FOR_FINISH = 2;
     static final int FRAME_MS = 16;
     private final Object manager;

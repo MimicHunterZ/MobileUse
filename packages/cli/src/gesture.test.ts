@@ -16,29 +16,42 @@ const tracks = [
 ];
 const inline = JSON.stringify(tracks);
 
-it("maps CLI and script gestures to the same request and snapshots script coordinates", async () => {
-  const args = commandArgs(
-    parseArgv(["gesture", "@12", inline, "--format", "json", "--timeout", "2s"]),
-    { MOBILEUSE_LOCK: "token" },
-  );
-  if (args.path !== "gesture") throw new Error("Expected gesture");
-  const points = structuredClone(tracks);
-  const script = scriptGestureArgs(
-    { target: "@12", tracks: points },
-    { lock: "token", timeout: "2s" },
-  );
-  points.splice(0);
-  const params = await parseInput(args, 1000);
-  expect(params).toEqual({
-    action: "gesture",
-    target: { ref: 12 },
-    tracks,
-    format: "json",
-    deadlineMs: 3000,
-    lock: "token",
-  });
-  expect(await parseInput(script, 1000)).toEqual(params);
-});
+it.each([undefined, "up", "cancel"] as const)(
+  "maps CLI and script gestures to the same request and snapshots script coordinates (end=%s)",
+  async (end) => {
+    const args = commandArgs(
+      parseArgv([
+        "gesture",
+        "@12",
+        inline,
+        ...(end ? ["--end", end] : []),
+        "--format",
+        "json",
+        "--timeout",
+        "2s",
+      ]),
+      { MOBILEUSE_LOCK: "token" },
+    );
+    if (args.path !== "gesture") throw new Error("Expected gesture");
+    const points = structuredClone(tracks);
+    const script = scriptGestureArgs(
+      { target: "@12", tracks: points, ...(end && { end }) },
+      { lock: "token", timeout: "2s" },
+    );
+    points.splice(0);
+    const params = await parseInput(args, 1000);
+    expect(params).toEqual({
+      action: "gesture",
+      target: { ref: 12 },
+      endAction: end ?? "up",
+      tracks,
+      format: "json",
+      deadlineMs: 3000,
+      lock: "token",
+    });
+    expect(await parseInput(script, 1000)).toEqual(params);
+  },
+);
 
 it("rejects malformed tracks and conflicting arguments before contacting the daemon", async () => {
   for (const args of [
@@ -61,6 +74,7 @@ it("rejects malformed tracks and conflicting arguments before contacting the dae
     ["@12", inline, "extra"],
     ["@12", "--duration", "100"],
     ["--format", "yaml"],
+    ["@12", inline, "--end", "stop"],
     ["--fingers", "2"],
   ]) {
     const result = await runCli(["gesture", ...args], { env: {} });
@@ -86,7 +100,7 @@ it("rejects nonnumeric script points, absent tracks, invalid refs and stray flag
   const script = `
     const tracks = [[[0,1,2],[1,3,4]]]
     const errors = []
-    for (const options of [{}, {tracks: "[]"}, {tracks, target: "0,0"}, {tracks, duration: 2},
+    for (const options of [{tracks,end:"stop"},{}, {tracks: "[]"}, {tracks, target: "0,0"}, {tracks, duration: 2},
       {tracks: [[[0,1,2],[1,NaN,2]]]}, {tracks: [[[0,1,2],[1,Infinity,2]]]},
       {tracks: new Array(1)}, {tracks: [[[0,1,2],, [2,3,4]]]}]) {
       try { await mobileuse.input.gesture(options) }
@@ -95,7 +109,7 @@ it("rejects nonnumeric script points, absent tracks, invalid refs and stray flag
     await mobileuse.input.gesture({tracks: []}).catch(e => errors.push([e.code, e.data.delivery]))
     return errors`;
   const result = await runCli(["run", script], { env: {} });
-  expect(JSON.parse(result.stdout).data).toEqual(Array(9).fill(["INVALID_ARGS", "not_sent"]));
+  expect(JSON.parse(result.stdout).data).toEqual(Array(10).fill(["INVALID_ARGS", "not_sent"]));
   const failure = await runCli(["run", "await mobileuse.input.gesture({})"]);
   expect(JSON.parse(failure.stdout).error.data.commands).toEqual([
     { command: "gesture", status: "failed", code: "INVALID_ARGS", data: { delivery: "not_sent" } },
@@ -118,7 +132,9 @@ it.skipIf(process.platform === "win32")(
         expect(result.error).toBeUndefined();
         return JSON.parse(result.stdout);
       };
-      expect(run("--help").data.commands).toContain("gesture [@ref] <tracks> [--format text|json]");
+      expect(run("--help").data.commands).toContain(
+        "gesture [@ref] <tracks> [--end up|cancel] [--format text|json]",
+      );
       for (const args of [["@0"], ["--distance", "2"], ["@12", "[]"], ["@12", "bad"]]) {
         expect(run(...args).error.code).toBe("INVALID_ARGS");
       }

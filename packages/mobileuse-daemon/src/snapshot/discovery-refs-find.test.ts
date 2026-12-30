@@ -48,7 +48,7 @@ import {
   TrackDevicesParser,
 } from "../discovery/adb-backend.ts";
 import type { DiscoveredDevice, DiscoveredSocket } from "../discovery/device.ts";
-import { AdbInput, keyboardRegions, supportsMotionEvents } from "../input/adb-input.ts";
+import { AdbInput, keyboardRegions } from "../input/adb-input.ts";
 import { LiveResolver, targetGeometry } from "../input/live-resolver.ts";
 import { selectTapPoint } from "../input/tap-point.ts";
 import type { TargetResolver } from "../input/target-resolver.ts";
@@ -707,19 +707,6 @@ describe("findNodes", () => {
   });
 });
 
-it.each([
-  [28, "swipe <x1> <y1> <x2> <y2> [duration(ms)]", false],
-  [29, "event <DOWN|UP|MOVE> <x> <y>", true],
-  [30, "motionevent <DOWN|UP|MOVE> <x> <y>", true],
-  [31, "motionevent <DOWN|UP|MOVE|CANCEL> <x> <y>", true],
-] as const)("detects separate touch events in the API %i input help", (_, usage, expected) => {
-  expect(
-    supportsMotionEvents(
-      `The commands and default sources are:\n      ${usage} (Default: touchscreen)`,
-    ),
-  ).toBe(expected);
-});
-
 describe("Android touch windows", () => {
   it("preserves disjoint touch regions and ignores hidden and secondary windows", () => {
     const ime = `  Window #4 Window{54c19c4 u0 InputMethod}:
@@ -1069,7 +1056,10 @@ describe("Registry.unregisterApp and MobileUseDaemonServer multi-app discovery",
     let listSocketCalls = 0;
 
     const backend: DeviceDiscoveryBackend = {
-      input: new AdbInput(join(tmpHome, "adb")),
+      input: new AdbInput(
+        join(tmpHome, "adb"),
+        new URL("../../test/touch-peer.ts", import.meta.url),
+      ),
       watchDevices(onDevices) {
         queueMicrotask(() =>
           onDevices(
@@ -1375,9 +1365,20 @@ describe("Registry.unregisterApp and MobileUseDaemonServer multi-app discovery",
     expect(codeOf(() => store.requireRef(app.connection, 3))).toBe("NOT_FOUND");
   });
 
-  async function startAdbInput({ secondTapPid = 1001, motionEvents = false } = {}) {
+  function tapPlan(x: number, y: number) {
+    return {
+      action: "tap",
+      frames: [
+        { time: 0, up: [], segments: [[0, x, y, 0, x, y]] },
+        { time: 0, up: [0], segments: [] },
+      ],
+    };
+  }
+
+  async function startAdbInput({ secondTapPid = 1001 } = {}) {
     const { cli, daemon, sdkA } = await startDiscovery();
     const home = daemon.paths.homeDir;
+    const peer = join(import.meta.dirname, "../../test/touch-peer.ts");
     const submissionsFile = join(home, "submissions");
     writeFileSync(submissionsFile, "");
     writeFileSync(
@@ -1394,35 +1395,48 @@ focus_window() {
 }
 for command do :; done
 case "$command" in
-  "dumpsys window") focus_window 1001;;
+  "dumpsys window") focus_window ${secondTapPid};;
   *"dumpsys display"*)
-    if [ -f "$dir/first-read" ]; then pause_at verify; else : > "$dir/first-read"; fi
-    echo "DisplayViewport{valid=true, displayId=0, orientation=0, logicalFrame=Rect(0, 0 - 1080, 2400)}"
+    echo screen >> "$dir/events"
+    orientation=0
+    if [ -f "$dir/first-read" ]; then
+      pause_at verify
+      if [ -f "$dir/rotated" ]; then orientation=1; fi
+      if [ -f "$dir/query-failed" ]; then exit 255; fi
+      if [ -f "$dir/keyboard" ]; then
+        echo '  Window #4 Window{54c19c4 u0 InputMethod}:
+    mDisplayId=0 mIsImWindow=true mHasSurface=true shown=true
+    touchable region=SkRegion((0,1019,1080,1894))'
+      fi
+    else
+      : > "$dir/first-read"
+    fi
+    echo "DisplayViewport{valid=true, displayId=0, orientation=$orientation, logicalFrame=Rect(0, 0 - 1080, 2400)}"
     case "$command" in *"dumpsys window"*) focus_window 1001;; esac
-    case "$command" in *"input help"*) if ${motionEvents}; then echo '  event <DOWN|UP|MOVE> <x> <y>'; fi;; esac;;
-  *)
-    printf '%s %s\\n' "$1" "$2" >> "$dir/transports"
+    ;;
+  *"app_process / MobileUseGesture"*)
+    cd "$dir" || exit 1
+    dd bs=1 count=${readFileSync(peer).length} of=/dev/null 2>/dev/null
+    exec "${process.execPath}" "${peer}" "$1" "$2";;
+  "input keyevent "*)
     printf '%s\\0' "$command" >> "$dir/submissions"
-    case "$command" in
-      "input swipe "*) pause_at swipe;;
-      "input keyevent "*) pause_at key;;
-      *"echo ready"*)
-        echo 'tap 1'
-        case "$command" in *"dumpsys window |"*) focus_window ${secondTapPid} | sed 's/^/focus /';; esac
-        echo ready
-        if read -r reply && [ "$reply" = continue ]; then
-          printf 'tap 2\\nsent\\n'
-        else
-          echo interrupted
-        fi;;
-    esac;;
+    pause_at key;;
+  *) exit 1;;
 esac
 `,
       { mode: 0o700 },
     );
     const { lockId: lock } = await requestDaemon(cli, DaemonMethod.LOCK_ACQUIRE, {});
     const submittedCommands = () =>
-      readFileSync(submissionsFile, "utf8").split("\0").filter(Boolean);
+      readFileSync(submissionsFile, "utf8")
+        .split("\0")
+        .filter(Boolean)
+        .map((line) => {
+          if (!line.startsWith("{")) return line;
+          const { id: _id, ...plan } = JSON.parse(line);
+          return plan;
+        });
+    const events = () => readFileSync(join(home, "events"), "utf8").trim().split("\n");
     function pauseAt(stage: "swipe" | "verify" | "key") {
       const file = join(home, stage);
       writeFileSync(file, "");
@@ -1437,8 +1451,63 @@ esac
         resume: () => rmSync(file),
       };
     }
-    return { cli, lock, submittedCommands, sdk: sdkA, daemon, pauseAt };
+    return { cli, lock, submittedCommands, sdk: sdkA, daemon, pauseAt, events };
   }
+
+  it.skipIf(process.platform === "win32").each([
+    ["rotated", "INVALID_ARGS"],
+    ["query-failed", "INTERNAL"],
+    ["keyboard", "UNSUPPORTED"],
+  ] as const)(
+    "withholds permission if the second display read changes (%s)",
+    async (flag, code) => {
+      const { cli, lock, daemon, events, submittedCommands } = await startAdbInput();
+      await cli.request(DaemonMethod.TREE_GET, { lock });
+      writeFileSync(join(daemon.paths.homeDir, flag), "");
+      await expect(
+        cli.request(DaemonMethod.INPUT, {
+          lock,
+          action: "tap",
+          target: flag === "keyboard" ? { ref: 1 } : { x: 12, y: 34 },
+          deadlineMs: Date.now() + 10000,
+        }),
+      ).rejects.toMatchObject({ code, data: { delivery: "not_sent" } });
+      expect(events()).toEqual(["screen", "start", "ready", "screen"]);
+      expect(submittedCommands()).toEqual([]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32").each(["wrong-id", "duplicate", "lost-second"])(
+    "discards a broken touch session without replay after %s",
+    async (fault) => {
+      const { cli, lock, daemon, events, submittedCommands } = await startAdbInput();
+      const flag = join(daemon.paths.homeDir, fault);
+      writeFileSync(flag, "");
+      const params = { lock, deadlineMs: Date.now() + 10000, target: { x: 12, y: 34 } };
+      const send = cli.request(DaemonMethod.INPUT, {
+        ...params,
+        action: "doubletap",
+        intervalMs: 125,
+      });
+      if (fault === "lost-second") {
+        await expect(send).rejects.toMatchObject({
+          code: "DISCONNECTED",
+          data: { delivery: "unknown", release: "unknown", completedTaps: 1 },
+        });
+      } else {
+        await expect(send).rejects.toMatchObject({
+          code: "PROTOCOL_MISMATCH",
+          data: { delivery: fault === "wrong-id" ? "not_sent" : "unknown" },
+        });
+      }
+      unlinkSync(flag);
+      await expect(
+        cli.request(DaemonMethod.INPUT, { ...params, action: "tap" }),
+      ).resolves.toMatchObject({ delivery: "sent" });
+      expect(events().filter((e) => e === "start")).toHaveLength(2);
+      expect(submittedCommands()).toHaveLength(fault === "wrong-id" ? 1 : 2);
+    },
+  );
 
   it.skipIf(process.platform === "win32")(
     "rejects a device-only app selector without submitting a tap to the sole app",
@@ -1495,7 +1564,7 @@ esac
       await expect(pending).rejects.toMatchObject(disconnected);
       expect(submittedCommands()).toEqual([]);
       await expect(tap()).resolves.toMatchObject({ delivery: "sent" });
-      expect(submittedCommands()).toEqual(["input tap 12 34"]);
+      expect(submittedCommands()).toEqual([tapPlan(12, 34)]);
       expect(readFileSync(join(daemon.paths.homeDir, "transports"), "utf8")).toBe("-t 8\n");
     },
   );
@@ -1560,17 +1629,34 @@ esac
         code: "LOCK_REQUIRED",
         data: { delivery: "unknown", release: "unknown" },
       });
-      expect(submittedCommands()).toEqual(["input swipe 20 80 20 10 1000"]);
+      expect(submittedCommands()).toEqual([
+        {
+          action: "swipe",
+          frames: [
+            { time: 0, up: [], segments: [[0, 20, 80, 1000, 20, 10]] },
+            { time: 1000, up: [0], segments: [] },
+          ],
+        },
+      ]);
       gate.resume();
       await expect(tap).resolves.toMatchObject({ delivery: "sent", point: { x: 50, y: 50 } });
-      expect(submittedCommands()).toEqual(["input swipe 20 80 20 10 1000", "input tap 50 50"]);
+      expect(submittedCommands()).toEqual([
+        {
+          action: "swipe",
+          frames: [
+            { time: 0, up: [], segments: [[0, 20, 80, 1000, 20, 10]] },
+            { time: 1000, up: [0], segments: [] },
+          ],
+        },
+        tapPlan(50, 50),
+      ]);
     },
   );
 
   it.skipIf(process.platform === "win32")(
     "queries the SDK per reference gesture and skips it for an unbound coordinate swipe",
     async () => {
-      const { cli, lock, sdk, submittedCommands } = await startAdbInput();
+      const { cli, lock, sdk, submittedCommands, events } = await startAdbInput();
       sdk.show({ screen, roots: [node(7, { bounds: { x: 20, y: 40, width: 40, height: 40 } })] });
       await cli.request(DaemonMethod.TREE_GET, { lock });
       const params = { lock, deadlineMs: Date.now() + 10000 };
@@ -1606,9 +1692,36 @@ esac
       });
       expect(sdk.queries).toEqual([null, [7], true, [7], true]);
       expect(submittedCommands()).toEqual([
-        "input tap 40 60",
-        "input swipe 40 60 40 60 650",
-        "input swipe 18 73 19 21 300",
+        tapPlan(40, 60),
+        {
+          action: "longpress",
+          frames: [
+            { time: 0, up: [], segments: [[0, 40, 60, 650, 40, 60]] },
+            { time: 650, up: [0], segments: [] },
+          ],
+        },
+        {
+          action: "swipe",
+          frames: [
+            { time: 0, up: [], segments: [[0, 18, 73, 300, 19, 21]] },
+            { time: 300, up: [0], segments: [] },
+          ],
+        },
+      ]);
+      expect(events()).toEqual([
+        "screen",
+        "start",
+        "ready",
+        "screen",
+        "continue",
+        "screen",
+        "ready",
+        "screen",
+        "continue",
+        "screen",
+        "ready",
+        "screen",
+        "continue",
       ]);
     },
   );
@@ -1667,7 +1780,7 @@ esac
           delivery: "sent",
           ui: { kind: "unavailable", code: "INTERNAL" },
         });
-        expect(submittedCommands()).toEqual(["input tap 21 32"]);
+        expect(submittedCommands()).toEqual([tapPlan(21, 32)]);
       } finally {
         unlinkSync(directory);
         renameSync(saved, directory);
@@ -1677,7 +1790,7 @@ esac
         delivery: "sent",
         ui: { kind: "diff", baseSnapshotId: first.snapshotId },
       });
-      expect(submittedCommands()).toEqual(["input tap 21 32", "input tap 21 32"]);
+      expect(submittedCommands()).toEqual([tapPlan(21, 32), tapPlan(21, 32)]);
     },
   );
 
@@ -1763,10 +1876,10 @@ esac
         },
       });
       expect(submittedCommands()).toEqual([
-        "input tap 80 90",
-        "input tap 110 90",
-        "input tap 21 32",
-        "input tap 21 32",
+        tapPlan(80, 90),
+        tapPlan(110, 90),
+        tapPlan(21, 32),
+        tapPlan(21, 32),
       ]);
     },
   );
@@ -1807,7 +1920,7 @@ esac
         delivery: "sent",
         ui: { kind: "diff", baseSnapshotId: first.snapshotId },
       });
-      expect(submittedCommands()).toEqual(["input tap 21 32", "input tap 21 32"]);
+      expect(submittedCommands()).toEqual([tapPlan(21, 32), tapPlan(21, 32)]);
     },
   );
 
@@ -1827,7 +1940,7 @@ esac
         delivery: "sent",
         ui: { kind: "unavailable", code: "INTERNAL", message: expect.stringContaining("frame") },
       });
-      expect(submittedCommands()).toEqual(["input tap 21 32"]);
+      expect(submittedCommands()).toEqual([tapPlan(21, 32)]);
     },
   );
 
@@ -1863,7 +1976,7 @@ esac
           text: expect.stringContaining('diff:\n  + View @2 "next"'),
         },
       });
-      expect(submittedCommands()).toEqual(["input tap 21 32", "input tap 21 32"]);
+      expect(submittedCommands()).toEqual([tapPlan(21, 32), tapPlan(21, 32)]);
     },
   );
 
@@ -1906,15 +2019,21 @@ esac
       });
       const submissions = submittedCommands();
       expect(submissions).toHaveLength(1);
-      expect(submissions[0]?.match(/input tap 12 34/g)).toHaveLength(2);
-      expect(submissions[0]).toContain("read -t 0.125");
+      expect(submissions[0]).toEqual({
+        action: "doubletap",
+        frames: [
+          ...tapPlan(12, 34).frames,
+          { time: 125, up: [], segments: [[0, 12, 34, 125, 12, 34]] },
+          { time: 125, up: [0], segments: [] },
+        ],
+      });
     },
   );
 
   it.skipIf(process.platform === "win32").each([1001, 2002])(
     "rechecks the bound Android app before the second tap (focused PID %i)",
     async (secondTapPid) => {
-      const { cli, lock, submittedCommands } = await startAdbInput({ secondTapPid });
+      const { cli, lock, submittedCommands, events } = await startAdbInput({ secondTapPid });
       const target = { x: 12, y: 34 };
       const result = cli.request(DaemonMethod.INPUT, {
         lock,
@@ -1938,33 +2057,7 @@ esac
       }
       const commands = submittedCommands();
       expect(commands).toHaveLength(1);
-      expect(commands[0]).toContain("dumpsys window |");
-    },
-  );
-
-  it.skipIf(process.platform === "win32").each([true, false])(
-    "selects the Android longpress command based on probed motion event support (%s)",
-    async (motionEvents) => {
-      const { cli, lock, submittedCommands } = await startAdbInput({ motionEvents });
-      const target = { x: 12, y: 34 };
-      await expect(
-        cli.request(DaemonMethod.INPUT, {
-          lock,
-          action: "longpress",
-          target,
-          durationMs: 650,
-          deadlineMs: Date.now() + 10_000,
-        }),
-      ).resolves.toMatchObject({ via: "adb", delivery: "sent", point: target });
-      const commands = submittedCommands();
-      expect(commands).toHaveLength(1);
-      if (motionEvents) {
-        expect(commands[0]).toContain("input motionevent DOWN 12 34");
-        expect(commands[0]).toContain("input motionevent UP 12 34");
-        expect(commands[0]).not.toContain("input swipe");
-      } else {
-        expect(commands[0]).toBe("input swipe 12 34 12 34 650");
-      }
+      expect(events().includes("next")).toBe(secondTapPid === 1001);
     },
   );
 

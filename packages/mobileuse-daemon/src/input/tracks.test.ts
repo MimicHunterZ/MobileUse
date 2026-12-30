@@ -2,6 +2,7 @@ import type { GestureTracks, InputParams } from "@mimichunterz/mobileuse-protoco
 import { expect, it } from "vitest";
 import { LockManager } from "../lock-manager.ts";
 import { AdbInput } from "./adb-input.ts";
+import { TouchReceipt } from "./adb-plan.ts";
 import { executeInput } from "./input-execution.ts";
 import { prepareGesture } from "./input-gesture.ts";
 import { TrackProgress } from "./track-progress.ts";
@@ -189,4 +190,65 @@ it("retains all 34 contacts in 17 disjoint pairs and every dense reversal", () =
     { time: 116, moveOnly: true },
     { time: 300 },
   ]);
+});
+
+const contact = "contacts [100,[0,10,50]]";
+const pair = "contacts [100,[0,10,50],[1,20,50]]";
+const complete = [contact, pair, "frame 0 1", "idle", "frame 1 52", "sent"];
+
+function cancelReceipt(lines: string[]) {
+  const locks = new LockManager();
+  const { lockId } = locks.acquire("device");
+  const plan = prepareTracks(
+    {
+      ...request([
+        [
+          [0, 10, 50],
+          [50, 20, 50],
+        ],
+        [
+          [0, 20, 50],
+          [50, 10, 50],
+        ],
+      ]),
+      endAction: "cancel",
+    },
+    screen,
+    undefined,
+    quantize,
+  );
+  return executeInput(
+    locks,
+    { lock: lockId, deadlineMs: Date.now() + 5000 },
+    5000,
+    new AbortController().signal,
+    async () => ({
+      checkBeforeSend: () => locks.authorize(lockId, "device"),
+      async send({ onSubmit, signal }) {
+        const receipt = new TouchReceipt(plan, onSubmit());
+        for (const line of lines) {
+          if (receipt.receive(line) === "terminal") return receipt.progress.finish(line, signal);
+        }
+        throw Error("Missing terminal");
+      },
+    }),
+  );
+}
+
+it("requires final idle and timing for planned Android cancellation", async () => {
+  await expect(cancelReceipt(complete)).resolves.toBe(52);
+  await expect(cancelReceipt([contact, pair, "frame 0 1", "released"])).rejects.toMatchObject({
+    code: "TIMEOUT",
+    data: { delivery: "unknown", release: "confirmed" },
+  });
+  for (const invalid of [
+    [pair],
+    [contact, "contacts [101,[0,10,50],[1,20,50]]"],
+    [contact, pair, "frame 1 1"],
+    [contact, pair, "frame 0 1", contact],
+    [contact, pair, "frame 0 1", "idle", "sent"],
+    [contact, pair, "frame 0 1", "idle", "frame 1 49"],
+    [contact, pair, "frame 0 1", "frame 1 52", "sent"],
+  ])
+    await expect(cancelReceipt(invalid)).rejects.toMatchObject({ code: "PROTOCOL_MISMATCH" });
 });

@@ -17,7 +17,6 @@ export interface InputExecutionContext {
 
 interface ConfirmedInput {
   delivery: "sent";
-  cleanup: Promise<unknown> | undefined;
 }
 
 export interface ActiveInput {
@@ -61,7 +60,17 @@ export async function executeInput<T>(
   };
   let timer: NodeJS.Timeout | undefined;
   let appSignal: AbortSignal | undefined;
-  const disconnect = () => interrupted.abort(appSignal?.reason);
+  let checkSession: (() => void) | undefined;
+  const disconnect = () => {
+    // A lost reference before permission is stale, even during device-side preparation.
+    try {
+      if (!submitted) checkSession?.();
+    } catch (error) {
+      interrupted.abort(error);
+      return;
+    }
+    interrupted.abort(appSignal?.reason);
+  };
   const reply = Promise.withResolvers<T>();
   const cancel = () => {
     // Use half the CLI receipt margin for release confirmation. The queue still awaits the backend.
@@ -82,11 +91,12 @@ export async function executeInput<T>(
         remaining();
       };
       checkBeforeSend();
+      checkSession = input.checkBeforeSend;
       appSignal = input.sessionSignal;
       appSignal?.throwIfAborted();
       appSignal?.addEventListener("abort", disconnect, { once: true });
       active.throwIfAborted();
-      let confirmed: ConfirmedInput | undefined;
+      let confirmed = false;
       const result = await input.send({
         deadlineMs: deadline,
         signal: active,
@@ -95,25 +105,20 @@ export async function executeInput<T>(
           return {
             checkBeforeSend,
             report(value) {
-              if (value.delivery === "sent") confirmed = value;
+              if (value.delivery === "sent") confirmed = true;
               else progress = value;
             },
           };
         },
       });
-      try {
-        if (!confirmed && (active.aborted || Date.now() >= deadline)) {
-          const reason = active.reason instanceof RpcProtocolError ? active.reason : timeout;
-          throw new RpcProtocolError(reason.code, reason.message, { release: "confirmed" });
-        }
-        active.removeEventListener("abort", cancel);
-        appSignal?.removeEventListener("abort", disconnect);
-        if (active.aborted) clearTimeout(timer);
-        reply.resolve(input.afterSend ? await input.afterSend(result) : result);
-      } finally {
-        // Keep the device queue occupied without extending the caller's receipt deadline.
-        if (confirmed?.cleanup) await confirmed.cleanup;
+      if (!confirmed && (active.aborted || Date.now() >= deadline)) {
+        const reason = active.reason instanceof RpcProtocolError ? active.reason : timeout;
+        throw new RpcProtocolError(reason.code, reason.message, { release: "confirmed" });
       }
+      active.removeEventListener("abort", cancel);
+      appSignal?.removeEventListener("abort", disconnect);
+      if (active.aborted) clearTimeout(timer);
+      reply.resolve(input.afterSend ? await input.afterSend(result) : result);
     });
     task.catch(reply.reject);
     return await reply.promise;

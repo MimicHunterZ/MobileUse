@@ -27,6 +27,12 @@ export function bindDeviceInput(
   ): Promise<InputResult> => {
     return executeInput(locks, params, timeoutMs, signal, (context) => {
       const { device, plan } = router.route(params, context);
+      if (
+        params.action === "gesture" &&
+        params.endAction === "cancel" &&
+        device.platform !== "android"
+      )
+        throw new RpcProtocolError("UNSUPPORTED", "Gesture cancellation requires Android");
       const format = params.format ?? DEFAULT_INPUT_FORMAT;
       return device.platform === "android"
         ? prepareDevice(device, android, plan, context, registry, reply, format)
@@ -49,7 +55,7 @@ async function prepareDevice<D extends DiscoveredDevice>(
     throw new RpcProtocolError("UNSUPPORTED", `No input backend for ${device.id}`);
   const input = await plan({
     quantize: (point) => backend.quantize(point),
-    screen: (app, readRegions, action) => backend.screen(device, app, signal, readRegions, action),
+    screen: (app, readRegions) => backend.screen(device, app, signal, readRegions),
   });
   const submission = await prepareSubmission(backend, device, signal, input);
   const { app } = input;

@@ -14,13 +14,14 @@ interface Frame {
 
 export interface PreparedTracks {
   action: "gesture";
+  endAction?: "up" | "cancel";
   frames: Frame[];
   peak: number;
   plannedDurationMs: number;
 }
 
 export function prepareTracks(
-  { target, tracks }: Extract<InputParams, { action: "gesture" }>,
+  { target, tracks, endAction }: Extract<InputParams, { action: "gesture" }>,
   screen: InputScreen,
   geometry: TargetGeometry | undefined,
   quantize: (point: Point) => Point,
@@ -81,5 +82,5 @@ export function prepareTracks(
     // Without a DOWN or UP, even the end of a stationary segment needs its own MOVE.
     if (!frame.up.length && ids.size === before) frame.moveOnly = true;
   }
-  return { action: "gesture", frames, peak, plannedDurationMs };
+  return { action: "gesture", ...(endAction && { endAction }), frames, peak, plannedDurationMs };
 }

@@ -178,6 +178,7 @@ export class AppLink {
     for (const rpc of this.pending) rpc.close();
     this.registry.closeAll();
     await Promise.all([
+      this.backend.input?.close?.(),
       this.inflightDevices.stop(),
       this.inflightSimulators.stop(),
       this.simulators?.stop(),

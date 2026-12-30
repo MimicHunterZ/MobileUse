@@ -141,7 +141,19 @@ export function gestureCommands(protocol: InputProtocol) {
     },
     gesture: {
       summary: "在同一时间轴上执行单指或多指轨迹，用于缩放、旋转和自定义路径。",
-      options: inputOptions,
+      options: [
+        {
+          name: "end",
+          kind: "value",
+          default: "up",
+          value: choice(
+            protocol.GestureEndActions,
+            "up 正常抬起，cancel 在最后时刻取消所有仍按下的触点",
+          ),
+          description: "整组轨迹的结束方式，cancel 仅支持 Android",
+        },
+        ...inputOptions,
+      ],
       usages: [
         { args: [reference, tracks], options: [] },
         { args: [reference], options: [], note: "stdin" },
@@ -149,7 +161,7 @@ export function gestureCommands(protocol: InputProtocol) {
       conditions: inputConditions,
       constraints: [
         "至少一条轨迹，每条为至少两个 [timeMs, x, y] 组成的数组。三个分量均为有限数。同一轨迹的时间从非负毫秒数开始，严格递增。",
-        "时间相对整组起点。首点按下，末点抬起，按时间线性插值，相邻坐标相同表示停留。不同轨迹可错峰开始和结束。",
+        "时间相对整组起点。首点按下，默认在末点抬起，按时间线性插值，相邻坐标相同表示停留。不同轨迹可错峰开始和结束。",
         "默认使用全屏物理像素。指定引用时按节点当前完整边界换算整组坐标，允许超出节点。任一点超出屏幕都返回 INVALID_ARGS，整组不发送。",
         "Android 最多同时接触 16 指。iOS 模拟器按 Indigo 兼容性检查。设备不支持整组轨迹时返回 UNSUPPORTED。",
         "后端按序提交关键点，调度延迟会顺延后续轨迹。读取、排队、定位、执行与回执共用 --timeout。",
