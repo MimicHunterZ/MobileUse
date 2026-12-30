@@ -43,7 +43,7 @@ test.each(["type", "fill"])(
   (action) => {
     const { run, reference } = install();
     const { page, usages } = reference(action, run([action, "--help"], 0).data.commands);
-    expect(usages).toEqual([`${action} <text> (Android SDK) [--format text|json]`]);
+    expect(usages).toEqual([`${action} <text> (Debug SDK) [--format text|json]`]);
     expect(page).toContain(`| \`data.action\` | \`${action}\` |`);
     expect(page).toContain("| `data.via` | `sdk` |");
     expect(page).toContain("| `data.ui` | `object` | 必有 |");

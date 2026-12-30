@@ -151,8 +151,7 @@
     "title": "文本编辑与输入法动作",
     "group": "输入与回调",
     "description": "核对光标、选区、整段替换、清空、输入过滤与提交回调。",
-    "report": false,
-    "platform": "android"
+    "report": false
   },
   {
     "id": "doubletap",

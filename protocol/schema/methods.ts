@@ -155,7 +155,7 @@ const flutterEvalService: SdkServices = {
 
 const editMethod = {
   result: InputEditResultSchema,
-  platforms: ["android"],
+  platforms: ["android", "ios"],
   streaming: false,
   androidDispatch: "callerActive",
   invalidArgsMessage: "Invalid editor request",
@@ -290,6 +290,7 @@ export const SDK_MODULES: readonly SdkModuleSpec[] = [
     version: 1,
     platforms: {
       android: { optional: true, serviceName: "inputService", serviceType: "InputService" },
+      ios: { optional: true, serviceName: "inputService" },
     },
     methods: [
       { ...editMethod, key: "TYPE", name: SdkModule.INPUT.TYPE, params: InputTypeParamsSchema },

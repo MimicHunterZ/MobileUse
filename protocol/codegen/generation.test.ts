@@ -215,7 +215,7 @@ it("splits Kotlin protocol DTOs, transport wire/dispatcher, and Flutter bridge c
   expect(plan.flutterPayload?.types.map((t) => t.name)).toContain("FlutterElementTable");
   expect(plan.flutterPayload?.types.map((t) => t.name)).not.toContain("RpcRequest");
   expect(plan.rpcModules.map((m) => m.name)).toEqual(["ui", "runtime", "input"]);
-  expect(plan.iosRpcModules.map((m) => m.name)).toEqual(["ui", "runtime"]);
+  expect(plan.iosRpcModules.map((m) => m.name)).toEqual(["ui", "runtime", "input"]);
 
   const kotlinProto = emitKotlinProtocol(plan, constants);
   expect(kotlinProto).toContain("package io.github.mimichunterz.mobileuse.protocol");
@@ -325,7 +325,16 @@ it("splits Kotlin protocol DTOs, transport wire/dispatcher, and Flutter bridge c
   expect(swiftTransport).toContain("internal protocol GeneratedRpcHandler");
   expect(swiftTransport).toContain("internal enum GeneratedDispatcher");
   expect(swiftTransport).toContain(
-    "descriptors(hasUiService: Bool, hasFlutterEvalService: Bool) -> [ModuleDescriptor]",
+    "descriptors(hasUiService: Bool, hasFlutterEvalService: Bool, hasInputService: Bool) -> [ModuleDescriptor]",
+  );
+  expect(swiftTransport).toContain(
+    "func handleInputType(id: String, params: InputTypeParams) throws -> GeneratedRpcOutcome<InputEditResult, Deferred>",
+  );
+  expect(swiftTransport).toContain(
+    "func handleInputFill(id: String, params: InputFillParams) throws -> GeneratedRpcOutcome<InputEditResult, Deferred>",
+  );
+  expect(swiftTransport).toContain(
+    "func handleInputPerformEditorAction(id: String, params: InputPerformEditorActionParams) throws -> GeneratedRpcOutcome<InputEditResult, Deferred>",
   );
   expect(swiftTransport).toContain("encodeRpcSuccessResponse");
   expect(swiftTransport).toContain("try writeEvalHandle(value, to: &writer)");
@@ -513,7 +522,16 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
     expect(kotlin).not.toContain("decodeIosEvalExecuteParams");
     expect(kotlin).toContain("decodeAndroidEvalParams");
     expect(swift).not.toContain("decodeAndroidEvalParams");
-    expect(swift).not.toContain("encodeInputEditResult");
+    for (const code of [kotlin, swift]) {
+      expect(code).toContain("decodeInputTypeParams");
+      expect(code).toContain("decodeInputFillParams");
+      expect(code).toContain("decodeInputPerformEditorActionParams");
+      expect(code).toContain("encodeInputEditResult");
+      expect(code).toContain("encodeInputEditErrorData");
+    }
+    expect(swift).toContain(
+      '_ = try strictObject(value, "InputPerformEditorActionParams", keysInputPerformEditorActionParams)',
+    );
     expect(kotlin).toContain("service.performEditorAction(params, callerActive)");
     expect(kotlin).toContain("InputEditErrorData(delivery = InputEditFailure.NOT_SENT)");
 
@@ -664,7 +682,7 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
     expect(swiftTransport).toContain("case ProtocolMethods.diagCheck:");
     expect(swiftTransport).toContain("GeneratedWireCodec.encodeCustomCheckResult(result)");
     expect(swiftTransport).toContain(
-      "hasUiService: Bool, hasFlutterEvalService: Bool, hasDiagService: Bool",
+      "hasUiService: Bool, hasFlutterEvalService: Bool, hasInputService: Bool, hasDiagService: Bool",
     );
   });
 

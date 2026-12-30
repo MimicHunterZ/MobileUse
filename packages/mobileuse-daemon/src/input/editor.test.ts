@@ -21,17 +21,19 @@ import { AdbInput } from "./adb-input.ts";
 import { bindDeviceInput } from "./input-dispatch.ts";
 import { InputRouter } from "./input-router.ts";
 import { LiveResolver } from "./live-resolver.ts";
+import { SimulatorInput } from "./simulator-input.ts";
 
 const screen = { width: 100, height: 200, scale: 1, rotation: 0, unit: "px" } as const;
+const iosScreen = { width: 393, height: 852, scale: 3, rotation: 0, unit: "pt" } as const;
 const type = { action: "type", text: "移动🙂" } as const;
 const clear = { action: "fill", text: "" } as const;
 const action = { action: "key", key: "action" } as const;
 
-function editor(handler: RpcRequestHandler) {
+function setupEditor(handler: RpcRequestHandler, platform: "android" | "ios") {
   const home = mkdtempSync(join(tmpdir(), "mobileuse-editor-"));
   const registry = new Registry(home);
   const locks = new LockManager();
-  const deviceId = "emulator";
+  const deviceId = platform === "android" ? "emulator" : "sim-udid";
   const { lockId } = locks.acquire(deviceId);
   const [client, server] = duplexPair();
   const connection = new RpcConnection(client);
@@ -41,6 +43,7 @@ function editor(handler: RpcRequestHandler) {
     requests.push(request);
     return handler(request, signal, reply);
   });
+  const appScreen = platform === "android" ? screen : iosScreen;
   const app: ConnectedApp = {
     socketKey: "proc",
     deviceId,
@@ -50,11 +53,14 @@ function editor(handler: RpcRequestHandler) {
     foreground: true,
     hello: {
       protocol: PROTOCOL_VERSION,
-      sdk: { version: "test", platform: "android" },
+      sdk: { version: "test", platform },
       app: { id: "example", name: "example", version: "test", pid: 123 },
-      device: { model: "device", osVersion: "15" },
+      device:
+        platform === "android"
+          ? { model: "device", osVersion: "15" }
+          : { model: "iPhone 16", osVersion: "18.2" },
       foreground: true,
-      screen,
+      screen: appScreen,
       modules: [
         { name: SdkModule.UI.NAME, methods: [SdkModule.UI.GET_TREE], version: 1 },
         {
@@ -70,48 +76,94 @@ function editor(handler: RpcRequestHandler) {
     },
   };
   registry.updateDevices([
-    {
-      id: deviceId,
-      platform: "android",
-      transportId: "7",
-      state: "online",
-      model: "device",
-      osVersion: "15",
-    },
+    platform === "android"
+      ? {
+          id: deviceId,
+          platform: "android",
+          transportId: "7",
+          state: "online",
+          model: "device",
+          osVersion: "15",
+        }
+      : {
+          id: deviceId,
+          platform: "ios",
+          state: "online",
+          model: "iPhone 16",
+          osVersion: "18.2",
+        },
   ]);
   registry.registerApp(app);
   const scanApps = vi.fn(async () => []);
-  const backend = new AdbInput(
-    join(home, "adb"),
-    new URL("../../test/touch-peer.ts", import.meta.url),
-  );
-  const focus = vi.spyOn(backend, "verifyFocus").mockResolvedValue(undefined);
   const router = new InputRouter(registry, { scanApps }, new LiveResolver(registry));
-  const run = bindDeviceInput(locks, router, registry, backend, undefined);
-  onTestFinished(async () => {
-    registry.closeAll();
-    sdk.close();
-    await backend.close();
-    rmSync(home, { recursive: true, force: true });
-  });
-  const input = (
-    params: typeof type | typeof clear | typeof action,
-    options: Pick<InputParams, "app" | "lock"> = {},
-  ) =>
-    run(
-      { ...params, lock: lockId, ...options, deadlineMs: Date.now() + 5000 },
-      5000,
-      new AbortController().signal,
-      {},
-    );
+  const createInput =
+    (run: ReturnType<typeof bindDeviceInput>) =>
+    (
+      params: typeof type | typeof clear | typeof action,
+      options: Pick<InputParams, "app" | "lock"> = {},
+      signal: AbortSignal = new AbortController().signal,
+    ) =>
+      run({ ...params, lock: lockId, ...options, deadlineMs: Date.now() + 5000 }, 5000, signal, {});
   return {
-    input,
-    focus,
+    home,
     registry,
+    locks,
+    router,
+    sdk,
     app,
     requests,
     scanApps,
+    createInput,
     unlock: () => locks.release({ lockId }),
+  };
+}
+
+function editor(handler: RpcRequestHandler) {
+  const base = setupEditor(handler, "android");
+  const backend = new AdbInput(
+    join(base.home, "adb"),
+    new URL("../../test/touch-peer.ts", import.meta.url),
+  );
+  const focus = vi.spyOn(backend, "verifyFocus").mockResolvedValue(undefined);
+  const run = bindDeviceInput(base.locks, base.router, base.registry, backend, undefined);
+  onTestFinished(async () => {
+    base.registry.closeAll();
+    base.sdk.close();
+    await backend.close();
+    rmSync(base.home, { recursive: true, force: true });
+  });
+  return {
+    input: base.createInput(run),
+    focus,
+    registry: base.registry,
+    app: base.app,
+    requests: base.requests,
+    scanApps: base.scanApps,
+    unlock: base.unlock,
+  };
+}
+
+function iosEditor(handler: RpcRequestHandler) {
+  const base = setupEditor(handler, "ios");
+  const simulatorLauncher = vi.fn(async () => {
+    throw new Error("Simulator HID helper should not be launched for editor input");
+  });
+  const backend = new SimulatorInput(simulatorLauncher);
+  const run = bindDeviceInput(base.locks, base.router, base.registry, undefined, backend);
+  onTestFinished(async () => {
+    base.registry.closeAll();
+    base.sdk.close();
+    await backend.close();
+    rmSync(base.home, { recursive: true, force: true });
+  });
+  return {
+    input: base.createInput(run),
+    simulatorLauncher,
+    registry: base.registry,
+    app: base.app,
+    requests: base.requests,
+    scanApps: base.scanApps,
+    unlock: base.unlock,
   };
 }
 
@@ -158,7 +210,10 @@ it("checks the lock, process, capability and foreground before sending", async (
   await expect(input(type, target)).rejects.toMatchObject(failure("APP_NOT_FOREGROUND"));
   app.foreground = true;
   app.hello.modules.pop();
-  await expect(input(action, target)).rejects.toMatchObject(failure("UNSUPPORTED"));
+  await expect(input(action, target)).rejects.toMatchObject({
+    ...failure("UNSUPPORTED"),
+    message: `Debug SDK does not support ${SdkMethod.INPUT_PERFORM_EDITOR_ACTION}`,
+  });
   registry.closeAll();
   await expect(input(clear)).rejects.toMatchObject(failure("NOT_FOUND"));
   expect(focus).toHaveBeenCalledTimes(2);
@@ -233,4 +288,123 @@ it("keeps an editor receipt when the SDK has no tree capability", async () => {
     ui: { kind: "unavailable", code: "UNSUPPORTED" },
   });
   expect(requests).toHaveLength(1);
+});
+
+it("routes iOS simulator editor inputs through the SDK without verifyFocus", async () => {
+  const { input, simulatorLauncher, requests, scanApps } = iosEditor(async ({ method }) => {
+    if (method === SdkMethod.UI_GET_TREE) return { screen: iosScreen, roots: [] };
+    return { delivery: "sent" };
+  });
+  const [typed, cleared, submitted] = await Promise.all([input(type), input(clear), input(action)]);
+  expect(typed).toMatchObject({
+    deviceId: "sim-udid",
+    via: "sdk",
+    action: "type",
+    delivery: "sent",
+    ui: { kind: "full" },
+  });
+  expect(cleared).toMatchObject({
+    deviceId: "sim-udid",
+    via: "sdk",
+    action: "fill",
+    delivery: "sent",
+    ui: { kind: "full" },
+  });
+  expect(submitted).toMatchObject({
+    deviceId: "sim-udid",
+    via: "sdk",
+    key: "action",
+    delivery: "sent",
+    ui: { kind: "full" },
+  });
+  expect(scanApps).toHaveBeenCalledTimes(3);
+  expect(simulatorLauncher).not.toHaveBeenCalled();
+  expect(requests.map(({ method, params }) => [method, params])).toEqual([
+    [SdkMethod.INPUT_TYPE, { text: type.text }],
+    [SdkMethod.UI_GET_TREE, expect.objectContaining({ afterInput: true })],
+    [SdkMethod.INPUT_FILL, { text: "" }],
+    [SdkMethod.UI_GET_TREE, expect.objectContaining({ afterInput: true })],
+    [SdkMethod.INPUT_PERFORM_EDITOR_ACTION, {}],
+    [SdkMethod.UI_GET_TREE, expect.objectContaining({ afterInput: true })],
+  ]);
+});
+
+it("rejects old iOS Debug SDK without input module before sending", async () => {
+  const { input, app, requests, simulatorLauncher } = iosEditor(async () => ({
+    delivery: "sent",
+  }));
+  app.hello.modules = app.hello.modules.filter((module) => module.name !== SdkModule.INPUT.NAME);
+  for (const [params, method] of [
+    [type, SdkMethod.INPUT_TYPE],
+    [clear, SdkMethod.INPUT_FILL],
+    [action, SdkMethod.INPUT_PERFORM_EDITOR_ACTION],
+  ] as const) {
+    const response = input(params);
+    await expect(response).rejects.toMatchObject({
+      code: "UNSUPPORTED",
+      message: `Debug SDK does not support ${method}`,
+    });
+    await expect(response).rejects.toHaveProperty("data", { delivery: "not_sent" });
+  }
+  expect(requests).toHaveLength(0);
+  expect(simulatorLauncher).not.toHaveBeenCalled();
+});
+
+it("handles iOS post-send interruption, disconnect, and SDK not_sent receipts without replay", async () => {
+  const interrupted = iosEditor(async () => {
+    interrupted.unlock();
+    return { delivery: "sent" };
+  });
+  const interruptedResult = interrupted.input(type);
+  await expect(interruptedResult).rejects.toMatchObject({ code: "LOCK_REQUIRED" });
+  await expect(interruptedResult).rejects.toHaveProperty("data", { delivery: "unknown" });
+  expect(interrupted.requests).toHaveLength(1);
+
+  const disconnected = iosEditor(async () => {
+    disconnected.app.connection.close();
+    return { delivery: "sent" };
+  });
+  const disconnectedResult = disconnected.input(action);
+  await expect(disconnectedResult).rejects.toMatchObject({ code: "DISCONNECTED" });
+  await expect(disconnectedResult).rejects.toHaveProperty("data", { delivery: "unknown" });
+  expect(disconnected.requests).toHaveLength(1);
+
+  const aborted = new AbortController();
+  const cancelled = iosEditor(async () => {
+    aborted.abort(new RpcProtocolError("TIMEOUT", "Caller cancelled"));
+    return { delivery: "sent" };
+  });
+  const cancelledResult = cancelled.input(clear, {}, aborted.signal);
+  await expect(cancelledResult).rejects.toMatchObject({ code: "TIMEOUT" });
+  await expect(cancelledResult).rejects.toHaveProperty("data", { delivery: "unknown" });
+  expect(cancelled.requests).toHaveLength(1);
+
+  const notSent = iosEditor(async () => {
+    throw new RpcProtocolError("NOT_FOUND", "No focused text input", { delivery: "not_sent" });
+  });
+  const notSentResult = notSent.input(clear);
+  await expect(notSentResult).rejects.toMatchObject({ code: "NOT_FOUND" });
+  await expect(notSentResult).rejects.toHaveProperty("data", { delivery: "not_sent" });
+  expect(notSent.requests).toHaveLength(1);
+});
+
+it("enforces foreground and online checks before sending iOS editor inputs", async () => {
+  const { input, app, registry, requests, simulatorLauncher } = iosEditor(async () => ({
+    delivery: "sent",
+  }));
+  app.foreground = false;
+  await expect(input(type)).rejects.toMatchObject({
+    code: "APP_NOT_FOREGROUND",
+    data: { delivery: "not_sent" },
+  });
+  app.foreground = true;
+  registry.updateDevices([
+    { id: "sim-udid", platform: "ios", state: "offline", model: "iPhone 16", osVersion: "18.2" },
+  ]);
+  await expect(input(clear)).rejects.toMatchObject({
+    code: "DISCONNECTED",
+    data: { delivery: "not_sent" },
+  });
+  expect(requests).toHaveLength(0);
+  expect(simulatorLauncher).not.toHaveBeenCalled();
 });

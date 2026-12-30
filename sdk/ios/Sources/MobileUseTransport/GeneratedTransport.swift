@@ -1170,6 +1170,75 @@ internal enum GeneratedWireCodec {
         )
     }
 
+    internal static func encodeInputTypeParams(_ value: InputTypeParams) -> JsonValue {
+        .object([
+            "text": .string(value.text),
+        ])
+    }
+
+    private static let keysInputTypeParams: Set<String> = ["text"]
+    internal static func decodeInputTypeParams(_ value: JsonValue) throws -> InputTypeParams {
+        let obj = try strictObject(value, "InputTypeParams", keysInputTypeParams)
+        return InputTypeParams(
+            text: try asString(try require("text", in: obj, owner: "InputTypeParams"), "InputTypeParams.text")
+        )
+    }
+
+    internal static func encodeInputFillParams(_ value: InputFillParams) -> JsonValue {
+        .object([
+            "text": .string(value.text),
+        ])
+    }
+
+    private static let keysInputFillParams: Set<String> = ["text"]
+    internal static func decodeInputFillParams(_ value: JsonValue) throws -> InputFillParams {
+        let obj = try strictObject(value, "InputFillParams", keysInputFillParams)
+        return InputFillParams(
+            text: try asString(try require("text", in: obj, owner: "InputFillParams"), "InputFillParams.text")
+        )
+    }
+
+    internal static func encodeInputPerformEditorActionParams(_ _: InputPerformEditorActionParams) -> JsonValue { .object([:]) }
+
+    private static let keysInputPerformEditorActionParams: Set<String> = []
+    internal static func decodeInputPerformEditorActionParams(_ value: JsonValue) throws -> InputPerformEditorActionParams {
+        _ = try strictObject(value, "InputPerformEditorActionParams", keysInputPerformEditorActionParams)
+        return InputPerformEditorActionParams()
+    }
+
+    internal static func encodeInputEditResult(_ _: InputEditResult) -> JsonValue {
+        .object([
+            "delivery": .string("sent"),
+        ])
+    }
+
+    private static let keysInputEditResult: Set<String> = ["delivery"]
+    internal static func decodeInputEditResult(_ value: JsonValue) throws -> InputEditResult {
+        let obj = try strictObject(value, "InputEditResult", keysInputEditResult)
+        try requireLiteral(obj, "InputEditResult", "delivery", "sent")
+        return InputEditResult()
+    }
+
+    internal static func encodeInputEditFailure(_ value: InputEditFailure) -> JsonValue { .string(value.rawValue) }
+
+    internal static func decodeInputEditFailure(_ value: JsonValue) throws -> InputEditFailure {
+        try asEnum(value, "InputEditFailure")
+    }
+
+    internal static func encodeInputEditErrorData(_ value: InputEditErrorData) -> JsonValue {
+        .object([
+            "delivery": encodeInputEditFailure(value.delivery),
+        ])
+    }
+
+    private static let keysInputEditErrorData: Set<String> = ["delivery"]
+    internal static func decodeInputEditErrorData(_ value: JsonValue) throws -> InputEditErrorData {
+        let obj = try strictObject(value, "InputEditErrorData", keysInputEditErrorData)
+        return InputEditErrorData(
+            delivery: try decodeInputEditFailure(try require("delivery", in: obj, owner: "InputEditErrorData"))
+        )
+    }
+
     internal static func encodeComposeCallSite(_ value: ComposeCallSite) -> JsonValue {
         .object([
             "file": .string(value.file),
@@ -2870,6 +2939,10 @@ internal enum GeneratedWireCodec {
         RpcSuccessResponse(id: id, result: encodeFlutterEvalResolveResult(value))
     }
 
+    internal static func asResponse(_ value: InputEditResult, id: String) -> RpcSuccessResponse {
+        RpcSuccessResponse(id: id, result: encodeInputEditResult(value))
+    }
+
     internal static func asEvent(_ value: SessionHelloParams) -> RpcEvent {
         guard case .object(let fields) = encodeSessionHelloParams(value) else { preconditionFailure("Expected event parameters") }
         return RpcEvent(method: ProtocolMethods.sessionHello, params: fields)
@@ -2926,10 +2999,13 @@ internal protocol GeneratedRpcHandler {
     func handleRuntimeRelease(id: String, params: EvalReleaseParams) throws -> GeneratedRpcOutcome<EvalReleaseResult, Deferred>
     func handleRuntimeFlutterResolve(id: String, params: FlutterEvalResolveRpcParams) throws -> GeneratedRpcOutcome<FlutterEvalResolveResult, Deferred>
     func handleRuntimeFlutterRelease(id: String, params: EvalReleaseParams) throws -> GeneratedRpcOutcome<EvalReleaseResult, Deferred>
+    func handleInputType(id: String, params: InputTypeParams) throws -> GeneratedRpcOutcome<InputEditResult, Deferred>
+    func handleInputFill(id: String, params: InputFillParams) throws -> GeneratedRpcOutcome<InputEditResult, Deferred>
+    func handleInputPerformEditorAction(id: String, params: InputPerformEditorActionParams) throws -> GeneratedRpcOutcome<InputEditResult, Deferred>
 }
 
 internal enum GeneratedDispatcher {
-    internal static func descriptors(hasUiService: Bool, hasFlutterEvalService: Bool) -> [ModuleDescriptor] {
+    internal static func descriptors(hasUiService: Bool, hasFlutterEvalService: Bool, hasInputService: Bool) -> [ModuleDescriptor] {
         var list: [ModuleDescriptor] = []
         var uiMethods: [String] = []
         if hasUiService {
@@ -2948,6 +3024,15 @@ internal enum GeneratedDispatcher {
             runtimeMethods.append(ProtocolMethods.runtimeFlutterReleaseMethod)
         }
         list.append(ModuleDescriptor(name: ProtocolMethods.runtimeModule, version: 1, methods: runtimeMethods))
+        var inputMethods: [String] = []
+        if hasInputService {
+            inputMethods.append(ProtocolMethods.inputTypeMethod)
+            inputMethods.append(ProtocolMethods.inputFillMethod)
+            inputMethods.append(ProtocolMethods.inputPerformEditorActionMethod)
+        }
+        if !inputMethods.isEmpty {
+            list.append(ModuleDescriptor(name: ProtocolMethods.inputModule, version: 1, methods: inputMethods))
+        }
         return list
     }
 
@@ -3014,6 +3099,24 @@ internal enum GeneratedDispatcher {
                 invalid: "Invalid Flutter eval release request",
                 handler: handler.handleRuntimeFlutterRelease
             ) { result in GeneratedWireCodec.encodeEvalReleaseResult(result) }
+        case ProtocolMethods.inputType:
+            return try invoke(
+                GeneratedWireCodec.decodeInputTypeParams,
+                invalid: "Invalid editor request",
+                handler: handler.handleInputType
+            ) { result in GeneratedWireCodec.encodeInputEditResult(result) }
+        case ProtocolMethods.inputFill:
+            return try invoke(
+                GeneratedWireCodec.decodeInputFillParams,
+                invalid: "Invalid editor request",
+                handler: handler.handleInputFill
+            ) { result in GeneratedWireCodec.encodeInputEditResult(result) }
+        case ProtocolMethods.inputPerformEditorAction:
+            return try invoke(
+                GeneratedWireCodec.decodeInputPerformEditorActionParams,
+                invalid: "Invalid editor request",
+                handler: handler.handleInputPerformEditorAction
+            ) { result in GeneratedWireCodec.encodeInputEditResult(result) }
         default:
             throw CaptureError(.unsupported, "Unsupported method: \(request.method)")
         }

@@ -74,5 +74,10 @@ let package = Package(
             dependencies: ["MobileUseTransport", "MobileUseCore", "MobileUseProtocol"],
             path: "sdk/ios/Tests/MobileUseTransportTests"
         ),
+        .testTarget(
+            name: "MobileUseUIKitTests",
+            dependencies: ["MobileUseUIKit", "MobileUseCore", "MobileUseProtocol"],
+            path: "sdk/ios/Tests/MobileUseUIKitTests"
+        ),
     ]
 )

@@ -1,8 +1,8 @@
 ## 触发编辑器动作
 
-Android 上先确认当前编辑器及其动作。搜索框可执行 `mobileuse key action --format json` 触发搜索。用户名框可能跳到下一项，聊天框可能直接发送消息。核对 `data.key` 为 `action`、`data.via` 为 `sdk`，再检查实际业务结果或新的焦点。
+先确认当前编辑器及其动作。搜索框可执行 `mobileuse key action --format json` 触发搜索。用户名框可能跳到下一项，聊天框可能直接发送消息。核对 `data.key` 为 `action`、`data.via` 为 `sdk`，再检查实际业务结果或新的焦点。
 
-编辑器未声明明确动作时返回 `UNSUPPORTED`。需要物理回车时显式使用 `key ENTER`，多行框可能换行。发送状态未知时不要再按回车。
+编辑器未声明明确动作或不支持动作提交（如多行输入框）时返回 `UNSUPPORTED`。需要物理回车时显式使用 `key ENTER`，多行框可能换行。发送状态未知时不要再按回车。
 
 ## 按平台选择按键
 

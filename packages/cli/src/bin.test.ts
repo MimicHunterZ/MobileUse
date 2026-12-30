@@ -1086,13 +1086,13 @@ it("requires separate command words before dispatching a daemon request", async 
   expect(requests.at(-1)?.method).toBe(DaemonMethod.DAEMON_STOP);
 });
 
-it("distinguishes the four device keys from the Android editor action", async () => {
+it("distinguishes the four device keys from the Debug SDK editor action", async () => {
   const help = await runCli(["key", "--help"], { env: {} });
   expect(help.exitCode).toBe(0);
   const commands: string[] = JSON.parse(help.stdout).data.commands;
   expect(commands.filter((line) => line.startsWith("key "))).toEqual([
     "key <HOME|BACK|ENTER|DELETE> (BACK Android only, DELETE is backspace) [--format text|json]",
-    "key action (Android SDK) [--format text|json]",
+    "key action (Debug SDK) [--format text|json]",
   ]);
   for (const args of [
     [],

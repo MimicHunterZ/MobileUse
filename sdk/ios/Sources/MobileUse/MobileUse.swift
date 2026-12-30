@@ -41,7 +41,8 @@ import UIKit
 
 private let server = SimulatorServer(
     ports: UInt16(ProtocolConstants.iosSimulatorPortStart)...UInt16(ProtocolConstants.iosSimulatorPortEnd),
-    uiService: UIKitUiService()
+    uiService: UIKitUiService(),
+    inputService: UIKitInputService()
 )
 
 @MainActor

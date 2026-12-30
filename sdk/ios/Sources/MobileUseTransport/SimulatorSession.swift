@@ -29,6 +29,58 @@ internal final class SimulatorSession: @unchecked Sendable {
         let capture: CaptureState?
     }
 
+    private enum RequestKind: Equatable, Sendable {
+        case standard
+        case eval
+        case inputEdit
+
+        init(method: String) {
+            switch method {
+            case ProtocolMethods.runtimeExecute:
+                self = .eval
+            case ProtocolMethods.inputType, ProtocolMethods.inputFill, ProtocolMethods.inputPerformEditorAction:
+                self = .inputEdit
+            default:
+                self = .standard
+            }
+        }
+
+        var preExecutionReceipt: ErrorReceipt? {
+            switch self {
+            case .standard: nil
+            case .eval: .eval(.not_started)
+            case .inputEdit: .inputEdit(.not_sent)
+            }
+        }
+
+        var timeoutReceipt: ErrorReceipt? {
+            switch self {
+            case .standard: nil
+            case .eval: .eval(.unknown)
+            case .inputEdit: .inputEdit(.unknown)
+            }
+        }
+
+        var failureReceipt: ErrorReceipt? {
+            switch self {
+            case .standard: nil
+            case .eval: .eval(.failed)
+            case .inputEdit: .inputEdit(.unknown)
+            }
+        }
+    }
+
+    private enum ErrorReceipt: Equatable, Sendable {
+        case eval(EvalExecution)
+        case inputEdit(InputEditFailure)
+    }
+
+    private struct RequestFailure: Error, Sendable {
+        let code: ErrorCode
+        let message: String
+        let receipt: ErrorReceipt?
+    }
+
     private enum CaptureMode: Sendable {
         case tree
         case locate(UiLocateParams)
@@ -178,6 +230,49 @@ internal final class SimulatorSession: @unchecked Sendable {
                 return try SimulatorSession.encodedReply(GeneratedWireCodec.asResponse(result, id: id), capture: nil)
             }
         }
+
+        private func inputEdit(
+            _ id: String,
+            _ operation: @escaping @Sendable (any InputService) async throws -> InputEditResult
+        ) throws -> Outcome<InputEditResult> {
+            guard let service = session.inputService else {
+                throw InputEditError(.unsupported, "Input service unavailable", delivery: .not_sent)
+            }
+            return .deferred {
+                let result = try await operation(service)
+                return try SimulatorSession.encodedReply(GeneratedWireCodec.asResponse(result, id: id), capture: nil)
+            }
+        }
+
+        func handleInputType(
+            id: String,
+            params: InputTypeParams
+        ) throws -> Outcome<InputEditResult> {
+            guard !params.text.isEmpty else {
+                throw InputEditError(.invalidArgs, "Invalid editor request", delivery: .not_sent)
+            }
+            return try inputEdit(id) { service in
+                try await service.type(params.text)
+            }
+        }
+
+        func handleInputFill(
+            id: String,
+            params: InputFillParams
+        ) throws -> Outcome<InputEditResult> {
+            try inputEdit(id) { service in
+                try await service.fill(params.text)
+            }
+        }
+
+        func handleInputPerformEditorAction(
+            id: String,
+            params _: InputPerformEditorActionParams
+        ) throws -> Outcome<InputEditResult> {
+            try inputEdit(id) { service in
+                try await service.performEditorAction()
+            }
+        }
     }
 
     private var registry: NodeRegistry?
@@ -187,7 +282,7 @@ internal final class SimulatorSession: @unchecked Sendable {
     private struct PendingRequest {
         let token: UUID
         let task: Task<Void, Never>
-        let isEval: Bool
+        let kind: RequestKind
         #if MOBILEUSE_PERFORMANCE
         let receivedAt: UInt64
         let decodeNs: UInt64
@@ -197,6 +292,7 @@ internal final class SimulatorSession: @unchecked Sendable {
     let connection: NWConnection
     private let queue: DispatchQueue
     private let uiService: (any UiService)?
+    private let inputService: (any InputService)?
     private let flutterEvalService: (any FlutterEvalService)?
     private var usedFlutterEval = false
     private var requests: [String: PendingRequest] = [:]
@@ -208,10 +304,12 @@ internal final class SimulatorSession: @unchecked Sendable {
         connection: NWConnection,
         queue: DispatchQueue,
         uiService: (any UiService)?,
+        inputService: (any InputService)? = nil,
         flutterEvalService: (any FlutterEvalService)?
     ) {
         self.queue = queue
         self.uiService = uiService
+        self.inputService = inputService
         self.flutterEvalService = flutterEvalService
         self.connection = connection
         self.evalSessionId = MobileUseEvalBridge.register(objects)
@@ -362,17 +460,17 @@ internal final class SimulatorSession: @unchecked Sendable {
         let receivedAt = DispatchTime.now().uptimeNanoseconds
         #endif
         let id = request.id
-        let isEval = request.method == ProtocolMethods.runtimeExecute
+        let kind = RequestKind(method: request.method)
         guard !id.isEmpty, requests[id] == nil else { throw InvalidMessage() }
         #if MOBILEUSE_PERFORMANCE
         let decodeStarted = DispatchTime.now().uptimeNanoseconds
         #endif
-        func reject(_ code: ErrorCode, _ message: String) throws {
+        func reject(_ code: ErrorCode, _ message: String, receipt: ErrorReceipt? = nil) throws {
             #if MOBILEUSE_PERFORMANCE
             let duration = DispatchTime.now().uptimeNanoseconds - decodeStarted
             emitRpc(id: id, status: "error", decodeNs: duration, receivedAt: receivedAt)
             #endif
-            try sendError(id, code, message, execution: isEval ? .not_started : nil)
+            try sendError(id, code, message, receipt: receipt ?? kind.preExecutionReceipt)
         }
         let timeoutMs = request.timeoutMs ?? Self.defaultTimeoutMs
         guard timeoutMs > 0 else {
@@ -388,6 +486,8 @@ internal final class SimulatorSession: @unchecked Sendable {
         let action: Outcome<RpcSuccessResponse>
         do {
             action = try GeneratedDispatcher.dispatch(request, to: SessionRequestHandler(session: self))
+        } catch let error as InputEditError {
+            return try reject(error.code, error.message, receipt: .inputEdit(error.delivery))
         } catch let error as CaptureError {
             return try reject(error.code, error.message)
         }
@@ -404,25 +504,39 @@ internal final class SimulatorSession: @unchecked Sendable {
         #endif
         let deadline = DispatchTime.now() + .milliseconds(timeoutMs)
         let task = Task { [weak self, queue] in
-            let response: Result<Reply, CaptureError>
+            let response: Result<Reply, RequestFailure>
             do {
                 try Task.checkCancellation()
                 response = .success(try await work())
+            } catch let error as InputEditError {
+                response = .failure(RequestFailure(
+                    code: error.code,
+                    message: error.message,
+                    receipt: .inputEdit(error.delivery)
+                ))
             } catch let error as CaptureError {
-                response = .failure(error)
+                response = .failure(RequestFailure(
+                    code: error.code,
+                    message: error.message,
+                    receipt: kind.failureReceipt
+                ))
             } catch {
-                response = .failure(CaptureError(.internal, "Failed to process request"))
+                response = .failure(RequestFailure(
+                    code: .internal,
+                    message: "Failed to process request",
+                    receipt: kind.failureReceipt
+                ))
             }
             // A snippet can cancel its own task. The request token in finish detects caller cancellation.
-            guard isEval || !Task.isCancelled else { return }
+            guard kind == .eval || !Task.isCancelled else { return }
             queue.async { [weak self] in
                 self?.finish(id, token: token, response: response, deadline: deadline)
             }
         }
         #if MOBILEUSE_PERFORMANCE
-        requests[id] = PendingRequest(token: token, task: task, isEval: isEval, receivedAt: receivedAt, decodeNs: decodeNs)
+        requests[id] = PendingRequest(token: token, task: task, kind: kind, receivedAt: receivedAt, decodeNs: decodeNs)
         #else
-        requests[id] = PendingRequest(token: token, task: task, isEval: isEval)
+        requests[id] = PendingRequest(token: token, task: task, kind: kind)
         #endif
         queue.asyncAfter(deadline: deadline) { [weak self] in
             self?.finish(id, token: token, response: nil, deadline: deadline)
@@ -532,12 +646,12 @@ internal final class SimulatorSession: @unchecked Sendable {
         )
     }
 
-    private func finish(_ id: String, token: UUID, response: Result<Reply, CaptureError>?, deadline: DispatchTime) {
+    private func finish(_ id: String, token: UUID, response: Result<Reply, RequestFailure>?, deadline: DispatchTime) {
         guard requests[id]?.token == token, let request = requests.removeValue(forKey: id) else { return }
         do {
             guard let response, .now() < deadline else {
                 request.task.cancel()
-                try sendError(id, .timeout, "Request timed out", execution: request.isEval ? .unknown : nil)
+                try sendError(id, .timeout, "Request timed out", receipt: request.kind.timeoutReceipt)
                 #if MOBILEUSE_PERFORMANCE
                 emitRpc(id: id, status: "timeout", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
                 #endif
@@ -546,13 +660,13 @@ internal final class SimulatorSession: @unchecked Sendable {
             switch response {
             case .success(let reply):
                 if let capture = reply.capture, registry !== capture.base {
-                    try sendError(id, .timeout, "UI capture superseded", execution: nil)
+                    try sendError(id, .timeout, "UI capture superseded", receipt: nil)
                     return
                 }
                 switch reply.payload {
                 case .encoded(let data):
-                    if request.isEval, data.count > ProtocolConstants.maxFrameBytes {
-                        try sendError(id, .evalFailed, "Eval result exceeds the RPC frame size", execution: .failed)
+                    if request.kind == .eval, data.count > ProtocolConstants.maxFrameBytes {
+                        try sendError(id, .evalFailed, "Eval result exceeds the RPC frame size", receipt: .eval(.failed))
                         return
                     }
                     try send(data)
@@ -565,7 +679,7 @@ internal final class SimulatorSession: @unchecked Sendable {
                 emitRpc(id: id, status: "ok", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
                 #endif
             case .failure(let error):
-                try sendError(id, error.code, error.message, execution: request.isEval ? .failed : nil)
+                try sendError(id, error.code, error.message, receipt: error.receipt)
                 #if MOBILEUSE_PERFORMANCE
                 emitRpc(id: id, status: "error", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
                 #endif
@@ -587,16 +701,25 @@ internal final class SimulatorSession: @unchecked Sendable {
     }
     #endif
 
-    private func sendError(_ id: String, _ code: ErrorCode, _ message: String, execution: EvalExecution?) throws {
-        let data = try execution.map { state in
+    private func sendError(_ id: String, _ code: ErrorCode, _ message: String, receipt: ErrorReceipt?) throws {
+        let data: [String: JsonValue]?
+        switch receipt {
+        case nil:
+            data = nil
+        case .eval(let state):
             guard case .object(let fields) = GeneratedWireCodec.encodeEvalErrorData(.init(execution: state)) else {
                 throw InvalidMessage()
             }
-            return fields
+            data = fields
+        case .inputEdit(let delivery):
+            guard case .object(let fields) = GeneratedWireCodec.encodeInputEditErrorData(.init(delivery: delivery)) else {
+                throw InvalidMessage()
+            }
+            data = fields
         }
         let error = RpcError(code: code, message: message, data: data)
         let payload = try GeneratedWireCodec.encodeMessage(.errorResponse(RpcErrorResponse(id: id, error: error)))
-        if execution == .failed, payload.count > ProtocolConstants.maxFrameBytes {
+        if receipt == .eval(.failed), payload.count > ProtocolConstants.maxFrameBytes {
             let oversized = RpcError(code: code, message: "Eval error exceeds the RPC frame size", data: data)
             return try send(.errorResponse(RpcErrorResponse(id: id, error: oversized)))
         }

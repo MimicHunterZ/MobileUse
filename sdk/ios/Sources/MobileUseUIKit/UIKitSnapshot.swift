@@ -154,7 +154,7 @@ extension MobileUseUIKit {
         ctx.attachment(for: SnapshotReader.self)?.screen.coordinateSpace ?? UIScreen.main.coordinateSpace
     }
 
-    fileprivate static func activeWindows() throws -> [UIWindow] {
+    static func activeWindows() throws -> [UIWindow] {
         let app = UIApplication.shared
         guard app.applicationState == .active else {
             throw CaptureError(.appNotForeground, "App is not active")

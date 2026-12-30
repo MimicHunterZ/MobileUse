@@ -1,7 +1,7 @@
 ---
 
 name: mobileuse
-description: 使用 mobileuse 调试 Android、iOS 模拟器和 Flutter 应用。查设备日志无需接入 SDK。适用于检查运行中的界面、按文本或标识定位控件、追踪控件的创建位置、发送触摸或按键、在 Android 上输入文本、执行应用内代码并核对操作结果。
+description: 使用 mobileuse 调试 Android、iOS 模拟器和 Flutter 应用。查设备日志无需接入 SDK。适用于检查运行中的界面、按文本或标识定位控件、追踪控件的创建位置、发送触摸或按键、在当前输入框输入文本、执行应用内代码并核对操作结果。
 metadata: { version: "{{CLI_VERSION}}", protocol-version: "{{PROTOCOL_VERSION}}" }
 ---
 
@@ -53,7 +53,7 @@ CLI、`mobileuse-daemon` 和目标应用的 SDK 必须使用相同的协议版�
 
 所有输入命令都需持锁。自定义路径或同时操作多个触点时，用 [gesture](references/gesture.md#选择坐标系) 一次提交全部轨迹。操作前确定要核实的页面变化或应用回调。脚本用 `--format json` 读取回执，`--pretty` 只缩进 JSON，单独使用仍按默认格式输出。
 
-Android View、Compose 和 Flutter 输入框先用 `tap @ref` 聚焦，再确认焦点。用 [type](references/type.md) 在光标处输入或替换选区，用 [fill](references/fill.md) 替换全文或清空。每条命令都作用于执行时聚焦的编辑器。检查应用过滤后的实际内容，确需搜索、提交或跳到下一项时再执行 [key action](references/key.md#触发编辑器动作)。
+Android（View、Compose、Flutter）和 iOS 模拟器（UIKit、SwiftUI、Flutter）的输入框先用 `tap @ref` 聚焦，再确认焦点。用 [type](references/type.md) 在光标处输入或替换选区，用 [fill](references/fill.md) 替换全文或清空。每条命令都作用于执行时聚焦的编辑器。检查应用过滤后的实际内容，确需搜索、提交或跳到下一项时再执行 [key action](references/key.md#触发编辑器动作)。
 
 | 发送状态                                | 处理                                                                   |
 | --------------------------------------- | ---------------------------------------------------------------------- |

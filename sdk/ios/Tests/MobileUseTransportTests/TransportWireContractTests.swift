@@ -302,4 +302,143 @@ import Testing
         )
     }
 }
+
+@Test func roundTripsAndDispatchesInputEditPayloadsAndDescriptors() throws {
+    let typeParams = InputTypeParams(text: "中A🙂")
+    #expect(try GeneratedWireCodec.decodeInputTypeParams(GeneratedWireCodec.encodeInputTypeParams(typeParams)) == typeParams)
+
+    let fillParams = InputFillParams(text: "")
+    #expect(try GeneratedWireCodec.decodeInputFillParams(GeneratedWireCodec.encodeInputFillParams(fillParams)) == fillParams)
+
+    let actionParams = InputPerformEditorActionParams()
+    #expect(try GeneratedWireCodec.decodeInputPerformEditorActionParams(
+        GeneratedWireCodec.encodeInputPerformEditorActionParams(actionParams)
+    ) == actionParams)
+
+    let editResult = InputEditResult()
+    let encodedResult = GeneratedWireCodec.encodeInputEditResult(editResult)
+    #expect(encodedResult == .object(["delivery": .string("sent")]))
+    #expect(try GeneratedWireCodec.decodeInputEditResult(encodedResult) == editResult)
+
+    for failure in InputEditFailure.allCases {
+        let errorData = InputEditErrorData(delivery: failure)
+        let encoded = GeneratedWireCodec.encodeInputEditErrorData(errorData)
+        #expect(encoded == .object(["delivery": .string(failure.rawValue)]))
+        #expect(try GeneratedWireCodec.decodeInputEditErrorData(encoded) == errorData)
+    }
+
+    #expect(throws: ProtocolDecodeError.self) {
+        _ = try GeneratedWireCodec.decodeInputTypeParams(.object([:]))
+    }
+    #expect(throws: ProtocolDecodeError.self) {
+        _ = try GeneratedWireCodec.decodeInputTypeParams(.object(["text": .int(1)]))
+    }
+    #expect(throws: ProtocolDecodeError.self) {
+        _ = try GeneratedWireCodec.decodeInputFillParams(.object(["text": .string("a"), "extra": .bool(true)]))
+    }
+    #expect(throws: ProtocolDecodeError.self) {
+        _ = try GeneratedWireCodec.decodeInputPerformEditorActionParams(.object(["extra": .bool(true)]))
+    }
+    #expect(throws: ProtocolDecodeError.self) {
+        _ = try GeneratedWireCodec.decodeInputEditResult(.object(["delivery": .string("not_sent")]))
+    }
+    #expect(throws: ProtocolDecodeError.self) {
+        _ = try GeneratedWireCodec.decodeInputEditErrorData(.object(["delivery": .string("sent")]))
+    }
+
+    let withoutInput = GeneratedDispatcher.descriptors(
+        hasUiService: true,
+        hasFlutterEvalService: false,
+        hasInputService: false
+    )
+    #expect(!withoutInput.contains { $0.name == ProtocolMethods.inputModule })
+
+    let withInput = GeneratedDispatcher.descriptors(
+        hasUiService: false,
+        hasFlutterEvalService: false,
+        hasInputService: true
+    )
+    #expect(withInput.contains(ModuleDescriptor(
+        name: ProtocolMethods.inputModule,
+        version: 1,
+        methods: [
+            ProtocolMethods.inputTypeMethod,
+            ProtocolMethods.inputFillMethod,
+            ProtocolMethods.inputPerformEditorActionMethod,
+        ]
+    )))
+
+    struct StubHandler: GeneratedRpcHandler {
+        typealias Deferred = String
+
+        func handleUiGetTree(id _: String, params _: UiGetTreeParams) throws -> GeneratedRpcOutcome<UiGetTreeResult, String> {
+            .deferred("ui.getTree")
+        }
+        func handleUiLocate(id _: String, params _: UiLocateParams) throws -> GeneratedRpcOutcome<UiLocateResult, String> {
+            .deferred("ui.locate")
+        }
+        func handleRuntimeResolve(id _: String, params _: IosEvalResolveParams) throws -> GeneratedRpcOutcome<IosEvalResolveResult, String> {
+            .deferred("runtime.resolve")
+        }
+        func handleRuntimeExecute(id _: String, params _: IosEvalExecuteParams) throws -> GeneratedRpcOutcome<EvalValue, String> {
+            .deferred("runtime.execute")
+        }
+        func handleRuntimeRelease(id _: String, params _: EvalReleaseParams) throws -> GeneratedRpcOutcome<EvalReleaseResult, String> {
+            .deferred("runtime.release")
+        }
+        func handleRuntimeFlutterResolve(id _: String, params _: FlutterEvalResolveRpcParams) throws -> GeneratedRpcOutcome<FlutterEvalResolveResult, String> {
+            .deferred("runtime.flutterResolve")
+        }
+        func handleRuntimeFlutterRelease(id _: String, params _: EvalReleaseParams) throws -> GeneratedRpcOutcome<EvalReleaseResult, String> {
+            .deferred("runtime.flutterRelease")
+        }
+        func handleInputType(id _: String, params: InputTypeParams) throws -> GeneratedRpcOutcome<InputEditResult, String> {
+            .deferred("type:\(params.text)")
+        }
+        func handleInputFill(id _: String, params: InputFillParams) throws -> GeneratedRpcOutcome<InputEditResult, String> {
+            .deferred("fill:\(params.text)")
+        }
+        func handleInputPerformEditorAction(id _: String, params _: InputPerformEditorActionParams) throws -> GeneratedRpcOutcome<InputEditResult, String> {
+            .immediate(InputEditResult())
+        }
+    }
+
+    let handler = StubHandler()
+    let dispatchedType = try GeneratedDispatcher.dispatch(
+        RpcRequest(id: "t1", method: ProtocolMethods.inputType, params: ["text": .string("hello")], timeoutMs: nil),
+        to: handler
+    )
+    if case .deferred(let tag) = dispatchedType {
+        #expect(tag == "type:hello")
+    } else {
+        Issue.record("Expected deferred input.type outcome")
+    }
+
+    let dispatchedFill = try GeneratedDispatcher.dispatch(
+        RpcRequest(id: "f1", method: ProtocolMethods.inputFill, params: ["text": .string("world")], timeoutMs: nil),
+        to: handler
+    )
+    if case .deferred(let tag) = dispatchedFill {
+        #expect(tag == "fill:world")
+    } else {
+        Issue.record("Expected deferred input.fill outcome")
+    }
+
+    let dispatchedAction = try GeneratedDispatcher.dispatch(
+        RpcRequest(id: "a1", method: ProtocolMethods.inputPerformEditorAction, params: nil, timeoutMs: nil),
+        to: handler
+    )
+    if case .immediate(let response) = dispatchedAction {
+        #expect(response == RpcSuccessResponse(id: "a1", result: .object(["delivery": .string("sent")])))
+    } else {
+        Issue.record("Expected immediate input.performEditorAction outcome")
+    }
+
+    #expect(throws: CaptureError(.invalidArgs, "Invalid editor request")) {
+        _ = try GeneratedDispatcher.dispatch(
+            RpcRequest(id: "bad", method: ProtocolMethods.inputType, params: [:], timeoutMs: nil),
+            to: handler
+        )
+    }
+}
 #endif
