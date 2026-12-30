@@ -5,7 +5,6 @@ import { text } from "node:stream/consumers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { beforeEach, test } from "vitest";
 import { parseMobileUseJson } from "../shared/cli.ts";
-import { firstTap, markRecovery, record, variants } from "./delivery-probe.ts";
 import {
   checkedDiff,
   dataFile,
@@ -67,12 +66,14 @@ appTest("Demo", ["-scenario", "gestures"])(
   },
 );
 
-appTest("Lifecycle", []).for(variants)(
+appTest("Lifecycle", []).for(["swipe", "gesture", "swipeLate", "gestureLate"])(
   "UIKit %s interruption, lock expiry and recovery",
   async (kind, { session, callbacks }) => {
     const { tree, mobileuse, pid, query, expand } = session;
     const pan = join(dirname(callbacks), `pan-${pid}`);
-    const expected: string[] = [];
+    const expected = ["ended"];
+    const timeoutMs = 1500;
+    const readEvents = () => readFileSync(callbacks, "utf8");
     rmSync(pan, { force: true });
     let view = tree();
     function tapControl(id: "confirm" | "toggle", baseline: Json, step: string) {
@@ -80,36 +81,17 @@ appTest("Lifecycle", []).for(variants)(
       const target = ref(control);
       const field = id === "confirm" ? "selected" : "checked";
       const next = !control.state[field];
-      const issued = markRecovery(id === "toggle" ? "reset" : kind, pid, callbacks);
       const tap = query("tap", target);
-      const replied = Date.now();
       assert.equal(tap.delivery, "sent", step);
       assert.equal(tap.target, target, step);
       const delta = checkedDiff(tap, baseline);
       const captured = node(saved(delta), id);
       view = tree();
       const current = node(view, id);
-      const events = existsSync(callbacks) ? readFileSync(callbacks, "utf8") : "";
+      const events = readEvents();
       expected.push(id === "confirm" ? "button" : next ? "on" : "off");
       const detail = `${kind} ${step}: frame=${captured.state[field]} tree=${current.state[field]} callbacks=${events}`;
-      record(
-        {
-          kind,
-          action: step,
-          issued,
-          replied,
-          pid,
-          point: tap.point,
-          bounds: control.bounds,
-          changed: delta.changed[target],
-          detail,
-        },
-        callbacks,
-        events !== expected.join("、") ||
-          captured.state[field] !== next ||
-          current.state[field] !== next ||
-          delta.changed[target]?.state?.[field] !== next,
-      );
+      console.log("control", Date.now(), pid, detail);
       assert.equal(events, expected.join("、"), detail);
       assert.equal(current.id, control.id, detail);
       assert.equal(current.state[field], next, detail);
@@ -133,8 +115,10 @@ appTest("Lifecycle", []).for(variants)(
     assert(expand(view, marker).tree[0].bounds.y < marker.bounds.y);
     view = tree();
     assert(node(view, "marker").bounds.y < marker.bounds.y);
+    assert.equal(readEvents(), expected.join("、"));
     for (const action of ["cancel", "timeout", "unlock", "expiry", "disconnect"] as const) {
-      if (firstTap(kind) && action !== "cancel") break;
+      const late = kind.endsWith("Late");
+      if (late && action !== "timeout") continue;
       const lock = (...args: string[]) => {
         session.lock = mobileuse("lock", "-d", device, ...args).lockId;
       };
@@ -142,7 +126,8 @@ appTest("Lifecycle", []).for(variants)(
         mobileuse("unlock", "--lock", session.lock);
         lock("--ttl", "1500ms");
       }
-      const helper = action === "disconnect" ? helperPid(mobileuse, device) : 0;
+      const helper = action === "disconnect" || late ? helperPid(mobileuse, device) : 0;
+      let paused = false;
       rmSync(pan, { force: true });
       const args = kind.startsWith("swipe")
         ? ["swipe", scroll(), "up", "--distance", "0.8", "--duration", "3000", ...session.target]
@@ -152,7 +137,7 @@ appTest("Lifecycle", []).for(variants)(
             "[[[0,0.35,0.9],[3000,0.35,0.1]],[[0,0.65,0.9],[3000,0.65,0.1]]]",
             ...session.target,
           ];
-      if (action === "timeout") args.push("--timeout", "1500ms");
+      if (action === "timeout") args.push("--timeout", `${timeoutMs}ms`);
       let baseline = view;
       const proc = mobileuse.start(...args);
       const stdout = text(proc.stdout);
@@ -161,10 +146,12 @@ appTest("Lifecycle", []).for(variants)(
           assert(proc.exitCode === null && Date.now() < end, action);
           await sleep(10);
         }
-        if (action === "cancel") {
-          console.log("kill", kind, 0, 0, pid, Date.now());
-          proc.kill();
+        if (late) {
+          process.kill(helper, "SIGSTOP");
+          paused = true;
+          console.log("hold", kind, action, Date.now(), pid, helper, readEvents());
         }
+        if (action === "cancel") proc.kill();
         if (action === "unlock") {
           mobileuse("unlock", "-d", device, "--force");
           lock();
@@ -184,16 +171,31 @@ appTest("Lifecycle", []).for(variants)(
           assert(data.delivery === "sent" && data.target === scroll());
           baseline = checkedDiff(data, view);
         } else if (action !== "cancel") {
-          const { error } = JSON.parse(body);
+          const { error, meta } = JSON.parse(body);
+          console.log("receipt", kind, action, Date.now(), pid, readEvents(), body);
+          if (late) assert.equal(error.data.release, "unknown", body);
+          else if (action === "timeout") assert.equal(error.data.release, "confirmed", body);
           assert.equal(
             error.code,
             { timeout: "TIMEOUT", unlock: "LOCK_REQUIRED", disconnect: "DISCONNECTED" }[action],
           );
-          assert(error.data.delivery === "unknown" && error.data.release === "confirmed");
+          assert.equal(error.data.delivery, "unknown", body);
+          if (action === "timeout" && error.data.release === "unknown") {
+            // The daemon waits 100 ms for confirmation. Only an end after the reply can explain a late release here.
+            assert(meta.ms >= timeoutMs + 100, body);
+            assert.equal(readEvents(), expected.join("、"), body);
+          } else {
+            assert.equal(error.data.release, "confirmed", body);
+          }
         }
       } finally {
+        if (paused) {
+          process.kill(helper, "SIGCONT");
+          console.log("resume", kind, Date.now(), pid, helper);
+        }
         if (proc.exitCode === null && !proc.killed) proc.kill();
       }
+      expected.push("ended");
       // Cancelling the CLI leaves no receipt. A busy iOS 26 switch can miss even a standalone tap.
       if (action === "cancel") {
         tapControl("confirm", baseline, "cancel delivery");

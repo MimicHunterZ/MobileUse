@@ -113,16 +113,6 @@ CGPoint normalizedPoint(Viewport screen, double x, double y) {
     }
 }
 
-void traceHID(const char *event, int result, double x, double y) {
-    const char *path = getenv("CI138_TRACE");
-    if (!path) return;
-    FILE *f = fopen(path, "a");
-    if (!f) return;
-    fprintf(f, "{\"source\":\"%s\",\"pid\":%d,\"at\":%.3f,\"result\":%d,\"x\":%.4f,\"y\":%.4f}\n",
-            event, getpid(), NSDate.date.timeIntervalSince1970 * 1000, result, x, y);
-    fclose(f);
-}
-
 HIDResult sendEvent(id client, void *message, dispatch_time_t deadline) {
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     __block BOOL success = NO;
@@ -136,7 +126,6 @@ HIDResult sendEvent(id client, void *message, dispatch_time_t deadline) {
 }
 
 void reportRelease(HIDResult result) {
-    traceHID("released",result,0,0);
     puts(result == HIDInterrupted ? "released" : "failed_released");
 }
 
@@ -203,7 +192,6 @@ static PressResult pressGesture(id client, TouchBuilder touch, NSDate *boot, Vie
     // A timed-out caller may terminate the helper between down and up.
     signal(SIGTERM, stopAfterRelease);
     HIDResult lastResult = sendEvent(client, down, deadline);
-    traceHID("down",lastResult,point.x,point.y);
     BOOL complete = NO;
     BOOL moving = from.x != to.x || from.y != to.y;
     if (moving && lastResult == HIDAcknowledged) printf("contact %.17g %.17g %.17g\n", boot.timeIntervalSince1970, point.x, point.y);
@@ -238,9 +226,7 @@ static PressResult pressGesture(id client, TouchBuilder touch, NSDate *boot, Vie
         }
     }
     void *up = touch(&point, NULL, 0x32, NSEventTypeLeftMouseUp, CGSizeMake(1, 1), 0);
-    PressResult receipt = finishPress(client, up, deadline, lastResult, complete);
-    traceHID("up",receipt,point.x,point.y);
-    return receipt;
+    return finishPress(client, up, deadline, lastResult, complete);
 }
 
 static void reportPress(PressResult result, int index, int count) {
