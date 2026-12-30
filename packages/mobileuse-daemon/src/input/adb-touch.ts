@@ -167,13 +167,15 @@ class TouchSession {
       return receipt.progress.finish(line, signal);
     } catch (cause) {
       this.child.stdin.end();
-      await this.exited;
       const error =
         signal.reason instanceof RpcProtocolError
           ? signal.reason
           : this.retired
             ? disconnected()
             : cause;
+      // When no contact needs recovery, the failure is final even if app_process exits slowly.
+      if (!receipt?.progress.hasContacts) options.reject(error);
+      await this.exited;
       if (!receipt || !this.stopped || this.retired) throw error;
       return receipt.progress.recover(error, deadlineMs, async (contacts, timeout) => {
         const cleanup = adbShell(
@@ -198,6 +200,7 @@ export class AdbTouches {
   private readonly helper: URL;
   private readonly sessions = new Map<string, TouchSession>();
   private readonly running = new Set<TouchSession>();
+  private readonly requests = new Set<Promise<number>>();
   private closed = false;
 
   constructor(adbPath: string, helper: URL) {
@@ -218,7 +221,10 @@ export class AdbTouches {
   async close() {
     this.closed = true;
     this.retainDevices([]);
-    await Promise.all(Array.from(this.running, (session) => session.exited));
+    await Promise.allSettled([
+      ...this.requests,
+      ...Array.from(this.running, (session) => session.exited),
+    ]);
   }
 
   async send(
@@ -229,9 +235,18 @@ export class AdbTouches {
   ) {
     options.signal.throwIfAborted();
     if (this.closed) throw disconnected();
+    const request = this.session(device).execute(plan, options, focus);
+    this.requests.add(request);
+    try {
+      return await request;
+    } finally {
+      this.requests.delete(request);
+    }
+  }
+
+  private session(device: AndroidDevice) {
     const previous = this.sessions.get(device.id);
-    if (previous?.available && previous.device.transportId === device.transportId)
-      return previous.execute(plan, options, focus);
+    if (previous?.available && previous.device.transportId === device.transportId) return previous;
     previous?.close();
     const session = new TouchSession(this.adbPath, device, this.helper);
     this.sessions.set(device.id, session);
@@ -240,6 +255,6 @@ export class AdbTouches {
       this.running.delete(session);
       if (this.sessions.get(device.id) === session) this.sessions.delete(device.id);
     });
-    return session.execute(plan, options, focus);
+    return session;
   }
 }

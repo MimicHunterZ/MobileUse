@@ -48,7 +48,7 @@ import {
   TrackDevicesParser,
 } from "../discovery/adb-backend.ts";
 import type { DiscoveredDevice, DiscoveredSocket } from "../discovery/device.ts";
-import { AdbInput, keyboardRegions } from "../input/adb-input.ts";
+import { AdbInput, keyboardRegions, quantizeAndroidPoint as quantize } from "../input/adb-input.ts";
 import { LiveResolver, targetGeometry } from "../input/live-resolver.ts";
 import { selectTapPoint } from "../input/tap-point.ts";
 import type { TargetResolver } from "../input/target-resolver.ts";
@@ -217,7 +217,7 @@ describe("RefSpace", () => {
     expect(target.avoid.map((item) => item.bounds)).toEqual([
       { x: 0, y: 0, width: 16, height: 20 },
     ]);
-    expect(selectTapPoint(target, tree.screen, new AdbInput("adb").quantize)).toEqual({
+    expect(selectTapPoint(target, tree.screen, quantize)).toEqual({
       x: 17,
       y: 8,
     });
@@ -295,7 +295,6 @@ describe("RefSpace", () => {
         }),
       ],
     });
-    const quantize = new AdbInput("adb").quantize;
     expect(selectTapPoint(geometry(2), screen, quantize)).toEqual({
       x: 250,
       y: 250,
@@ -310,9 +309,7 @@ describe("RefSpace", () => {
     const bounds = { x: 16777217, y: 0, width: 1, height: 10 };
     const display = { ...screen, width: 16777218 };
     const geometry = geometryForRaw({ screen: display, roots: [node(1, { bounds })] });
-    expect(codeOf(() => selectTapPoint(geometry(1), display, new AdbInput("adb").quantize))).toBe(
-      "UNSUPPORTED",
-    );
+    expect(codeOf(() => selectTapPoint(geometry(1), display, quantize))).toBe("UNSUPPORTED");
   });
 
   it("preserves a hole in a transformed blocker and intersects an ancestor clipping path", () => {
@@ -345,7 +342,7 @@ describe("RefSpace", () => {
         }),
       ],
     });
-    expect(selectTapPoint(geometry(3), screen, new AdbInput("adb").quantize)).toEqual({
+    expect(selectTapPoint(geometry(3), screen, quantize)).toEqual({
       x: 3,
       y: 5,
     });
@@ -2058,6 +2055,33 @@ esac
       const commands = submittedCommands();
       expect(commands).toHaveLength(1);
       expect(events().includes("next")).toBe(secondTapPid === 1001);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "returns the second-tap focus error before the helper exits",
+    async () => {
+      const { cli, lock, daemon, events } = await startAdbInput({ secondTapPid: 2002 });
+      const gate = join(daemon.paths.homeDir, "exit");
+      writeFileSync(gate, "");
+      try {
+        await expect(
+          cli.request(DaemonMethod.INPUT, {
+            lock,
+            app: "com.example.a",
+            action: "doubletap",
+            target: { x: 12, y: 34 },
+            intervalMs: 125,
+            deadlineMs: Date.now() + 2000,
+          }),
+        ).rejects.toMatchObject({
+          code: "APP_NOT_FOREGROUND",
+          data: { delivery: "unknown", release: "confirmed", completedTaps: 1 },
+        });
+        expect(events()).not.toContain("next");
+      } finally {
+        unlinkSync(gate);
+      }
     },
   );
 

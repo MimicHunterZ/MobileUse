@@ -122,13 +122,18 @@ interface AdbScreen extends InputScreen {
   focusOwner?: FocusOwner;
 }
 
+export function quantizeAndroidPoint(point: Point): Point {
+  // MotionEvent stores coordinates as floats.
+  return { x: Math.fround(point.x), y: Math.fround(point.y) };
+}
+
 export class AdbInput implements InputBackend<AndroidDevice> {
   public readonly platform = "android";
+  readonly quantize = quantizeAndroidPoint;
   private readonly adbPath: string;
-
   private readonly touches: AdbTouches;
 
-  constructor(adbPath: string, helper = new URL("./mobileuse-touch.jar", import.meta.url)) {
+  constructor(adbPath: string, helper: URL) {
     this.touches = new AdbTouches(adbPath, helper);
     this.adbPath = adbPath;
   }
@@ -185,11 +190,6 @@ export class AdbInput implements InputBackend<AndroidDevice> {
           systemRegions: systemBarRegions(stdout),
         }),
     };
-  }
-
-  public quantize(point: Point): Point {
-    // MotionEvent stores coordinates as floats.
-    return { x: Math.fround(point.x), y: Math.fround(point.y) };
   }
 
   public async sendTracks(

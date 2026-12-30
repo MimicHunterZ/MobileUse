@@ -1,6 +1,6 @@
 import type { Point } from "@mimichunterz/mobileuse-protocol";
 import { expect, it } from "vitest";
-import { AdbInput } from "./adb-input.ts";
+import { quantizeAndroidPoint as quantize } from "./adb-input.ts";
 import { swipePath } from "./swipe.ts";
 
 const screen = { width: 200, height: 101, rotation: 90 };
@@ -54,7 +54,6 @@ it("preserves explicit starts, pixels, fractions and diagonal endpoints", () => 
   }
 });
 it("rejects overflow, zero travel and rounding beyond the Android viewport", () => {
-  const adb = new AdbInput("adb");
   for (const params of [
     { ...centered, direction: "right" as const, target: { x: 199.5, y: 10 } },
     { ...centered, distance: 51 },
@@ -63,7 +62,7 @@ it("rejects overflow, zero travel and rounding beyond the Android viewport", () 
     { ...base, target: { x: 199, y: 50 }, end: { x: 199.999999, y: 50 } },
     { ...base, target: { x: 199, y: 50 }, end: { x: 199.000001, y: 50 } },
   ]) {
-    expect(() => swipePath(params, screen, undefined, adb.quantize)).toThrow(
+    expect(() => swipePath(params, screen, undefined, quantize)).toThrow(
       expect.objectContaining({ code: "INVALID_ARGS" }),
     );
   }

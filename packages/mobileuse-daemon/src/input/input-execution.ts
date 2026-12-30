@@ -33,9 +33,10 @@ export interface InputSubmission {
 export interface PreparedInput<T> {
   /** Watch only when losing this session should interrupt the input. */
   sessionSignal?: AbortSignal;
+  checkOnDisconnect?(): void;
   checkBeforeSend(): void;
   /** Resolve only after successful sending and release; never replay. */
-  send(options: InputSubmission): Promise<T>;
+  send(options: InputSubmission, reject: (error: unknown) => void): Promise<T>;
   afterSend?(receipt: T): Promise<T>;
 }
 
@@ -60,11 +61,10 @@ export async function executeInput<T>(
   };
   let timer: NodeJS.Timeout | undefined;
   let appSignal: AbortSignal | undefined;
-  let checkSession: (() => void) | undefined;
+  let checkOnDisconnect: (() => void) | undefined;
   const disconnect = () => {
-    // A lost reference before permission is stale, even during device-side preparation.
     try {
-      if (!submitted) checkSession?.();
+      if (!submitted) checkOnDisconnect?.();
     } catch (error) {
       interrupted.abort(error);
       return;
@@ -91,26 +91,29 @@ export async function executeInput<T>(
         remaining();
       };
       checkBeforeSend();
-      checkSession = input.checkBeforeSend;
+      checkOnDisconnect = input.checkOnDisconnect;
       appSignal = input.sessionSignal;
       appSignal?.throwIfAborted();
       appSignal?.addEventListener("abort", disconnect, { once: true });
       active.throwIfAborted();
       let confirmed = false;
-      const result = await input.send({
-        deadlineMs: deadline,
-        signal: active,
-        onSubmit() {
-          submitted = true;
-          return {
-            checkBeforeSend,
-            report(value) {
-              if (value.delivery === "sent") confirmed = true;
-              else progress = value;
-            },
-          };
+      const result = await input.send(
+        {
+          deadlineMs: deadline,
+          signal: active,
+          onSubmit() {
+            submitted = true;
+            return {
+              checkBeforeSend,
+              report(value) {
+                if (value.delivery === "sent") confirmed = true;
+                else progress = value;
+              },
+            };
+          },
         },
-      });
+        reply.reject,
+      );
       if (!confirmed && (active.aborted || Date.now() >= deadline)) {
         const reason = active.reason instanceof RpcProtocolError ? active.reason : timeout;
         throw new RpcProtocolError(reason.code, reason.message, { release: "confirmed" });

@@ -1,7 +1,7 @@
 import type { GestureTracks, InputParams } from "@mimichunterz/mobileuse-protocol";
 import { expect, it } from "vitest";
 import { LockManager } from "../lock-manager.ts";
-import { AdbInput } from "./adb-input.ts";
+import { quantizeAndroidPoint as quantize } from "./adb-input.ts";
 import { TouchReceipt } from "./adb-plan.ts";
 import { executeInput } from "./input-execution.ts";
 import { prepareGesture } from "./input-gesture.ts";
@@ -17,7 +17,6 @@ const geometry = {
   touchable: true,
   avoid: [{ bounds, paths: [] }],
 };
-const { quantize } = new AdbInput("adb");
 function request(tracks: GestureTracks) {
   return { action: "gesture", tracks, deadlineMs: 10000 } as const satisfies InputParams;
 }
