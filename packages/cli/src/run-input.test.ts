@@ -4,6 +4,64 @@ import { expect, it } from "vitest";
 import { hello, listen } from "../test/daemon.ts";
 import { runCli } from "./index.ts";
 
+it("sends editor commands in order and preserves SDK receipts without the text argument", async () => {
+  const sent = { deviceId: "dev", via: "sdk", delivery: "sent" };
+  const ui = { kind: "full", snapshotId: "s1", snapshotPath: "tree.json", text: "tree:" };
+  const { paths, requests } = await listen((_, { method, params }) => {
+    if (method === DaemonMethod.CLI_HELLO) return hello;
+    const { action } = params ?? {};
+    if (action === "key")
+      throw new RpcProtocolError("TIMEOUT", "interrupted", { delivery: "unknown" });
+    return { ...sent, action: action ?? null, ui };
+  });
+  const script = `
+    await mobileuse.input.fill("")
+    await mobileuse.input.type("--help 中\\n👨‍👧", { app: "other" })
+    return await mobileuse.input.key("action")
+  `;
+  const result = await runCli(["run", script, "--app", "demo"], {
+    paths,
+    env: { MOBILEUSE_LOCK: "lock" },
+  });
+  expect(result.exitCode, result.stdout).toBe(7);
+  const defaults = { lock: "lock", format: "json", app: "demo", deadlineMs: expect.any(Number) };
+  expect(requests.slice(1).map(({ params }) => params)).toEqual([
+    { ...defaults, action: "fill", text: "" },
+    { ...defaults, action: "type", app: "other", text: "--help 中\n👨‍👧" },
+    { ...defaults, action: "key", key: "action" },
+  ]);
+  expect(JSON.parse(result.stdout).error.data.commands).toEqual([
+    ...["fill", "type"].map((action) => ({
+      command: action,
+      status: "succeeded",
+      data: { ...sent, action, ui: { kind: "full", snapshotId: "s1" } },
+    })),
+    { command: "key", status: "failed", code: "TIMEOUT", data: { delivery: "unknown" } },
+  ]);
+});
+
+it("rejects missing, non-string and targeted script text before connecting", async () => {
+  const { paths, requests } = await listen(() => null);
+  const script = `
+    const {type, fill} = mobileuse.input
+    const calls = [
+      () => type(""), () => type("@12", "文字"), () => type(12),
+      () => fill(), () => fill(null), () => fill("@12", "文字")
+    ]
+    const errors = []
+    for (const call of calls) {
+      try { await call() }
+      catch (error) { errors.push({ code: error.code, ...error.data }) }
+    }
+    return errors
+  `;
+  const result = await runCli(["run", script], { paths, env: {} });
+  expect(JSON.parse(result.stdout).data).toEqual(
+    Array(6).fill({ code: "INVALID_ARGS", delivery: "not_sent" }),
+  );
+  expect(requests).toEqual([]);
+});
+
 it("maps script gesture arguments to the wire and retains confirmed partial progress", async () => {
   const point = { x: 12, y: 34 },
     end = { x: 70, y: 90 };

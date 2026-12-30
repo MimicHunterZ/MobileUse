@@ -138,8 +138,7 @@ export async function executeInput<T>(
       });
     }
     throw new RpcProtocolError(cause.code, cause.message, {
-      release: "unknown",
-      ...progress,
+      ...(progress ?? { release: "unknown" }),
       ...cause.data,
       delivery: "unknown",
     });

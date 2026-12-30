@@ -74,6 +74,7 @@ object MobileUseSdk {
             uiService = uiService,
             evalService = evalService,
             flutterEvalService = flutterEvalService,
+            inputService = InputModule(ctx),
         )
 
         appRef = application

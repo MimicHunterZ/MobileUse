@@ -472,6 +472,14 @@
     "toolkit": "view"
   },
   {
+    "id": "view/editor",
+    "title": "文本编辑与输入法动作",
+    "group": "原生 View 输入",
+    "description": "核对光标、选区、整段替换、清空与编辑器提交回调。",
+    "report": false,
+    "toolkit": "view"
+  },
+  {
     "id": "view/controls",
     "title": "控件动作",
     "group": "原生 View 输入",
@@ -508,6 +516,14 @@
     "title": "键盘遮挡",
     "group": "Compose 输入",
     "description": "检查输入框聚焦后的触摸区域。",
+    "report": false,
+    "toolkit": "compose"
+  },
+  {
+    "id": "compose/editor",
+    "title": "文本编辑与输入法动作",
+    "group": "Compose 输入",
+    "description": "核对光标、选区、整段替换、清空与编辑器提交回调。",
     "report": false,
     "toolkit": "compose"
   },

@@ -24,8 +24,8 @@ type Action = InputParams["action"];
 type PointGestureResult = Extract<InputResult, { point: unknown }>;
 type InputData<A extends Action> = A extends "key"
   ? Extract<InputResult, { key: string }>
-  : A extends "gesture"
-    ? Extract<InputResult, { action: "gesture" }>
+  : A extends "gesture" | "type" | "fill"
+    ? Extract<InputResult, { action: A }>
     : A extends "swipe" | "drag"
       ? PointGestureResult & Required<Pick<PointGestureResult, "end">>
       : PointGestureResult & { end?: never };

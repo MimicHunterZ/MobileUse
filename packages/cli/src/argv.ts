@@ -2,7 +2,7 @@ import { isProxy } from "node:util/types";
 import { parseDurationMs } from "@mimichunterz/mobileuse-daemon/client";
 import { MAX_RPC_TIMEOUT_MS, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { prettyOption, queryOptions, targetOptions, timeoutOption } from "./definitions/options.ts";
-import { commands } from "./definitions/runtime.ts";
+import { commands, inputActions } from "./definitions/runtime.ts";
 import { commandOptions, type Usage, type ValueType } from "./definitions/types.ts";
 
 type Path = keyof typeof commands;
@@ -137,7 +137,10 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
     if (token === undefined) continue;
-    if (token === "--" && positionals[0] === "eval") {
+    if (
+      token === "--" &&
+      (positionals[0] === "eval" || positionals[0] === "type" || positionals[0] === "fill")
+    ) {
       positionals.push(...argv.slice(i + 1));
       break;
     }
@@ -180,7 +183,10 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
       path,
       typeof values.timeout === "string" && !repeated.has("timeout") ? values.timeout : undefined,
     );
-  if (invalid) throw path === "logs" || path === "gesture" ? invalidArgs(invalid.message) : invalid;
+  if (invalid)
+    throw path && (path === "logs" || inputActions.has(path))
+      ? invalidArgs(invalid.message)
+      : invalid;
   if (!path && positionals[0] !== undefined) {
     const command = positionals[0];
     const subcommand = positionals[1];

@@ -2,6 +2,8 @@ package io.github.mimichunterz.mobileuse.transport
 
 import io.github.mimichunterz.mobileuse.core.EvalService
 import io.github.mimichunterz.mobileuse.core.FlutterEvalService
+import io.github.mimichunterz.mobileuse.core.InputEditException
+import io.github.mimichunterz.mobileuse.core.InputService
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.NodeBindings
 import io.github.mimichunterz.mobileuse.core.NodeRegistry
@@ -205,11 +207,12 @@ internal class RpcRouter(
     private val uiService: UiService,
     private val evalService: EvalService?,
     private val flutterEvalService: FlutterEvalService? = null,
+    private val inputService: InputService? = null,
 ) {
     private val direct = SessionState()
 
     fun descriptors(): List<ModuleDescriptor> =
-        GeneratedDispatcher.descriptors(evalService != null, flutterEvalService != null)
+        GeneratedDispatcher.descriptors(evalService != null, flutterEvalService != null, inputService != null)
 
     suspend fun dispatch(request: RpcRequest): RpcResponse =
         execute(
@@ -217,7 +220,7 @@ internal class RpcRouter(
             prepared = direct.prepare(request, currentPerformanceContext()),
             onError = { it },
         ) { callerActive, perfCtx, prepared ->
-            GeneratedDispatcher.dispatch(request, prepared, callerActive, perfCtx, uiService, evalService, flutterEvalService)
+            GeneratedDispatcher.dispatch(request, prepared, callerActive, perfCtx, uiService, evalService, flutterEvalService, inputService)
         }
 
     suspend fun dispatchEncoded(request: RpcRequest): ByteArray =
@@ -229,7 +232,7 @@ internal class RpcRouter(
             prepared = prepared,
             onError = GeneratedWireCodec::encodeMessage,
         ) { callerActive, perfCtx, call ->
-            GeneratedDispatcher.dispatchEncoded(request, call, callerActive, perfCtx, uiService, evalService, flutterEvalService)
+            GeneratedDispatcher.dispatchEncoded(request, call, callerActive, perfCtx, uiService, evalService, flutterEvalService, inputService)
         }
 
     private suspend fun <T> execute(
@@ -246,7 +249,9 @@ internal class RpcRouter(
             return onError(RpcErrorResponse(id = request.id, error = RpcError(code = code, message = message, data = null)))
         }
 
-        val methodError = GeneratedDispatcher.validateMethod(request.method, evalService != null, flutterEvalService != null)
+        val methodError = GeneratedDispatcher.validateMethod(
+            request.method, evalService != null, flutterEvalService != null, inputService != null,
+        )
         if (methodError != null) {
             return reject(ErrorCode.UNSUPPORTED, methodError)
         }
@@ -279,6 +284,7 @@ internal class RpcRouter(
     }
 
     private fun mapError(t: Throwable): RpcError = when (t) {
+        is InputEditException -> RpcError(t.code, t.message, GeneratedWireCodec.encodeInputEditErrorData(t.data).entries)
         is MobileUseException -> GeneratedWireCodec.error(t.code, t.message, t.data)
         is TimeoutCancellationException -> RpcError(code = ErrorCode.TIMEOUT, message = "Request timed out", data = null)
         is CancellationException -> RpcError(code = ErrorCode.TIMEOUT, message = "Request cancelled", data = null)

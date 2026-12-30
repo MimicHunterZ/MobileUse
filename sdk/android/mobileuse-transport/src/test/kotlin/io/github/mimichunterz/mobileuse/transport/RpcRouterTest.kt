@@ -3,6 +3,8 @@ package io.github.mimichunterz.mobileuse.transport
 import io.github.mimichunterz.mobileuse.core.EvalRequestContext
 import io.github.mimichunterz.mobileuse.core.EvalService
 import io.github.mimichunterz.mobileuse.core.FlutterEvalService
+import io.github.mimichunterz.mobileuse.core.InputEditException
+import io.github.mimichunterz.mobileuse.core.InputService
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.RequestContext
 import io.github.mimichunterz.mobileuse.core.UiService
@@ -16,6 +18,12 @@ import io.github.mimichunterz.mobileuse.protocol.EvalValue
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalCloseParams
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveParams
 import io.github.mimichunterz.mobileuse.protocol.FlutterEvalResolveResult
+import io.github.mimichunterz.mobileuse.protocol.InputEditErrorData
+import io.github.mimichunterz.mobileuse.protocol.InputEditFailure
+import io.github.mimichunterz.mobileuse.protocol.InputEditResult
+import io.github.mimichunterz.mobileuse.protocol.InputFillParams
+import io.github.mimichunterz.mobileuse.protocol.InputPerformEditorActionParams
+import io.github.mimichunterz.mobileuse.protocol.InputTypeParams
 import io.github.mimichunterz.mobileuse.protocol.LocationUnavailable
 import io.github.mimichunterz.mobileuse.protocol.NodeState
 import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants
@@ -263,6 +271,59 @@ class RpcRouterTest {
         uiOnly.close()
         withEval.close()
         withFlutter.close()
+    }
+
+    @Test
+    fun inputDispatchPreservesTextAndDeliveryWithoutNeedingAnExistingTree() = runBlocking {
+        val edits = mutableListOf<String>()
+        val service = object : InputService {
+            override suspend fun type(params: InputTypeParams, isActive: () -> Boolean): InputEditResult {
+                check(isActive())
+                edits.add("type:${params.text}")
+                return InputEditResult
+            }
+
+            override suspend fun fill(params: InputFillParams, isActive: () -> Boolean): InputEditResult {
+                check(isActive())
+                edits.add("fill:${params.text}")
+                return InputEditResult
+            }
+
+            override suspend fun performEditorAction(params: InputPerformEditorActionParams, isActive: () -> Boolean): InputEditResult {
+                check(isActive())
+                edits.add("action")
+                throw InputEditException(ErrorCode.NOT_DELIVERED, "Rejected", InputEditErrorData(InputEditFailure.UNKNOWN))
+            }
+        }
+        val router = RpcRouter(StubUiService(), null, inputService = service)
+        val descriptor = router.descriptors().single { it.name == ProtocolMethods.INPUT_MODULE }
+        assertEquals(
+            setOf(ProtocolMethods.INPUT_TYPE_METHOD, ProtocolMethods.INPUT_FILL_METHOD, ProtocolMethods.INPUT_PERFORM_EDITOR_ACTION_METHOD),
+            descriptor.methods.toSet(),
+        )
+        suspend fun send(method: String, params: String): RpcMessage =
+            GeneratedWireCodec.decodeMessage(router.dispatchEncoded(decodeRequest("edit", method, params)))
+
+        val typed = assertIs<RpcSuccessResponse>(send(ProtocolMethods.INPUT_TYPE, """{"text":" 空\n🙂"}"""))
+        val cleared = assertIs<RpcSuccessResponse>(send(ProtocolMethods.INPUT_FILL, """{"text":""}"""))
+        assertEquals(InputEditResult, GeneratedWireCodec.decodeInputEditResult(typed.result))
+        assertEquals(InputEditResult, GeneratedWireCodec.decodeInputEditResult(cleared.result))
+        val failed = assertIs<RpcErrorResponse>(send(ProtocolMethods.INPUT_PERFORM_EDITOR_ACTION, "{}"))
+        assertEquals(ErrorCode.NOT_DELIVERED, failed.error.code)
+        assertEquals(JsonString("unknown"), failed.error.data?.get("delivery"))
+
+        for ((method, params) in listOf(
+            ProtocolMethods.INPUT_TYPE to """{"text":""}""",
+            ProtocolMethods.INPUT_FILL to "{}",
+            ProtocolMethods.INPUT_FILL to """{"text":"abc","ref":"@1"}""",
+            ProtocolMethods.INPUT_PERFORM_EDITOR_ACTION to """{"id":3}""",
+        )) {
+            val invalid = assertIs<RpcErrorResponse>(send(method, params))
+            assertEquals(ErrorCode.INVALID_ARGS, invalid.error.code)
+            assertEquals(JsonString("not_sent"), invalid.error.data?.get("delivery"))
+        }
+        assertEquals(listOf("type: 空\n🙂", "fill:", "action"), edits)
+        router.close()
     }
 
     @Test

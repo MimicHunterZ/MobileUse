@@ -12,7 +12,11 @@ import {
   FlutterEvalResolveRpcParamsSchema,
   type GestureTracks,
   gestureDurationMs,
+  InputEditResultSchema,
+  InputFillParamsSchema,
   InputParamsSchema,
+  InputPerformEditorActionParamsSchema,
+  InputTypeParamsSchema,
   IosEvalExecuteParamsSchema,
   IosEvalResolveParamsSchema,
   IosEvalResolveResultSchema,
@@ -106,12 +110,40 @@ describe("@mimichunterz/mobileuse-protocol", () => {
       { release: "unknown" },
     ])
       expect(matchesDaemonResult(method, bound, { ...observed, ...patch })).toBe(false);
-    expect(matchesInputError("gesture", { delivery: "not_sent", release: "confirmed" })).toBe(
+    expect(matchesInputError(input, { delivery: "not_sent", release: "confirmed" })).toBe(false);
+    expect(
+      matchesInputError(input, { delivery: "unknown", release: "confirmed", completedTaps: 1 }),
+    ).toBe(false);
+  });
+
+  it("binds editor receipts to the original command, with UI even without an app selector", () => {
+    const clear = { action: "fill", text: "", deadlineMs: 1000 } as const;
+    const type = { ...clear, action: "type", text: "移动" } as const;
+    const action = { action: "key", key: "action", deadlineMs: 1000 } as const;
+    const enter = { ...action, key: "ENTER" } as const;
+    const base = { deviceId: "dev", via: "sdk", delivery: "sent" };
+    const ui = { kind: "unavailable", code: "TIMEOUT", message: "timeout" };
+    const receipt = { ...base, ui, action: clear.action };
+    const method = DaemonMethod.INPUT;
+    for (const input of [clear, type, action]) {
+      expect(checkSchema(InputParamsSchema, input)).toBe(true);
+      expect(checkSchema(InputParamsSchema, { ...input, target: { ref: 12 } })).toBe(false);
+      expect(matchesInputError(input, { delivery: "unknown" })).toBe(true);
+      expect(matchesInputError(input, { delivery: "unknown", release: "unknown" })).toBe(false);
+    }
+    expect(checkSchema(InputParamsSchema, { ...clear, action: "type" })).toBe(false);
+    expect(checkSchema(InputParamsSchema, { action: "fill", deadlineMs: 1 })).toBe(false);
+    expect(matchesDaemonResult(method, clear, receipt)).toBe(true);
+    expect(matchesDaemonResult(method, clear, { ...base, action: "fill" })).toBe(false);
+    expect(matchesDaemonResult(method, type, receipt)).toBe(false);
+    expect(matchesDaemonResult(method, type, { ...receipt, action: "type" })).toBe(true);
+    expect(matchesDaemonResult(method, action, { ...base, ui, key: "action" })).toBe(true);
+    expect(matchesDaemonResult(method, action, { ...base, ui, key: "action", via: "adb" })).toBe(
       false,
     );
-    expect(
-      matchesInputError("gesture", { delivery: "unknown", release: "confirmed", completedTaps: 1 }),
-    ).toBe(false);
+    expect(matchesDaemonResult(method, enter, { ...base, ui, key: "action" })).toBe(false);
+    expect(matchesInputError(enter, { delivery: "unknown" })).toBe(false);
+    expect(matchesInputError(enter, { delivery: "unknown", release: "unknown" })).toBe(true);
   });
 
   it("matches an input observation to the requested app, references and diff fields", () => {
@@ -440,6 +472,12 @@ describe("@mimichunterz/mobileuse-protocol", () => {
       [SdkMethod.RUNTIME_FLUTTER_RELEASE]: {
         params: EvalReleaseParamsSchema,
         result: EvalReleaseResultSchema,
+      },
+      [SdkMethod.INPUT_TYPE]: { params: InputTypeParamsSchema, result: InputEditResultSchema },
+      [SdkMethod.INPUT_FILL]: { params: InputFillParamsSchema, result: InputEditResultSchema },
+      [SdkMethod.INPUT_PERFORM_EDITOR_ACTION]: {
+        params: InputPerformEditorActionParamsSchema,
+        result: InputEditResultSchema,
       },
       [SdkMethod.UI_LOCATE]: { params: UiLocateParamsSchema, result: UiLocateResultSchema },
       [SdkMethod.UI_GET_TREE]: { params: UiGetTreeParamsSchema, result: UiGetTreeResultSchema },

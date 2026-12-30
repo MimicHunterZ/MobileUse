@@ -1,7 +1,6 @@
 import { isProxy } from "node:util/types";
 import type {
   AppsListParams,
-  DeviceKey,
   EvalParams,
   FindParams,
   GestureDirections,
@@ -92,7 +91,10 @@ export function createMobileUse(execution: Execution) {
         execution.call("drag", [inputOperand(start), inputOperand(end)], args),
       gesture: (...args: [options: WithTimeout<GestureOptions>]) =>
         execution.call("gesture", [], args),
-      key: (key: DeviceKey, ...args: Options<InputOptions>) => execution.call("key", [key], args),
+      type: (text: string, ...args: Options<InputOptions>) => execution.call("type", [text], args),
+      fill: (text: string, ...args: Options<InputOptions>) => execution.call("fill", [text], args),
+      key: (key: Extract<InputParams, { action: "key" }>["key"], ...args: Options<InputOptions>) =>
+        execution.call("key", [key], args),
     },
     devices: (...args: []) => execution.call("devices", args, []),
     apps: (...args: Options<AppsListParams>) => execution.call("apps", [], args),

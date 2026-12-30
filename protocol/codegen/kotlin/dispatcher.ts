@@ -1,6 +1,12 @@
 import type { RpcErrorDataPlan, RpcMethodPlan, RpcModulePlan, RpcServicePlan } from "../plan.ts";
 import { kotlinIdent, toEnumIdentifier } from "./types.ts";
 
+export function invalidArgsException(method: RpcMethodPlan<"android">) {
+  return method.invalidArgsErrorData?.typeName === "InputEditErrorData"
+    ? "InputEditException"
+    : "MobileUseException";
+}
+
 function formatKotlinErrorData(data: RpcErrorDataPlan): string {
   const args = data.fields
     .map((f) => `${kotlinIdent(f.name)} = ${f.enumType}.${toEnumIdentifier(f.wireValue)}`)
@@ -144,7 +150,7 @@ export function emitKotlinDispatcher(
           "            val params = try {",
           `                GeneratedWireCodec.decode${m.paramsType}(request.params)`,
           "            } catch (_: ProtocolDecodeException) {",
-          `                throw MobileUseException(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)}${errorDataArg})`,
+          `                throw ${invalidArgsException(m)}(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)}${errorDataArg})`,
           "            }",
           ...emitKotlinServiceCall(m, target),
           `            RpcSuccessResponse(request.id, GeneratedWireCodec.encode${m.resultType}(result))`,

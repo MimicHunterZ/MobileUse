@@ -4,6 +4,8 @@ import {
   type DaemonParams,
   type EvalErrorData,
   type InputErrorData,
+  type InputParams,
+  isEditorInput,
   matchesEvalError,
   matchesInputError,
 } from "@mimichunterz/mobileuse-protocol";
@@ -11,9 +13,10 @@ import { MAX_RPC_TIMEOUT_MS, RpcProtocolError, RpcRemoteError } from "@mimichunt
 import type { CommandArgs } from "./argv.ts";
 import { parseEval } from "./commands/eval.ts";
 import { parseFind } from "./commands/find.ts";
-import { isInputAction, parseInput } from "./commands/input.ts";
+import { parseInput } from "./commands/input.ts";
 import { type LogConsumer, parseLogs } from "./commands/logs.ts";
 import { connectOrStartDaemon, type DaemonClient } from "./daemon-client.ts";
+import { inputActions } from "./definitions/runtime.ts";
 
 export type RemotePath = Exclude<
   CommandArgs["path"],
@@ -31,7 +34,7 @@ export function beforeSendFailure(path: string, err: unknown) {
   const error = toProtocolError(err);
   if (path === "eval")
     return new RpcProtocolError(error.code, error.message, { execution: "not_started" });
-  if (isInputAction(path))
+  if (inputActions.has(path))
     return new RpcProtocolError(error.code, error.message, { delivery: "not_sent" });
   return error;
 }
@@ -141,10 +144,12 @@ export class CommandSession {
         return { path, data: await request(DaemonMethod.FIND, parseFind(args)) };
     }
 
+    let input: InputParams | undefined;
     let sent: InputErrorData | EvalErrorData | undefined;
     const submitted = () => {
-      sent =
-        path === "eval" ? { execution: "unknown" } : { delivery: "unknown", release: "unknown" };
+      if (!input) sent = { execution: "unknown" };
+      else if (isEditorInput(input)) sent = { delivery: "unknown" };
+      else sent = { delivery: "unknown", release: "unknown" };
       onSent?.(sent);
     };
     try {
@@ -159,7 +164,7 @@ export class CommandSession {
         );
         return { path, data };
       }
-      const input = await parseInput(args, startedAt);
+      input = await parseInput(args, startedAt);
       const { call } = await this.connectBefore(input.deadlineMs, "Input");
       const data = await call(
         DaemonMethod.INPUT,
@@ -173,11 +178,7 @@ export class CommandSession {
       const error = toProtocolError(cause);
       if (!(error instanceof RpcRemoteError))
         throw new RpcProtocolError(error.code, error.message, sent);
-      if (
-        path === "eval"
-          ? matchesEvalError(error.code, error.data)
-          : matchesInputError(path, error.data)
-      )
+      if (input ? matchesInputError(input, error.data) : matchesEvalError(error.code, error.data))
         throw error;
       throw new RpcProtocolError(
         "PROTOCOL_MISMATCH",

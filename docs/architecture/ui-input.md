@@ -19,6 +19,8 @@ flowchart TB
         Q -->|"显式坐标"| G
         V --> B["设备输入后端"]
     end
+    Q -->|"当前输入框"| E["Android SDK 编辑服务"]
+    E -->|"InputConnection"| A
     B -->|"adb 或模拟器 HID"| OS["系统输入分发"]
     OS --> A["App 窗口与控件"]
     A -.->|"操作后刷新"| SDK
@@ -72,7 +74,7 @@ sequenceDiagram
 
 设备队列覆盖准备、发送、操作后采集和清理。[设备锁](../architecture.md#4-设备锁与命令调度)自然到期不打断执行。异步发现后及提交前复核连接、取消状态和总截止时间。操作后采集失败保留设备回执。
 
-显式坐标保留原位置，省略目标的滑动按屏幕确定轨迹，按键直接走设备路径。这些操作只要求设备锁。若指定 App 或使用引用，解析应用后和提交前都要核对同一连接的前台状态，后台返回 `APP_NOT_FOREGROUND`。无应用关联时只报告设备发送结果。
+显式坐标保留原位置，省略目标的滑动按屏幕确定轨迹，物理按键直接走设备路径。这些操作只要求设备锁。若指定 App 或使用引用，解析应用后和提交前都要核对同一连接的前台状态，后台返回 `APP_NOT_FOREGROUND`。无应用关联时只报告设备发送结果。
 
 ## 3. 会话引用与操作后比较
 
@@ -113,7 +115,7 @@ iOS 模拟器点击使用随 `mobileuse-daemon` 分发的 macOS 辅助程序，�
 
 ### 输入失败回执
 
-`tap`、`doubletap`、`longpress`、`swipe`、`drag`、`gesture` 和 `key` 失败时，CLI 在 `error.data` 中报告[输入发送状态与释放状态](../../GLOSSARY.md#ui-操作)。输入请求写入连接后，设备仍可能尚未收到输入。
+`tap`、`doubletap`、`longpress`、`swipe`、`drag`、`gesture` 和物理按键失败时，CLI 在 `error.data` 中报告[输入发送状态与释放状态](../../GLOSSARY.md#ui-操作)。[Android 编辑操作](#android-编辑操作)沿用下表的 `delivery`，省略 `release`。
 
 | 失败时机 | 错误码 | 回执 |
 |---|---|---|
@@ -177,9 +179,23 @@ SwiftUI 在当前宿主采集期间解析[挂载与布局](ui-snapshot.md#swiftu
 
 模拟器 Debug SDK 监听 UIKit 键盘位置和隐藏通知，握手后按连接推送最近的键盘区域。该事件独立于只读 UI 模块。引用点击只使用与当前屏幕尺寸和方向相符的区域，按屏幕比例换算成 px。准备前后区域发生变化时停止发送。没有有效通知时不推算键盘位置。窗口内的几何信息只在按下前查询一次。
 
+### Android 编辑操作
+
+[`type`](../../.agents/skills/mobileuse/references/type.md)、[`fill`](../../.agents/skills/mobileuse/references/fill.md) 和 [`key action`](../../.agents/skills/mobileuse/references/key.md#触发编辑器动作) 在设备队列里重新选择应用。省略 `--app` 时也先扫描，所有已连接进程参与唯一性判断。[守护进程](../../packages/mobileuse-daemon/src/input/editor.ts)检查 SDK 声明的方法，核对默认屏焦点窗口的包名与 PID，提交前复核设备、原连接、前台和剩余时间。编辑命令不解析节点引用，也不主动点击。应用可在响应输入或动作时切换焦点。
+
+[Android SDK](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/ServedEditor.kt) 在主线程定位有焦点的窗口与 View，核对输入法管理器正在服务该 View 且接受文本，读取当前连接和编辑器信息。连接只供本次请求使用。缺少编辑连接返回 `NOT_FOUND`，系统内部字段不可用返回 `UNSUPPORTED`。[编辑服务](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/InputModule.kt) 使用连接指定的 Handler，未指定时使用宿主 View 的 Handler。每次写入前检查取消状态，复核原窗口、View、连接和编辑器信息。Flutter 在此时额外[检查编辑客户端](flutter.md#android-编辑客户端)。
+
+| 操作 | 编辑器收到的请求 |
+|---|---|
+| `type` | 结束组字，保留框内已有文字。在光标或选区调用一次 `commitText(text, 1)`。 |
+| `fill` | 结束组字并请求全选。分别读取选区前后一个字符，仅在两侧都明确为空时提交一次文本。空串用于清空。Compose 的全选返回值可能与实际选区不同。 |
+| `key action` | 优先使用带标签的自定义动作，否则从 `imeOptions` 提取明确动作。调用一次 `performEditorAction`，无明确动作返回 `UNSUPPORTED`。 |
+
+CLI 和守护进程分别跟踪各自的 RPC 写入。编辑请求写出后，只有 SDK 明确确认尚未执行时才能报告 `not_sent`。结束组字和全选都可能触发应用回调，此后中断按 `unknown` 处理。收到有效成功响应后返回 `via=sdk`、`delivery=sent`，继续[观察界面](live-node-queries.md)。采集失败保留回执并标明 `ui.kind=unavailable`。应用仍可过滤或拒绝文本，业务动作需单独核实。取舍见 [ADR 0028](../adr/0028-android-editor-input.md)。
+
 ### 设备按键
 
-[`key`](../../.agents/skills/mobileuse/references/key.md) 复用设备队列和截止时间，跳过引用解析、屏幕方向查询和选点。指定应用时，两端共用前台检查，Android 另核对默认屏焦点窗口的包名和 PID。指定应用时，发送后尝试采集。HOME 使应用退到后台时，采集失败仍保留设备回执。
+[`key`](../../.agents/skills/mobileuse/references/key.md) 的物理按键复用设备队列和截止时间，跳过引用解析、屏幕方向查询和选点。指定应用时，两端共用前台检查，Android 另核对默认屏焦点窗口的包名和 PID。指定应用时，发送后尝试采集。HOME 使应用退到后台时，采集失败仍保留设备回执。
 
 Android 通过一次 `input keyevent` 发送，退格使用 `KEYCODE_DEL`。iOS 模拟器按键仍需 Indigo，辅助程序在当前启动周期内按 SimulatorKit 可用的构造函数声明 HOME 和键盘能力，发送前复核启动时间。ENTER 和 DELETE 使用 Return 和 Backspace 的 HID usage。按下确认丢失时仍尝试抬起，禁止补发按下。
 

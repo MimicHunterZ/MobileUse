@@ -1,6 +1,7 @@
 import { KindGuard, type TSchema } from "@sinclair/typebox";
 import * as common from "./common.ts";
 import * as runtime from "./eval.ts";
+import * as input from "./input.ts";
 import { FLUTTER_EVAL_OPERATIONS, SDK_MODULES } from "./methods.ts";
 import * as rpc from "./rpc.ts";
 import * as session from "./session.ts";
@@ -9,6 +10,7 @@ import * as ui from "./ui.ts";
 export * from "./common.ts";
 export * from "./daemon.ts";
 export * from "./eval.ts";
+export * from "./input.ts";
 export * from "./logs.ts";
 export * from "./methods.ts";
 export * from "./rpc.ts";
@@ -70,6 +72,13 @@ export const PROTOCOL_SCHEMAS: readonly TSchema[] = [
   runtime.EvalValueSchema,
   runtime.EvalExecutionSchema,
   runtime.EvalErrorDataSchema,
+  // Input
+  input.InputTypeParamsSchema,
+  input.InputFillParamsSchema,
+  input.InputPerformEditorActionParamsSchema,
+  input.InputEditResultSchema,
+  input.InputEditFailureSchema,
+  input.InputEditErrorDataSchema,
   // UI
   ui.ComposeCallSiteSchema,
   ui.FlutterCallSiteSchema,

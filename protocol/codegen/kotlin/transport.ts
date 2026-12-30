@@ -5,7 +5,7 @@ import {
   emitTransportHostExtensionsCodec,
   emitWireCodec,
 } from "./codec.ts";
-import { emitKotlinDispatcher } from "./dispatcher.ts";
+import { emitKotlinDispatcher, invalidArgsException } from "./dispatcher.ts";
 import { computeSuperInterfaces, emitKotlinModelDef } from "./model.ts";
 
 export function emitKotlinTransport(
@@ -44,6 +44,7 @@ export function emitKotlinTransport(
     }
     for (const mod of rpcModules) {
       for (const method of mod.methods) {
+        coreImports.add(invalidArgsException(method));
         if (method.dispatchKind === "eval") coreImports.add("EvalRequestContext");
         if (method.dispatchKind === "request") coreImports.add("RequestContext");
       }
@@ -109,6 +110,7 @@ export function emitKotlinTransport(
       "tree",
       "query.targetIds?.let { ids -> ids.isEmpty() || ids.any { it <= 0 } } == true",
     ],
+    ["InputTypeParams", "editor", "query.text.isEmpty()"],
     ["UiLocateParams", "locate", "query.localId <= 0"],
     ["AndroidEvalParams", "eval", "query.dex.isEmpty() || query.dex.any { it.isEmpty() }"],
   ] as const) {

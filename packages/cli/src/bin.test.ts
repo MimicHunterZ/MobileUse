@@ -1086,17 +1086,20 @@ it("requires separate command words before dispatching a daemon request", async 
   expect(requests.at(-1)?.method).toBe(DaemonMethod.DAEMON_STOP);
 });
 
-it("documents the four device keys and rejects invalid arguments before dispatch", async () => {
+it("distinguishes the four device keys from the Android editor action", async () => {
   const help = await runCli(["key", "--help"], { env: {} });
   expect(help.exitCode).toBe(0);
   const commands: string[] = JSON.parse(help.stdout).data.commands;
   expect(commands.filter((line) => line.startsWith("key "))).toEqual([
     "key <HOME|BACK|ENTER|DELETE> (BACK Android only, DELETE is backspace) [--format text|json]",
+    "key action (Android SDK) [--format text|json]",
   ]);
   for (const args of [
     [],
     ["DEL"],
     ["home"],
+    ["ACTION"],
+    ["action", "@1"],
     ["ENTER", "@1"],
     ["HOME", "1,2"],
     ["BACK", "HOME"],
@@ -1112,6 +1115,89 @@ it("documents the four device keys and rejects invalid arguments before dispatch
       error: { code: "INVALID_ARGS", data: { delivery: "not_sent" } },
     });
   }
+});
+
+it("requires a single text argument and accepts an empty string only for fill", async () => {
+  const { paths, requests } = await listen(() => null);
+  for (const args of [
+    ["type"],
+    ["type", ""],
+    ["type", "@12", "文字"],
+    ["fill"],
+    ["fill", "--"],
+    ["fill", "@12", "文字"],
+    ["fill", "文字", "--duration", "10"],
+  ]) {
+    const result = await runCli(args, { paths, env: {} });
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      command: args[0],
+      error: { code: "INVALID_ARGS", data: { delivery: "not_sent" } },
+    });
+  }
+  expect(requests).toEqual([]);
+});
+
+it.each([
+  ["type", "x"],
+  ["fill", ""],
+  ["key", "action"],
+])("retains the %s not-sent receipt when a preceding option is invalid", async (command, value) => {
+  const result = await runCli(["--unknown", command, value], { env: {} });
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    command,
+    error: { code: "INVALID_ARGS", data: { delivery: "not_sent" } },
+  });
+});
+
+it.each([
+  ["type", " 中 A'\n👨‍👧 \" "],
+  ["type", "--version"],
+  ["fill", "--help"],
+  ["fill", ""],
+  ["fill", " "],
+  ["fill", "@12"],
+  ["key", "action"],
+])("forwards %s %j literally and shows the SDK observation", async (action, value) => {
+  const ui = { kind: "full", snapshotId: "s1", snapshotPath: "tree.json", text: "tree:" };
+  const receipt = { deviceId: "dev", delivery: "sent", via: "sdk", ui };
+  const { paths, requests } = await listen((_, { method }) => {
+    if (method === DaemonMethod.CLI_HELLO) return hello;
+    return action === "key" ? { ...receipt, key: value } : { ...receipt, action };
+  });
+  const result = await runCli([action, ...(value.startsWith("-") ? ["--"] : []), value], {
+    paths,
+    env: { MOBILEUSE_LOCK: "lock" },
+  });
+  expect(result.exitCode, result.stdout).toBe(0);
+  expect(result.stdout).toBe(`${action === "key" ? "key action" : action} sent\ntree:`);
+  expect(requests.map((request) => request.method)).toEqual([
+    DaemonMethod.CLI_HELLO,
+    DaemonMethod.INPUT,
+  ]);
+  expect(requests[1]?.params).toEqual({
+    action,
+    ...(action === "key" ? { key: value } : { text: value }),
+    format: "text",
+    lock: "lock",
+    deadlineMs: expect.any(Number),
+  });
+});
+
+it.each([
+  ["type", "x"],
+  ["fill", ""],
+  ["key", "action"],
+])("reports unknown delivery without release after %s disconnects", async (command, value) => {
+  const { paths, requests } = await listen((rpc, { method }) => {
+    if (method === DaemonMethod.CLI_HELLO) return hello;
+    rpc.close();
+    return null;
+  });
+  const result = await runCli([command, value], { paths, env: {} });
+  expect(requests).toHaveLength(2);
+  expect(result.exitCode).toBe(8);
+  expect(JSON.parse(result.stdout).error.data).toEqual({ delivery: "unknown" });
 });
 
 it("rejects replies that belong to a different request on the daemon socket", async () => {

@@ -157,13 +157,17 @@ export class AdbInput implements InputBackend<AndroidDevice> {
     return stdout;
   }
 
+  public async verifyFocus(device: AndroidDevice, app: ConnectedApp, signal: AbortSignal) {
+    checkFocus(await this.query(device, "dumpsys window", signal), app);
+  }
+
   public async prepareKey(
     device: AndroidDevice,
     key: DeviceKey,
     app: ConnectedApp | undefined,
     signal: AbortSignal,
   ): Promise<SendKey> {
-    if (app) checkFocus(await this.query(device, "dumpsys window", signal), app);
+    if (app) await this.verifyFocus(device, app, signal);
     const code = key === "DELETE" ? "DEL" : key;
     return (options) => this.sendKey(device, `input keyevent KEYCODE_${code}`, options);
   }

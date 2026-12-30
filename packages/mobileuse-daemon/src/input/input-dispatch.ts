@@ -7,6 +7,7 @@ import { RpcProtocolError, type RpcReplyOptions } from "@mimichunterz/mobileuse-
 import type { AndroidDevice, DiscoveredDevice, IosDevice } from "../discovery/device.ts";
 import type { LockManager } from "../lock-manager.ts";
 import type { Registry } from "../session/registry.ts";
+import { prepareEditor } from "./editor.ts";
 import type { InputBackend } from "./input-backend.ts";
 import { executeInput, type InputExecutionContext, type PreparedInput } from "./input-execution.ts";
 import type { InputPlan, InputRoute, InputRouter } from "./input-router.ts";
@@ -66,7 +67,14 @@ async function prepareSubmission<D extends DiscoveredDevice>(
   input: InputPlan,
 ): Promise<PreparedInput<InputResult>> {
   const deviceId = device.id;
-  if (input.key !== undefined) {
+  if ("editor" in input) {
+    if (!backend.verifyFocus)
+      throw new RpcProtocolError("UNSUPPORTED", "Cannot verify editor focus");
+    const editor = prepareEditor(input.app, input.editor, input.checkBeforeSend);
+    await backend.verifyFocus(device, input.app, signal);
+    return editor;
+  }
+  if ("key" in input) {
     if (!backend.prepareKey) throw new RpcProtocolError("UNSUPPORTED", "Device keys unavailable");
     const { key } = input;
     const sendKey = await backend.prepareKey(device, key, input.app, signal);

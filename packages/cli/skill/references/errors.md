@@ -4,7 +4,7 @@
 
 操作可能已经生效时，先核对结果再决定是否重试。
 
-- 触摸和按键看 [`error.data.delivery` 与 `release`](../SKILL.md#判断输入结果)。双击还要检查 [`completedTaps`](doubletap.md#中断后核对进度)。
+- 输入操作看 [`error.data.delivery`](../SKILL.md#判断输入结果)。触摸和物理按键还要检查 `release`，双击另查 [`completedTaps`](doubletap.md#中断后核对进度)。
 - `eval` 看 [`error.data.execution`](eval.md#失败与取消)。`run` 按 [`error.data.commands`](run.md#失败处理) 逐条核对，避免重跑已生效的操作。
 
 ## 设备、应用与锁

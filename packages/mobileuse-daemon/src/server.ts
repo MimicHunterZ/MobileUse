@@ -346,7 +346,7 @@ export class MobileUseDaemonServer {
         if (
           signal.aborted &&
           error instanceof RpcProtocolError &&
-          matchesInputError(params.action, error.data) &&
+          matchesInputError(params, error.data) &&
           error.data.release === "unknown"
         ) {
           appendFileSync(

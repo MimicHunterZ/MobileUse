@@ -33,6 +33,7 @@ export function receiveInputLine(
 
 export interface InputBackend<D extends DiscoveredDevice> {
   readonly platform: D["platform"];
+  verifyFocus?(device: D, app: ConnectedApp, signal: AbortSignal): Promise<void>;
   prepareKey?(
     device: D,
     key: DeviceKey,
@@ -52,11 +53,11 @@ export interface InputBackend<D extends DiscoveredDevice> {
     gesture: PointGesture,
     screen: InputScreen,
     options: GestureSubmission,
-  ): Promise<InputResult["via"]>;
+  ): Promise<Extract<InputResult, { point: Point }>["via"]>;
   sendTracks(
     device: D,
     gesture: PreparedTracks,
     screen: InputScreen,
     options: GestureSubmission,
-  ): Promise<{ via: InputResult["via"]; actualDurationMs: number }>;
+  ): Promise<{ via: Extract<InputResult, { action: "gesture" }>["via"]; actualDurationMs: number }>;
 }
