@@ -98,6 +98,15 @@ func formattedTextKeepsItsLabelAndSource() throws {
     #expect(node.ios.textSource == "localizationKey")
 }
 
+@Test @MainActor
+func brokenNamedPlaceholderCannotHideAnIncompatibleObjectConversion() throws {
+    let count = 31
+    let title = Text("格式 \(count, specifier: "%#@unfinished") + \(count, specifier: "%1$@")")
+    let node = try parseRoot(record(title, [.environment: EnvironmentValues()]))
+    #expect(node.text == "格式 %#@unfinished + %1$@")
+    #expect(node.ios.textSource == "localizationKey")
+}
+
 private struct SystemScrollView {}
 
 private struct PlatformViewRepresentableAdaptor<Content> {

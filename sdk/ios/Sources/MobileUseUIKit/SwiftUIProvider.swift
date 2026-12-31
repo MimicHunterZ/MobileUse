@@ -582,8 +582,10 @@ enum SwiftUIReflection {
 
             let conversion: Character
             if rest.starts(with: "#@") {
-                guard let end = rest.dropFirst(2).firstIndex(of: "@") else { return nil }
-                rest = rest[end...].dropFirst()
+                // A missing terminator must not consume the @ of the next conversion.
+                let name = rest.dropFirst(2).prefix { $0 != "@" && $0 != "%" }
+                guard !name.isEmpty, rest[name.endIndex...].first == "@" else { return nil }
+                rest = rest[name.endIndex...].dropFirst()
                 conversion = "#"
             } else {
                 rest = rest.drop(while: { "-+ #0'".contains($0) }).drop(while: digit)
