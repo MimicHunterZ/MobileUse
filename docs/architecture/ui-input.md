@@ -225,7 +225,7 @@ Android 通过一次 `input keyevent` 发送，退格使用 `KEYCODE_DEL`。iOS 
 
 第二次按下前，Android 对限定应用复核焦点窗口的包名和 PID，iOS 模拟器核对启动时间与屏幕参数。后端通过原连接请求继续，`mobileuse-daemon` 复核取消状态、设备、应用会话、前台、引用和截止时间。复核通过后才允许第二次按下。
 
-两端在每次确认按下和抬起后立即报告一次点击。[双击状态机](../../packages/mobileuse-daemon/src/input/doubletap.ts)校验两次确认与继续请求的顺序，允许第二次按下后将释放状态改为未知，收到第二次确认后恢复为已释放。后端单独报告命令的最终结果。中断或进程异常退出时，通用执行模块在[失败回执](../../.agents/skills/mobileuse/references/doubletap.md#中断后核对进度)中保留已确认的进度。Android 第二次按下前复核失败时立即返回原错误和已完成的点击次数，设备队列继续等待辅助进程退出。
+两端在每次确认按下和抬起后立即报告一次点击。[轨迹跟踪器](../../packages/mobileuse-daemon/src/input/track-progress.ts)根据触点释放和帧序校验两次确认与继续请求的顺序，允许第二次按下后将释放状态改为未知，收到第二次确认后恢复为已释放。后端单独报告命令的最终结果。中断或进程异常退出时，通用执行模块在[失败回执](../../.agents/skills/mobileuse/references/doubletap.md#中断后核对进度)中保留已确认的进度。Android 第二次按下前复核失败时立即返回原错误和已完成的点击次数，设备队列继续等待辅助进程退出。
 
 ### 滑动轨迹
 

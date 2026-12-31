@@ -7,14 +7,7 @@ import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { IosDevice } from "../discovery/device.ts";
 import type { ConnectedApp } from "../session/registry.ts";
 
-import {
-  type GestureSubmission,
-  type InputBackend,
-  type InputExchange,
-  receiveInputLine,
-  type SendKey,
-  type StartExchange,
-} from "./input-backend.ts";
+import type { GestureSubmission, InputBackend, SendKey } from "./input-backend.ts";
 import type { InputScreen } from "./input-display.ts";
 import type { InputSubmission } from "./input-execution.ts";
 import type { PointGesture } from "./input-gesture.ts";
@@ -45,13 +38,24 @@ async function simulatorLauncher(signal: AbortSignal) {
   return (udid: string) => spawn(helper, [stdout.trim(), udid]);
 }
 
+export function receiveInputLine(
+  progress: TrackProgress,
+  line: string,
+  stdin: NodeJS.WritableStream,
+): boolean {
+  if (line !== "ready") return progress.receive(line) === "terminal";
+  progress.allowSecondTap();
+  stdin.write("continue\n");
+  return false;
+}
+
 // Input execution serializes requests for a UDID, including preparation and submission.
 class SimulatorClient {
   private readonly child: ChildProcessWithoutNullStreams;
   private pending:
     | {
         preparing: boolean;
-        exchange?: InputExchange;
+        progress?: TrackProgress;
         resolve: (line: string) => void;
         reject: (error: unknown) => void;
       }
@@ -67,8 +71,8 @@ class SimulatorClient {
     const lines = createInterface({ input: child.stdout });
     lines.on("line", (line) => {
       try {
-        const exchange = this.pending?.exchange;
-        if (exchange && !receiveInputLine(exchange, line, child.stdin)) return;
+        const progress = this.pending?.progress;
+        if (progress && !receiveInputLine(progress, line, child.stdin)) return;
       } catch (error) {
         this.pending?.reject(error);
         this.close();
@@ -95,7 +99,7 @@ class SimulatorClient {
   async request(
     command: string,
     signal: AbortSignal,
-    submission?: Pick<InputSubmission, "onSubmit"> & { start?: StartExchange },
+    submission?: Pick<InputSubmission, "onSubmit"> & { progress?: TrackProgress },
   ): Promise<string> {
     signal.throwIfAborted();
     if (this.closed) throw new RpcProtocolError("DISCONNECTED", "Simulator HID disconnected");
@@ -119,7 +123,7 @@ class SimulatorClient {
         this.child.stdin.write(`${command}\n`);
         if (submission) {
           const active = submission.onSubmit();
-          if (submission.start) this.pending.exchange = submission.start(active);
+          if (submission.progress) this.pending.progress = submission.progress.start(active);
         }
       });
       if (line === "disconnected") {
@@ -300,19 +304,7 @@ export class SimulatorInput implements InputBackend<IosDevice> {
       const line = await client.request(
         `gesture ${width} ${height} ${rotation} ${deadlineMs}`,
         signal,
-        {
-          onSubmit,
-          start(input) {
-            progress.start(input);
-            return {
-              receive(line) {
-                if (line !== "ready") return progress.receive(line);
-                progress.allowSecondTap();
-                return "continue";
-              },
-            };
-          },
-        },
+        { onSubmit, progress },
       );
       if (line === "changed")
         throw notSent(signal, "INVALID_ARGS", "Simulator screen changed before gesture");

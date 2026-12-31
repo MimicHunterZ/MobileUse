@@ -3,10 +3,9 @@ import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { expect, it } from "vitest";
 import { LockManager } from "../lock-manager.ts";
 import { TouchReceipt } from "./adb-plan.ts";
-import { DoubleTap } from "./doubletap.ts";
-import { receiveInputLine } from "./input-backend.ts";
 import { executeInput, type InputSubmission } from "./input-execution.ts";
 import { prepareGesture } from "./input-gesture.ts";
+import { receiveInputLine } from "./simulator-input.ts";
 import { pointPlan } from "./touch-plan.ts";
 import { TrackProgress } from "./track-progress.ts";
 
@@ -44,29 +43,40 @@ it("preserves both confirmations when the adb process fails after its last outpu
   });
 });
 
+const firstTap = ["contacts dtuhid", "frame 0 2", "idle", "frame 1 55"];
+const secondTap = ["contacts dtuhid", "frame 2 159", "idle", "frame 3 212"];
+
+function simulatorProgress(options: InputSubmission) {
+  const plan = pointPlan({ action: "doubletap", point: { x: 12, y: 34 }, intervalMs: 100 }, 50);
+  return new TrackProgress(plan).start(options.onSubmit());
+}
+
 it.each([
-  { events: ["tap 1", "released"], count: 1 },
-  { events: ["tap 1", "ready", "released"], count: 1 },
-  { events: ["tap 1", "ready", "tap 2", "released"], count: 2 },
+  { events: [...firstTap, "released"], count: 1 },
+  { events: [...firstTap, "ready", "released"], count: 1 },
+  { events: [...firstTap, "ready", ...secondTap, "released"], count: 2 },
 ])("keeps acknowledged contacts when interrupted after $events", async ({ events, count }) => {
+  const stdin = new PassThrough();
   const result = execute(async (options) => {
-    const input = new DoubleTap(options.onSubmit());
-    for (const event of events) input.receive(event);
-    throw new RpcProtocolError("TIMEOUT", "Interrupted", { release: "confirmed" });
+    const progress = simulatorProgress(options);
+    for (const line of events) {
+      if (receiveInputLine(progress, line, stdin)) progress.finish(line, options.signal);
+    }
   });
   await expect(result).rejects.toMatchObject({
     code: "TIMEOUT",
     data: { delivery: "unknown", release: "confirmed", completedTaps: count },
   });
+  expect(stdin.read()?.toString()).toBe(events.includes("ready") ? "continue\n" : undefined);
 });
 
 it("blocks the second contact when the device is unlocked during the interval", async () => {
   const stdin = new PassThrough();
   const result = execute(async (options, unlock) => {
-    const input = new DoubleTap(options.onSubmit());
-    input.receive("tap 1");
+    const progress = simulatorProgress(options);
+    for (const line of firstTap) receiveInputLine(progress, line, stdin);
     unlock();
-    receiveInputLine(input, "ready", stdin);
+    receiveInputLine(progress, "ready", stdin);
   });
   await expect(result).rejects.toMatchObject({
     code: "LOCK_REQUIRED",
@@ -77,9 +87,9 @@ it("blocks the second contact when the device is unlocked during the interval", 
 
 it("reports unknown release once the second contact is allowed", async () => {
   const result = execute(async (options) => {
-    const input = new DoubleTap(options.onSubmit());
-    input.receive("tap 1");
-    input.receive("ready");
+    const progress = simulatorProgress(options);
+    for (const line of firstTap) progress.receive(line);
+    progress.allowSecondTap();
     throw new RpcProtocolError("DISCONNECTED", "Device lost");
   });
   await expect(result).rejects.toMatchObject({
@@ -88,13 +98,22 @@ it("reports unknown release once the second contact is allowed", async () => {
 });
 
 it.each(
-  [["sent"], ["ready"], ["tap 1", "ready", "sent"], ["tap 1", "tap 2"]].map((events) => ({
-    events,
-  })),
+  [
+    ["sent"],
+    ["ready"],
+    [...firstTap, "ready", "sent"],
+    [...firstTap, ...secondTap],
+    [...firstTap, "ready", "ready"],
+    [...firstTap, "contacts dtuhid", "ready"],
+    [...firstTap, "ready", ...secondTap.slice(0, -1), "sent"],
+  ].map((events) => ({ events })),
 )("rejects incomplete or unordered confirmations $events", async ({ events }) => {
   const result = execute(async (options) => {
-    const input = new DoubleTap(options.onSubmit());
-    for (const event of events) input.receive(event);
+    const progress = simulatorProgress(options);
+    const stdin = new PassThrough();
+    for (const line of events) {
+      if (receiveInputLine(progress, line, stdin)) progress.finish(line, options.signal);
+    }
   });
   await expect(result).rejects.toMatchObject({ code: "PROTOCOL_MISMATCH" });
 });

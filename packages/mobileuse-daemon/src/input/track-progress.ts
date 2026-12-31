@@ -1,11 +1,12 @@
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { DoubleTap } from "./doubletap.ts";
 import type { ActiveInput } from "./input-execution.ts";
 import type { TouchPlan } from "./touch-plan.ts";
 
+type TapPhase = "first" | "interval" | "second" | "complete";
+
 export class TrackProgress {
   private readonly plan: TouchPlan;
-  private taps: DoubleTap | undefined;
+  private tap: TapPhase | undefined;
   private active: ActiveInput | undefined;
   private next = 0;
   private elapsed = 0;
@@ -16,11 +17,11 @@ export class TrackProgress {
     this.plan = plan;
   }
 
-  readonly start = (input: ActiveInput) => {
-    if (this.plan.action === "doubletap") this.taps = new DoubleTap(input);
+  start(input: ActiveInput) {
+    if (this.plan.action === "doubletap") this.tap = "first";
     this.active = input;
     return this;
-  };
+  }
 
   private get input() {
     if (!this.active)
@@ -32,22 +33,34 @@ export class TrackProgress {
     return this.contacts !== undefined;
   }
 
+  private expectTap(phase: TapPhase) {
+    if (this.tap !== phase) {
+      throw new RpcProtocolError(
+        "PROTOCOL_MISMATCH",
+        `Expected doubletap phase ${phase}, got ${this.tap}`,
+      );
+    }
+  }
+
   allowSecondTap() {
-    if (!this.taps || this.next !== 2 || this.contacts)
+    if (!this.tap || this.next !== 2 || this.contacts)
       throw new RpcProtocolError("PROTOCOL_MISMATCH", "Unexpected second tap");
-    this.taps.receive("ready");
+    this.expectTap("interval");
+    this.input.checkBeforeSend();
+    this.tap = "second";
+    this.release(false);
   }
 
   private release(confirmed: boolean) {
-    const count = this.taps?.completedTaps;
-    if (count === 2)
+    if (this.tap === "complete") {
       this.input.report({ delivery: "unknown", release: "confirmed", completedTaps: 2 });
-    else
-      this.input.report({
-        delivery: "unknown",
-        release: confirmed ? "confirmed" : "unknown",
-        ...(count && { completedTaps: count }),
-      });
+      return;
+    }
+    this.input.report({
+      delivery: "unknown",
+      release: confirmed ? "confirmed" : "unknown",
+      ...((this.tap === "interval" || this.tap === "second") && { completedTaps: 1 }),
+    });
   }
 
   receive(line: string): "progress" | "terminal" {
@@ -64,11 +77,15 @@ export class TrackProgress {
       // A later DOWN can reach the device before its progress reaches the daemon.
       const final = this.next === this.plan.frames.length - 1;
       this.released = final;
-      if (this.taps) this.taps.receive(final ? "tap 2" : "tap 1");
-      else this.release(final);
+      if (this.tap) {
+        this.expectTap(final ? "second" : "first");
+        this.tap = final ? "complete" : "interval";
+      }
+      // A double tap waits for explicit permission before the next DOWN.
+      this.release(final || this.tap === "interval");
       return "progress";
     }
-    if (line === "sent") this.taps?.receive(line);
+    if (line === "sent" && this.tap) this.expectTap("complete");
     if (!line.startsWith("frame ")) return "terminal";
     const [, index, ms, extra] = line.split(" ");
     const frame = this.plan.frames[this.next];
