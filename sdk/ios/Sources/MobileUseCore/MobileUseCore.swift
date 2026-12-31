@@ -40,13 +40,6 @@ public protocol InputService: Sendable {
     func performEditorAction() async throws -> InputEditResult
 }
 
-@MainActor
-public protocol EvalNodeLookup: Sendable {
-    func evalHandle(_ id: Int) throws -> (any WeakEvalHandle)?
-}
-
-extension NodeRegistry: EvalNodeLookup {}
-
 public protocol FlutterEvalService: Sendable {
     @MainActor
     func flutterResolve(
