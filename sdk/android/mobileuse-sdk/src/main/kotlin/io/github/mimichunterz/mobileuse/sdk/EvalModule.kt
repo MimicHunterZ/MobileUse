@@ -164,29 +164,15 @@ internal fun formatEvalFailure(cause: Throwable): String {
     val header = root.message?.takeIf { it.isNotEmpty() }?.let { "${root.javaClass.name}: $it" }
         ?: root.javaClass.name
 
-    val frames = ArrayList<StackTraceElement>(MAX_EVAL_FAILURE_FRAMES + 1)
-    for (frame in root.stackTrace) {
-        if (isInternalEvalFrame(frame)) continue
-        frames.add(frame)
-        if (frames.size >= MAX_EVAL_FAILURE_FRAMES) break
-    }
-
+    val frames = root.stackTrace.asSequence()
+        .filterNot(::isInternalEvalFrame)
+        .take(MAX_EVAL_FAILURE_FRAMES)
+        .toMutableList()
     if (frames.none(::isSnippetFrame)) {
-        val snippetFrame = findFirstSnippetFrame(root)
-            ?: chain.firstNotNullOfOrNull(::findFirstSnippetFrame)
-        if (snippetFrame != null) {
-            frames.add(snippetFrame)
-        }
+        val snippet = findFirstSnippetFrame(root) ?: chain.firstNotNullOfOrNull(::findFirstSnippetFrame)
+        if (snippet != null) frames.add(snippet)
     }
-
-    if (frames.isEmpty()) return header
-    return buildString {
-        append(header)
-        for (frame in frames) {
-            append("\n  ")
-            append(formatEvalFrame(frame))
-        }
-    }
+    return frames.joinToString(separator = "", prefix = header) { "\n  ${formatEvalFrame(it)}" }
 }
 
 private fun isInternalEvalFrame(frame: StackTraceElement): Boolean {
