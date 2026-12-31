@@ -56,6 +56,14 @@ test.each<[string, string[]]>([
   ["packages/mobileuse-daemon/native/MobileUseGesture.java", ["tarball"]],
   ["packages/mobileuse-daemon/src/eval/setup-android.ts", ["tarball"]],
   ["packages/mobileuse-daemon/src/eval/kotlin-jars.ts", ["tarball"]],
+  ["packages/cli/src/commands/logs/pipe.ts", ["tarball"]],
+  ["packages/cli/src/commands/logs/client.ts", ["tarball"]],
+  ["packages/mobileuse-daemon/src/logs/handler.ts", ["tarball"]],
+  ["packages/mobileuse-daemon/src/discovery/device-directory.ts", ["tarball"]],
+  ["packages/mobileuse-daemon/src/discovery/simulator-processes.ts", ["darwin"]],
+  ["packages/mobileuse-daemon/src/logs/ios-console.ts", ["darwin"]],
+  ["packages/mobileuse-daemon/src/input/app-input.ts", []],
+  ["packages/mobileuse-daemon/src/snapshot/snapshot-stores.ts", []],
   ["packages/cli/src/log-pipe.test.ts", []],
   ["packages/mobileuse-daemon/src/logs/ios.test.ts", ["darwin"]],
   ["packages/mobileuse-daemon/src/input/doubletap.test.ts", ["darwin"]],
@@ -70,6 +78,12 @@ test.each<[string, string[]]>([
 test("mixed changes take the union, unknown and release inputs keep all checks", () => {
   const paths = ["sdk/android/mobileuse-core/src/File.kt", "sdk/ios/Sources/MobileUse/File.swift"];
   expect(enabled(paths)).toEqual(["android", "ios", "ios_bridge", "flutter_android"]);
+  expect(
+    enabled([
+      "packages/cli/src/commands/logs/pipe.ts",
+      "packages/mobileuse-daemon/src/discovery/simulator-processes.ts",
+    ]),
+  ).toEqual(["darwin", "tarball"]);
   expect(enabled([])).toEqual(full);
   for (const file of [
     "VERSION",

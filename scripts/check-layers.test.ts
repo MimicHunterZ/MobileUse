@@ -126,6 +126,67 @@ describe("workspace layers", () => {
     expect(checkSource(query, 'import "../server.js"')).toHaveLength(1);
     expect(checkSource(query, 'import "../tree/tree-service.ts"')).toEqual([]);
   });
+  it("binds log subscriptions at CLI connection setup, outside generic RPC calls", () => {
+    const call = "packages/cli/src/call-daemon.ts";
+    for (const source of [
+      'import type { LogConsumer } from "./commands/logs/client.ts"',
+      'export * from "./commands/logs.js"',
+      'const pipe = import("./commands/logs/pipe.ts")',
+    ])
+      expect(checkSource(call, source), source).toHaveLength(1);
+    expect(checkSource(call, `import type { RpcConnection } from "${cli}-rpc"`)).toEqual([]);
+    expect(
+      checkSource(
+        "packages/cli/src/daemon-client.ts",
+        'import { bindLogs } from "./commands/logs/client.ts"',
+      ),
+    ).toEqual([]);
+  });
+  it("keeps log collection independent of application state and platform input", () => {
+    const daemon = "packages/mobileuse-daemon/src";
+    const query = `${daemon}/logs/query.ts`;
+    for (const source of [
+      'import type { Registry } from "../session/registry.ts"',
+      'export * from "../snapshot/snapshot-stores.js"',
+      'const input = import("../input/app-input.ts")',
+      'import { parseRunningApps } from "../discovery/simctl-backend.ts"',
+      'const adb = require("../discovery/adb-backend")',
+    ])
+      expect(checkSource(query, source), source).toHaveLength(1);
+    expect(
+      checkSource(
+        `${daemon}/logs/handler.ts`,
+        'import type { LockManager } from "../lock-manager.ts"; import type { DeviceDirectory } from "../discovery/device-directory.ts"',
+      ),
+    ).toEqual([]);
+    expect(
+      checkSource(`${daemon}/logs/ios-console.ts`, 'import "../discovery/simulator-processes.ts"'),
+    ).toEqual([]);
+    expect(checkSource(`${daemon}/server.ts`, 'import "./logs/handler.ts"')).toEqual([]);
+  });
+  it("publishes devices to the session layer and keeps the process parser independent", () => {
+    const daemon = "packages/mobileuse-daemon/src";
+    const directory = `${daemon}/discovery/device-directory.ts`;
+    const processes = `${daemon}/discovery/simulator-processes.ts`;
+    for (const target of [
+      "session/app-link",
+      "session/registry",
+      "snapshot/snapshot-store",
+      "logs/handler",
+      "input/app-input",
+      "eval/execute",
+    ])
+      expect(checkSource(directory, `import "../${target}.ts"`), target).toHaveLength(1);
+    expect(checkSource(processes, 'export * from "./simctl-backend.ts"')).toHaveLength(1);
+    expect(checkSource(processes, 'import "../input/simulator-input.ts"')).toHaveLength(1);
+    expect(checkSource(directory, 'import { SharedTasks } from "./shared-task.ts"')).toEqual([]);
+    expect(
+      checkSource(`${daemon}/session/app-link.ts`, 'import "../discovery/device-directory.ts"'),
+    ).toEqual([]);
+    expect(
+      checkSource(`${daemon}/discovery/simctl-backend.ts`, 'import "./simulator-processes.ts"'),
+    ).toEqual([]);
+  });
   it("keeps offline tree rendering independent of daemon state", () => {
     const tree = "packages/mobileuse-daemon/src/tree/tree-service.ts";
     expect(checkSource(tree, 'import "../session/registry.ts"')).toHaveLength(1);

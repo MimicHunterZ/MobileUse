@@ -33,7 +33,10 @@ function affected(path: string): readonly Check[] {
       path,
     ) ||
     /^scripts\/npm-(android|check|install|pack)\.ts$/.test(path) ||
-    path === "packages/cli/src/skill.ts"
+    path === "packages/cli/src/skill.ts" ||
+    /^packages\/cli\/src\/commands\/logs\/(client|pipe)\.ts$/.test(path) ||
+    path === "packages/mobileuse-daemon/src/logs/handler.ts" ||
+    path === "packages/mobileuse-daemon/src/discovery/device-directory.ts"
   )
     return ["tarball"];
   if (under("sdk/android/mobileuse-flutter")) return ["android", "flutter_android"];
@@ -76,6 +79,7 @@ function affected(path: string): readonly Check[] {
   if (under("packages/mobileuse-daemon/native"))
     return /\/(MobileUse(?:Gesture|Touch)|build-touch)/.test(path) ? ["tarball"] : ["darwin"];
   if (
+    path === "packages/mobileuse-daemon/src/discovery/simulator-processes.ts" ||
     /^packages\/mobileuse-daemon\/src\/(logs\/(ios|platform)|input\/(doubletap|simulator-input))/.test(
       path,
     )
