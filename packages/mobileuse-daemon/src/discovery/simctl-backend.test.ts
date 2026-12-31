@@ -12,7 +12,8 @@ import { MOBILEUSE_DAEMON_VERSION } from "../client.ts";
 import { AppLink, verifyOwner } from "../session/app-link.ts";
 import { Registry } from "../session/registry.ts";
 import { AdbBackend } from "./adb-backend.ts";
-import { parseRunningApps, parseSimulators, SimctlBackend } from "./simctl-backend.ts";
+import { parseSimulators, SimctlBackend } from "./simctl-backend.ts";
+import { parseRunningApps } from "./simulator-processes.ts";
 
 function stubXcrun() {
   const dir = mkdtempSync(join(tmpdir(), "mobileuse-xcrun-"));
