@@ -33,9 +33,8 @@ import { parseDurationMs } from "./duration.ts";
 import { executeEval } from "./eval/execute.ts";
 import type { FlutterEvalHost } from "./eval/flutter.ts";
 import { FrontendServerPool } from "./eval/flutter-frontend.ts";
+import { bindAppInput } from "./input/app-input.ts";
 import { bindDeviceInput } from "./input/input-dispatch.ts";
-import { InputRouter } from "./input/input-router.ts";
-import { LiveResolver } from "./input/live-resolver.ts";
 import { LockManager } from "./lock-manager.ts";
 import { handleLogs } from "./logs/handler.ts";
 import { ensureMobileUseHome, type MobileUsePaths, resolveMobileUsePaths } from "./paths.ts";
@@ -106,8 +105,8 @@ export class MobileUseDaemonServer {
     this.snapshotQuery = new SnapshotQuery(this.locks, this.registry, this.appLink);
     this.input = bindDeviceInput(
       this.locks,
-      new InputRouter(this.registry, this.appLink, new LiveResolver(this.registry)),
-      this.registry,
+      this.devices,
+      bindAppInput(this.registry, this.appLink, this.registry.snapshots),
       backend.input,
       simulators?.input,
     );

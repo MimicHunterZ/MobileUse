@@ -1,25 +1,21 @@
-import {
-  DEFAULT_INPUT_FORMAT,
-  type InputParams,
-  type InputResult,
-} from "@mimichunterz/mobileuse-protocol";
+import type { InputParams, InputResult } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError, type RpcReplyOptions } from "@mimichunterz/mobileuse-rpc";
 import type { AndroidDevice, DiscoveredDevice, IosDevice } from "../discovery/device.ts";
+import type { DeviceDirectory } from "../discovery/device-directory.ts";
 import type { LockManager } from "../lock-manager.ts";
-import type { Registry } from "../session/registry.ts";
-import { prepareEditor } from "./editor.ts";
+import type { BindApp } from "./app-input.ts";
 import type { InputBackend } from "./input-backend.ts";
-import { executeInput, type InputExecutionContext, type PreparedInput } from "./input-execution.ts";
-import type { InputPlan, InputRoute, InputRouter } from "./input-router.ts";
-import { observeInput } from "./observe.ts";
+import { executeInput, type PreparedInput } from "./input-execution.ts";
+import { type InputPlan, type InputRoute, InputRouter } from "./input-router.ts";
 
 export function bindDeviceInput(
   locks: LockManager,
-  router: Pick<InputRouter, "route">,
-  registry: Registry,
+  devices: Pick<DeviceDirectory, "getDevice">,
+  bindApp: BindApp,
   android: InputBackend<AndroidDevice> | undefined,
   ios: InputBackend<IosDevice> | undefined,
 ) {
+  const router = new InputRouter(devices, bindApp);
   return (
     params: InputParams,
     timeoutMs: number,
@@ -28,10 +24,9 @@ export function bindDeviceInput(
   ): Promise<InputResult> => {
     return executeInput(locks, params, timeoutMs, signal, (context) => {
       const { device, plan } = router.route(params, context);
-      const format = params.format ?? DEFAULT_INPUT_FORMAT;
       return device.platform === "android"
-        ? prepareDevice(device, android, plan, context, registry, reply, format)
-        : prepareDevice(device, ios, plan, context, registry, reply, format);
+        ? prepareDevice(device, android, plan, context.signal, reply)
+        : prepareDevice(device, ios, plan, context.signal, reply);
     });
   };
 }
@@ -40,12 +35,9 @@ async function prepareDevice<D extends DiscoveredDevice>(
   device: D,
   backend: InputBackend<NoInfer<D>> | undefined,
   plan: InputRoute["plan"],
-  context: InputExecutionContext,
-  registry: Registry,
+  signal: AbortSignal,
   reply: RpcReplyOptions,
-  format: NonNullable<InputParams["format"]>,
 ): Promise<PreparedInput<InputResult>> {
-  const { signal } = context;
   if (!backend || backend.platform !== device.platform)
     throw new RpcProtocolError("UNSUPPORTED", `No input backend for ${device.id}`);
   const input = await plan({
@@ -53,10 +45,8 @@ async function prepareDevice<D extends DiscoveredDevice>(
     screen: (app, readRegions) => backend.screen(device, app, signal, readRegions),
   });
   const submission = await prepareSubmission(backend, device, signal, input);
-  const { app } = input;
-  if (app)
-    submission.afterSend = (receipt) =>
-      observeInput(registry, app, context, reply, receipt, format);
+  const { binding } = input;
+  if (binding) submission.afterSend = (receipt) => binding.observe(receipt, reply);
   return submission;
 }
 
@@ -68,14 +58,14 @@ async function prepareSubmission<D extends DiscoveredDevice>(
 ): Promise<PreparedInput<InputResult>> {
   const deviceId = device.id;
   if ("editor" in input) {
-    const editor = prepareEditor(input.app, input.editor, input.checkBeforeSend);
-    await backend.verifyFocus?.(device, input.app, signal);
+    const editor = input.binding.editor(input.editor, input.checkBeforeSend);
+    await backend.verifyFocus?.(device, input.binding.app, signal);
     return editor;
   }
   if ("key" in input) {
     if (!backend.prepareKey) throw new RpcProtocolError("UNSUPPORTED", "Device keys unavailable");
     const { key } = input;
-    const sendKey = await backend.prepareKey(device, key, input.app, signal);
+    const sendKey = await backend.prepareKey(device, key, input.binding?.app, signal);
     // HOME can close the SDK session before the device acknowledges the key.
     return {
       checkBeforeSend: input.checkBeforeSend,
@@ -85,9 +75,9 @@ async function prepareSubmission<D extends DiscoveredDevice>(
       },
     };
   }
-  const { gesture, screen, revalidate, checkBeforeSend, app, refs } = input;
+  const { gesture, screen, revalidate, checkBeforeSend, binding, refs } = input;
   return {
-    ...(app && { sessionSignal: app.connection.closedSignal }),
+    ...(binding && { sessionSignal: binding.app.connection.closedSignal }),
     ...(device.platform === "android" &&
       (refs.target || refs.endTarget) && { checkOnDisconnect: checkBeforeSend }),
     checkBeforeSend,

@@ -18,9 +18,8 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { LockManager } from "../lock-manager.ts";
 import { type ConnectedApp, Registry } from "../session/registry.ts";
 import { AdbInput } from "./adb-input.ts";
+import { bindAppInput } from "./app-input.ts";
 import { bindDeviceInput } from "./input-dispatch.ts";
-import { InputRouter } from "./input-router.ts";
-import { LiveResolver } from "./live-resolver.ts";
 import { SimulatorInput } from "./simulator-input.ts";
 
 const screen = { width: 100, height: 200, scale: 1, rotation: 0, unit: "px" } as const;
@@ -95,7 +94,7 @@ function setupEditor(handler: RpcRequestHandler, platform: "android" | "ios") {
   ]);
   registry.registerApp(app);
   const scanApps = vi.fn(async () => []);
-  const router = new InputRouter(registry, { scanApps }, new LiveResolver(registry));
+  const bind = bindAppInput(registry, { scanApps }, registry.snapshots);
   const createInput =
     (run: ReturnType<typeof bindDeviceInput>) =>
     (
@@ -108,7 +107,7 @@ function setupEditor(handler: RpcRequestHandler, platform: "android" | "ios") {
     home,
     registry,
     locks,
-    router,
+    bind,
     sdk,
     app,
     requests,
@@ -125,7 +124,7 @@ function editor(handler: RpcRequestHandler) {
     new URL("../../test/touch-peer.ts", import.meta.url),
   );
   const focus = vi.spyOn(backend, "verifyFocus").mockResolvedValue(undefined);
-  const run = bindDeviceInput(base.locks, base.router, base.registry, backend, undefined);
+  const run = bindDeviceInput(base.locks, base.registry.devices, base.bind, backend, undefined);
   onTestFinished(async () => {
     base.registry.closeAll();
     base.sdk.close();
@@ -149,7 +148,7 @@ function iosEditor(handler: RpcRequestHandler) {
     throw new Error("Simulator HID helper should not be launched for editor input");
   });
   const backend = new SimulatorInput(simulatorLauncher);
-  const run = bindDeviceInput(base.locks, base.router, base.registry, undefined, backend);
+  const run = bindDeviceInput(base.locks, base.registry.devices, base.bind, undefined, backend);
   onTestFinished(async () => {
     base.registry.closeAll();
     base.sdk.close();
@@ -199,6 +198,7 @@ it("checks the lock, process, capability and foreground before sending", async (
   await expect(input(type, { lock: "bad" })).rejects.toMatchObject(failure("LOCK_REQUIRED"));
   expect(scanApps).not.toHaveBeenCalled();
   registry.registerApp({ ...app, socketKey: "other", pid: 321, foreground: false });
+  await expect(input(type)).rejects.toMatchObject(failure("AMBIGUOUS"));
   await expect(input(clear)).rejects.toMatchObject(failure("AMBIGUOUS"));
   await expect(input(clear, { app: "example" })).rejects.toMatchObject(failure("AMBIGUOUS"));
   const target = { app: "example:123" };
