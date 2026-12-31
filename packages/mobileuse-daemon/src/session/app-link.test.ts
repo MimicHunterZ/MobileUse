@@ -932,3 +932,36 @@ it("propagates SimulatorQueryError from an in-flight dormant verification only t
   await closed;
   expect(registry.listApps()).toEqual([]);
 });
+
+it("never publishes a late verification after a dormant peer disconnects", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { link, running, registry, signal } = fixture();
+  const accepted = Promise.withResolvers<RpcConnection>();
+  await listenRaw((socket) => accepted.resolve(new RpcConnection(socket)));
+  const first = link.scanApps("A", signal);
+  const peer = await accepted.promise;
+  vi.advanceTimersByTime(300);
+  await first;
+
+  const started = Promise.withResolvers<AbortSignal>();
+  const ownership = Promise.withResolvers<ReadonlyMap<number, string>>();
+  onTestFinished(() => ownership.resolve(new Map()));
+  running.mockImplementationOnce((_udid, active) => {
+    started.resolve(active);
+    return ownership.promise;
+  });
+  peer.sendEvent(SdkMethod.SESSION_HELLO, hello("A"));
+  const checking = await started.promise;
+  const waiting = link.scanApps("A", signal);
+  await setImmediate();
+  const ended = once(checking, "abort");
+  peer.close();
+  await ended;
+  ownership.resolve(new Map([[42, "demo"]]));
+  await waiting;
+  expect(registry.listApps()).toEqual([]);
+  expect(running).toHaveBeenCalledTimes(1);
+});
