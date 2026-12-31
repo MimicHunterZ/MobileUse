@@ -84,27 +84,24 @@ final class Occlusion {
     }
 
     private func resolveStacks(_ roots: [RawNode]) throws {
-        guard !orders.isEmpty else { return }
-        var mounts = Set<Int>()
+        var mountedTargets: [Int: [Target]] = [:]
         for order in orders {
             for branch in order.branches {
-                for case .mount(let id) in branch.targets { mounts.insert(id) }
+                for case .mount(let id) in branch.targets { mountedTargets[id] = [] }
             }
         }
-
-        var mountedTargets: [Int: [Target]] = [:]
-        if !mounts.isEmpty {
+        if !mountedTargets.isEmpty {
             let byID = Dictionary(uniqueKeysWithValues: orders.map { ($0.id, $0.branches) })
             orders.removeAll(keepingCapacity: true)
             var stack = roots
             while let node = stack.popLast() {
                 try Task.checkCancellation()
                 if let branches = byID[node.id] { orders.append((node.id, branches)) }
-                if mounts.contains(node.id) {
+                if mountedTargets[node.id] != nil {
                     var pending = [node]
                     while let child = pending.popLast() {
                         try Task.checkCancellation()
-                        if let target = targets[child.id] { mountedTargets[node.id, default: []].append(target) }
+                        if let target = targets[child.id] { mountedTargets[node.id]?.append(target) }
                         if let children = child.children { pending.append(contentsOf: children.reversed()) }
                     }
                 }
@@ -123,11 +120,11 @@ final class Occlusion {
                     case .target(let id):
                         if let target = targets[id] { members.append(target) }
                     case .mount(let id):
-                        if let nested = mountedTargets[id] { members.append(contentsOf: nested) }
+                        members.append(contentsOf: mountedTargets[id] ?? [])
                     }
                 }
                 for target in members {
-                    var above = higher
+                    var above = higher[...]
                     if branch.conditional, members.count == 1, target.textOnly, let editor = higher.last,
                        editor.emptyInput, editor.rect.contains(target.rect) {
                         placeholders.insert(target.id)
@@ -144,11 +141,10 @@ final class Occlusion {
     func apply(_ roots: [RawNode], windows: [UIWindow], registry: NodeRegistry) throws -> [RawNode] {
         try resolveStacks(roots)
         var evidence: [Int: OcclusionEvidence] = [:]
-        var blocked: [Int: NodeVisibility] = [:]
         for target in targets.values {
             try Task.checkCancellation()
-            var blockers = try hits(target, windows: windows, registry: registry)
-            blockers += (stacks[target.id] ?? []).map {
+            let hits = try hits(target, windows: windows, registry: registry)
+            let blockers = hits + (stacks[target.id] ?? []).map {
                 Blocker(id: $0.id, name: $0.name, source: .swiftuiStack, rect: $0.rect, hasPath: $0.hasPath)
             }
             var remaining = [target.rect]
@@ -162,12 +158,9 @@ final class Occlusion {
             contributors.removeAll { blocker in
                 blocker.hasPath && !remaining.contains { !$0.intersection(blocker.rect).isEmpty }
             }
-            guard let first = contributors.first else { continue }
+            guard !contributors.isEmpty else { continue }
             let pathDependent = target.hasPath || contributors.contains(where: \.hasPath)
-            if remaining.isEmpty {
-                blocked[target.id] = .blocked(.init(byId: first.id, byName: first.name, inferred: true))
-            }
-            let cells = Dictionary(grouping: blockers.filter { $0.source == .windowHitTest }, by: \.id)
+            let cells = Dictionary(grouping: hits, by: \.id)
             evidence[target.id] = OcclusionEvidence(
                 coverage: remaining.isEmpty ? .full : pathDependent ? .path : .partial,
                 tested: Rect(target.rect),
@@ -183,11 +176,13 @@ final class Occlusion {
         guard !evidence.isEmpty || !placeholders.isEmpty else { return roots }
 
         func buildAnnotated(_ node: RawNode, children: [RawNode]?) -> RawNode {
-            var result = node.replacing(
-                visibility: .some(blocked[node.id] ?? node.visibility),
-                children: .some(children)
-            )
-            if let value = evidence[node.id] { result.occlusion = value }
+            var result = node.replacing(children: .some(children))
+            if let value = evidence[node.id] {
+                result.occlusion = value
+                if value.coverage == .full, let first = value.blockers.first {
+                    result.visibility = .blocked(.init(byId: first.byId, byName: first.byName, inferred: true))
+                }
+            }
             if placeholders.contains(node.id) {
                 var ios = node.ios ?? IosNodeInfo()
                 ios.placeholder = true
