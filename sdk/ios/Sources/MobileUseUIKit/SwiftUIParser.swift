@@ -54,18 +54,18 @@ final class ParsedSwiftUINode {
         self.sharedFrame = sharedFrame
         self.enabled = enabled
         name = meta.shortName
-        storage = fields.storage.flatMap(SwiftUIReflection.storageKeyFromStorage)
-        allowsHit = fields.allowsHitTesting as? Bool != false
+        storage = fields[.storage].flatMap(SwiftUIReflection.storageKeyFromStorage)
+        allowsHit = fields[.allowsHitTesting] as? Bool != false
         shape = meta.isContentShapeModifier && !(value is _ContentShapeModifier<Rectangle>)
             ? value as? any HitShapeModifier
             : nil
         mount = meta.mountKind(parent: parentMount)
-        hiddenForReuse = fields.isHiddenForReuse as? Bool == true
-        testID = fields.storage.flatMap(SwiftUIReflection.identifierFromStorage)
+        hiddenForReuse = fields[.isHiddenForReuse] as? Bool == true
+        testID = fields[.storage].flatMap(SwiftUIReflection.identifierFromStorage)
 
         var parsedSlots: [StackSlot] = []
-        if fields.root is _ZStackLayout,
-           let content = fields.content,
+        if fields[.root] is _ZStackLayout,
+           let content = fields[.content],
            let tuple = SwiftUIReflection.field(content, "value") {
             let items = Mirror(reflecting: tuple)
             if items.displayStyle == .tuple {
@@ -98,7 +98,7 @@ final class ParsedSwiftUINode {
         text = parsedText
         label = parsedLabel
         ios = info
-        if let textField = fields.text,
+        if let textField = fields[.text],
            let entries = SwiftUIReflection.field(textField, "cache", "entries") {
             textSizes = SwiftUIReflection.metricSizes(entries)
         } else {
@@ -138,21 +138,11 @@ enum SwiftUIParser {
         }
     }
 
-    fileprivate struct NodeFields {
-        var storage: Any?
-        var allowsHitTesting: Any?
-        var isHiddenForReuse: Any?
-        var root: Any?
-        var content: Any?
-        var text: Any?
-        var gesture: Any?
-        var action: Any?
-
-        var hasAny: Bool {
-            storage != nil || allowsHitTesting != nil || isHiddenForReuse != nil ||
-                root != nil || content != nil || text != nil || gesture != nil || action != nil
-        }
+    fileprivate enum NodeField: String {
+        case storage, allowsHitTesting, isHiddenForReuse, root, content, text, gesture, action
     }
+
+    fileprivate typealias NodeFields = [NodeField: Any]
 
     private static var typeCache: [ObjectIdentifier: TypeMeta] = [:]
     private static var skippableStructTypes: Set<ObjectIdentifier> = []
@@ -188,21 +178,12 @@ enum SwiftUIParser {
             mirror = Mirror(reflecting: wrapped.value)
         }
         var fields = NodeFields()
-        for child in mirror.children {
-            guard let label = child.label else { continue }
-            switch label {
-            case "storage": fields.storage = child.value
-            case "allowsHitTesting": fields.allowsHitTesting = child.value
-            case "isHiddenForReuse": fields.isHiddenForReuse = child.value
-            case "root": fields.root = child.value
-            case "content": fields.content = child.value
-            case "text": fields.text = child.value
-            case "gesture": fields.gesture = child.value
-            case "action": fields.action = child.value
-            default: break
+        for case let (label?, value) in mirror.children {
+            if let key = NodeField(rawValue: label) {
+                fields[key] = value
             }
         }
-        if originalStyle == .struct, !fields.hasAny {
+        if originalStyle == .struct, fields.isEmpty {
             skippableStructTypes.insert(valueTypeKey)
         }
         return fields
@@ -362,7 +343,7 @@ enum SwiftUIParser {
                   content.children.count == 1, let modifier = content.children.first,
                   modifier.type == wrapper.wrappedModifier, modifier.value is any ViewModifier,
                   modifier.properties.isEmpty, !(modifier.value is any HitShapeModifier),
-                  !extractFields(modifier.value).hasAny,
+                  extractFields(modifier.value).isEmpty,
                   modifier.children.count == 1, let next = modifier.children.first,
                   next.properties.keys.allSatisfy({ $0 == .environment }) else { return nil }
             content = next
@@ -478,8 +459,8 @@ enum SwiftUIParser {
         if node.testID != nil { next.button.tagged = node }
         if frame != nil { next.button.measured = node }
         if meta.isCustomView, next.button.customViewName == nil { next.button.customViewName = node.name }
-        let gesture = fields.gesture as? any Gesture
-        let isButton = gesture != nil && fields.action is () -> Void
+        let gesture = fields[.gesture] as? any Gesture
+        let isButton = gesture != nil && fields[.action] is () -> Void
         if isButton {
             let owner = next.button.tagged ?? next.button.measured ?? node
             owner.source = next.source

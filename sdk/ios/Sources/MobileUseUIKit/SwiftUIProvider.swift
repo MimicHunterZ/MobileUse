@@ -677,19 +677,9 @@ enum SwiftUIReflection {
     }
 
     static func viewTransformParts(_ transform: Any) -> (head: AnyObject?, pendingTranslation: CGSize) {
-        var head: AnyObject?
-        var pending = CGSize.zero
-        for child in Mirror(reflecting: transform).children {
-            switch child.label {
-            case "head":
-                head = unwrapOptional(child.value) as AnyObject?
-            case "pendingTranslation":
-                if let size = child.value as? CGSize { pending = size }
-            default:
-                break
-            }
-        }
-        return (head, pending)
+        let data = fields(of: transform)
+        let head = data["head"].flatMap(unwrapOptional) as AnyObject?
+        return (head, data["pendingTranslation"] as? CGSize ?? .zero)
     }
 
     static func viewTransformNode(_ node: AnyObject) -> (element: Any?, translation: CGSize, next: AnyObject?) {
@@ -716,16 +706,8 @@ enum SwiftUIReflection {
     }
 
     static func transformMatrix(for element: Any) -> ProjectionTransform? {
-        var matrix: Any?
-        var inverse: Bool?
-        for child in Mirror(reflecting: element).children {
-            switch child.label {
-            case "matrix": matrix = child.value
-            case "inverse": inverse = child.value as? Bool
-            default: break
-            }
-        }
-        guard let matrix, let inverse else { return nil }
+        let data = fields(of: element)
+        guard let matrix = data["matrix"], let inverse = data["inverse"] as? Bool else { return nil }
         if let affine = matrix as? CGAffineTransform {
             if inverse { return ProjectionTransform(affine) }
             guard abs(affine.a * affine.d - affine.b * affine.c) > 1e-12 else { return nil }
