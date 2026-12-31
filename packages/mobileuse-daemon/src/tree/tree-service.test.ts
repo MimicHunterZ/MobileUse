@@ -1061,6 +1061,31 @@ describe("snapshot grouping and compact text", () => {
     },
   );
 
+  it("promotes nested pages in order without attaching them to a neighboring page", () => {
+    const modal = (id: number): PageNode => ({
+      id,
+      className: "Modal",
+      simpleName: "Modal",
+      isPresented: true,
+    });
+    const hidden = (id: number, rootId: number, ...children: PageNode[]): PageNode => ({
+      id,
+      rootId,
+      className: "Hidden",
+      simpleName: "Hidden",
+      children,
+    });
+    const raw = sample(
+      makeNode({ id: 2, simpleName: "First", visibility: { kind: "hidden" } }),
+      makeNode({ id: 3, simpleName: "Second", visibility: { kind: "hidden" } }),
+    );
+    const nested = hidden(12, 2, modal(13), hidden(14, 3, modal(15), modal(16)), modal(17));
+    raw.pages = [modal(11), nested, modal(18)];
+    const original = structuredClone(raw.pages);
+    expect(serializeTreeJson("snap", raw).pages).toEqual([11, 13, 15, 16, 17, 18].map(modal));
+    expect(raw.pages).toEqual(original);
+  });
+
   it("keeps navigation actions, split branches, modal boundaries and disjoint page roots", () => {
     const leaf: PageNode = { id: 12, rootId: 3, className: "Leaf", simpleName: "Leaf" };
     const other = { ...leaf, id: 13, rootId: 4 };

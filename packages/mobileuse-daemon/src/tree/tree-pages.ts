@@ -8,7 +8,7 @@ interface Interval {
   content: number;
 }
 
-function indexRoots(roots: DisplayNode[], anchors: Set<number>) {
+function indexRoots(roots: readonly DisplayNode[], anchors: ReadonlySet<number>) {
   const intervals = new Map<number, Interval>();
   let position = 0;
   let content = 0;
@@ -32,10 +32,10 @@ function indexRoots(roots: DisplayNode[], anchors: Set<number>) {
 }
 
 export function summarizePages(
-  pages: PageNode[],
+  pages: readonly PageNode[],
   hidden: ReadonlySet<number>,
-  roots: DisplayNode[],
-  anchors: Set<number>,
+  roots: readonly DisplayNode[],
+  anchors: ReadonlySet<number>,
 ) {
   let intervals: Map<number, Interval> | undefined;
   function omit(page: PageNode) {
@@ -59,12 +59,9 @@ export function summarizePages(
   visitTree(
     pages,
     result,
-    () => [],
+    (node, parent) => (omit(node) ? parent : []),
     (node, children, parent) => {
-      if (omit(node)) {
-        for (const child of children) parent.push(child);
-        return;
-      }
+      if (children === parent) return;
       if (node.rootId === undefined && node.children?.length && children.length === 0) return;
       const page = { ...node };
       if (children.length) page.children = children;
