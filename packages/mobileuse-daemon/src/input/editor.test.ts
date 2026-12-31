@@ -220,6 +220,20 @@ it("checks the lock, process, capability and foreground before sending", async (
   expect(requests).toHaveLength(0);
 });
 
+it("rejects a replacement ADB transport after checking editor focus", async () => {
+  const { input, registry, requests, focus } = editor(async () => ({ delivery: "sent" }));
+  focus.mockImplementationOnce(async (device) => {
+    registry.updateDevices([{ ...device, transportId: "8" }]);
+  });
+  await expect(input(type)).rejects.toMatchObject({
+    code: "DISCONNECTED",
+    message: "Device changed during input preparation",
+    data: { delivery: "not_sent" },
+  });
+  expect(focus).toHaveBeenCalledOnce();
+  expect(requests).toHaveLength(0);
+});
+
 it("stops before writing on unlock and treats post-write cancellation as unknown", async () => {
   const before = editor(async () => ({}));
   before.focus.mockImplementationOnce(async () => {

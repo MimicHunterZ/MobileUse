@@ -4,9 +4,10 @@ import type { AndroidDevice, DiscoveredDevice, IosDevice } from "../discovery/de
 import type { DeviceDirectory } from "../discovery/device-directory.ts";
 import type { LockManager } from "../lock-manager.ts";
 import type { BindApp } from "./app-input.ts";
+import { prepareEditor } from "./editor.ts";
 import type { InputBackend } from "./input-backend.ts";
 import { executeInput, type PreparedInput } from "./input-execution.ts";
-import { type InputPlan, type InputRoute, InputRouter } from "./input-router.ts";
+import { type InputPlan, type InputRouter, routeInput } from "./input-router.ts";
 
 export function bindDeviceInput(
   locks: LockManager,
@@ -15,7 +16,6 @@ export function bindDeviceInput(
   android: InputBackend<AndroidDevice> | undefined,
   ios: InputBackend<IosDevice> | undefined,
 ) {
-  const router = new InputRouter(devices, bindApp);
   return (
     params: InputParams,
     timeoutMs: number,
@@ -23,7 +23,7 @@ export function bindDeviceInput(
     reply: RpcReplyOptions,
   ): Promise<InputResult> => {
     return executeInput(locks, params, timeoutMs, signal, (context) => {
-      const { device, plan } = router.route(params, context);
+      const { device, plan } = routeInput(devices, bindApp, params, context);
       return device.platform === "android"
         ? prepareDevice(device, android, plan, context.signal, reply)
         : prepareDevice(device, ios, plan, context.signal, reply);
@@ -34,7 +34,7 @@ export function bindDeviceInput(
 async function prepareDevice<D extends DiscoveredDevice>(
   device: D,
   backend: InputBackend<NoInfer<D>> | undefined,
-  plan: InputRoute["plan"],
+  plan: InputRouter["plan"],
   signal: AbortSignal,
   reply: RpcReplyOptions,
 ): Promise<PreparedInput<InputResult>> {
@@ -58,7 +58,7 @@ async function prepareSubmission<D extends DiscoveredDevice>(
 ): Promise<PreparedInput<InputResult>> {
   const deviceId = device.id;
   if ("editor" in input) {
-    const editor = input.binding.editor(input.editor, input.checkBeforeSend);
+    const editor = prepareEditor(input.binding.app, input.editor, input.checkBeforeSend);
     await backend.verifyFocus?.(device, input.binding.app, signal);
     return editor;
   }
