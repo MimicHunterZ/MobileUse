@@ -64,7 +64,9 @@ Android SDK 依次按 `ANDROID_HOME`、`ANDROID_SDK_ROOT`、系统默认目录�
 
 [EvalModule](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/EvalModule.kt) 在可调试进程内为每次执行创建独立的类加载器，父加载器来自应用。API 24–25 通过应用私有缓存加载 DEX；API 26 支持单个内存 DEX 缓冲区，多个内存 DEX 缓冲区需 API 27+。节点在主线程解析，切换到工作线程执行时，界面可能已变化。
 
-[片段工厂](../../packages/mobileuse-daemon/src/eval/kotlin.ts)返回 `suspend () -> Any?`，SDK 在原请求协程内调用。主线程模式在复核节点后直接进入片段，挂起期间让出主线程。`callSuspend` 将当前 `Continuation` 作为反射调用的末尾参数，支持直接返回或挂起后恢复。请求取消会传给可取消的挂起点。
+[片段工厂](../../packages/mobileuse-daemon/src/eval/kotlin.ts)返回 `suspend () -> Any?`，内部以同包独立文件 `EvalHelpers.kt` 中的 `EvalScope(app, self)` 作为接收者（隔离用户 `import` 别名），提供 `clazz`、`prop`、`setProp`、`call`、`callStatic`、`callSuspend`、`inspect`、`methods`、`onMain` 与 `onWorker` 等内置辅助函数。SDK 在原请求协程内调用工厂：主线程模式在复核节点后直接进入片段，挂起期间让出主线程；`callSuspend` 将当前 `Continuation` 作为反射调用的末尾参数；`onMain` 与 `onWorker` 通过 `suspendCoroutine` 在主线程 `Handler` 与短生命周期 daemon 线程间切换，不持有常驻线程池以避免泄漏每次求值创建的类加载器。请求取消会传给可取消的挂起点。
+
+错误诊断按职责分界：[EvalModule](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/EvalModule.kt) 在执行失败时递归解包 `InvocationTargetException`、过滤内部反射与辅助栈帧并保留业务帧和原始 `Snippet.kt` 行号；`mobileuse-daemon` 在[片段编译](../../packages/mobileuse-daemon/src/eval/kotlin.ts)时生成唯一 `LineMap`，统一将编译错误（`COMPILE_ERROR`）与运行期堆栈（`EVAL_FAILED`）中的 `Snippet.kt` 行号映射回用户源码（或 `--file` 文件名），并对非平台包引用错误附带平台类路径提示。
 
 **iOS 模拟器原生。** 以下以绑定目标的求值为例。调试器附着后会暂停应用，SDK 此时无法正常响应 RPC。[短调试会话](../../packages/mobileuse-daemon/src/eval/ios.ts)将需要 SDK 配合的步骤安排在附着前后。
 

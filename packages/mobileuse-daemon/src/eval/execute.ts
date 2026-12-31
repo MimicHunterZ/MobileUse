@@ -180,8 +180,15 @@ function bindEvaluation(
     runtime,
     thread,
     execute(control) {
-      if (platform === "android")
-        return executeAndroidEval(app, evalTarget, source, control, options?.homeDir);
+      if (platform === "android") {
+        return executeAndroidEval(
+          app,
+          evalTarget,
+          { ...source, ...(params.file !== undefined && { file: params.file }) },
+          control,
+          options?.homeDir,
+        );
+      }
       return executeIosEval(app, evalTarget, source, control, {
         suspendHeartbeat: () => link.suspendHeartbeat(app),
         ...(options?.lldbDapPath !== undefined && { lldbDapPath: options.lldbDapPath }),
