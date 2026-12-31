@@ -153,3 +153,55 @@ it.each(["indigo", "dtuhid"] as const)(
     );
   },
 );
+
+it("keeps the replacement HID process usable while shutdown waits for all older processes", async () => {
+  const children: ReturnType<typeof spawn>[] = [];
+  const backend = new SimulatorInput(async () => () => {
+    const child = spawn(process.execPath, [
+      "-e",
+      `
+      require("node:readline").createInterface({input: process.stdin}).on("line", () => {
+        console.log("100 200 90");
+      });
+      process.stdin.on("end", () => {
+        console.log("closed");
+        setInterval(() => {}, 1000);
+      });
+    `,
+    ]);
+    children.push(child);
+    return child;
+  });
+  onTestFinished(async () => {
+    for (const child of children) child.kill();
+    await backend.close();
+  });
+  const screen = () => backend.screen(ios, undefined, AbortSignal.timeout(5000), false);
+  const expected = { width: 100, height: 200, rotation: 90 };
+  for (let i = 0; i < 2; i++) {
+    await expect(screen()).resolves.toEqual(expected);
+    backend.retainDevices([]);
+  }
+  await expect(screen()).resolves.toEqual(expected);
+  const [first, second, last] = children;
+  if (!first || !second || !last) throw new Error("Expected three processes");
+  const exited = (child: ReturnType<typeof spawn>) =>
+    new Promise<void>((resolve) => child.once("close", () => resolve()));
+  const firstExit = exited(first);
+  first.kill();
+  await firstExit;
+  await expect(screen()).resolves.toEqual(expected);
+  expect(children).toHaveLength(3);
+  let stopped = false;
+  const closed = backend.close().then(() => {
+    stopped = true;
+  });
+  const lastExit = exited(last);
+  last.kill();
+  await lastExit;
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect(stopped).toBe(false);
+  second.kill();
+  await closed;
+  expect(stopped).toBe(true);
+});
