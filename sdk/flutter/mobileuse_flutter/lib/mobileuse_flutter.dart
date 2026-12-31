@@ -59,6 +59,14 @@ abstract final class MobileUseFlutter {
 
 typedef _Node = wire.FlutterSnapshotNode;
 
+final class _Control {
+  _Control(this.node, this.visible);
+
+  final _Node node;
+  final Rect visible;
+  bool hasSemantics = false;
+}
+
 (String?, String?) _fieldData(Widget widget) {
   String? visibleText(bool obscure, TextEditingController? controller) =>
       obscure ? null : controller?.text;
@@ -117,14 +125,10 @@ void _readSemantics(_Node node, SemanticsData data) {
   final state = node.state;
   final flags = data.flagsCollection;
   final control = _ControlFlags(data);
-  final enabled = control.enabled;
-  final checked = control.checked;
-  final selected = control.selected;
-  final focused = control.focused;
-  if (enabled != null) state.enabled = enabled;
-  if (checked != null) state.checked = checked;
-  if (selected != null) state.selected = selected;
-  if (focused != null) state.focused = focused;
+  state.enabled = control.enabled ?? state.enabled;
+  state.checked = control.checked ?? state.checked;
+  state.selected = control.selected ?? state.selected;
+  state.focused = control.focused ?? state.focused;
   if (flags.isSlider && data.value.isNotEmpty) node.value = data.value;
   final scroll =
       data.hasAction(SemanticsAction.scrollUp) ||
@@ -173,16 +177,20 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
   final roots = <_Node>[];
   final elementIds = <int>{};
   final widgetSources = WidgetSources();
-  final boxes = <RenderObject, _Node>{};
-  final absorbers = <RenderObject, List<(RenderAbsorbPointer, _Node)>>{};
+  final boxes = <RenderObject, _Control>{};
+  final absorbers = <RenderObject, List<(RenderAbsorbPointer, _Control)>>{};
   final sources = <SemanticsNode>{};
-  final owners = <_Node>{};
   final checks = <(RenderBox, _Node, Rect)>[];
   final surfaces = <Rect>{};
-  var hasMounts = false;
-  final visibleById = <Rect>[Rect.zero];
+  Map<Offset, HitTestResult>? hits;
   var contents = 0;
-  bool visit(Element e, _Node? parent, Rect clip, bool hidden, _Node? control) {
+  bool visit(
+    Element e,
+    _Node? parent,
+    Rect clip,
+    bool hidden,
+    _Control? control,
+  ) {
     if (!elementIds.add(_elementIds[e] ??= _register(e))) {
       throw StateError('Duplicate Flutter element');
     }
@@ -219,7 +227,7 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
     final platformViewId = _platformViewId(r);
     final (value, hint) = _fieldData(w);
     final node = _Node(
-      id: visibleById.length,
+      id: elementIds.length,
       simpleName: name,
       className: 'flutter.$name',
       origin: 'flutter',
@@ -258,7 +266,6 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
             : wire.OffscreenDirection.right,
       );
     }
-    visibleById.add(visible);
     if (flat || parent == null) {
       roots.add(node);
     } else {
@@ -276,10 +283,9 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
         barrier ||
         control == null ||
         data?.flagsCollection.scopesRoute == true) {
-      control = node;
-    }
-    if (data != null &&
-        owners.contains(control) &&
+      control = _Control(node, visible);
+    } else if (data != null &&
+        control.hasSemantics &&
         (data.hasAction(SemanticsAction.tap) ||
             data.hasAction(SemanticsAction.longPress) ||
             data.hasAction(SemanticsAction.setText) ||
@@ -287,11 +293,11 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
             data.flagsCollection.isTextField ||
             _ControlFlags(data).checkable)) {
       // Independent boundaries can share a single local wrapper.
-      control = node;
+      control = _Control(node, visible);
     }
-    final target = control;
+    final target = control.node;
     if (data != null) {
-      owners.add(target);
+      control.hasSemantics = true;
       _readSemantics(target, data);
     }
     if (r is RenderSemanticsAnnotations) {
@@ -315,13 +321,13 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
     }
 
     if (r is RenderAbsorbPointer && r.absorbing && r.parent != null) {
-      (absorbers[r.parent!] ??= []).add((r, target));
+      (absorbers[r.parent!] ??= []).add((r, control));
     }
     if (r is RenderPointerListener || r is RenderSemanticsGestureHandler) {
-      boxes[r!] = target;
+      boxes[r!] = control;
     }
     if (laidOut && (local || barrier)) {
-      boxes[box] = node;
+      boxes[box] = control;
     }
     if (!visible.isEmpty &&
         (r is RenderPointerListener ||
@@ -332,7 +338,7 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
     final beforeChildren = contents;
     var localChild = false;
     e.visitChildren((child) {
-      localChild |= visit(child, node, clip, hidden, target);
+      localChild |= visit(child, node, clip, hidden, control);
     });
     if (separate) {
       // A viewport may expose scrolling on a synthetic node with no Element.
@@ -354,7 +360,7 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
         !hidden &&
         !visible.isEmpty) {
       checks.add((box, node, visible));
-      hasMounts |= platformViewId != null;
+      if (platformViewId != null) hits ??= {};
     }
     if (interactive || w is Text) contents++;
     if (local &&
@@ -378,30 +384,36 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
     );
     return elementIds.length;
   });
-  (_Node, bool)? blockerAt(RenderBox box, Offset point, HitTestResult hit) {
+  HitTestResult hitAt(Offset point) {
+    final cached = hits?[point];
+    if (cached != null) return cached;
+    final hit = HitTestResult();
+    binding.hitTestInView(hit, point, view.viewId);
+    hits?[point] = hit;
+    return hit;
+  }
+
+  (_Control, bool)? blockerAt(RenderBox box, Offset point) {
+    final hit = hitAt(point);
     if (hit.path.any((entry) => entry.target == box)) return null;
     final ancestors = <RenderObject>{};
     for (var p = box.parent; p != null; p = p.parent) {
       ancestors.add(p);
     }
-    _Node? blocker;
-    var inferred = false;
+    _Control? blocker;
     for (final entry in hit.path) {
       final object = entry.target;
       // An absorbing render object returns true without adding a hit entry.
       final candidates = absorbers[object];
       if (entry == hit.path.first && candidates != null) {
         for (final (absorber, owner) in candidates.reversed) {
-          if (!absorber.hasSize ||
-              !absorber.size.contains(absorber.globalToLocal(point))) {
-            continue;
+          if (absorber.hasSize &&
+              absorber.size.contains(absorber.globalToLocal(point))) {
+            return (owner, true);
           }
-          blocker = owner;
-          inferred = true;
-          break;
         }
       }
-      if (inferred || ancestors.contains(object)) break;
+      if (ancestors.contains(object)) break;
       // A translucent listener can join the path without stopping the hit.
       if (object is RenderProxyBoxWithHitTestBehavior &&
           object.behavior == HitTestBehavior.translucent &&
@@ -413,22 +425,11 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
       if (other == null) continue;
       if (object is RenderPointerListener ||
           object is RenderSemanticsGestureHandler) {
-        blocker = other;
-        break;
+        return (other, false);
       }
       blocker ??= other;
     }
-    return blocker == null ? null : (blocker, inferred);
-  }
-
-  final hits = <Offset, HitTestResult>{};
-  HitTestResult hitAt(Offset point) {
-    final cached = hits[point];
-    if (cached != null) return cached;
-    final hit = HitTestResult();
-    binding.hitTestInView(hit, point, view.viewId);
-    if (hasMounts) hits[point] = hit;
-    return hit;
+    return blocker == null ? null : (blocker, false);
   }
 
   Set<int> mountBlockers(RenderBox box, Rect mount) {
@@ -445,14 +446,12 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
     }
     for (var i = 0; i < pending.length; i++) {
       final area = pending[i];
-      final point = area.center;
-      final hit = blockerAt(box, point, hitAt(point));
-      if (hit == null) continue;
-      final id = hit.$1.id;
-      ids.add(id);
+      final blocker = blockerAt(box, area.center)?.$1;
+      if (blocker == null) continue;
+      ids.add(blocker.node.id);
 
       // A narrower blocker can hide the center of another touch surface.
-      final cut = area.intersect(visibleById[id]);
+      final cut = area.intersect(blocker.visible);
       if (cut.isEmpty || cut == area) continue;
       add(Rect.fromLTRB(area.left, area.top, area.right, cut.top));
       add(Rect.fromLTRB(area.left, cut.bottom, area.right, area.bottom));
@@ -463,15 +462,15 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
   }
 
   for (final (box, node, rect) in checks) {
-    final center = rect.center;
-    final result = blockerAt(box, center, hitAt(center));
+    final result = blockerAt(box, rect.center);
     if (node.flutter.platformViewId != null) {
       final ids = mountBlockers(box, rect)..remove(node.id);
       if (ids.isNotEmpty)
         node.touch = wire.TouchGeometry(blockerIds: ids.toList());
     }
     if (result == null) continue;
-    final (blocker, inferred) = result;
+    final (owner, inferred) = result;
+    final blocker = owner.node;
     if (identical(blocker, node)) continue;
     node.visibility = wire.NodeVisibilityBlocked(
       byId: blocker.id,
