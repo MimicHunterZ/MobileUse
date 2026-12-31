@@ -4,6 +4,12 @@ import MobileUse
 import MobileUseProtocol
 import Testing
 
+private extension FlutterSnapshot {
+    var roots: [RawNode] {
+        mapRoots { node, children in node.replacing(children: .some(children)) }
+    }
+}
+
 private func row(_ id: Int, parent: Int?) -> [String: Any] {
     var fields: [String: Any] = [
         "id": id,
@@ -122,6 +128,25 @@ func pendingSnapshotOnlyStopsWhenItsMountIsInvalidated(_ sameMount: Bool) async 
     let visible = try FlutterSnapshotDecoder.decode(from: data, includeHidden: false)
     #expect(visible.roots.first?.children?.map(\.id) == [4])
     #expect(visible.liveKeys.count == 4)
+}
+
+@Test func interleavedRootsKeepSiblingOrderAndPruneOnlyHiddenBranches() throws {
+    var hidden = row(3, parent: 1)
+    hidden["visibility"] = ["kind": "hidden"]
+    let rows = [
+        row(1, parent: nil), row(2, parent: nil), hidden, row(4, parent: 2),
+        row(5, parent: 1), row(6, parent: 3), row(7, parent: 2), row(8, parent: 1),
+    ]
+    let data = try payload(rows, disabled, elements(11, 22, 33, 44, 55, 66, 77, 88))
+    for includeHidden in [true, false] {
+        let snapshot = try FlutterSnapshotDecoder.decode(from: data, includeHidden: includeHidden)
+        let roots = snapshot.roots
+        #expect(roots.map(\.id) == [1, 2])
+        #expect(roots[0].children?.map(\.id) == (includeHidden ? [3, 5, 8] : [5, 8]))
+        #expect(roots[1].children?.map(\.id) == [4, 7])
+        #expect(roots[0].children?.first?.children?.first?.id == (includeHidden ? 6 : nil))
+        #expect(snapshot.liveKeys.count == 8)
+    }
 }
 
 @Test func elementKeysFollowReorderAndDistinguishIsolatesAndViews() throws {

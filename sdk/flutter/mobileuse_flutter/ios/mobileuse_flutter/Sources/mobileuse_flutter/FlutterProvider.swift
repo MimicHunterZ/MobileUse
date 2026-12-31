@@ -133,7 +133,6 @@ final class FlutterProvider: NodeProvider {
         }, decode: { (json: String) in
             try FlutterSnapshotDecoder.decode(from: Data(json.utf8), includeHidden: includeHidden)
         }, merge: { snapshot in
-            let roots = snapshot.roots
             guard ctx.isActive(), attachment.isCurrent, attachment.isolateId == snapshot.isolateId else {
                 throw CaptureError(.timeout, "Flutter host changed during capture")
             }
@@ -141,7 +140,7 @@ final class FlutterProvider: NodeProvider {
             ctx.registry.retainVirtualKeys(provider: self.id, host: host, localKeys: snapshot.liveKeys)
             // A forward reference needs only the local ID and the blocker's geometry.
             var nodes: [Int: (id: Int, bounds: Rect, clip: Rect?)] = [:]
-            var registerStack = Array(roots.reversed())
+            var registerStack = Array(snapshot.children[0, default: []].reversed())
             while let node = registerStack.popLast() {
                 try Task.checkCancellation()
                 let elementId = snapshot.elementIds[node.id - 1]
@@ -154,7 +153,7 @@ final class FlutterProvider: NodeProvider {
                     FlutterNodeHandle(attachment: attachment, sources: snapshot.sources, id: node.id)
                 }
                 nodes[node.id] = (assigned, node.bounds, node.flutter?.clipRect)
-                if let children = node.children, !children.isEmpty {
+                if let children = snapshot.children[node.id] {
                     registerStack.append(contentsOf: children.reversed())
                 }
             }
@@ -263,8 +262,7 @@ final class FlutterProvider: NodeProvider {
                 return converted
             }
 
-            let convertedRoots = try roots.map { try $0.mapSubtree(finishNode) }
-            ctx.setDeferredChildren(convertedRoots, for: hostId)
+            ctx.setDeferredChildren(try snapshot.mapRoots(finishNode), for: hostId)
         })
 
         return RawNode(
