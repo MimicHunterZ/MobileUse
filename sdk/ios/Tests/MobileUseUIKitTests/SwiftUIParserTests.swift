@@ -107,6 +107,18 @@ func brokenNamedPlaceholderCannotHideAnIncompatibleObjectConversion() throws {
     #expect(node.ios.textSource == "localizationKey")
 }
 
+@Test @MainActor
+func incompatibleLocalizedArgumentsUsePlainTextForTheWholeTemplate() {
+    let n = 52
+    let value = Double(n) / 2
+    let mismatch = Text("错误 \(n, specifier: "%@") / \(value, specifier: "%.1f")")
+    let missing = Text("两个 \(n, specifier: "%02d") \(n, specifier: "%4$d")")
+    let unknown = Text("未知 \(n, specifier: "%?")")
+    #expect(SwiftUIReflection.string(mismatch) == "错误 52 / 26.0")
+    #expect(SwiftUIReflection.string(missing) == "两个 52 %4$d")
+    #expect(SwiftUIReflection.string(unknown) == "未知 %?")
+}
+
 private struct SystemScrollView {}
 
 private struct PlatformViewRepresentableAdaptor<Content> {

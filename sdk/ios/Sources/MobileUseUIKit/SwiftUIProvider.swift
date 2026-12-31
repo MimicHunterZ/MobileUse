@@ -551,22 +551,28 @@ enum SwiftUIReflection {
         }
     }
 
-    private struct FormatPlaceholder {
-        let range: Range<String.Index>
-        let argIndex: Int
-        let conversion: Character
+    private static func isCompatible(conversion: Character, argument: ResolvedFormatArg) -> Bool {
+        if conversion == "#" { return true }
+        switch argument {
+        case .string: return conversion == "@"
+        case .signedInt: return "diuoxX".contains(conversion)
+        case .unsignedInt: return "uoxX".contains(conversion)
+        case .floating: return "fFeEgGaA".contains(conversion)
+        }
     }
 
-    private static func parseFormatPlaceholders(in template: String) -> [FormatPlaceholder]? {
+    private static func formatLocalized(_ template: String, arguments: [ResolvedFormatArg]) -> String {
         func digit(_ c: Character) -> Bool { c.isASCII && c.isNumber }
-        var result: [FormatPlaceholder] = []
         var nextSequential = 0
         var rest = template[...]
+        var compatible = true
+        var plain = ""
         while let start = rest.firstIndex(of: "%") {
+            plain.append(contentsOf: rest[..<start])
             rest = rest[start...].dropFirst()
             if rest.first == "%" {
                 rest.removeFirst()
-                result.append(FormatPlaceholder(range: start..<rest.startIndex, argIndex: -1, conversion: "%"))
+                plain.append("%")
                 continue
             }
 
@@ -584,58 +590,31 @@ enum SwiftUIReflection {
             if rest.starts(with: "#@") {
                 // A missing terminator must not consume the @ of the next conversion.
                 let name = rest.dropFirst(2).prefix { $0 != "@" && $0 != "%" }
-                guard !name.isEmpty, rest[name.endIndex...].first == "@" else { return nil }
+                guard !name.isEmpty, rest[name.endIndex...].first == "@" else { return template }
                 rest = rest[name.endIndex...].dropFirst()
                 conversion = "#"
             } else {
                 rest = rest.drop(while: { "-+ #0'".contains($0) }).drop(while: digit)
                 if rest.first == "." { rest = rest.dropFirst().drop(while: digit) }
                 rest = rest.drop(while: { "hlqjzZtL".contains($0) })
-                guard let verb = rest.popFirst(), "@diouxXfFeEgGaAcC".contains(verb) else { return nil }
+                guard let verb = rest.popFirst(), "@diouxXfFeEgGaAcC".contains(verb) else { return template }
                 conversion = verb
             }
-            result.append(FormatPlaceholder(range: start..<rest.startIndex, argIndex: index, conversion: conversion))
+            if arguments.indices.contains(index) {
+                let argument = arguments[index]
+                compatible = compatible && isCompatible(conversion: conversion, argument: argument)
+                plain.append(argument.textValue)
+            } else {
+                compatible = false
+                plain.append(contentsOf: template[start..<rest.startIndex])
+            }
         }
-        return result
-    }
-
-    private static func isCompatible(conversion: Character, argument: ResolvedFormatArg) -> Bool {
-        if conversion == "#" { return true }
-        switch argument {
-        case .string: return conversion == "@"
-        case .signedInt: return "diuoxX".contains(conversion)
-        case .unsignedInt: return "uoxX".contains(conversion)
-        case .floating: return "fFeEgGaA".contains(conversion)
-        }
-    }
-
-    private static func formatLocalized(_ template: String, arguments: [ResolvedFormatArg]) -> String {
-        guard let placeholders = parseFormatPlaceholders(in: template) else {
-            return template
-        }
-        let allCompatible = placeholders.allSatisfy { placeholder in
-            if placeholder.conversion == "%" { return true }
-            guard arguments.indices.contains(placeholder.argIndex) else { return false }
-            return isCompatible(conversion: placeholder.conversion, argument: arguments[placeholder.argIndex])
-        }
-        if allCompatible {
+        // The translated format can reorder or omit arguments. Never pass a mismatched list to C varargs.
+        if compatible {
             return String(format: template, locale: .current, arguments: arguments.map(\.cVarArg))
         }
-        var output = ""
-        var cursor = template.startIndex
-        for placeholder in placeholders {
-            output.append(contentsOf: template[cursor..<placeholder.range.lowerBound])
-            if placeholder.conversion == "%" {
-                output.append("%")
-            } else if arguments.indices.contains(placeholder.argIndex) {
-                output.append(arguments[placeholder.argIndex].textValue)
-            } else {
-                output.append(contentsOf: template[placeholder.range])
-            }
-            cursor = placeholder.range.upperBound
-        }
-        output.append(contentsOf: template[cursor..<template.endIndex])
-        return output
+        plain.append(contentsOf: rest)
+        return plain
     }
 
     static func isCoordinateSpaceTagElement(_ element: Any) -> Bool {
