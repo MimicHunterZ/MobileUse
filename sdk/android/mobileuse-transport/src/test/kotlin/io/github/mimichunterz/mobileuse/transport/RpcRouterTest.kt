@@ -60,7 +60,7 @@ class RpcRouterTest {
         fun descriptors() = router.modules
 
         suspend fun dispatchEncoded(request: RpcRequest): ByteArray =
-            router.dispatchEncoded(request, state.prepare(request, null))
+            router.dispatchEncoded(state.prepare(request, null))
 
         suspend fun dispatch(request: RpcRequest): RpcResponse {
             val response = assertIs<RpcResponse>(GeneratedWireCodec.decodeMessage(dispatchEncoded(request)))
@@ -384,6 +384,42 @@ class RpcRouterTest {
         }
         assertEquals(ErrorCode.TIMEOUT, assertIs<RpcErrorResponse>(first.await()).error.code)
         router.close()
+    }
+
+    @Test
+    fun locateUsesBindingsFromArrivalEvenWhenDispatchedAfterTheNextCapture() = runBlocking {
+        val target = Any()
+        val state = SessionState()
+        val router = RpcRouter(
+            StubUiService(
+                onGetTree = { _, ctx ->
+                    val id = ctx.registry.idFor(target)
+                    UiGetTreeResult(ScreenInfo(100, 200, ScreenUnit.PX, 1.0, 0), roots = emptyList(), maxLocalId = id)
+                },
+                onLocate = { query, ctx ->
+                    ctx.registry.requireKnown(query.localId)
+                    check(ctx.registry.resolve(query.localId) === target)
+                    LocationUnavailable("known")
+                },
+            ),
+            null,
+            StubFlutterEvalService(),
+        )
+        val refresh = decodeRequest("capture", ProtocolMethods.UI_GET_TREE)
+        val capture = state.prepare(refresh, null)
+        val lookup = locateRequest("before")
+        val before = state.prepare(lookup, null)
+        val release = decodeRequest("release", ProtocolMethods.RUNTIME_FLUTTER_RELEASE, """{"pinId":"pin_1"}""")
+        val released = router.dispatchEncoded(state.prepare(release, null))
+        assertIs<RpcSuccessResponse>(GeneratedWireCodec.decodeMessage(released))
+        assertIs<RpcSuccessResponse>(GeneratedWireCodec.decodeMessage(router.dispatchEncoded(capture)))
+
+        val stale = assertIs<RpcErrorResponse>(GeneratedWireCodec.decodeMessage(router.dispatchEncoded(before)))
+        assertEquals(ErrorCode.STALE_REF, stale.error.code)
+        val after = locateRequest("after")
+        val fresh = router.dispatchEncoded(state.prepare(after, null))
+        assertIs<RpcSuccessResponse>(GeneratedWireCodec.decodeMessage(fresh))
+        state.clear()
     }
 
     @Test

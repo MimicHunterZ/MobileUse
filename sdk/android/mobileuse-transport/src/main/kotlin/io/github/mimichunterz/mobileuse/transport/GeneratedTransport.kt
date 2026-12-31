@@ -1392,96 +1392,95 @@ internal object GeneratedDispatcher {
     }
 
     internal suspend fun dispatchEncoded(
-        request: RpcRequest,
-        prepared: PreparedCall?,
+        prepared: PreparedCall,
         callerActive: () -> Boolean,
         perfCtx: PerformanceContext?,
         uiService: UiService,
         evalService: EvalService?,
         flutterEvalService: FlutterEvalService?,
         inputService: InputService?,
-    ): ByteArray = when (request.method) {
-        ProtocolMethods.UI_GET_TREE -> {
-            ensureRequestActive(callerActive)
-            val params = prepared?.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid tree request")
+    ): ByteArray {
+        val request = prepared.request
+        return when (request.method) {
+            ProtocolMethods.UI_GET_TREE -> {
+                ensureRequestActive(callerActive)
+                val params = prepared.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid tree request")
             if (!prepared.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")
-            val result: UiGetTreeResult = uiService.getTree(params, RequestContext(prepared.registry, callerActive, perfCtx))
-            val estimated = prepared.registry.currentSize.toLong() * 280L
-            val capacity = minOf(maxOf(65536L, estimated), ProtocolConstants.MAX_FRAME_BYTES.toLong()).toInt()
-            val encodeStart = if (perfCtx != null) System.nanoTime() else 0L
-            val bytes = GeneratedWireCodec.encodeRpcSuccessResponse(
-                id = request.id,
-                result = result,
-                capacity = capacity,
-                checkCancelled = { ensureRequestActive(callerActive) },
-            )
-            if (perfCtx != null) {
-                perfCtx.recordEncode(
-                    durationNs = System.nanoTime() - encodeStart,
-                    frameBytes = bytes.size + 4,
+                val result: UiGetTreeResult = uiService.getTree(params, RequestContext(prepared.registry, callerActive, perfCtx))
+                val estimated = prepared.registry.currentSize.toLong() * 280L
+                val capacity = minOf(maxOf(65536L, estimated), ProtocolConstants.MAX_FRAME_BYTES.toLong()).toInt()
+                val encodeStart = if (perfCtx != null) System.nanoTime() else 0L
+                val bytes = GeneratedWireCodec.encodeRpcSuccessResponse(
+                    id = request.id,
+                    result = result,
+                    capacity = capacity,
+                    checkCancelled = { ensureRequestActive(callerActive) },
                 )
+                if (perfCtx != null) {
+                    perfCtx.recordEncode(
+                        durationNs = System.nanoTime() - encodeStart,
+                        frameBytes = bytes.size + 4,
+                    )
+                }
+                ensureRequestActive(callerActive)
+                bytes
             }
-            ensureRequestActive(callerActive)
-            bytes
-        }
-        ProtocolMethods.UI_LOCATE -> {
-            val params = request.decode(GeneratedWireCodec::decodeUiLocateParams) {
-                MobileUseException(ErrorCode.INVALID_ARGS, "Invalid locate request")
+            ProtocolMethods.UI_LOCATE -> {
+                val params = request.decode(GeneratedWireCodec::decodeUiLocateParams) {
+                    MobileUseException(ErrorCode.INVALID_ARGS, "Invalid locate request")
+                }
+                val result: UiLocateResult = uiService.locate(params, RequestContext(prepared.registry, callerActive, perfCtx))
+                GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))
             }
-            if (prepared == null) throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
-            val result: UiLocateResult = uiService.locate(params, RequestContext(prepared.registry, callerActive, perfCtx))
-            GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))
-        }
-        ProtocolMethods.RUNTIME_EVAL -> {
-            val service = evalService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'runtime' is not registered")
-            val params = request.decode(GeneratedWireCodec::decodeAndroidEvalParams) {
-                MobileUseException(ErrorCode.INVALID_ARGS, "Invalid eval request", EvalErrorData(execution = EvalExecution.NOT_STARTED))
+            ProtocolMethods.RUNTIME_EVAL -> {
+                val service = evalService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'runtime' is not registered")
+                val params = request.decode(GeneratedWireCodec::decodeAndroidEvalParams) {
+                    MobileUseException(ErrorCode.INVALID_ARGS, "Invalid eval request", EvalErrorData(execution = EvalExecution.NOT_STARTED))
+                }
+                val result: EvalValue = service.evaluate(params, EvalRequestContext(prepared.registry, prepared.objects, callerActive, perfCtx))
+                GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))
             }
-            if (prepared == null) throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
-            val result: EvalValue = service.evaluate(params, EvalRequestContext(prepared.registry, prepared.objects, callerActive, perfCtx))
-            GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))
-        }
-        ProtocolMethods.RUNTIME_FLUTTER_RESOLVE -> {
-            val service = flutterEvalService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'runtime' is not registered")
-            val params = request.decode(GeneratedWireCodec::decodeFlutterEvalResolveRpcParams) {
-                MobileUseException(ErrorCode.INVALID_ARGS, "Invalid Flutter eval resolve request")
+            ProtocolMethods.RUNTIME_FLUTTER_RESOLVE -> {
+                val service = flutterEvalService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'runtime' is not registered")
+                val params = request.decode(GeneratedWireCodec::decodeFlutterEvalResolveRpcParams) {
+                    MobileUseException(ErrorCode.INVALID_ARGS, "Invalid Flutter eval resolve request")
+                }
+                val result: FlutterEvalResolveResult = prepared.resolveFlutter(service, params, callerActive)
+                GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))
             }
-            if (prepared == null) throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
-            val result: FlutterEvalResolveResult = prepared.resolveFlutter(service, params, callerActive)
-            GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))
-        }
-        ProtocolMethods.RUNTIME_FLUTTER_RELEASE -> {
-            val service = flutterEvalService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'runtime' is not registered")
-            val params = request.decode(GeneratedWireCodec::decodeEvalReleaseParams) {
-                MobileUseException(ErrorCode.INVALID_ARGS, "Invalid Flutter eval release request")
+            ProtocolMethods.RUNTIME_FLUTTER_RELEASE -> {
+                val service = flutterEvalService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'runtime' is not registered")
+                val params = request.decode(GeneratedWireCodec::decodeEvalReleaseParams) {
+                    MobileUseException(ErrorCode.INVALID_ARGS, "Invalid Flutter eval release request")
+                }
+                val result: EvalReleaseResult = service.flutterRelease(params, callerActive)
+                GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))
             }
-            val result: EvalReleaseResult = service.flutterRelease(params, callerActive)
-            GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))
-        }
-        ProtocolMethods.INPUT_TYPE -> {
-            val service = inputService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'input' is not registered")
-            val params = request.decode(GeneratedWireCodec::decodeInputTypeParams) {
-                InputEditException(ErrorCode.INVALID_ARGS, "Invalid editor request", InputEditErrorData(delivery = InputEditFailure.NOT_SENT))
+            ProtocolMethods.INPUT_TYPE -> {
+                val service = inputService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'input' is not registered")
+                val params = request.decode(GeneratedWireCodec::decodeInputTypeParams) {
+                    InputEditException(ErrorCode.INVALID_ARGS, "Invalid editor request", InputEditErrorData(delivery = InputEditFailure.NOT_SENT))
+                }
+                val result: InputEditResult = service.type(params, callerActive)
+                GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))
             }
-            val result: InputEditResult = service.type(params, callerActive)
-            GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))
-        }
-        ProtocolMethods.INPUT_FILL -> {
-            val service = inputService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'input' is not registered")
-            val params = request.decode(GeneratedWireCodec::decodeInputFillParams) {
-                InputEditException(ErrorCode.INVALID_ARGS, "Invalid editor request", InputEditErrorData(delivery = InputEditFailure.NOT_SENT))
+            ProtocolMethods.INPUT_FILL -> {
+                val service = inputService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'input' is not registered")
+                val params = request.decode(GeneratedWireCodec::decodeInputFillParams) {
+                    InputEditException(ErrorCode.INVALID_ARGS, "Invalid editor request", InputEditErrorData(delivery = InputEditFailure.NOT_SENT))
+                }
+                val result: InputEditResult = service.fill(params, callerActive)
+                GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))
             }
-            val result: InputEditResult = service.fill(params, callerActive)
-            GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))
-        }
-        ProtocolMethods.INPUT_PERFORM_EDITOR_ACTION -> {
-            val service = inputService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'input' is not registered")
-            val params = request.decode(GeneratedWireCodec::decodeInputPerformEditorActionParams) {
-                InputEditException(ErrorCode.INVALID_ARGS, "Invalid editor request", InputEditErrorData(delivery = InputEditFailure.NOT_SENT))
+            ProtocolMethods.INPUT_PERFORM_EDITOR_ACTION -> {
+                val service = inputService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'input' is not registered")
+                val params = request.decode(GeneratedWireCodec::decodeInputPerformEditorActionParams) {
+                    InputEditException(ErrorCode.INVALID_ARGS, "Invalid editor request", InputEditErrorData(delivery = InputEditFailure.NOT_SENT))
+                }
+                val result: InputEditResult = service.performEditorAction(params, callerActive)
+                GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))
             }
-            val result: InputEditResult = service.performEditorAction(params, callerActive)
-            GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))
+            else -> throw MobileUseException(ErrorCode.UNSUPPORTED, "Unsupported method: ${request.method}")
         }
-        else -> throw MobileUseException(ErrorCode.UNSUPPORTED, "Unsupported method: ${request.method}")
     }
 }

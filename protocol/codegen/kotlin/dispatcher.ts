@@ -14,28 +14,17 @@ function formatKotlinErrorData(data: RpcErrorDataPlan): string {
   return `${data.typeName}(${args})`;
 }
 
-function emitKotlinServiceCall(m: RpcMethodPlan<"android">, target: string): string[] {
-  const result = `            val result: ${m.resultType} =`;
-  const requireSession =
-    '            if (prepared == null) throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")';
+function serviceCall(m: RpcMethodPlan<"android">, target: string): string {
+  const method = `${target}.${m.serviceHandler}`;
   switch (m.dispatchKind) {
     case "prepared":
-      return [
-        requireSession,
-        `${result} prepared.${m.serviceHandler}(${target}, params, callerActive)`,
-      ];
+      return `prepared.${m.serviceHandler}(${target}, params, callerActive)`;
     case "callerActive":
-      return [`${result} ${target}.${m.serviceHandler}(params, callerActive)`];
+      return `${method}(params, callerActive)`;
     case "request":
-      return [
-        requireSession,
-        `${result} ${target}.${m.serviceHandler}(params, RequestContext(prepared.registry, callerActive, perfCtx))`,
-      ];
+      return `${method}(params, RequestContext(prepared.registry, callerActive, perfCtx))`;
     case "eval":
-      return [
-        requireSession,
-        `${result} ${target}.${m.serviceHandler}(params, EvalRequestContext(prepared.registry, prepared.objects, callerActive, perfCtx))`,
-      ];
+      return `${method}(params, EvalRequestContext(prepared.registry, prepared.objects, callerActive, perfCtx))`;
   }
 }
 
@@ -104,40 +93,41 @@ export function emitKotlinDispatcher(
     "    }",
     "",
     "    internal suspend fun dispatchEncoded(",
-    "        request: RpcRequest,",
-    "        prepared: PreparedCall?,",
+    "        prepared: PreparedCall,",
     "        callerActive: () -> Boolean,",
     "        perfCtx: PerformanceContext?,",
     ...serviceParams,
-    "    ): ByteArray = when (request.method) {",
+    "    ): ByteArray {",
+    "        val request = prepared.request",
+    "        return when (request.method) {",
   );
 
   for (const mod of modules) {
     for (const m of mod.methods) {
-      lines.push(`        ProtocolMethods.${m.methodConst} -> {`);
+      lines.push(`            ProtocolMethods.${m.methodConst} -> {`);
       if (m.streaming) {
         lines.push(
-          "            ensureRequestActive(callerActive)",
-          `            val params = prepared?.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)})`,
+          "                ensureRequestActive(callerActive)",
+          `                val params = prepared.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)})`,
           '            if (!prepared.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")',
-          `            val result: ${m.resultType} = ${m.service.serviceName}.${m.serviceHandler}(params, RequestContext(prepared.registry, callerActive, perfCtx))`,
-          "            val estimated = prepared.registry.currentSize.toLong() * 280L",
-          "            val capacity = minOf(maxOf(65536L, estimated), ProtocolConstants.MAX_FRAME_BYTES.toLong()).toInt()",
-          "            val encodeStart = if (perfCtx != null) System.nanoTime() else 0L",
-          "            val bytes = GeneratedWireCodec.encodeRpcSuccessResponse(",
-          "                id = request.id,",
-          "                result = result,",
-          "                capacity = capacity,",
-          "                checkCancelled = { ensureRequestActive(callerActive) },",
-          "            )",
-          "            if (perfCtx != null) {",
-          "                perfCtx.recordEncode(",
-          "                    durationNs = System.nanoTime() - encodeStart,",
-          "                    frameBytes = bytes.size + 4,",
+          `                val result: ${m.resultType} = ${m.service.serviceName}.${m.serviceHandler}(params, RequestContext(prepared.registry, callerActive, perfCtx))`,
+          "                val estimated = prepared.registry.currentSize.toLong() * 280L",
+          "                val capacity = minOf(maxOf(65536L, estimated), ProtocolConstants.MAX_FRAME_BYTES.toLong()).toInt()",
+          "                val encodeStart = if (perfCtx != null) System.nanoTime() else 0L",
+          "                val bytes = GeneratedWireCodec.encodeRpcSuccessResponse(",
+          "                    id = request.id,",
+          "                    result = result,",
+          "                    capacity = capacity,",
+          "                    checkCancelled = { ensureRequestActive(callerActive) },",
           "                )",
-          "            }",
-          "            ensureRequestActive(callerActive)",
-          "            bytes",
+          "                if (perfCtx != null) {",
+          "                    perfCtx.recordEncode(",
+          "                        durationNs = System.nanoTime() - encodeStart,",
+          "                        frameBytes = bytes.size + 4,",
+          "                    )",
+          "                }",
+          "                ensureRequestActive(callerActive)",
+          "                bytes",
         );
       } else {
         const errorDataArg = m.invalidArgsErrorData
@@ -146,22 +136,23 @@ export function emitKotlinDispatcher(
         const target = m.service.optional ? "service" : m.service.serviceName;
         if (m.service.optional) {
           lines.push(
-            `            val service = ${m.service.serviceName} ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module '${mod.name}' is not registered")`,
+            `                val service = ${m.service.serviceName} ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module '${mod.name}' is not registered")`,
           );
         }
         lines.push(
-          `            val params = request.decode(GeneratedWireCodec::decode${m.paramsType}) {`,
-          `                ${invalidArgsException(m)}(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)}${errorDataArg})`,
-          "            }",
-          ...emitKotlinServiceCall(m, target),
-          "            GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))",
+          `                val params = request.decode(GeneratedWireCodec::decode${m.paramsType}) {`,
+          `                    ${invalidArgsException(m)}(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)}${errorDataArg})`,
+          "                }",
+          `                val result: ${m.resultType} = ${serviceCall(m, target)}`,
+          "                GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))",
         );
       }
-      lines.push("        }");
+      lines.push("            }");
     }
   }
   lines.push(
-    `        else -> throw MobileUseException(ErrorCode.UNSUPPORTED, "Unsupported method: \${request.method}")`,
+    `            else -> throw MobileUseException(ErrorCode.UNSUPPORTED, "Unsupported method: \${request.method}")`,
+    "        }",
     "    }",
     "}",
   );
