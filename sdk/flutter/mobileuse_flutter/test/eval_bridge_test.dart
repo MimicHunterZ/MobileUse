@@ -58,6 +58,26 @@ void main() {
     expect(map, isEmpty);
   });
 
+  test('map key and value can recurse without consuming sibling entries', () {
+    final root = <Object?, Object?>{};
+    final shared = <Object?>[1, 2];
+    root[shared] = [root];
+    root['again'] = shared;
+    root[root] = {'leaf': false};
+    final result = jsonDecode(encodeEvalValue(root));
+    final handle = result['handles'].single;
+    final entries = result['value'];
+    expect(MobileUseEvalBridge.getSessionObject(handle), same(root));
+    expect(entries[0][0], [1, 2]);
+    expect(entries[0][1][0]['handle'], handle);
+    expect(entries[1], [
+      'again',
+      [1, 2],
+    ]);
+    expect(entries[2][0]['handle'], handle);
+    expect(entries[2][1], {'leaf': false});
+  });
+
   test(
     'rejects malformed extension params without consuming the prepared body',
     () async {
