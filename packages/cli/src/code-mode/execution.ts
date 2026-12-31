@@ -43,6 +43,13 @@ function inputReceipt({ ui, ...receipt }: InputResult) {
   return { ...receipt, ui: { kind: ui.kind, snapshotId: ui.snapshotId } };
 }
 
+export function attachCallSite(error: RpcProtocolError, site: Error): RpcProtocolError {
+  if (site.stack) {
+    error.stack = site.stack.replace(/^Error/, () => `${error.name}: ${error.message}`);
+  }
+  return error;
+}
+
 export interface CallControl {
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
@@ -144,9 +151,7 @@ export class Execution {
         const Failure = cause instanceof RpcRemoteError ? RpcRemoteError : RpcProtocolError;
         const error = new Failure(code, rpc.message, details, { cause });
         this.failures.set(error, { code, json });
-        if (site.stack)
-          error.stack = site.stack.replace(/^Error/, () => `${error.name}: ${error.message}`);
-        throw error;
+        throw attachCallSite(error, site);
       }
     });
   }

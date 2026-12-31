@@ -401,13 +401,18 @@ it("serializes full snapshot nested trees alongside flat node references in the 
     const node = s.find({ className: "LinearLayout" })[0]
     const matches = s.find({ className: "TextView" })
     const live = await mobileuse.find({ text: "Hello" })
-    return { s, rawTree: s.tree, root, node, matches, live }
+    const frozen = [s.tree, root, node, matches[0]].every(value =>
+      Object.isFrozen(value) && (!value.children || Object.isFrozen(value.children)))
+    const sameNode = root.children[0] === node && matches[0].parent === node
+    return { s, rawTree: s.tree, root, node, matches, live, frozen, sameNode }
   `;
 
   const result = await runCli(["run", script], { paths, env: {} });
   expect(result.exitCode, result.stdout).toBe(0);
   const data = JSON.parse(result.stdout).data;
 
+  expect(data.frozen).toBe(true);
+  expect(data.sameNode).toBe(true);
   // s and s.tree preserve original nested structure without injected ref/parent
   expect(data.s.tree).toEqual(roots);
   expect(data.rawTree).toEqual(roots);
@@ -948,6 +953,32 @@ it("waitFor cancels in-flight captures and stops immediately when AbortSignal ab
   expect(JSON.parse(midFlight.stdout).data).toBe("user stop");
   expect(captures).toBe(1);
   expect(cancelledInDaemon).toBe(true);
+});
+
+it("keeps the exact abort reason between polls and during an async callback", async () => {
+  const { paths, requests } = await listen((_, req) =>
+    req.method === DaemonMethod.CLI_HELLO ? hello : makeTreeResult([makeNode(1)]),
+  );
+  const script = `
+    const outcomes = []
+    for (const asyncCallback of [false, true]) {
+      const controller = new AbortController()
+      const reason = { asyncCallback }
+      try {
+        await mobileuse.waitFor(() => {
+          setTimeout(() => controller.abort(reason), 10)
+          return asyncCallback ? new Promise(() => {}) : false
+        }, { signal: controller.signal, interval: "5s", timeout: "2s" })
+      } catch (error) {
+        outcomes.push(error === reason)
+      }
+    }
+    return outcomes
+  `;
+  const result = await runCli(["run", script], { paths, env: {} });
+  expect(result.exitCode, result.stdout).toBe(0);
+  expect(JSON.parse(result.stdout).data).toEqual([true, true]);
+  expect(requests.filter((r) => r.method === DaemonMethod.TREE_GET)).toHaveLength(2);
 });
 
 it("integrates with real daemon: local queries publish no files or refs, tap+waitFor updates baseline", async () => {

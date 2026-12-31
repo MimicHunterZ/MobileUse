@@ -68,54 +68,34 @@ export class ParseArgvError extends RpcProtocolError {
   }
 }
 
-interface CommandShape {
-  words: string[];
-  maxArgs: number;
-  options: readonly Token[];
-  usages: readonly { args: Usage["args"]; options: readonly Token[] }[];
-}
-
-const shapes = new Map<Path, CommandShape>();
 const groups = new Map<string, string[]>();
-for (const path of Object.keys(commands) as Path[]) {
-  const spec = commands[path];
-  const words = path.split(" ");
-  const [group, subcommand] = words;
-  if (group && subcommand) groups.set(group, [...(groups.get(group) ?? []), subcommand]);
-  shapes.set(path, {
-    words,
-    maxArgs: Math.max(...spec.usages.map((usage) => usage.args.length)),
-    options: commandOptions(spec),
-    usages: spec.usages.map(({ args, options }) => ({
-      args,
-      options: [...spec.options, ...options],
-    })),
-  });
-}
-
-function isCommandGroup(path: string): path is CommandGroup {
-  return groups.has(path);
-}
-
-function commandShape(path: ParsedArgs["path"]) {
-  return path && !isCommandGroup(path) ? shapes.get(path) : undefined;
-}
-
 const tokens = new Map<string, Token>();
 function register(option: Token) {
   tokens.set(`--${option.name}`, option);
   if ("alias" in option) tokens.set(option.alias, option);
 }
 for (const option of queryOptions) register(option);
-for (const shape of shapes.values()) for (const option of shape.options) register(option);
+for (const spec of Object.values(commands)) {
+  const [group, subcommand] = spec.output.result.split(" ");
+  if (group && subcommand) groups.set(group, [...(groups.get(group) ?? []), subcommand]);
+  for (const option of commandOptions(spec)) register(option);
+}
 
-function commandPath(positionals: readonly string[]) {
-  for (const [path, shape] of shapes) {
-    if (shape.words.every((word, index) => positionals[index] === word)) return path;
-  }
-  const [first] = positionals;
-  if (positionals.length === 1 && first && isCommandGroup(first)) return first;
-  return undefined;
+function isCommand(path: string | undefined): path is Path {
+  return path !== undefined && Object.hasOwn(commands, path);
+}
+
+function isCommandGroup(path: string): path is CommandGroup {
+  return groups.has(path);
+}
+
+function commandPath([first, second]: readonly string[]) {
+  if (!first || first.includes(" ")) return;
+  if (isCommand(first)) return first;
+  if (!isCommandGroup(first)) return;
+  if (second === undefined) return first;
+  const path = `${first} ${second}`;
+  return isCommand(path) ? path : undefined;
 }
 
 function optionName(token: string) {
@@ -199,8 +179,8 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
     }
     throw new ParseArgvError(`Unknown command: ${command}`, command);
   }
-  const shape = commandShape(path);
-  const allowed = [...queryOptions, ...(shape?.options ?? [prettyOption])];
+  const spec = isCommand(path) ? commands[path] : undefined;
+  const allowed = [...queryOptions, ...(spec ? commandOptions(spec) : [prettyOption])];
   for (const [key, name] of repeated) {
     if (!allowed.some((option) => option.name === key && "multiple" in option && option.multiple))
       throw invalidArgs(`Repeated option: ${name}`);
@@ -209,8 +189,9 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
     if (!allowed.some((option) => option.name === name))
       throw invalidArgs(`Invalid ${path ?? "global"} option --${name}`);
   }
-  if (shape) {
-    const extra = positionals[shape.words.length + shape.maxArgs];
+  if (spec) {
+    const maxArgs = Math.max(...spec.usages.map((usage) => usage.args.length));
+    const extra = positionals[spec.output.result.split(" ").length + maxArgs];
     if (extra !== undefined) throw invalidArgs(`Unexpected argument: ${extra}`);
   }
   return { path, flags: { values, booleans }, positionals };
@@ -222,10 +203,11 @@ function parseValue(type: ValueType, raw: string) {
 }
 
 function matchUsage(
-  shape: CommandShape,
+  spec: Spec,
   operands: readonly string[],
 ): { operands: readonly unknown[]; options: readonly Token[] } | undefined {
-  for (const { args, options } of shape.usages) {
+  for (const usage of spec.usages) {
+    const args: Usage["args"] = usage.args;
     if (operands.length > args.length) continue;
     const parsed: unknown[] = [];
     let required = args.filter((arg) => !arg.optional).length;
@@ -242,7 +224,8 @@ function matchUsage(
       parsed.push(value);
       if (!arg.optional) required--;
     }
-    if (parsed.length === args.length) return { operands: parsed, options };
+    if (parsed.length === args.length)
+      return { operands: parsed, options: [...spec.options, ...usage.options] };
   }
   return undefined;
 }
@@ -272,13 +255,12 @@ export function commandArgs(
   env: Record<string, string | undefined>,
 ): CommandArgs {
   const { path, flags } = args;
-  const shape = commandShape(path);
-  if (!shape)
+  if (!isCommand(path))
     throw new RpcProtocolError(
       "INVALID_ARGS",
       path ? `Expected a ${path} subcommand` : "Expected a command path",
     );
-  const usage = matchUsage(shape, args.positionals.slice(shape.words.length));
+  const usage = matchUsage(commands[path], args.positionals.slice(path.split(" ").length));
   if (!usage) throw new RpcProtocolError("INVALID_ARGS", `Invalid arguments for ${path}`);
   const { options, operands } = usage;
   for (const name of [...Object.keys(flags.values), ...flags.booleans]) {
@@ -315,12 +297,16 @@ export function commandArgs(
   }
   const timeoutMs = commandTimeoutMs(values.timeout);
   if (path !== "run") delete values.timeout;
+  // The selected usage and its option parsers establish the types indexed by path.
   return { path, operands, values, timeoutMs } as CommandArgs;
 }
 
 export type ScriptOptions = readonly (Record<string, unknown> | undefined)[];
 
-export function scriptOptions(path: string, parameters: readonly unknown[]) {
+export function scriptOptions(
+  path: string,
+  parameters: readonly unknown[],
+): Record<string, unknown> {
   if (parameters.length > 1)
     throw new RpcProtocolError("INVALID_ARGS", `Unexpected argument for ${path}`);
   const [options = {}] = parameters;
@@ -349,6 +335,7 @@ export function scriptArgs(
   const values: ParsedFlags["values"] = defaults ? { timeout: defaults.timeout } : {};
   const booleans = new Set<BoolFlagName>();
   const positionals = [path, ...operands];
+  const available = commandOptions(commands[path]);
   if (path === "tree" || commands[path].output.format === "input") values.format = "json";
   if (path === "tree") booleans.add("full");
   for (const [name, value] of Object.entries(options)) {
@@ -366,7 +353,7 @@ export function scriptArgs(
       positionals.push(value);
       continue;
     }
-    const option = shapes.get(path)?.options.find((item) => {
+    const option = available.find((item) => {
       if (path === "find" && item.name === "class") return name === "className";
       if (path === "find" && item.name === "id") return name === "testId";
       return item.name === name;
@@ -380,12 +367,10 @@ export function scriptArgs(
       )
         throw new RpcProtocolError("INVALID_ARGS", `Invalid ${path} option ${name}`);
       values[option.name] = entries.map(String);
-    } else if (option?.kind === "value" && typeof value === "string") {
-      values[option.name] = value;
     } else if (
       option?.kind === "value" &&
-      typeof value === "number" &&
-      ("unit" in option.value || option.name === "distance")
+      (typeof value === "string" ||
+        (typeof value === "number" && ("unit" in option.value || option.name === "distance")))
     ) {
       values[option.name] = String(value);
     } else if (option?.kind === "flag" && typeof value === "boolean") {

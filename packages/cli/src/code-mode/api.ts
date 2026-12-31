@@ -16,8 +16,8 @@ import type {
 import type { commands } from "../definitions/runtime.ts";
 import type { RemotePath } from "../execute.ts";
 import type { Execution } from "./execution.ts";
-import { type Snapshot, snapshot } from "./snapshot.ts";
-import { type WaitForOptions, waitFor } from "./wait-for.ts";
+import { snapshot } from "./snapshot.ts";
+import { type WaitForArgs, waitFor } from "./wait-for.ts";
 
 type InputPath = Extract<(typeof commands)[RemotePath]["output"], { format: "input" }>["result"];
 type ScriptCommand = (...args: never) => Promise<unknown>;
@@ -69,9 +69,7 @@ export function createMobileUse(execution: Execution) {
   return {
     logs: (...args: [options: WithTimeout<LogOptions>]) => execution.call("logs", [], args),
     tree: (...args: Options<TreeOptions>) => snapshot(execution, args),
-    waitFor: <T>(
-      ...args: [resolve: (snapshot: Snapshot) => T, options?: WaitForOptions | undefined]
-    ) => waitFor(execution, args),
+    waitFor: <T>(...args: WaitForArgs<T>) => waitFor(execution, args),
     find: (...args: [criteria: WithTimeout<FindParams>]) => execution.call("find", [], args),
     locate: (ref: string, ...args: Options<Omit<LocateParams, "ref">>) =>
       execution.call("locate", [ref], args),

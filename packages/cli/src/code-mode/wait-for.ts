@@ -1,9 +1,11 @@
+import { addAbortListener } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { parseDurationMs } from "@mimichunterz/mobileuse-daemon/client";
 import type { TreeGetParams } from "@mimichunterz/mobileuse-protocol";
 import { MAX_RPC_TIMEOUT_MS, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { scriptOptions } from "../argv.ts";
 import { raceSignal } from "../execute.ts";
-import type { Execution } from "./execution.ts";
+import { attachCallSite, type Execution } from "./execution.ts";
 import { isThenable, type Snapshot, snapshot } from "./snapshot.ts";
 
 const DEFAULT_WAIT_INTERVAL = "250ms";
@@ -40,31 +42,12 @@ function shouldRetry(value: unknown): boolean {
   );
 }
 
-function sleepUntil(ms: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.reject(signal.reason);
-  const done = Promise.withResolvers<void>();
-  const onAbort = () => {
-    clearTimeout(timer);
-    done.reject(signal.reason);
-  };
-  const timer = setTimeout(() => {
-    signal.removeEventListener("abort", onAbort);
-    done.resolve();
-  }, ms);
-  signal.addEventListener("abort", onAbort, { once: true });
-  return done.promise;
-}
+export type WaitForArgs<T> = [
+  resolve: (snapshot: Snapshot) => T,
+  options?: WaitForOptions | undefined,
+];
 
-function parseWaitForArgs<T>(
-  execution: Execution,
-  args: [resolve: (snapshot: Snapshot) => T, options?: WaitForOptions | undefined],
-): {
-  resolve: (snapshot: Snapshot) => T;
-  treeOptions: Record<string, unknown>;
-  timeoutMs: number;
-  intervalMs: number;
-  signal: AbortSignal | undefined;
-} {
+function parseWaitForArgs<T>(execution: Execution, args: WaitForArgs<T>) {
   if (args.length < 1 || args.length > 2) {
     throw new RpcProtocolError(
       "INVALID_ARGS",
@@ -75,46 +58,31 @@ function parseWaitForArgs<T>(
   if (typeof resolve !== "function") {
     throw new RpcProtocolError("INVALID_ARGS", "waitFor requires a resolve function");
   }
-  const options = scriptOptions("waitFor", rest);
-  const { timeout, interval, signal, ...treeOptions } = options;
-  const timeoutMs = parseWaitDuration(
-    timeout !== undefined ? timeout : execution.defaultTimeout,
-    "timeout",
-  );
-  const intervalMs = parseWaitDuration(
-    interval !== undefined ? interval : DEFAULT_WAIT_INTERVAL,
-    "interval",
-  );
+  const {
+    timeout = execution.defaultTimeout,
+    interval = DEFAULT_WAIT_INTERVAL,
+    signal,
+    ...treeOptions
+  } = scriptOptions("waitFor", rest);
+  const timeoutMs = parseWaitDuration(timeout, "timeout");
+  const intervalMs = parseWaitDuration(interval, "interval");
   if (signal !== undefined && !(signal instanceof AbortSignal)) {
     throw new RpcProtocolError("INVALID_ARGS", "Invalid waitFor option signal");
   }
   execution.validateTreeOptions(treeOptions);
-  return {
-    resolve,
-    treeOptions,
-    timeoutMs,
-    intervalMs,
-    signal,
-  };
-}
-
-function attachCallSite(error: RpcProtocolError, site: Error): RpcProtocolError {
-  if (site.stack) {
-    error.stack = site.stack.replace(/^Error/, () => `${error.name}: ${error.message}`);
-  }
-  return error;
+  return { resolve, treeOptions, timeoutMs, intervalMs, signal };
 }
 
 export async function waitFor<T>(
   execution: Execution,
-  args: [resolve: (snapshot: Snapshot) => T, options?: WaitForOptions | undefined],
+  args: WaitForArgs<T>,
 ): Promise<WaitForResult<T>> {
   const site = new Error();
   const { resolve, treeOptions, timeoutMs, intervalMs, signal } = parseWaitForArgs(execution, args);
 
   return execution.track(async () => {
     execution.assertOpen();
-    if (signal?.aborted) throw signal.reason;
+    signal?.throwIfAborted();
 
     const timeoutError = () =>
       attachCallSite(
@@ -122,50 +90,39 @@ export async function waitFor<T>(
         site,
       );
     const stop = new AbortController();
-    const abortWith = (reason: unknown) => {
-      if (!stop.signal.aborted) stop.abort(reason);
-    };
-
-    const onUserAbort = () => abortWith(signal?.reason);
-    const onSessionClose = () =>
-      abortWith(
+    const active = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+    using _close = addAbortListener(execution.closedSignal, () =>
+      stop.abort(
         attachCallSite(new RpcProtocolError("DISCONNECTED", "Command session is closed"), site),
-      );
-
-    signal?.addEventListener("abort", onUserAbort, { once: true });
-    execution.closedSignal.addEventListener("abort", onSessionClose, { once: true });
+      ),
+    );
     const deadlineMs = Date.now() + timeoutMs;
-    const deadlineTimer = setTimeout(() => abortWith(timeoutError()), timeoutMs);
+    using _deadline = setTimeout(() => stop.abort(timeoutError()), timeoutMs);
 
-    try {
-      while (true) {
-        if (stop.signal.aborted) throw stop.signal.reason;
-        const remaining = deadlineMs - Date.now();
-        if (remaining <= 0) throw timeoutError();
+    while (true) {
+      active.throwIfAborted();
+      const remaining = deadlineMs - Date.now();
+      if (remaining <= 0) throw timeoutError();
 
-        const current = await snapshot(execution, [treeOptions], {
-          signal: stop.signal,
-          timeoutMs: remaining,
-        });
-        if (stop.signal.aborted) throw stop.signal.reason;
+      const current = await snapshot(execution, [treeOptions], {
+        signal: active,
+        timeoutMs: remaining,
+      });
+      active.throwIfAborted();
 
-        const outcome = resolve(current);
-        const value: Awaited<T> = isThenable(outcome)
-          ? await raceSignal(Promise.resolve(outcome), stop.signal)
-          : // Non-thenable T is already resolved, matching Awaited<T>.
-            (outcome as Awaited<T>);
-        if (stop.signal.aborted) throw stop.signal.reason;
+      const outcome = resolve(current);
+      const value: Awaited<T> = isThenable(outcome)
+        ? await raceSignal(Promise.resolve(outcome), active)
+        : // Non-thenable T is already resolved, matching Awaited<T>.
+          (outcome as Awaited<T>);
+      active.throwIfAborted();
 
-        // shouldRetry excludes undefined, null, false and [], which TS cannot narrow on generic Awaited<T>.
-        if (!shouldRetry(value)) return value as WaitForResult<T>;
+      // shouldRetry excludes undefined, null, false and [], which TS cannot narrow on generic Awaited<T>.
+      if (!shouldRetry(value)) return value as WaitForResult<T>;
 
-        if (deadlineMs - Date.now() <= 0) throw timeoutError();
-        await sleepUntil(intervalMs, stop.signal);
-      }
-    } finally {
-      clearTimeout(deadlineTimer);
-      signal?.removeEventListener("abort", onUserAbort);
-      execution.closedSignal.removeEventListener("abort", onSessionClose);
+      if (deadlineMs - Date.now() <= 0) throw timeoutError();
+      // Node wraps timer cancellation in AbortError. Scripts receive the original reason.
+      await delay(intervalMs, undefined, { signal: active }).finally(() => active.throwIfAborted());
     }
   });
 }

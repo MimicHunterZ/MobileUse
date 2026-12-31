@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import {
   DaemonMethod,
   type DaemonParams,
@@ -51,26 +52,12 @@ function receiptTimeout(deadlineMs: number, command: "Input" | "Eval") {
   return Math.min(remaining + 200, MAX_RPC_TIMEOUT_MS);
 }
 
-export function raceSignal<T>(promise: PromiseLike<T>, signal: AbortSignal): Promise<T> {
-  const wrapped = Promise.resolve(promise);
-  if (signal.aborted) {
-    void wrapped.catch(() => {});
-    return Promise.reject(signal.reason);
-  }
+export async function raceSignal<T>(promise: PromiseLike<T>, signal: AbortSignal): Promise<T> {
   const raced = Promise.withResolvers<T>();
-  const onAbort = () => raced.reject(signal.reason);
-  signal.addEventListener("abort", onAbort, { once: true });
-  wrapped.then(
-    (value) => {
-      signal.removeEventListener("abort", onAbort);
-      raced.resolve(value);
-    },
-    (error) => {
-      signal.removeEventListener("abort", onAbort);
-      raced.reject(error);
-    },
-  );
-  return raced.promise;
+  using _abort = addAbortListener(signal, () => raced.reject(signal.reason));
+  // Observe late rejections even if a callback already aborted its own wait.
+  Promise.resolve(promise).then(raced.resolve, raced.reject);
+  return await raced.promise;
 }
 
 export class CommandSession {
