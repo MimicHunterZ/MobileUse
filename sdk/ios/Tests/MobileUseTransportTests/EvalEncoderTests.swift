@@ -276,6 +276,37 @@ func evalContainersRetainPairOrderAndReuseSharedReferencesOutsideCycles() throws
     #expect(encoder.encodeValue(names).handles == ordered.map { objects.handle(for: $0) })
 }
 
+@Test func mixedReferenceCyclesEndAtTheBackEdgeAndDuplicateStringKeysStayPairs() throws {
+    let objects = SessionObjects()
+    let encoder = EvalEncoder(objects: objects)
+    let array = NSMutableArray()
+    let dictionary = NSMutableDictionary()
+    array.add(dictionary)
+    dictionary["back"] = array
+    defer {
+        dictionary.removeAllObjects()
+        array.removeAllObjects()
+    }
+
+    let result = encoder.encodeValue([array, dictionary, array] as [Any])
+    #expect(result.handles == [objects.handle(for: array), objects.handle(for: dictionary)])
+    #expect(result.value == .array([encoder.encode(array), encoder.encode(dictionary), encoder.encode(array)]))
+
+    let table = NSMapTable<AnyObject, AnyObject>(
+        keyOptions: [.strongMemory, .objectPointerPersonality], valueOptions: .strongMemory
+    )
+    for n in [1, 2] {
+        table.setObject(NSNumber(value: n), forKey: NSMutableString(string: "same"))
+    }
+    guard case .array(let pairs) = encoder.encode(table) else {
+        Issue.record("Equal strings from distinct keys must retain both values")
+        return
+    }
+    #expect(pairs.count == 2)
+    #expect(pairs.contains(.array([.string("same"), .int(1)])))
+    #expect(pairs.contains(.array([.string("same"), .int(2)])))
+}
+
 private struct DecodedEvalValue: Decodable {
     let value: JsonValue
     let handles: [String]

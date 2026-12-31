@@ -10,7 +10,7 @@ function emitConversion(
   const output = decode ? typeName : "JsonValue";
   return [
     `    internal static func ${direction}${typeName}(_ root: ${input})${decode ? " throws" : ""} -> ${output} {`,
-    `        ${decode ? "try " : ""}JsonTree.map(root, array: ${output}.array, object: ${output}.object) { current in`,
+    `        ${decode ? "try " : ""}JsonTree.map(root) { current in`,
     "            switch current {",
     "            case .null:",
     "                return .scalar(.null)",
@@ -30,9 +30,9 @@ function emitConversion(
     "            case .string(let value):",
     "                return .scalar(.string(value))",
     "            case .array(let items):",
-    "                return .array(items)",
+    "                return .children(items) { .array(Array($0)) }",
     "            case .object(let fields):",
-    "                return .object(fields)",
+    `                return .object(fields, as: ${output}.object)`,
     ...extraCases,
     "            }",
     "        }",

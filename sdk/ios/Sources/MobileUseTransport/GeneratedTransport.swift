@@ -222,7 +222,7 @@ internal enum GeneratedWireCodec {
     }
 
     internal static func decodeExtValue(_ root: JsonValue) throws -> ExtValue {
-        try JsonTree.map(root, array: ExtValue.array, object: ExtValue.object) { current in
+        try JsonTree.map(root) { current in
             switch current {
             case .null:
                 return .scalar(.null)
@@ -238,15 +238,15 @@ internal enum GeneratedWireCodec {
             case .string(let value):
                 return .scalar(.string(value))
             case .array(let items):
-                return .array(items)
+                return .children(items) { .array(Array($0)) }
             case .object(let fields):
-                return .object(fields)
+                return .object(fields, as: ExtValue.object)
             }
         }
     }
 
     internal static func encodeExtValue(_ root: ExtValue) -> JsonValue {
-        JsonTree.map(root, array: JsonValue.array, object: JsonValue.object) { current in
+        JsonTree.map(root) { current in
             switch current {
             case .null:
                 return .scalar(.null)
@@ -259,9 +259,9 @@ internal enum GeneratedWireCodec {
             case .string(let value):
                 return .scalar(.string(value))
             case .array(let items):
-                return .array(items)
+                return .children(items) { .array(Array($0)) }
             case .object(let fields):
-                return .object(fields)
+                return .object(fields, as: JsonValue.object)
             }
         }
     }
@@ -306,7 +306,7 @@ internal enum GeneratedWireCodec {
     }
 
     internal static func decodeEvalData(_ root: JsonValue) throws -> EvalData {
-        try JsonTree.map(root, array: EvalData.array, object: EvalData.object) { current in
+        try JsonTree.map(root) { current in
             switch current {
             case .null:
                 return .scalar(.null)
@@ -322,15 +322,15 @@ internal enum GeneratedWireCodec {
             case .string(let value):
                 return .scalar(.string(value))
             case .array(let items):
-                return .array(items)
+                return .children(items) { .array(Array($0)) }
             case .object(let fields):
-                return .object(fields)
+                return .object(fields, as: EvalData.object)
             }
         }
     }
 
     internal static func encodeEvalData(_ root: EvalData) -> JsonValue {
-        JsonTree.map(root, array: JsonValue.array, object: JsonValue.object) { current in
+        JsonTree.map(root) { current in
             switch current {
             case .null:
                 return .scalar(.null)
@@ -343,9 +343,9 @@ internal enum GeneratedWireCodec {
             case .string(let value):
                 return .scalar(.string(value))
             case .array(let items):
-                return .array(items)
+                return .children(items) { .array(Array($0)) }
             case .object(let fields):
-                return .object(fields)
+                return .object(fields, as: JsonValue.object)
             case .handle(let value):
                 return .scalar(encodeEvalHandle(value))
             case .summary(let value):

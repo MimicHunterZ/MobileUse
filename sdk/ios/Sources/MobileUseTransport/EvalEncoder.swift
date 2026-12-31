@@ -96,14 +96,6 @@ internal struct EvalEncoder {
     private static let maxSafeDecimal = Decimal(maxSafeInt64)
     private static let minSafeDecimal = Decimal(minSafeInt64)
 
-    private enum Frame {
-        case enter(Any?)
-        case exitObject(ObjectIdentifier)
-        case finishArray(Int)
-        case finishMapObject([String])
-        case finishMapPairs(Int)
-    }
-
     private let objects: SessionObjects
 
     internal init(objects: SessionObjects) {
@@ -111,114 +103,55 @@ internal struct EvalEncoder {
     }
 
     internal func encodeValue(_ root: Any?) -> EvalValue {
-        var frames: [Frame] = [.enter(root)]
-        var results: [EvalData] = []
+        typealias Tree = JsonTree<Any, EvalData>
         var activePath: Set<ObjectIdentifier> = []
         var handles: [String] = []
         var seenHandles: Set<String> = []
 
-        func appendHandle(_ object: AnyObject) {
-            let handle = objects.handle(for: object)
-            if seenHandles.insert(handle).inserted { handles.append(handle) }
-            results.append(.handle(EvalHandle(handle: handle, type: Self.typeName(of: object))))
+        func handle(_ object: AnyObject) -> Tree {
+            let id = objects.handle(for: object)
+            if seenHandles.insert(id).inserted { handles.append(id) }
+            return .scalar(.handle(EvalHandle(handle: id, type: Self.typeName(of: object))))
         }
 
-        func enterReferenceContainer(_ object: AnyObject, push: (inout [Frame]) -> Void) {
-            let id = ObjectIdentifier(object)
-            guard activePath.insert(id).inserted else {
-                appendHandle(object)
-                return
-            }
-            frames.append(.exitObject(id))
-            push(&frames)
-        }
-
-        while let frame = frames.popLast() {
-            switch frame {
-            case .exitObject(let id):
-                activePath.remove(id)
-            case .finishArray(let count):
-                let items = Array(results.suffix(count))
-                results.removeLast(count)
-                results.append(.array(items))
-            case .finishMapObject(let keys):
-                let dict = Dictionary(uniqueKeysWithValues: zip(keys, results.suffix(keys.count)))
-                results.removeLast(keys.count)
-                results.append(.object(dict))
-            case .finishMapPairs(let count):
-                let start = results.count - count * 2
-                let pairs = stride(from: start, to: results.count, by: 2).map { index in
-                    EvalData.array([results[index], results[index + 1]])
-                }
-                results.removeLast(count * 2)
-                results.append(.array(pairs))
-            case .enter(let raw):
-                guard let value = Self.unwrap(raw) else {
-                    results.append(.null)
-                    continue
-                }
-
-                if type(of: value) is AnyClass {
-                    let object = value as AnyObject
-                    if object is NSNull {
-                        results.append(.null)
-                    } else if let num = object as? NSNumber {
-                        results.append(Self.encodeNSNumber(num))
-                    } else if let str = object as? NSString {
-                        results.append(.string(str as String))
-                    } else if let entries = Self.referenceMapEntries(object) {
-                        enterReferenceContainer(object) {
-                            pushEntries(entries, into: &$0)
-                        }
-                    } else if let items = Self.referenceSequenceElements(object) {
-                        enterReferenceContainer(object) {
-                            pushElements(items, into: &$0)
-                        }
-                    } else {
-                        appendHandle(object)
-                    }
-                    continue
-                }
-
-                if let scalar = Self.encodeValueScalar(value) {
-                    results.append(scalar)
-                } else if let dict = value as? any AnyDictionary {
-                    pushEntries(dict.collectEntries(), into: &frames)
-                } else if let seq = value as? any AnySequenceCollection {
-                    pushElements(seq.map { $0 as Any }, into: &frames)
-                } else {
-                    let summary = EvalValueSummary(
-                        type: Self.typeName(of: value),
-                        description: String(describing: value)
-                    )
-                    results.append(.summary(summary))
-                }
+        func container(_ children: [Any], owner: AnyObject? = nil, keys: [String]? = nil) -> Tree {
+            let id = owner.map(ObjectIdentifier.init)
+            if let id, let owner, !activePath.insert(id).inserted { return handle(owner) }
+            return .children(children) { values in
+                if let id { activePath.remove(id) }
+                if let keys { return .object(Dictionary(uniqueKeysWithValues: zip(keys, values))) }
+                return .array(Array(values))
             }
         }
 
-        return EvalValue(value: results.last ?? .null, handles: handles)
-    }
-
-    private func pushElements(_ items: [Any], into frames: inout [Frame]) {
-        frames.append(.finishArray(items.count))
-        for index in stride(from: items.count - 1, through: 0, by: -1) {
-            frames.append(.enter(items[index]))
-        }
-    }
-
-    private func pushEntries(_ entries: [(Any, Any)], into frames: inout [Frame]) {
-        if let keys = Self.uniqueStringKeys(entries) {
-            frames.append(.finishMapObject(keys))
-            for index in stride(from: entries.count - 1, through: 0, by: -1) {
-                frames.append(.enter(entries[index].1))
+        func dictionary(_ entries: [(Any, Any)], owner: AnyObject? = nil) -> Tree {
+            // Preserve enumeration order for handles, including maps encoded as key/value pairs.
+            if let keys = Self.uniqueStringKeys(entries) {
+                return container(entries.map(\.1), owner: owner, keys: keys)
             }
-        } else {
-            frames.append(.finishMapPairs(entries.count))
-            for index in stride(from: entries.count - 1, through: 0, by: -1) {
-                frames.append(.enter(entries[index].1))
-                frames.append(.enter(entries[index].0))
-            }
+            return container(entries.map { [$0.0, $0.1] }, owner: owner)
         }
+
+        let result = Tree.map(root as Any) { raw in
+            guard let value = Self.unwrap(raw) else { return .scalar(.null) }
+            if type(of: value) is AnyClass {
+                let object = value as AnyObject
+                if object is NSNull { return .scalar(.null) }
+                if let num = object as? NSNumber { return .scalar(Self.encodeNSNumber(num)) }
+                if let str = object as? NSString { return .scalar(.string(str as String)) }
+                if let entries = Self.referenceMapEntries(object) { return dictionary(entries, owner: object) }
+                if let items = Self.referenceSequenceElements(object) { return container(items, owner: object) }
+                return handle(object)
+            }
+            if let scalar = Self.encodeValueScalar(value) { return .scalar(scalar) }
+            if let dict = value as? any AnyDictionary { return dictionary(dict.collectEntries()) }
+            if let seq = value as? any AnySequenceCollection { return container(seq.map { $0 as Any }) }
+            return .scalar(.summary(EvalValueSummary(
+                type: Self.typeName(of: value),
+                description: String(describing: value)
+            )))
+        }
+        return EvalValue(value: result, handles: handles)
     }
 
     private static func unwrap(_ raw: Any?) -> Any? {
