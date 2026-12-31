@@ -65,9 +65,10 @@ enum MountKind {
 
 @MainActor
 final class SwiftUIMounts {
-    struct MountMetadata {
-        let candidates: Int
-        var source: String
+    // Only matched nodes need storage for the native subtree. Nothing survives this capture.
+    final class Attachment {
+        var scrollView: UIScrollView?
+        var subtree: RawNode?
     }
 
     private struct Candidate {
@@ -91,59 +92,28 @@ final class SwiftUIMounts {
     private struct CollectionState {
         let candidates: [Candidate]
         let pixel: CGFloat
-        var claims: [ObjectIdentifier: [ParsedSwiftUINode]] = [:]
+        var claims: [ObjectIdentifier: Int] = [:]
         var pending: [PendingMount] = []
         var groups: [StackGroup] = []
-        var tags: [ObjectIdentifier: [ParsedSwiftUINode]] = [:]
+        var tags: [ObjectIdentifier: Int] = [:]
     }
 
-    private var destinations: [ObjectIdentifier: ParsedSwiftUINode] = [:]
+    private var destinations: [ObjectIdentifier: Attachment] = [:]
     private var identifiers: [ObjectIdentifier: ParsedSwiftUINode] = [:]
-    private var attachedNodes: [ObjectIdentifier: RawNode] = [:]
-    private var scrollViews: [ObjectIdentifier: UIScrollView] = [:]
-    private var consumedIdentifiers: Set<ObjectIdentifier> = []
-    private var mountMetadata: [ObjectIdentifier: MountMetadata] = [:]
 
-    var hasUnresolvedAssignments: Bool {
-        !destinations.isEmpty
-    }
-
-    #if MOBILEUSE_PERFORMANCE
-    var associatedCount: Int {
-        destinations.count + attachedNodes.count
-    }
-    #endif
-
-    func nativeNode(for node: ParsedSwiftUINode) -> RawNode? {
-        attachedNodes[ObjectIdentifier(node)]
-    }
-
-    func scrollView(for node: ParsedSwiftUINode) -> UIScrollView? {
-        scrollViews[ObjectIdentifier(node)]
-    }
-
-    func testID(for node: ParsedSwiftUINode) -> String? {
-        guard !consumedIdentifiers.contains(ObjectIdentifier(node)) else { return nil }
-        return node.testID
-    }
-
-    func metadata(for node: ParsedSwiftUINode) -> MountMetadata? {
-        mountMetadata[ObjectIdentifier(node)]
-    }
+    var pendingCount: Int { destinations.count }
 
     func identifier(for view: UIView, control: UIKitControl) -> String? {
         guard let owner = identifiers[ObjectIdentifier(view)],
               control.state.focused != nil || control.state.checked != nil || control.state.scrollable == true
         else { return nil }
-        let ownerID = ObjectIdentifier(owner)
-        guard !consumedIdentifiers.contains(ownerID), let testID = owner.testID else { return nil }
-        consumedIdentifiers.insert(ownerID)
-        return testID
+        defer { owner.testID = nil }
+        return owner.testID
     }
 
     func attach(_ node: RawNode, for view: UIView) -> Bool {
         guard let destination = destinations.removeValue(forKey: ObjectIdentifier(view)) else { return false }
-        attachedNodes[ObjectIdentifier(destination)] = node
+        destination.subtree = node
         return true
     }
 
@@ -168,15 +138,13 @@ final class SwiftUIMounts {
         if let kind = node.mount {
             let matches = matchingCandidates(for: node, kind: kind, in: state)
             for candidate in matches {
-                state.claims[ObjectIdentifier(candidate.root), default: []].append(node)
+                state.claims[ObjectIdentifier(candidate.root), default: 0] += 1
             }
-            mountMetadata[ObjectIdentifier(node)] = MountMetadata(
-                candidates: matches.count,
-                source: matches.isEmpty ? "unmatched" : "ambiguous"
-            )
+            node.ios.mountCandidates = matches.count
+            node.ios.mountSource = matches.isEmpty ? "unmatched" : "ambiguous"
             let owner = activeTag.flatMap { $0.isButton ? nil : $0 }
             if let owner {
-                state.tags[ObjectIdentifier(owner), default: []].append(node)
+                state.tags[ObjectIdentifier(owner), default: 0] += 1
             }
             state.pending.append(PendingMount(node: node, matches: matches, identifierOwner: owner))
             if kind == .scroll { return }
@@ -209,7 +177,7 @@ final class SwiftUIMounts {
     private func assignUniqueMatches(in state: CollectionState) throws {
         for item in state.pending where item.matches.count == 1 {
             let candidate = item.matches[0]
-            guard state.claims[ObjectIdentifier(candidate.root)]?.count == 1 else { continue }
+            guard state.claims[ObjectIdentifier(candidate.root)] == 1 else { continue }
             try assign(item.node, identifierOwner: item.identifierOwner, candidate: candidate, source: "layout", state: state)
         }
     }
@@ -221,7 +189,7 @@ final class SwiftUIMounts {
         guard matches.allSatisfy({
             $0.root.superview === matches[0].root.superview &&
                 $0.root.layer.zPosition.isFinite &&
-                state.claims[ObjectIdentifier($0.root)]?.count == items.count
+                state.claims[ObjectIdentifier($0.root)] == items.count
         }) else { return }
         guard let ordered = orderedMounts(for: group.stack) else { return }
         let owners = Dictionary(uniqueKeysWithValues: items.map { (ObjectIdentifier($0.node), $0.identifierOwner) })
@@ -244,21 +212,19 @@ final class SwiftUIMounts {
         source: String,
         state: CollectionState
     ) throws {
-        guard destinations.updateValue(node, forKey: ObjectIdentifier(candidate.root)) == nil else {
+        let attachment = Attachment()
+        guard destinations.updateValue(attachment, forKey: ObjectIdentifier(candidate.root)) == nil else {
             throw CaptureError(.internal, "SwiftUI snapshot merge failed: duplicate native mount")
         }
-        let nodeID = ObjectIdentifier(node)
-        if var metadata = mountMetadata[nodeID] {
-            metadata.source = source
-            mountMetadata[nodeID] = metadata
-        }
+        node.attachment = attachment
+        node.ios.mountSource = source
         if let receiver = candidate.receiver,
            let owner = identifierOwner,
-           state.tags[ObjectIdentifier(owner)]?.count == 1 {
+           state.tags[ObjectIdentifier(owner)] == 1 {
             identifiers[ObjectIdentifier(receiver)] = owner
         }
         if candidate.kind == .scroll, let scroll = candidate.receiver as? UIScrollView {
-            scrollViews[nodeID] = scroll
+            attachment.scrollView = scroll
             try associate(node.children, in: scroll, pixel: state.pixel)
         }
     }

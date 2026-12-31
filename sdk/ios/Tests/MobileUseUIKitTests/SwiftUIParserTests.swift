@@ -4,6 +4,7 @@ import MobileUseProtocol
 @testable import MobileUseUIKit
 import SwiftUI
 import Testing
+import UIKit
 
 private struct TestView: View {
     var body: some View { EmptyView() }
@@ -95,5 +96,83 @@ func formattedTextKeepsItsLabelAndSource() throws {
     #expect(node.text == "Hello 田")
     #expect(node.label == "title")
     #expect(node.ios.textSource == "localizationKey")
+}
+
+private struct SystemScrollView {}
+
+private struct PlatformViewRepresentableAdaptor<Content> {
+    struct Storage {
+        struct Identifier { let rawValue = "query" }
+        struct Properties { let identifier = Identifier() }
+        struct Value { let properties = Properties() }
+        let value = Value()
+    }
+    let storage = Storage()
+}
+
+private final class PlatformViewHost: UIView {}
+
+@Test @MainActor
+func nestedMountTransfersItsIdentifierAndSubtreeOnlyOnce() throws {
+    let frame = CGRect(x: 8, y: 12, width: 80, height: 30)
+    let host = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+    let scroll = UIScrollView(frame: frame)
+    let platform = PlatformViewHost(frame: scroll.bounds)
+    let input = UITextField(frame: platform.bounds)
+    host.addSubview(scroll)
+    scroll.addSubview(platform)
+    platform.addSubview(input)
+
+    let field = record(PlatformViewRepresentableAdaptor<Text>(), [
+        .position: CGPoint.zero, .size: frame.size,
+    ])
+    let root = try parseRoot(record(SystemScrollView(), [
+        .environment: EnvironmentValues(), .position: frame.origin, .size: frame.size,
+    ], children: [field]))
+    let child = try #require(root.children.first)
+    let mounts = SwiftUIMounts()
+    try mounts.associate([root], in: host, pixel: 0.5)
+    #expect(root.attachment?.scrollView === scroll)
+    #expect(child.ios.mountSource == "layout")
+    #expect(mounts.pendingCount == 2)
+    #expect(child.testID == "query")
+    let control = UIKitControl(input, parent: .root)
+    #expect(mounts.identifier(for: input, control: control) == "query")
+    #expect(child.testID == nil)
+    #expect(mounts.identifier(for: input, control: control) == nil)
+
+    let raw = RawNode(
+        id: 3, className: "Native", simpleName: "Native", bounds: Rect(frame),
+        state: NodeState(enabled: true), actions: [], origin: "uikit"
+    )
+    #expect(mounts.attach(raw, for: platform))
+    #expect(!mounts.attach(raw, for: platform))
+    #expect(child.attachment?.subtree?.id == raw.id)
+    #expect(mounts.pendingCount == 1)
+    #expect(mounts.attach(raw, for: scroll))
+    #expect(mounts.pendingCount == 0)
+}
+
+@Test @MainActor
+func competingClaimsLeaveBothIdentifiersOnSwiftUI() throws {
+    let host = UIView(frame: CGRect(x: 0, y: 0, width: 90, height: 40))
+    let platform = PlatformViewHost(frame: host.bounds)
+    let input = UITextField(frame: platform.bounds)
+    host.addSubview(platform)
+    platform.addSubview(input)
+    let field = record(PlatformViewRepresentableAdaptor<Text>(), [
+        .environment: EnvironmentValues(), .position: CGPoint.zero, .size: host.bounds.size,
+    ])
+    let nodes = try [parseRoot(field), parseRoot(field)]
+    let mounts = SwiftUIMounts()
+    try mounts.associate(nodes, in: host, pixel: 0.5)
+    #expect(mounts.pendingCount == 0)
+    #expect(mounts.identifier(for: input, control: UIKitControl(input, parent: .root)) == nil)
+    for node in nodes {
+        #expect(node.ios.mountCandidates == 1)
+        #expect(node.ios.mountSource == "ambiguous")
+        #expect(node.attachment == nil)
+        #expect(node.testID == "query")
+    }
 }
 #endif

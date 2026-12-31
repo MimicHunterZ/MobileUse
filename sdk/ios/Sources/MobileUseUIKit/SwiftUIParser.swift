@@ -21,7 +21,7 @@ final class ParsedSwiftUINode {
     let slots: [StackSlot]
     let text: String?
     let label: String?
-    let testID: String?
+    var testID: String?
     fileprivate(set) var enabled: Bool
     fileprivate(set) var isButton = false
     fileprivate(set) var gesture: GestureBinding?
@@ -29,7 +29,8 @@ final class ParsedSwiftUINode {
     let mount: MountKind?
     let hiddenForReuse: Bool
     fileprivate(set) var textSizes: [CGSize]
-    fileprivate(set) var ios: IosNodeInfo
+    var ios: IosNodeInfo
+    var attachment: SwiftUIMounts.Attachment?
     fileprivate(set) var children: [ParsedSwiftUINode] = []
 
     var bounds: CGRect {

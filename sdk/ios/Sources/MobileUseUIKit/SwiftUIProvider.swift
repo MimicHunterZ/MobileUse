@@ -47,7 +47,7 @@ public final class SwiftUIProvider: NodeProvider {
             try trace.measure(\.swiftuiMountsNs) {
                 try mounts.associate(trees, in: view, pixel: 1 / reader.screen.scale)
             }
-            trace.swiftuiMountCount += mounts.associatedCount
+            trace.swiftuiMountCount += mounts.pendingCount
         } else {
             try mounts.associate(trees, in: view, pixel: 1 / reader.screen.scale)
         }
@@ -57,19 +57,15 @@ public final class SwiftUIProvider: NodeProvider {
         try mounts.associate(trees, in: view, pixel: 1 / reader.screen.scale)
         #endif
         return try reader.snapshotHostView(view, traversal: traversal, childMounts: mounts) { childClip, hostHidden in
-            if ctx.includeHidden, mounts.hasUnresolvedAssignments {
+            if ctx.includeHidden, mounts.pendingCount > 0 {
                 throw CaptureError(.internal, "SwiftUI snapshot merge failed: native mount disappeared")
             }
-            let freezer = SwiftUIFreezer(
-                host: view,
-                screen: reader.screen,
-                clip: childClip,
-                mounts: mounts,
+            var freezer = SwiftUIFreezer(
+                rootSpace: LayoutSpace(view: view, screen: reader.screen, clip: childClip),
                 occlusion: reader.occlusion,
-                registry: ctx.registry
-            ) { bounds, clip in
-                hostHidden ? .hidden(.init()) : MobileUseUIKit.offscreen(bounds, clip: clip)
-            }
+                registry: ctx.registry,
+                hostHidden: hostHidden
+            )
             #if MOBILEUSE_PERFORMANCE
             return try trace?.measure(\.swiftuiFreezeNs) { try freezer.freeze(trees) } ?? freezer.freeze(trees)
             #else
@@ -107,7 +103,7 @@ final class SwiftUINodeHandle: SourceLocatedHandle {
 }
 
 @MainActor
-private final class SwiftUIFreezer {
+private struct SwiftUIFreezer {
     private struct FreezeState {
         let space: LayoutSpace
         let hidden: Bool
@@ -127,49 +123,29 @@ private final class SwiftUIFreezer {
         let targets: [Occlusion.StackMember]
     }
 
-    private let host: UIView
-    private let rootSpace: LayoutSpace
-    private let mounts: SwiftUIMounts
-    private let occlusion: Occlusion
-    private let registry: NodeRegistry
-    private let visibility: (CGRect, CGRect) -> NodeVisibility?
-    private var hasResolvedLayout = false
+    let rootSpace: LayoutSpace
+    let occlusion: Occlusion
+    let registry: NodeRegistry
+    let hostHidden: Bool
+    private(set) var hasResolvedLayout = false
 
-    init(
-        host: UIView,
-        screen: UIScreen,
-        clip: CGRect,
-        mounts: SwiftUIMounts,
-        occlusion: Occlusion,
-        registry: NodeRegistry,
-        visibility: @escaping (CGRect, CGRect) -> NodeVisibility?
-    ) {
-        self.host = host
-        self.rootSpace = LayoutSpace(view: host, screen: screen, clip: clip)
-        self.mounts = mounts
-        self.occlusion = occlusion
-        self.registry = registry
-        self.visibility = visibility
-    }
-
-    func freeze(_ roots: [ParsedSwiftUINode]) throws -> [RawNode] {
+    mutating func freeze(_ roots: [ParsedSwiftUINode]) throws -> [RawNode] {
         hasResolvedLayout = false
-        let frozen = try roots.map { root in
-            let state = FreezeState(space: rootSpace, hidden: false, allowsHit: true, inButton: false)
-            return try freeze(root, state: state, branch: nil).raw
-        }
+        let state = FreezeState(space: rootSpace, hidden: false, allowsHit: true, inButton: false)
+        let frozen = try roots.map { try freeze($0, state: state, branch: nil).raw }
         guard hasResolvedLayout else {
             throw CaptureError(.internal, "SwiftUI snapshot merge failed: missing layout")
         }
         return frozen
     }
 
-    private func freeze(
+    private mutating func freeze(
         _ node: ParsedSwiftUINode,
         state: FreezeState,
         branch: Branch?
     ) throws -> FrozenNode {
         try Task.checkCancellation()
+        let host = rootSpace.view
         let id = registry.idForCandidate(
             provider: SwiftUIProvider.providerId, host: host,
             identity: node.identity,
@@ -179,10 +155,6 @@ private final class SwiftUIFreezer {
         }
         let hidden = state.hidden || node.hiddenForReuse || (node.text != nil && node.frame?.isEmpty == true)
         var ios = node.ios
-        if let mountMeta = mounts.metadata(for: node) {
-            ios.mountCandidates = mountMeta.candidates
-            ios.mountSource = mountMeta.source
-        }
         if let branch {
             ios.stackIndex = branch.index
             ios.zIndex = branch.slot.zIndex
@@ -198,7 +170,7 @@ private final class SwiftUIFreezer {
         }
 
         let childSpace: LayoutSpace
-        if let scroll = mounts.scrollView(for: node) {
+        if let scroll = node.attachment?.scrollView {
             childSpace = state.space.content(of: scroll)
         } else if node.mount == .scroll, !node.bounds.isNull {
             childSpace = state.space.unmountedScroll(bounds: node.bounds)
@@ -218,7 +190,7 @@ private final class SwiftUIFreezer {
             frozenChildren.append(frozen)
             nested.append(frozen.raw)
         }
-        let native = mounts.nativeNode(for: node)
+        let native = node.attachment?.subtree
         if let native { nested.append(native) }
 
         let (rect, source) = resolve(node: node, native: native, in: state.space, nested: nested)
@@ -263,7 +235,9 @@ private final class SwiftUIFreezer {
         }
         // Accessibility labels can inherit a zero-size frame without a frame of their own.
         let resolvedHidden = hidden || source == "none" || (node.text != nil && source == "shared" && rect.isEmpty)
-        let nodeVisibility = resolvedHidden ? NodeVisibility.hidden(.init()) : visibility(region, state.space.clip)
+        let nodeVisibility = resolvedHidden || hostHidden
+            ? NodeVisibility.hidden(.init())
+            : MobileUseUIKit.offscreen(region, clip: state.space.clip)
         let raw = RawNode(
             id: id,
             className: node.name,
@@ -271,8 +245,8 @@ private final class SwiftUIFreezer {
             role: node.isButton ? "button" : nil,
             text: node.text,
             label: node.label,
-            testId: mounts.testID(for: node),
-            bounds: Rect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height),
+            testId: node.testID,
+            bounds: Rect(rect),
             state: NodeState(enabled: node.enabled),
             visibility: nodeVisibility,
             actions: actions.kinds,
