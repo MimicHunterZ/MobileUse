@@ -175,7 +175,6 @@ function emitObjectEncoder(def: ObjectPlan, signature: string): string[] {
     }
     lines.push("    }");
   }
-  if (def.stream) lines.push(...emitStreamFn(def.name, def.stream));
   return lines;
 }
 
@@ -212,7 +211,6 @@ function emitStreamFn(typeName: string, plan: StreamPlan): string[] {
     ? '@Suppress("UNUSED_PARAMETER") '
     : "";
   const lines = [
-    "",
     `    internal fun ${fnName}(${unusedParam}value: ${typeName}, writer: JsonStreamWriter) {`,
   ];
   if (!plan.inlineOpening) lines.push("        writer.byte(0x7B)");
@@ -271,7 +269,11 @@ export function emitWireCodecs(
     if (decode) {
       lines.push(...emitKotlinTypeDecoder(def, { ...TRANSPORT_DECODE_TARGET, receiver }), "");
     }
-    if (encode && def.kind === "discriminatedUnion" && streamable.has(def.name)) {
+    if (target === "test" || !streamable.has(def.name)) continue;
+    if (def.kind === "object" && def.stream) {
+      lines.push(...emitStreamFn(def.name, def.stream), "");
+    }
+    if (def.kind === "discriminatedUnion") {
       lines.push(
         `    internal fun write${def.name}(value: ${def.name}, writer: JsonStreamWriter) {`,
         "        when (value) {",

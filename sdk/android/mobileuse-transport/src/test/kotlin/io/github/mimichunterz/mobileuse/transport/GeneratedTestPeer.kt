@@ -411,21 +411,33 @@ internal fun GeneratedWireCodec.decodeUiLocateResult(value: JsonValue): UiLocate
     }
 }
 
+internal fun GeneratedWireCodec.encodeNodeActionKind(value: NodeActionKind): JsonValue = JsonString(value.wireValue)
+
 private val allNodeActionKind = NodeActionKind.values()
 internal fun GeneratedWireCodec.decodeNodeActionKind(value: JsonValue): NodeActionKind =
     value.asEnum("NodeActionKind", allNodeActionKind) { it.wireValue }
+
+internal fun GeneratedWireCodec.encodeOffscreenDirection(value: OffscreenDirection): JsonValue = JsonString(value.wireValue)
 
 private val allOffscreenDirection = OffscreenDirection.values()
 internal fun GeneratedWireCodec.decodeOffscreenDirection(value: JsonValue): OffscreenDirection =
     value.asEnum("OffscreenDirection", allOffscreenDirection) { it.wireValue }
 
+internal fun GeneratedWireCodec.encodeSwipeDirection(value: SwipeDirection): JsonValue = JsonString(value.wireValue)
+
 private val allSwipeDirection = SwipeDirection.values()
 internal fun GeneratedWireCodec.decodeSwipeDirection(value: JsonValue): SwipeDirection =
     value.asEnum("SwipeDirection", allSwipeDirection) { it.wireValue }
 
+internal fun GeneratedWireCodec.encodeDragAxis(value: DragAxis): JsonValue = JsonString(value.wireValue)
+
 private val allDragAxis = DragAxis.values()
 internal fun GeneratedWireCodec.decodeDragAxis(value: JsonValue): DragAxis =
     value.asEnum("DragAxis", allDragAxis) { it.wireValue }
+
+internal fun GeneratedWireCodec.encodeLongClickActionParams(value: LongClickActionParams): JsonObject = jsonObject { map ->
+    value.minimumDurationMs?.let { map["minimumDurationMs"] = JsonNumber.of(it) }
+}
 
 private val keysLongClickActionParams = setOf("minimumDurationMs")
 internal fun GeneratedWireCodec.decodeLongClickActionParams(value: JsonValue): LongClickActionParams {
@@ -433,6 +445,11 @@ internal fun GeneratedWireCodec.decodeLongClickActionParams(value: JsonValue): L
     return LongClickActionParams(
         minimumDurationMs = obj.entries["minimumDurationMs"]?.let { it.asDouble("LongClickActionParams.minimumDurationMs") }
     )
+}
+
+internal fun GeneratedWireCodec.encodeDragActionParams(value: DragActionParams): JsonObject = jsonObject { map ->
+    value.axis?.let { map["axis"] = encodeDragAxis(it) }
+    value.minimumDistance?.let { map["minimumDistance"] = JsonNumber.of(it) }
 }
 
 private val keysDragActionParams = setOf("axis", "minimumDistance")
@@ -444,6 +461,11 @@ internal fun GeneratedWireCodec.decodeDragActionParams(value: JsonValue): DragAc
     )
 }
 
+internal fun GeneratedWireCodec.encodeLongPressDragActionParams(value: LongPressDragActionParams): JsonObject = jsonObject { map ->
+    value.minimumDurationMs?.let { map["minimumDurationMs"] = JsonNumber.of(it) }
+    value.minimumDistance?.let { map["minimumDistance"] = JsonNumber.of(it) }
+}
+
 private val keysLongPressDragActionParams = setOf("minimumDurationMs", "minimumDistance")
 internal fun GeneratedWireCodec.decodeLongPressDragActionParams(value: JsonValue): LongPressDragActionParams {
     val obj = strictObject(value, "LongPressDragActionParams", keysLongPressDragActionParams)
@@ -453,12 +475,23 @@ internal fun GeneratedWireCodec.decodeLongPressDragActionParams(value: JsonValue
     )
 }
 
+internal fun GeneratedWireCodec.encodeSwipeActionParams(value: SwipeActionParams): JsonObject = jsonObject { map ->
+    value.direction?.let { map["direction"] = encodeSwipeDirection(it) }
+}
+
 private val keysSwipeActionParams = setOf("direction")
 internal fun GeneratedWireCodec.decodeSwipeActionParams(value: JsonValue): SwipeActionParams {
     val obj = strictObject(value, "SwipeActionParams", keysSwipeActionParams)
     return SwipeActionParams(
         direction = obj.entries["direction"]?.let { decodeSwipeDirection(it) }
     )
+}
+
+internal fun GeneratedWireCodec.encodeActionParams(value: ActionParams): JsonObject = jsonObject { map ->
+    value.longClick?.let { map["longClick"] = encodeLongClickActionParams(it) }
+    value.drag?.let { map["drag"] = encodeDragActionParams(it) }
+    value.longPressDrag?.let { map["longPressDrag"] = encodeLongPressDragActionParams(it) }
+    value.swipe?.let { map["swipe"] = encodeSwipeActionParams(it) }
 }
 
 private val keysActionParams = setOf("longClick", "drag", "longPressDrag", "swipe")
@@ -470,6 +503,14 @@ internal fun GeneratedWireCodec.decodeActionParams(value: JsonValue): ActionPara
         longPressDrag = obj.entries["longPressDrag"]?.let { decodeLongPressDragActionParams(it) },
         swipe = obj.entries["swipe"]?.let { decodeSwipeActionParams(it) }
     )
+}
+
+internal fun GeneratedWireCodec.encodeNodeState(value: NodeState): JsonObject = jsonObject { map ->
+    map["enabled"] = JsonBool(value.enabled)
+    value.checked?.let { map["checked"] = JsonBool(it) }
+    value.selected?.let { map["selected"] = JsonBool(it) }
+    value.focused?.let { map["focused"] = JsonBool(it) }
+    value.scrollable?.let { map["scrollable"] = JsonBool(it) }
 }
 
 private val keysNodeState = setOf("enabled", "checked", "selected", "focused", "scrollable")
@@ -484,11 +525,20 @@ internal fun GeneratedWireCodec.decodeNodeState(value: JsonValue): NodeState {
     )
 }
 
+internal fun GeneratedWireCodec.encodeNodeVisibilityHidden(@Suppress("UNUSED_PARAMETER") value: NodeVisibilityHidden): JsonObject = JsonObject(mapOf(
+    "kind" to JsonString("hidden"),
+))
+
 private val keysNodeVisibilityHidden = setOf("kind")
 internal fun GeneratedWireCodec.decodeNodeVisibilityHidden(value: JsonValue): NodeVisibilityHidden {
     val obj = strictObject(value, "NodeVisibilityHidden", keysNodeVisibilityHidden)
     requireLiteral(obj, "NodeVisibilityHidden", "kind", "hidden")
     return NodeVisibilityHidden
+}
+
+internal fun GeneratedWireCodec.encodeNodeVisibilityOffscreen(value: NodeVisibilityOffscreen): JsonObject = jsonObject { map ->
+    map["kind"] = JsonString("offscreen")
+    value.direction?.let { map["direction"] = encodeOffscreenDirection(it) }
 }
 
 private val keysNodeVisibilityOffscreen = setOf("kind", "direction")
@@ -498,6 +548,13 @@ internal fun GeneratedWireCodec.decodeNodeVisibilityOffscreen(value: JsonValue):
     return NodeVisibilityOffscreen(
         direction = obj.entries["direction"]?.let { decodeOffscreenDirection(it) }
     )
+}
+
+internal fun GeneratedWireCodec.encodeNodeVisibilityBlocked(value: NodeVisibilityBlocked): JsonObject = jsonObject { map ->
+    map["kind"] = JsonString("blocked")
+    map["byId"] = JsonNumber.of(value.byId)
+    map["byName"] = JsonString(value.byName)
+    value.inferred?.let { map["inferred"] = JsonBool(it) }
 }
 
 private val keysNodeVisibilityBlocked = setOf("kind", "byId", "byName", "inferred")
@@ -511,6 +568,12 @@ internal fun GeneratedWireCodec.decodeNodeVisibilityBlocked(value: JsonValue): N
     )
 }
 
+internal fun GeneratedWireCodec.encodeNodeVisibility(value: NodeVisibility): JsonObject = when (value) {
+    is NodeVisibilityHidden -> encodeNodeVisibilityHidden(value)
+    is NodeVisibilityOffscreen -> encodeNodeVisibilityOffscreen(value)
+    is NodeVisibilityBlocked -> encodeNodeVisibilityBlocked(value)
+}
+
 internal fun GeneratedWireCodec.decodeNodeVisibility(value: JsonValue): NodeVisibility {
     val obj = value.asObject("NodeVisibility")
     return when (val tag = obj.require("kind", "NodeVisibility").asString("NodeVisibility.kind")) {
@@ -521,12 +584,22 @@ internal fun GeneratedWireCodec.decodeNodeVisibility(value: JsonValue): NodeVisi
     }
 }
 
+internal fun GeneratedWireCodec.encodeHitPathM(value: HitPathM): JsonObject = jsonObject { map ->
+    map["verb"] = JsonString("M")
+    map["coords"] = JsonArray(value.coords.map { item -> JsonNumber.of(item) })
+}
+
 internal fun GeneratedWireCodec.decodeHitPathM(value: JsonValue): HitPathM {
     val obj = value.asObject("HitPathM")
     requireLiteral(obj, "HitPathM", "verb", "M")
     return HitPathM(
         coords = obj.require("coords", "HitPathM").asArray("HitPathM.coords").items.map { item -> item.asDouble("HitPathM.coords[]") }
     )
+}
+
+internal fun GeneratedWireCodec.encodeHitPathL(value: HitPathL): JsonObject = jsonObject { map ->
+    map["verb"] = JsonString("L")
+    map["coords"] = JsonArray(value.coords.map { item -> JsonNumber.of(item) })
 }
 
 internal fun GeneratedWireCodec.decodeHitPathL(value: JsonValue): HitPathL {
@@ -537,12 +610,22 @@ internal fun GeneratedWireCodec.decodeHitPathL(value: JsonValue): HitPathL {
     )
 }
 
+internal fun GeneratedWireCodec.encodeHitPathQ(value: HitPathQ): JsonObject = jsonObject { map ->
+    map["verb"] = JsonString("Q")
+    map["coords"] = JsonArray(value.coords.map { item -> JsonNumber.of(item) })
+}
+
 internal fun GeneratedWireCodec.decodeHitPathQ(value: JsonValue): HitPathQ {
     val obj = value.asObject("HitPathQ")
     requireLiteral(obj, "HitPathQ", "verb", "Q")
     return HitPathQ(
         coords = obj.require("coords", "HitPathQ").asArray("HitPathQ.coords").items.map { item -> item.asDouble("HitPathQ.coords[]") }
     )
+}
+
+internal fun GeneratedWireCodec.encodeHitPathC(value: HitPathC): JsonObject = jsonObject { map ->
+    map["verb"] = JsonString("C")
+    map["coords"] = JsonArray(value.coords.map { item -> JsonNumber.of(item) })
 }
 
 internal fun GeneratedWireCodec.decodeHitPathC(value: JsonValue): HitPathC {
@@ -553,12 +636,25 @@ internal fun GeneratedWireCodec.decodeHitPathC(value: JsonValue): HitPathC {
     )
 }
 
+internal fun GeneratedWireCodec.encodeHitPathZ(value: HitPathZ): JsonObject = jsonObject { map ->
+    map["verb"] = JsonString("Z")
+    map["coords"] = JsonArray(value.coords.map { item -> JsonNumber.of(item) })
+}
+
 internal fun GeneratedWireCodec.decodeHitPathZ(value: JsonValue): HitPathZ {
     val obj = value.asObject("HitPathZ")
     requireLiteral(obj, "HitPathZ", "verb", "Z")
     return HitPathZ(
         coords = obj.require("coords", "HitPathZ").asArray("HitPathZ.coords").items.map { item -> item.asDouble("HitPathZ.coords[]") }
     )
+}
+
+internal fun GeneratedWireCodec.encodeHitPathElement(value: HitPathElement): JsonObject = when (value) {
+    is HitPathM -> encodeHitPathM(value)
+    is HitPathL -> encodeHitPathL(value)
+    is HitPathQ -> encodeHitPathQ(value)
+    is HitPathC -> encodeHitPathC(value)
+    is HitPathZ -> encodeHitPathZ(value)
 }
 
 internal fun GeneratedWireCodec.decodeHitPathElement(value: JsonValue): HitPathElement {
@@ -573,6 +669,12 @@ internal fun GeneratedWireCodec.decodeHitPathElement(value: JsonValue): HitPathE
     }
 }
 
+internal fun GeneratedWireCodec.encodeHitPath(value: HitPath): JsonObject = jsonObject { map ->
+    map["clip"] = encodeRect(value.clip)
+    map["evenOdd"] = JsonBool(value.evenOdd)
+    map["elements"] = JsonArray(value.elements.map { item -> encodeHitPathElement(item) })
+}
+
 internal fun GeneratedWireCodec.decodeHitPath(value: JsonValue): HitPath {
     val obj = value.asObject("HitPath")
     return HitPath(
@@ -580,6 +682,12 @@ internal fun GeneratedWireCodec.decodeHitPath(value: JsonValue): HitPath {
         evenOdd = obj.require("evenOdd", "HitPath").asBoolean("HitPath.evenOdd"),
         elements = obj.require("elements", "HitPath").asArray("HitPath.elements").items.map { item -> decodeHitPathElement(item) }
     )
+}
+
+internal fun GeneratedWireCodec.encodeTouchGeometry(value: TouchGeometry): JsonObject = jsonObject { map ->
+    value.clip?.let { map["clip"] = encodeRect(it) }
+    value.blockerIds?.let { map["blockerIds"] = JsonArray(it.map { item -> JsonNumber.of(item) }) }
+    value.clipsChildren?.let { map["clipsChildren"] = JsonBool(it) }
 }
 
 private val keysTouchGeometry = setOf("clip", "blockerIds", "clipsChildren")
@@ -592,6 +700,11 @@ internal fun GeneratedWireCodec.decodeTouchGeometry(value: JsonValue): TouchGeom
     )
 }
 
+internal fun GeneratedWireCodec.encodeTouchWindow(value: TouchWindow): JsonObject = jsonObject { map ->
+    map["displayId"] = JsonNumber.of(value.displayId)
+    map["touchable"] = JsonBool(value.touchable)
+}
+
 private val keysTouchWindow = setOf("displayId", "touchable")
 internal fun GeneratedWireCodec.decodeTouchWindow(value: JsonValue): TouchWindow {
     val obj = strictObject(value, "TouchWindow", keysTouchWindow)
@@ -599,6 +712,13 @@ internal fun GeneratedWireCodec.decodeTouchWindow(value: JsonValue): TouchWindow
         displayId = obj.require("displayId", "TouchWindow").asInt("TouchWindow.displayId"),
         touchable = obj.require("touchable", "TouchWindow").asBoolean("TouchWindow.touchable")
     )
+}
+
+internal fun GeneratedWireCodec.encodeFlutterNodeInfo(value: FlutterNodeInfo): JsonObject = jsonObject { map ->
+    value.local?.let { map["local"] = JsonBool(it) }
+    value.platformViewId?.let { map["platformViewId"] = JsonNumber.of(it) }
+    value.noBox?.let { map["noBox"] = JsonBool(it) }
+    value.clipRect?.let { map["clipRect"] = encodeRect(it) }
 }
 
 private val keysFlutterNodeInfo = setOf("local", "platformViewId", "noBox", "clipRect")
@@ -610,6 +730,22 @@ internal fun GeneratedWireCodec.decodeFlutterNodeInfo(value: JsonValue): Flutter
         noBox = obj.entries["noBox"]?.let { it.asBoolean("FlutterNodeInfo.noBox") },
         clipRect = obj.entries["clipRect"]?.let { decodeRect(it) }
     )
+}
+
+internal fun GeneratedWireCodec.encodeIosNodeInfo(value: IosNodeInfo): JsonObject = jsonObject { map ->
+    value.windowLevel?.let { map["windowLevel"] = JsonNumber.of(it) }
+    value.sceneId?.let { map["sceneId"] = JsonString(it) }
+    value.geometry?.let { map["geometry"] = JsonString(it) }
+    value.enabledSource?.let { map["enabledSource"] = JsonString(it) }
+    value.actionSource?.let { map["actionSource"] = JsonString(it) }
+    value.textSource?.let { map["textSource"] = JsonString(it) }
+    value.mountCandidates?.let { map["mountCandidates"] = JsonNumber.of(it) }
+    value.mountSource?.let { map["mountSource"] = JsonString(it) }
+    value.stackIndex?.let { map["stackIndex"] = JsonNumber.of(it) }
+    value.zIndex?.let { map["zIndex"] = JsonNumber.of(it) }
+    value.paintOrder?.let { map["paintOrder"] = JsonString(it) }
+    value.allowsHitTesting?.let { map["allowsHitTesting"] = JsonBool(it) }
+    value.placeholder?.let { map["placeholder"] = JsonBool(it) }
 }
 
 private val keysIosNodeInfo = setOf("windowLevel", "sceneId", "geometry", "enabledSource", "actionSource", "textSource", "mountCandidates", "mountSource", "stackIndex", "zIndex", "paintOrder", "allowsHitTesting", "placeholder")
@@ -632,12 +768,23 @@ internal fun GeneratedWireCodec.decodeIosNodeInfo(value: JsonValue): IosNodeInfo
     )
 }
 
+internal fun GeneratedWireCodec.encodeGestureTap(value: GestureTap): JsonObject = jsonObject { map ->
+    map["kind"] = JsonString("tap")
+    map["count"] = JsonNumber.of(value.count)
+}
+
 internal fun GeneratedWireCodec.decodeGestureTap(value: JsonValue): GestureTap {
     val obj = value.asObject("GestureTap")
     requireLiteral(obj, "GestureTap", "kind", "tap")
     return GestureTap(
         count = obj.require("count", "GestureTap").asInt("GestureTap.count")
     )
+}
+
+internal fun GeneratedWireCodec.encodeGestureLongPress(value: GestureLongPress): JsonObject = jsonObject { map ->
+    map["kind"] = JsonString("longPress")
+    map["seconds"] = JsonNumber.of(value.seconds)
+    map["maximumDistance"] = JsonNumber.of(value.maximumDistance)
 }
 
 internal fun GeneratedWireCodec.decodeGestureLongPress(value: JsonValue): GestureLongPress {
@@ -649,12 +796,22 @@ internal fun GeneratedWireCodec.decodeGestureLongPress(value: JsonValue): Gestur
     )
 }
 
+internal fun GeneratedWireCodec.encodeGestureDrag(value: GestureDrag): JsonObject = jsonObject { map ->
+    map["kind"] = JsonString("drag")
+    map["minimumDistance"] = JsonNumber.of(value.minimumDistance)
+}
+
 internal fun GeneratedWireCodec.decodeGestureDrag(value: JsonValue): GestureDrag {
     val obj = value.asObject("GestureDrag")
     requireLiteral(obj, "GestureDrag", "kind", "drag")
     return GestureDrag(
         minimumDistance = obj.require("minimumDistance", "GestureDrag").asDouble("GestureDrag.minimumDistance")
     )
+}
+
+internal fun GeneratedWireCodec.encodeGestureExclusive(value: GestureExclusive): JsonObject = jsonObject { map ->
+    map["kind"] = JsonString("exclusive")
+    map["children"] = JsonArray(value.children.map { item -> encodeGestureTree(item) })
 }
 
 internal fun GeneratedWireCodec.decodeGestureExclusive(value: JsonValue): GestureExclusive {
@@ -665,12 +822,22 @@ internal fun GeneratedWireCodec.decodeGestureExclusive(value: JsonValue): Gestur
     )
 }
 
+internal fun GeneratedWireCodec.encodeGestureSequence(value: GestureSequence): JsonObject = jsonObject { map ->
+    map["kind"] = JsonString("sequence")
+    map["children"] = JsonArray(value.children.map { item -> encodeGestureTree(item) })
+}
+
 internal fun GeneratedWireCodec.decodeGestureSequence(value: JsonValue): GestureSequence {
     val obj = value.asObject("GestureSequence")
     requireLiteral(obj, "GestureSequence", "kind", "sequence")
     return GestureSequence(
         children = obj.require("children", "GestureSequence").asArray("GestureSequence.children").items.map { item -> decodeGestureTree(item) }
     )
+}
+
+internal fun GeneratedWireCodec.encodeGestureSimultaneous(value: GestureSimultaneous): JsonObject = jsonObject { map ->
+    map["kind"] = JsonString("simultaneous")
+    map["children"] = JsonArray(value.children.map { item -> encodeGestureTree(item) })
 }
 
 internal fun GeneratedWireCodec.decodeGestureSimultaneous(value: JsonValue): GestureSimultaneous {
@@ -681,12 +848,22 @@ internal fun GeneratedWireCodec.decodeGestureSimultaneous(value: JsonValue): Ges
     )
 }
 
+internal fun GeneratedWireCodec.encodeGesturePinch(value: GesturePinch): JsonObject = jsonObject { map ->
+    map["kind"] = JsonString("pinch")
+    map["minimumScaleDelta"] = JsonNumber.of(value.minimumScaleDelta)
+}
+
 internal fun GeneratedWireCodec.decodeGesturePinch(value: JsonValue): GesturePinch {
     val obj = value.asObject("GesturePinch")
     requireLiteral(obj, "GesturePinch", "kind", "pinch")
     return GesturePinch(
         minimumScaleDelta = obj.require("minimumScaleDelta", "GesturePinch").asDouble("GesturePinch.minimumScaleDelta")
     )
+}
+
+internal fun GeneratedWireCodec.encodeGestureRotate(value: GestureRotate): JsonObject = jsonObject { map ->
+    map["kind"] = JsonString("rotate")
+    map["minimumAngleDelta"] = JsonNumber.of(value.minimumAngleDelta)
 }
 
 internal fun GeneratedWireCodec.decodeGestureRotate(value: JsonValue): GestureRotate {
@@ -697,16 +874,37 @@ internal fun GeneratedWireCodec.decodeGestureRotate(value: JsonValue): GestureRo
     )
 }
 
+internal fun GeneratedWireCodec.encodeGesturePhysicalButtonPress(@Suppress("UNUSED_PARAMETER") value: GesturePhysicalButtonPress): JsonObject = JsonObject(mapOf(
+    "kind" to JsonString("physicalButtonPress"),
+))
+
 internal fun GeneratedWireCodec.decodeGesturePhysicalButtonPress(value: JsonValue): GesturePhysicalButtonPress {
     val obj = value.asObject("GesturePhysicalButtonPress")
     requireLiteral(obj, "GesturePhysicalButtonPress", "kind", "physicalButtonPress")
     return GesturePhysicalButtonPress
 }
 
+internal fun GeneratedWireCodec.encodeGestureUnknown(@Suppress("UNUSED_PARAMETER") value: GestureUnknown): JsonObject = JsonObject(mapOf(
+    "kind" to JsonString("unknown"),
+))
+
 internal fun GeneratedWireCodec.decodeGestureUnknown(value: JsonValue): GestureUnknown {
     val obj = value.asObject("GestureUnknown")
     requireLiteral(obj, "GestureUnknown", "kind", "unknown")
     return GestureUnknown
+}
+
+internal fun GeneratedWireCodec.encodeGestureTree(value: GestureTree): JsonObject = when (value) {
+    is GestureTap -> encodeGestureTap(value)
+    is GestureLongPress -> encodeGestureLongPress(value)
+    is GestureDrag -> encodeGestureDrag(value)
+    is GestureExclusive -> encodeGestureExclusive(value)
+    is GestureSequence -> encodeGestureSequence(value)
+    is GestureSimultaneous -> encodeGestureSimultaneous(value)
+    is GesturePinch -> encodeGesturePinch(value)
+    is GestureRotate -> encodeGestureRotate(value)
+    is GesturePhysicalButtonPress -> encodeGesturePhysicalButtonPress(value)
+    is GestureUnknown -> encodeGestureUnknown(value)
 }
 
 internal fun GeneratedWireCodec.decodeGestureTree(value: JsonValue): GestureTree {
@@ -726,9 +924,17 @@ internal fun GeneratedWireCodec.decodeGestureTree(value: JsonValue): GestureTree
     }
 }
 
+internal fun GeneratedWireCodec.encodeGesturePriority(value: GesturePriority): JsonValue = JsonString(value.wireValue)
+
 private val allGesturePriority = GesturePriority.values()
 internal fun GeneratedWireCodec.decodeGesturePriority(value: JsonValue): GesturePriority =
     value.asEnum("GesturePriority", allGesturePriority) { it.wireValue }
+
+internal fun GeneratedWireCodec.encodeGestureBinding(value: GestureBinding): JsonObject = jsonObject { map ->
+    map["priority"] = encodeGesturePriority(value.priority)
+    value.mask?.let { map["mask"] = JsonNumber.of(it) }
+    map["tree"] = encodeGestureTree(value.tree)
+}
 
 internal fun GeneratedWireCodec.decodeGestureBinding(value: JsonValue): GestureBinding {
     val obj = value.asObject("GestureBinding")
@@ -739,13 +945,25 @@ internal fun GeneratedWireCodec.decodeGestureBinding(value: JsonValue): GestureB
     )
 }
 
+internal fun GeneratedWireCodec.encodeOcclusionCoverage(value: OcclusionCoverage): JsonValue = JsonString(value.wireValue)
+
 private val allOcclusionCoverage = OcclusionCoverage.values()
 internal fun GeneratedWireCodec.decodeOcclusionCoverage(value: JsonValue): OcclusionCoverage =
     value.asEnum("OcclusionCoverage", allOcclusionCoverage) { it.wireValue }
 
+internal fun GeneratedWireCodec.encodeOcclusionSource(value: OcclusionSource): JsonValue = JsonString(value.wireValue)
+
 private val allOcclusionSource = OcclusionSource.values()
 internal fun GeneratedWireCodec.decodeOcclusionSource(value: JsonValue): OcclusionSource =
     value.asEnum("OcclusionSource", allOcclusionSource) { it.wireValue }
+
+internal fun GeneratedWireCodec.encodeOcclusionBlocker(value: OcclusionBlocker): JsonObject = jsonObject { map ->
+    map["byId"] = JsonNumber.of(value.byId)
+    map["byName"] = JsonString(value.byName)
+    value.cells?.let { map["cells"] = JsonArray(it.map { item -> encodeRect(item) }) }
+    map["source"] = encodeOcclusionSource(value.source)
+    map["inferred"] = JsonBool(value.inferred)
+}
 
 internal fun GeneratedWireCodec.decodeOcclusionBlocker(value: JsonValue): OcclusionBlocker {
     val obj = value.asObject("OcclusionBlocker")
@@ -758,6 +976,13 @@ internal fun GeneratedWireCodec.decodeOcclusionBlocker(value: JsonValue): Occlus
     )
 }
 
+internal fun GeneratedWireCodec.encodeOcclusionEvidence(value: OcclusionEvidence): JsonObject = jsonObject { map ->
+    map["coverage"] = encodeOcclusionCoverage(value.coverage)
+    map["tested"] = encodeRect(value.tested)
+    map["remaining"] = JsonArray(value.remaining.map { item -> encodeRect(item) })
+    map["blockers"] = JsonArray(value.blockers.map { item -> encodeOcclusionBlocker(item) })
+}
+
 internal fun GeneratedWireCodec.decodeOcclusionEvidence(value: JsonValue): OcclusionEvidence {
     val obj = value.asObject("OcclusionEvidence")
     return OcclusionEvidence(
@@ -766,6 +991,34 @@ internal fun GeneratedWireCodec.decodeOcclusionEvidence(value: JsonValue): Occlu
         remaining = obj.require("remaining", "OcclusionEvidence").asArray("OcclusionEvidence.remaining").items.map { item -> decodeRect(item) },
         blockers = obj.require("blockers", "OcclusionEvidence").asArray("OcclusionEvidence.blockers").items.map { item -> decodeOcclusionBlocker(item) }
     )
+}
+
+internal fun GeneratedWireCodec.encodeRawNode(value: RawNode): JsonObject = jsonObject { map ->
+    map["id"] = JsonNumber.of(value.id)
+    map["className"] = JsonString(value.className)
+    map["simpleName"] = JsonString(value.simpleName)
+    value.role?.let { map["role"] = JsonString(it) }
+    value.text?.let { map["text"] = JsonString(it) }
+    value.label?.let { map["label"] = JsonString(it) }
+    value.hint?.let { map["hint"] = JsonString(it) }
+    value.value?.let { map["value"] = JsonString(it) }
+    value.testId?.let { map["testId"] = JsonString(it) }
+    map["bounds"] = encodeRect(value.bounds)
+    map["state"] = encodeNodeState(value.state)
+    value.visibility?.let { map["visibility"] = encodeNodeVisibility(it) }
+    map["actions"] = JsonArray(value.actions.map { item -> encodeNodeActionKind(item) })
+    map["origin"] = JsonString(value.origin)
+    value.source?.let { map["source"] = JsonString(it) }
+    value.ios?.let { map["ios"] = encodeIosNodeInfo(it) }
+    value.flutter?.let { map["flutter"] = encodeFlutterNodeInfo(it) }
+    value.touch?.let { map["touch"] = encodeTouchGeometry(it) }
+    value.window?.let { map["window"] = encodeTouchWindow(it) }
+    value.occlusion?.let { map["occlusion"] = encodeOcclusionEvidence(it) }
+    value.hitPath?.let { map["hitPath"] = encodeHitPath(it) }
+    value.gesture?.let { map["gesture"] = encodeGestureBinding(it) }
+    value.actionParams?.let { map["actionParams"] = encodeActionParams(it) }
+    value.ext?.let { map["ext"] = encodeHostExtensions(it) }
+    value.children?.let { map["children"] = JsonArray(it.map { item -> encodeRawNode(item) }) }
 }
 
 private val keysRawNode = setOf("id", "className", "simpleName", "role", "text", "label", "hint", "value", "testId", "bounds", "state", "visibility", "actions", "origin", "source", "ios", "flutter", "touch", "window", "occlusion", "hitPath", "gesture", "actionParams", "ext", "children")

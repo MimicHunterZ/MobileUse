@@ -464,20 +464,34 @@ extension GeneratedWireCodec {
         }
     }
 
+    internal static func encodeNodeActionKind(_ value: NodeActionKind) -> JsonValue { .string(value.rawValue) }
+
     internal static func decodeNodeActionKind(_ value: JsonValue) throws -> NodeActionKind {
         try asEnum(value, "NodeActionKind")
     }
+
+    internal static func encodeOffscreenDirection(_ value: OffscreenDirection) -> JsonValue { .string(value.rawValue) }
 
     internal static func decodeOffscreenDirection(_ value: JsonValue) throws -> OffscreenDirection {
         try asEnum(value, "OffscreenDirection")
     }
 
+    internal static func encodeSwipeDirection(_ value: SwipeDirection) -> JsonValue { .string(value.rawValue) }
+
     internal static func decodeSwipeDirection(_ value: JsonValue) throws -> SwipeDirection {
         try asEnum(value, "SwipeDirection")
     }
 
+    internal static func encodeDragAxis(_ value: DragAxis) -> JsonValue { .string(value.rawValue) }
+
     internal static func decodeDragAxis(_ value: JsonValue) throws -> DragAxis {
         try asEnum(value, "DragAxis")
+    }
+
+    internal static func encodeLongClickActionParams(_ value: LongClickActionParams) -> JsonValue {
+        var fields: [String: JsonValue] = [:]
+        if let fieldValue = value.minimumDurationMs { fields["minimumDurationMs"] = .double(fieldValue) }
+        return .object(fields)
     }
 
     private static let keysLongClickActionParams: Set<String> = ["minimumDurationMs"]
@@ -486,6 +500,13 @@ extension GeneratedWireCodec {
         return LongClickActionParams(
             minimumDurationMs: try optional("minimumDurationMs", in: obj) { raw in try asDouble(raw, "LongClickActionParams.minimumDurationMs") }
         )
+    }
+
+    internal static func encodeDragActionParams(_ value: DragActionParams) -> JsonValue {
+        var fields: [String: JsonValue] = [:]
+        if let fieldValue = value.axis { fields["axis"] = encodeDragAxis(fieldValue) }
+        if let fieldValue = value.minimumDistance { fields["minimumDistance"] = .double(fieldValue) }
+        return .object(fields)
     }
 
     private static let keysDragActionParams: Set<String> = ["axis", "minimumDistance"]
@@ -497,6 +518,13 @@ extension GeneratedWireCodec {
         )
     }
 
+    internal static func encodeLongPressDragActionParams(_ value: LongPressDragActionParams) -> JsonValue {
+        var fields: [String: JsonValue] = [:]
+        if let fieldValue = value.minimumDurationMs { fields["minimumDurationMs"] = .double(fieldValue) }
+        if let fieldValue = value.minimumDistance { fields["minimumDistance"] = .double(fieldValue) }
+        return .object(fields)
+    }
+
     private static let keysLongPressDragActionParams: Set<String> = ["minimumDurationMs", "minimumDistance"]
     internal static func decodeLongPressDragActionParams(_ value: JsonValue) throws -> LongPressDragActionParams {
         let obj = try strictObject(value, "LongPressDragActionParams", keysLongPressDragActionParams)
@@ -506,12 +534,27 @@ extension GeneratedWireCodec {
         )
     }
 
+    internal static func encodeSwipeActionParams(_ value: SwipeActionParams) -> JsonValue {
+        var fields: [String: JsonValue] = [:]
+        if let fieldValue = value.direction { fields["direction"] = encodeSwipeDirection(fieldValue) }
+        return .object(fields)
+    }
+
     private static let keysSwipeActionParams: Set<String> = ["direction"]
     internal static func decodeSwipeActionParams(_ value: JsonValue) throws -> SwipeActionParams {
         let obj = try strictObject(value, "SwipeActionParams", keysSwipeActionParams)
         return SwipeActionParams(
             direction: try optional("direction", in: obj) { raw in try decodeSwipeDirection(raw) }
         )
+    }
+
+    internal static func encodeActionParams(_ value: ActionParams) -> JsonValue {
+        var fields: [String: JsonValue] = [:]
+        if let fieldValue = value.longClick { fields["longClick"] = encodeLongClickActionParams(fieldValue) }
+        if let fieldValue = value.drag { fields["drag"] = encodeDragActionParams(fieldValue) }
+        if let fieldValue = value.longPressDrag { fields["longPressDrag"] = encodeLongPressDragActionParams(fieldValue) }
+        if let fieldValue = value.swipe { fields["swipe"] = encodeSwipeActionParams(fieldValue) }
+        return .object(fields)
     }
 
     private static let keysActionParams: Set<String> = ["longClick", "drag", "longPressDrag", "swipe"]
@@ -523,6 +566,16 @@ extension GeneratedWireCodec {
             longPressDrag: try optional("longPressDrag", in: obj) { raw in try decodeLongPressDragActionParams(raw) },
             swipe: try optional("swipe", in: obj) { raw in try decodeSwipeActionParams(raw) }
         )
+    }
+
+    internal static func encodeNodeState(_ value: NodeState) -> JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["enabled"] = .bool(value.enabled)
+        if let fieldValue = value.checked { fields["checked"] = .bool(fieldValue) }
+        if let fieldValue = value.selected { fields["selected"] = .bool(fieldValue) }
+        if let fieldValue = value.focused { fields["focused"] = .bool(fieldValue) }
+        if let fieldValue = value.scrollable { fields["scrollable"] = .bool(fieldValue) }
+        return .object(fields)
     }
 
     private static let keysNodeState: Set<String> = ["enabled", "checked", "selected", "focused", "scrollable"]
@@ -537,11 +590,24 @@ extension GeneratedWireCodec {
         )
     }
 
+    internal static func encodeNodeVisibilityHidden(_ _: NodeVisibilityHidden) -> JsonValue {
+        .object([
+            "kind": .string("hidden"),
+        ])
+    }
+
     private static let keysNodeVisibilityHidden: Set<String> = ["kind"]
     internal static func decodeNodeVisibilityHidden(_ value: JsonValue) throws -> NodeVisibilityHidden {
         let obj = try strictObject(value, "NodeVisibilityHidden", keysNodeVisibilityHidden)
         try requireLiteral(obj, "NodeVisibilityHidden", "kind", "hidden")
         return NodeVisibilityHidden()
+    }
+
+    internal static func encodeNodeVisibilityOffscreen(_ value: NodeVisibilityOffscreen) -> JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["kind"] = .string("offscreen")
+        if let fieldValue = value.direction { fields["direction"] = encodeOffscreenDirection(fieldValue) }
+        return .object(fields)
     }
 
     private static let keysNodeVisibilityOffscreen: Set<String> = ["kind", "direction"]
@@ -553,6 +619,15 @@ extension GeneratedWireCodec {
         )
     }
 
+    internal static func encodeNodeVisibilityBlocked(_ value: NodeVisibilityBlocked) -> JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["kind"] = .string("blocked")
+        fields["byId"] = .int(Int64(value.byId))
+        fields["byName"] = .string(value.byName)
+        if let fieldValue = value.inferred { fields["inferred"] = .bool(fieldValue) }
+        return .object(fields)
+    }
+
     private static let keysNodeVisibilityBlocked: Set<String> = ["kind", "byId", "byName", "inferred"]
     internal static func decodeNodeVisibilityBlocked(_ value: JsonValue) throws -> NodeVisibilityBlocked {
         let obj = try strictObject(value, "NodeVisibilityBlocked", keysNodeVisibilityBlocked)
@@ -562,6 +637,17 @@ extension GeneratedWireCodec {
             byName: try asString(try require("byName", in: obj, owner: "NodeVisibilityBlocked"), "NodeVisibilityBlocked.byName"),
             inferred: try optional("inferred", in: obj) { raw in try asBool(raw, "NodeVisibilityBlocked.inferred") }
         )
+    }
+
+    internal static func encodeNodeVisibility(_ value: NodeVisibility) -> JsonValue {
+        switch value {
+        case .hidden(let member):
+            return encodeNodeVisibilityHidden(member)
+        case .offscreen(let member):
+            return encodeNodeVisibilityOffscreen(member)
+        case .blocked(let member):
+            return encodeNodeVisibilityBlocked(member)
+        }
     }
 
     internal static func decodeNodeVisibility(_ value: JsonValue) throws -> NodeVisibility {
@@ -579,12 +665,26 @@ extension GeneratedWireCodec {
         }
     }
 
+    internal static func encodeHitPathM(_ value: HitPathM) -> JsonValue {
+        .object([
+            "verb": .string("M"),
+            "coords": .array(value.coords.map { item in .double(item) }),
+        ])
+    }
+
     internal static func decodeHitPathM(_ value: JsonValue) throws -> HitPathM {
         let obj = try asObject(value, "HitPathM")
         try requireLiteral(obj, "HitPathM", "verb", "M")
         return HitPathM(
             coords: try asArray(try require("coords", in: obj, owner: "HitPathM"), "HitPathM.coords").map { item in try asDouble(item, "HitPathM.coords[]") }
         )
+    }
+
+    internal static func encodeHitPathL(_ value: HitPathL) -> JsonValue {
+        .object([
+            "verb": .string("L"),
+            "coords": .array(value.coords.map { item in .double(item) }),
+        ])
     }
 
     internal static func decodeHitPathL(_ value: JsonValue) throws -> HitPathL {
@@ -595,12 +695,26 @@ extension GeneratedWireCodec {
         )
     }
 
+    internal static func encodeHitPathQ(_ value: HitPathQ) -> JsonValue {
+        .object([
+            "verb": .string("Q"),
+            "coords": .array(value.coords.map { item in .double(item) }),
+        ])
+    }
+
     internal static func decodeHitPathQ(_ value: JsonValue) throws -> HitPathQ {
         let obj = try asObject(value, "HitPathQ")
         try requireLiteral(obj, "HitPathQ", "verb", "Q")
         return HitPathQ(
             coords: try asArray(try require("coords", in: obj, owner: "HitPathQ"), "HitPathQ.coords").map { item in try asDouble(item, "HitPathQ.coords[]") }
         )
+    }
+
+    internal static func encodeHitPathC(_ value: HitPathC) -> JsonValue {
+        .object([
+            "verb": .string("C"),
+            "coords": .array(value.coords.map { item in .double(item) }),
+        ])
     }
 
     internal static func decodeHitPathC(_ value: JsonValue) throws -> HitPathC {
@@ -611,12 +725,34 @@ extension GeneratedWireCodec {
         )
     }
 
+    internal static func encodeHitPathZ(_ value: HitPathZ) -> JsonValue {
+        .object([
+            "verb": .string("Z"),
+            "coords": .array(value.coords.map { item in .double(item) }),
+        ])
+    }
+
     internal static func decodeHitPathZ(_ value: JsonValue) throws -> HitPathZ {
         let obj = try asObject(value, "HitPathZ")
         try requireLiteral(obj, "HitPathZ", "verb", "Z")
         return HitPathZ(
             coords: try asArray(try require("coords", in: obj, owner: "HitPathZ"), "HitPathZ.coords").map { item in try asDouble(item, "HitPathZ.coords[]") }
         )
+    }
+
+    internal static func encodeHitPathElement(_ value: HitPathElement) -> JsonValue {
+        switch value {
+        case .m(let member):
+            return encodeHitPathM(member)
+        case .l(let member):
+            return encodeHitPathL(member)
+        case .q(let member):
+            return encodeHitPathQ(member)
+        case .c(let member):
+            return encodeHitPathC(member)
+        case .z(let member):
+            return encodeHitPathZ(member)
+        }
     }
 
     internal static func decodeHitPathElement(_ value: JsonValue) throws -> HitPathElement {
@@ -638,6 +774,14 @@ extension GeneratedWireCodec {
         }
     }
 
+    internal static func encodeHitPath(_ value: HitPath) -> JsonValue {
+        .object([
+            "clip": encodeRect(value.clip),
+            "evenOdd": .bool(value.evenOdd),
+            "elements": .array(value.elements.map { item in encodeHitPathElement(item) }),
+        ])
+    }
+
     internal static func decodeHitPath(_ value: JsonValue) throws -> HitPath {
         let obj = try asObject(value, "HitPath")
         return HitPath(
@@ -645,6 +789,14 @@ extension GeneratedWireCodec {
             evenOdd: try asBool(try require("evenOdd", in: obj, owner: "HitPath"), "HitPath.evenOdd"),
             elements: try asArray(try require("elements", in: obj, owner: "HitPath"), "HitPath.elements").map { item in try decodeHitPathElement(item) }
         )
+    }
+
+    internal static func encodeTouchGeometry(_ value: TouchGeometry) -> JsonValue {
+        var fields: [String: JsonValue] = [:]
+        if let fieldValue = value.clip { fields["clip"] = encodeRect(fieldValue) }
+        if let fieldValue = value.blockerIds { fields["blockerIds"] = .array(fieldValue.map { item in .int(Int64(item)) }) }
+        if let fieldValue = value.clipsChildren { fields["clipsChildren"] = .bool(fieldValue) }
+        return .object(fields)
     }
 
     private static let keysTouchGeometry: Set<String> = ["clip", "blockerIds", "clipsChildren"]
@@ -657,6 +809,13 @@ extension GeneratedWireCodec {
         )
     }
 
+    internal static func encodeTouchWindow(_ value: TouchWindow) -> JsonValue {
+        .object([
+            "displayId": .int(Int64(value.displayId)),
+            "touchable": .bool(value.touchable),
+        ])
+    }
+
     private static let keysTouchWindow: Set<String> = ["displayId", "touchable"]
     internal static func decodeTouchWindow(_ value: JsonValue) throws -> TouchWindow {
         let obj = try strictObject(value, "TouchWindow", keysTouchWindow)
@@ -664,6 +823,15 @@ extension GeneratedWireCodec {
             displayId: try asInt(try require("displayId", in: obj, owner: "TouchWindow"), "TouchWindow.displayId"),
             touchable: try asBool(try require("touchable", in: obj, owner: "TouchWindow"), "TouchWindow.touchable")
         )
+    }
+
+    internal static func encodeFlutterNodeInfo(_ value: FlutterNodeInfo) -> JsonValue {
+        var fields: [String: JsonValue] = [:]
+        if let fieldValue = value.local { fields["local"] = .bool(fieldValue) }
+        if let fieldValue = value.platformViewId { fields["platformViewId"] = .int(fieldValue) }
+        if let fieldValue = value.noBox { fields["noBox"] = .bool(fieldValue) }
+        if let fieldValue = value.clipRect { fields["clipRect"] = encodeRect(fieldValue) }
+        return .object(fields)
     }
 
     private static let keysFlutterNodeInfo: Set<String> = ["local", "platformViewId", "noBox", "clipRect"]
@@ -675,6 +843,24 @@ extension GeneratedWireCodec {
             noBox: try optional("noBox", in: obj) { raw in try asBool(raw, "FlutterNodeInfo.noBox") },
             clipRect: try optional("clipRect", in: obj) { raw in try decodeRect(raw) }
         )
+    }
+
+    internal static func encodeIosNodeInfo(_ value: IosNodeInfo) -> JsonValue {
+        var fields: [String: JsonValue] = [:]
+        if let fieldValue = value.windowLevel { fields["windowLevel"] = .double(fieldValue) }
+        if let fieldValue = value.sceneId { fields["sceneId"] = .string(fieldValue) }
+        if let fieldValue = value.geometry { fields["geometry"] = .string(fieldValue) }
+        if let fieldValue = value.enabledSource { fields["enabledSource"] = .string(fieldValue) }
+        if let fieldValue = value.actionSource { fields["actionSource"] = .string(fieldValue) }
+        if let fieldValue = value.textSource { fields["textSource"] = .string(fieldValue) }
+        if let fieldValue = value.mountCandidates { fields["mountCandidates"] = .int(Int64(fieldValue)) }
+        if let fieldValue = value.mountSource { fields["mountSource"] = .string(fieldValue) }
+        if let fieldValue = value.stackIndex { fields["stackIndex"] = .int(Int64(fieldValue)) }
+        if let fieldValue = value.zIndex { fields["zIndex"] = .double(fieldValue) }
+        if let fieldValue = value.paintOrder { fields["paintOrder"] = .string(fieldValue) }
+        if let fieldValue = value.allowsHitTesting { fields["allowsHitTesting"] = .bool(fieldValue) }
+        if let fieldValue = value.placeholder { fields["placeholder"] = .bool(fieldValue) }
+        return .object(fields)
     }
 
     private static let keysIosNodeInfo: Set<String> = ["windowLevel", "sceneId", "geometry", "enabledSource", "actionSource", "textSource", "mountCandidates", "mountSource", "stackIndex", "zIndex", "paintOrder", "allowsHitTesting", "placeholder"]
@@ -697,12 +883,27 @@ extension GeneratedWireCodec {
         )
     }
 
+    internal static func encodeGestureTap(_ value: GestureTap) -> JsonValue {
+        .object([
+            "kind": .string("tap"),
+            "count": .int(Int64(value.count)),
+        ])
+    }
+
     internal static func decodeGestureTap(_ value: JsonValue) throws -> GestureTap {
         let obj = try asObject(value, "GestureTap")
         try requireLiteral(obj, "GestureTap", "kind", "tap")
         return GestureTap(
             count: try asInt(try require("count", in: obj, owner: "GestureTap"), "GestureTap.count")
         )
+    }
+
+    internal static func encodeGestureLongPress(_ value: GestureLongPress) -> JsonValue {
+        .object([
+            "kind": .string("longPress"),
+            "seconds": .double(value.seconds),
+            "maximumDistance": .double(value.maximumDistance),
+        ])
     }
 
     internal static func decodeGestureLongPress(_ value: JsonValue) throws -> GestureLongPress {
@@ -714,12 +915,26 @@ extension GeneratedWireCodec {
         )
     }
 
+    internal static func encodeGestureDrag(_ value: GestureDrag) -> JsonValue {
+        .object([
+            "kind": .string("drag"),
+            "minimumDistance": .double(value.minimumDistance),
+        ])
+    }
+
     internal static func decodeGestureDrag(_ value: JsonValue) throws -> GestureDrag {
         let obj = try asObject(value, "GestureDrag")
         try requireLiteral(obj, "GestureDrag", "kind", "drag")
         return GestureDrag(
             minimumDistance: try asDouble(try require("minimumDistance", in: obj, owner: "GestureDrag"), "GestureDrag.minimumDistance")
         )
+    }
+
+    internal static func encodeGestureExclusive(_ value: GestureExclusive) -> JsonValue {
+        .object([
+            "kind": .string("exclusive"),
+            "children": .array(value.children.map { item in encodeGestureTree(item) }),
+        ])
     }
 
     internal static func decodeGestureExclusive(_ value: JsonValue) throws -> GestureExclusive {
@@ -730,12 +945,26 @@ extension GeneratedWireCodec {
         )
     }
 
+    internal static func encodeGestureSequence(_ value: GestureSequence) -> JsonValue {
+        .object([
+            "kind": .string("sequence"),
+            "children": .array(value.children.map { item in encodeGestureTree(item) }),
+        ])
+    }
+
     internal static func decodeGestureSequence(_ value: JsonValue) throws -> GestureSequence {
         let obj = try asObject(value, "GestureSequence")
         try requireLiteral(obj, "GestureSequence", "kind", "sequence")
         return GestureSequence(
             children: try asArray(try require("children", in: obj, owner: "GestureSequence"), "GestureSequence.children").map { item in try decodeGestureTree(item) }
         )
+    }
+
+    internal static func encodeGestureSimultaneous(_ value: GestureSimultaneous) -> JsonValue {
+        .object([
+            "kind": .string("simultaneous"),
+            "children": .array(value.children.map { item in encodeGestureTree(item) }),
+        ])
     }
 
     internal static func decodeGestureSimultaneous(_ value: JsonValue) throws -> GestureSimultaneous {
@@ -746,12 +975,26 @@ extension GeneratedWireCodec {
         )
     }
 
+    internal static func encodeGesturePinch(_ value: GesturePinch) -> JsonValue {
+        .object([
+            "kind": .string("pinch"),
+            "minimumScaleDelta": .double(value.minimumScaleDelta),
+        ])
+    }
+
     internal static func decodeGesturePinch(_ value: JsonValue) throws -> GesturePinch {
         let obj = try asObject(value, "GesturePinch")
         try requireLiteral(obj, "GesturePinch", "kind", "pinch")
         return GesturePinch(
             minimumScaleDelta: try asDouble(try require("minimumScaleDelta", in: obj, owner: "GesturePinch"), "GesturePinch.minimumScaleDelta")
         )
+    }
+
+    internal static func encodeGestureRotate(_ value: GestureRotate) -> JsonValue {
+        .object([
+            "kind": .string("rotate"),
+            "minimumAngleDelta": .double(value.minimumAngleDelta),
+        ])
     }
 
     internal static func decodeGestureRotate(_ value: JsonValue) throws -> GestureRotate {
@@ -762,16 +1005,53 @@ extension GeneratedWireCodec {
         )
     }
 
+    internal static func encodeGesturePhysicalButtonPress(_ _: GesturePhysicalButtonPress) -> JsonValue {
+        .object([
+            "kind": .string("physicalButtonPress"),
+        ])
+    }
+
     internal static func decodeGesturePhysicalButtonPress(_ value: JsonValue) throws -> GesturePhysicalButtonPress {
         let obj = try asObject(value, "GesturePhysicalButtonPress")
         try requireLiteral(obj, "GesturePhysicalButtonPress", "kind", "physicalButtonPress")
         return GesturePhysicalButtonPress()
     }
 
+    internal static func encodeGestureUnknown(_ _: GestureUnknown) -> JsonValue {
+        .object([
+            "kind": .string("unknown"),
+        ])
+    }
+
     internal static func decodeGestureUnknown(_ value: JsonValue) throws -> GestureUnknown {
         let obj = try asObject(value, "GestureUnknown")
         try requireLiteral(obj, "GestureUnknown", "kind", "unknown")
         return GestureUnknown()
+    }
+
+    internal static func encodeGestureTree(_ value: GestureTree) -> JsonValue {
+        switch value {
+        case .tap(let member):
+            return encodeGestureTap(member)
+        case .longPress(let member):
+            return encodeGestureLongPress(member)
+        case .drag(let member):
+            return encodeGestureDrag(member)
+        case .exclusive(let member):
+            return encodeGestureExclusive(member)
+        case .sequence(let member):
+            return encodeGestureSequence(member)
+        case .simultaneous(let member):
+            return encodeGestureSimultaneous(member)
+        case .pinch(let member):
+            return encodeGesturePinch(member)
+        case .rotate(let member):
+            return encodeGestureRotate(member)
+        case .physicalButtonPress(let member):
+            return encodeGesturePhysicalButtonPress(member)
+        case .unknown(let member):
+            return encodeGestureUnknown(member)
+        }
     }
 
     internal static func decodeGestureTree(_ value: JsonValue) throws -> GestureTree {
@@ -803,8 +1083,18 @@ extension GeneratedWireCodec {
         }
     }
 
+    internal static func encodeGesturePriority(_ value: GesturePriority) -> JsonValue { .string(value.rawValue) }
+
     internal static func decodeGesturePriority(_ value: JsonValue) throws -> GesturePriority {
         try asEnum(value, "GesturePriority")
+    }
+
+    internal static func encodeGestureBinding(_ value: GestureBinding) -> JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["priority"] = encodeGesturePriority(value.priority)
+        if let fieldValue = value.mask { fields["mask"] = .int(fieldValue) }
+        fields["tree"] = encodeGestureTree(value.tree)
+        return .object(fields)
     }
 
     internal static func decodeGestureBinding(_ value: JsonValue) throws -> GestureBinding {
@@ -816,12 +1106,26 @@ extension GeneratedWireCodec {
         )
     }
 
+    internal static func encodeOcclusionCoverage(_ value: OcclusionCoverage) -> JsonValue { .string(value.rawValue) }
+
     internal static func decodeOcclusionCoverage(_ value: JsonValue) throws -> OcclusionCoverage {
         try asEnum(value, "OcclusionCoverage")
     }
 
+    internal static func encodeOcclusionSource(_ value: OcclusionSource) -> JsonValue { .string(value.rawValue) }
+
     internal static func decodeOcclusionSource(_ value: JsonValue) throws -> OcclusionSource {
         try asEnum(value, "OcclusionSource")
+    }
+
+    internal static func encodeOcclusionBlocker(_ value: OcclusionBlocker) -> JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["byId"] = .int(Int64(value.byId))
+        fields["byName"] = .string(value.byName)
+        if let fieldValue = value.cells { fields["cells"] = .array(fieldValue.map { item in encodeRect(item) }) }
+        fields["source"] = encodeOcclusionSource(value.source)
+        fields["inferred"] = .bool(value.inferred)
+        return .object(fields)
     }
 
     internal static func decodeOcclusionBlocker(_ value: JsonValue) throws -> OcclusionBlocker {
@@ -835,6 +1139,15 @@ extension GeneratedWireCodec {
         )
     }
 
+    internal static func encodeOcclusionEvidence(_ value: OcclusionEvidence) -> JsonValue {
+        .object([
+            "coverage": encodeOcclusionCoverage(value.coverage),
+            "tested": encodeRect(value.tested),
+            "remaining": .array(value.remaining.map { item in encodeRect(item) }),
+            "blockers": .array(value.blockers.map { item in encodeOcclusionBlocker(item) }),
+        ])
+    }
+
     internal static func decodeOcclusionEvidence(_ value: JsonValue) throws -> OcclusionEvidence {
         let obj = try asObject(value, "OcclusionEvidence")
         return OcclusionEvidence(
@@ -843,6 +1156,36 @@ extension GeneratedWireCodec {
             remaining: try asArray(try require("remaining", in: obj, owner: "OcclusionEvidence"), "OcclusionEvidence.remaining").map { item in try decodeRect(item) },
             blockers: try asArray(try require("blockers", in: obj, owner: "OcclusionEvidence"), "OcclusionEvidence.blockers").map { item in try decodeOcclusionBlocker(item) }
         )
+    }
+
+    internal static func encodeRawNode(_ value: RawNode) -> JsonValue {
+        var fields: [String: JsonValue] = [:]
+        fields["id"] = .int(Int64(value.id))
+        fields["className"] = .string(value.className)
+        fields["simpleName"] = .string(value.simpleName)
+        if let fieldValue = value.role { fields["role"] = .string(fieldValue) }
+        if let fieldValue = value.text { fields["text"] = .string(fieldValue) }
+        if let fieldValue = value.label { fields["label"] = .string(fieldValue) }
+        if let fieldValue = value.hint { fields["hint"] = .string(fieldValue) }
+        if let fieldValue = value.value { fields["value"] = .string(fieldValue) }
+        if let fieldValue = value.testId { fields["testId"] = .string(fieldValue) }
+        fields["bounds"] = encodeRect(value.bounds)
+        fields["state"] = encodeNodeState(value.state)
+        if let fieldValue = value.visibility { fields["visibility"] = encodeNodeVisibility(fieldValue) }
+        fields["actions"] = .array(value.actions.map { item in encodeNodeActionKind(item) })
+        fields["origin"] = .string(value.origin)
+        if let fieldValue = value.source { fields["source"] = .string(fieldValue) }
+        if let fieldValue = value.ios { fields["ios"] = encodeIosNodeInfo(fieldValue) }
+        if let fieldValue = value.flutter { fields["flutter"] = encodeFlutterNodeInfo(fieldValue) }
+        if let fieldValue = value.touch { fields["touch"] = encodeTouchGeometry(fieldValue) }
+        if let fieldValue = value.window { fields["window"] = encodeTouchWindow(fieldValue) }
+        if let fieldValue = value.occlusion { fields["occlusion"] = encodeOcclusionEvidence(fieldValue) }
+        if let fieldValue = value.hitPath { fields["hitPath"] = encodeHitPath(fieldValue) }
+        if let fieldValue = value.gesture { fields["gesture"] = encodeGestureBinding(fieldValue) }
+        if let fieldValue = value.actionParams { fields["actionParams"] = encodeActionParams(fieldValue) }
+        if let fieldValue = value.ext { fields["ext"] = encodeHostExtensions(fieldValue) }
+        if let fieldValue = value.children { fields["children"] = .array(fieldValue.map { item in encodeRawNode(item) }) }
+        return .object(fields)
     }
 
     private static let keysRawNode: Set<String> = ["id", "className", "simpleName", "role", "text", "label", "hint", "value", "testId", "bounds", "state", "visibility", "actions", "origin", "source", "ios", "flutter", "touch", "window", "occlusion", "hitPath", "gesture", "actionParams", "ext", "children"]

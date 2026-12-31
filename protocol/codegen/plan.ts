@@ -578,28 +578,33 @@ export function buildGenerationPlan(
     const outgoing = Object.values(SDK_OUTBOUND_EVENTS);
     const inbound = incoming.map((schema) => schemaId(schema, "Session event"));
     const outbound = outgoing.map((schema) => schemaId(schema, "Session event"));
+    // A standalone writer (e.g. debugger output) can also have a normal wire encoder.
+    const standalone = new Set(roots);
     for (const { methods } of modules) {
-      for (const { paramsType, resultType, invalidArgsErrorData } of methods) {
+      for (const { paramsType, resultType, invalidArgsErrorData, streaming } of methods) {
         inbound.push(paramsType);
-        responses.add(resultType);
+        if (streaming && context.streamable.has(resultType)) standalone.delete(resultType);
+        else responses.add(resultType);
         if (invalidArgsErrorData) outbound.push(invalidArgsErrorData.typeName);
       }
     }
     const requests = reachableTypes(context.byName, [...rpcEnvelopeTypes, ...inbound], references);
     const replies = reachableTypes(
       context.byName,
-      [...rpcEnvelopeTypes, ...outbound, ...responses, ...roots],
+      [...rpcEnvelopeTypes, ...outbound, ...responses, ...standalone],
       references,
     );
+    // The peer sends requests and checks individual streamed nodes against a separate encoder.
+    const peerEncoders = reachableTypes(context.byName, [...inbound, "RawNode"], references);
     const sdk: WireCodec[] = [];
     const test: WireCodec[] = [];
     for (const def of types) {
       const encode = replies.has(def.name);
       const decode = requests.has(def.name);
-      if (!encode && !decode) continue;
+      if (!encode && !decode && !context.streamable.has(def.name)) continue;
       sdk.push({ def, encode, decode });
-      // Tests act as the daemon. Only the missing direction belongs in their extension.
-      if (!encode || !decode) test.push({ def, encode: !encode, decode: !decode });
+      const peerEncode = !encode && peerEncoders.has(def.name);
+      if (peerEncode || !decode) test.push({ def, encode: peerEncode, decode: !decode });
     }
     return { modules, services, responses, sdk, test };
   }

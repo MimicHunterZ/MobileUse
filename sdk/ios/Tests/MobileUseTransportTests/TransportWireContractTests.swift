@@ -382,8 +382,8 @@ import Testing
     struct StubHandler: GeneratedRpcHandler {
         typealias Deferred = String
 
-        func handleUiGetTree(id _: String, params _: UiGetTreeParams) throws -> GeneratedRpcOutcome<UiGetTreeResult, String> {
-            .deferred("ui.getTree")
+        func handleUiGetTree(id _: String, params _: UiGetTreeParams) throws -> String {
+            "ui.getTree"
         }
         func handleUiLocate(id _: String, params _: UiLocateParams) throws -> GeneratedRpcOutcome<UiLocateResult, String> {
             .deferred("ui.locate")
@@ -415,6 +415,22 @@ import Testing
     }
 
     let handler = StubHandler()
+    let tree = try GeneratedDispatcher.dispatch(
+        RpcRequest(id: "tree", method: ProtocolMethods.uiGetTree, params: nil, timeoutMs: nil),
+        to: handler
+    )
+    if case .deferred(let tag) = tree {
+        #expect(tag == "ui.getTree")
+    } else {
+        Issue.record("Expected deferred ui.getTree outcome")
+    }
+    #expect(throws: CaptureError(.invalidArgs, "Invalid tree request")) {
+        _ = try GeneratedDispatcher.dispatch(
+            RpcRequest(id: "bad-tree", method: ProtocolMethods.uiGetTree, params: ["extra": .null], timeoutMs: nil),
+            to: handler
+        )
+    }
+
     let dispatchedType = try GeneratedDispatcher.dispatch(
         RpcRequest(id: "t1", method: ProtocolMethods.inputType, params: ["text": .string("hello")], timeoutMs: nil),
         to: handler

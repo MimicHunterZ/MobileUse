@@ -74,13 +74,13 @@ internal final class SimulatorSession: @unchecked Sendable {
     private struct SessionRequestHandler: GeneratedRpcHandler {
         let session: SimulatorSession
 
-        private func capture<Result>(
+        private func capture(
             _ id: String, _ options: UiGetTreeParams, _ mode: CaptureMode
-        ) throws -> Outcome<Result> {
+        ) throws -> Work {
             guard let service = session.uiService else {
                 throw CaptureError(.unsupported, "UI unavailable")
             }
-            return .deferred { [base = session.registry] in
+            return { [base = session.registry] in
                 try await SimulatorSession.capture(id, options, mode, base, service)
             }
         }
@@ -88,7 +88,7 @@ internal final class SimulatorSession: @unchecked Sendable {
         func handleUiGetTree(
             id: String,
             params: UiGetTreeParams
-        ) throws -> Outcome<UiGetTreeResult> {
+        ) throws -> Work {
             if let ids = params.targetIds, ids.isEmpty || !ids.allSatisfy(SimulatorSession.validIds.contains) {
                 throw CaptureError(.invalidArgs, "Invalid tree request")
             }
@@ -103,7 +103,7 @@ internal final class SimulatorSession: @unchecked Sendable {
                 throw CaptureError(.invalidArgs, "Invalid locate request")
             }
             let options = UiGetTreeParams(includeHidden: true, targetIds: [params.localId])
-            return try capture(id, options, .locate(params))
+            return .deferred(try capture(id, options, .locate(params)))
         }
 
         private func validate(_ target: EvalTarget) throws {
@@ -136,7 +136,7 @@ internal final class SimulatorSession: @unchecked Sendable {
                 return .immediate(session.resolveResult(pinning: instance))
             case .node(let node):
                 let options = UiGetTreeParams(includeHidden: true, targetIds: [node.localId])
-                return try capture(id, options, .evalTarget(node.localId))
+                return .deferred(try capture(id, options, .evalTarget(node.localId)))
             }
         }
 

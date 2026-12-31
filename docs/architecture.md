@@ -54,7 +54,7 @@ flowchart TB
 
 CLI 和应用分别与 `mobileuse-daemon` 建立连接。两条链路共用 [RPC](../protocol/schema/rpc.ts)，面向不同调用方。[守护进程契约](../protocol/schema/daemon.ts)处理设备选择、锁、展示和回执。SDK 接收原连接内的目标，返回框架证据。协议升级步骤见 [协议升级与重启](../.agents/skills/mobileuse/references/daemon-stop.md)。
 
-- **跨端协议**由 [schema](../protocol/schema/) 定义，TypeScript 直接使用。原生协议模型供服务和采集器共享，传输层负责帧、编解码、分发和取消。[生成器](../protocol/codegen/plan.ts)按平台和收发方向保留所需的编解码器。RPC 信封双向处理，模拟守护进程所需的其余方向只生成到测试目标。Flutter 插件在桥接层转换 Dart 数据。设计依据见 [ADR 0020](adr/0020-protocol-module-boundaries.md)。
+- **跨端协议**由 [schema](../protocol/schema/) 定义，TypeScript 直接使用。原生协议模型供服务和采集器共享，传输层负责帧、编解码、分发和取消。[生成器](../protocol/codegen/plan.ts)按平台、收发方向和响应方式生成编解码器。RPC 信封双向处理。两端 SDK 都直接流式写出 `ui.getTree` 成功响应。测试目标另有单个节点的独立编码器和模拟守护进程所需的反向编解码器。Flutter 插件在桥接层转换 Dart 数据。设计依据见 [ADR 0020](adr/0020-protocol-module-boundaries.md)。
 - **[框架接入](adr/0004-build-only-integration.md)** 由 `NodeProvider` 接管子树，`NodeAdapter` 补充现有节点。[通用能力](adr/0006-control-capabilities.md)依据控件语义判断，通用字段与宿主扩展的分界见 [ADR 0019](adr/0019-node-metadata.md)。例如新增混排框架时，宿主 SDK 负责挂载位置和坐标，`mobileuse-daemon` 沿用统一选点和展示逻辑。
 - **运行时接入**按连接声明能力。纯原生构建无需 Flutter 依赖，插件注册后才提供 Dart 目标解析和释放。业务对象通过求值结果和句柄传递，避免将业务类型加入通用树协议。
 

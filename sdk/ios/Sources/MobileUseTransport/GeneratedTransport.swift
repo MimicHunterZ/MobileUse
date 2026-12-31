@@ -1017,31 +1017,10 @@ internal enum GeneratedWireCodec {
         }
     }
 
-    internal static func encodeNodeActionKind(_ value: NodeActionKind) -> JsonValue { .string(value.rawValue) }
-
-    internal static func encodeOffscreenDirection(_ value: OffscreenDirection) -> JsonValue { .string(value.rawValue) }
-
-    internal static func encodeSwipeDirection(_ value: SwipeDirection) -> JsonValue { .string(value.rawValue) }
-
-    internal static func encodeDragAxis(_ value: DragAxis) -> JsonValue { .string(value.rawValue) }
-
-    internal static func encodeLongClickActionParams(_ value: LongClickActionParams) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let fieldValue = value.minimumDurationMs { fields["minimumDurationMs"] = .double(fieldValue) }
-        return .object(fields)
-    }
-
     internal static func writeLongClickActionParams(_ value: LongClickActionParams, to writer: inout JsonStreamWriter) throws {
         writer.byte(0x7B)
         try writer.optional(#""minimumDurationMs":"#, value.minimumDurationMs) { field, writer in try writer.double(field) }
         writer.byte(0x7D)
-    }
-
-    internal static func encodeDragActionParams(_ value: DragActionParams) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let fieldValue = value.axis { fields["axis"] = encodeDragAxis(fieldValue) }
-        if let fieldValue = value.minimumDistance { fields["minimumDistance"] = .double(fieldValue) }
-        return .object(fields)
     }
 
     internal static func writeDragActionParams(_ value: DragActionParams, to writer: inout JsonStreamWriter) throws {
@@ -1051,13 +1030,6 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal static func encodeLongPressDragActionParams(_ value: LongPressDragActionParams) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let fieldValue = value.minimumDurationMs { fields["minimumDurationMs"] = .double(fieldValue) }
-        if let fieldValue = value.minimumDistance { fields["minimumDistance"] = .double(fieldValue) }
-        return .object(fields)
-    }
-
     internal static func writeLongPressDragActionParams(_ value: LongPressDragActionParams, to writer: inout JsonStreamWriter) throws {
         writer.byte(0x7B)
         try writer.optional(#""minimumDurationMs":"#, value.minimumDurationMs) { field, writer in try writer.double(field) }
@@ -1065,25 +1037,10 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal static func encodeSwipeActionParams(_ value: SwipeActionParams) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let fieldValue = value.direction { fields["direction"] = encodeSwipeDirection(fieldValue) }
-        return .object(fields)
-    }
-
     internal static func writeSwipeActionParams(_ value: SwipeActionParams, to writer: inout JsonStreamWriter) throws {
         writer.byte(0x7B)
         try writer.optional(#""direction":"#, value.direction) { field, writer in writer.string(field.rawValue) }
         writer.byte(0x7D)
-    }
-
-    internal static func encodeActionParams(_ value: ActionParams) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let fieldValue = value.longClick { fields["longClick"] = encodeLongClickActionParams(fieldValue) }
-        if let fieldValue = value.drag { fields["drag"] = encodeDragActionParams(fieldValue) }
-        if let fieldValue = value.longPressDrag { fields["longPressDrag"] = encodeLongPressDragActionParams(fieldValue) }
-        if let fieldValue = value.swipe { fields["swipe"] = encodeSwipeActionParams(fieldValue) }
-        return .object(fields)
     }
 
     internal static func writeActionParams(_ value: ActionParams, to writer: inout JsonStreamWriter) throws {
@@ -1093,16 +1050,6 @@ internal enum GeneratedWireCodec {
         try writer.optional(#""longPressDrag":"#, value.longPressDrag, writeLongPressDragActionParams)
         try writer.optional(#""swipe":"#, value.swipe, writeSwipeActionParams)
         writer.byte(0x7D)
-    }
-
-    internal static func encodeNodeState(_ value: NodeState) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["enabled"] = .bool(value.enabled)
-        if let fieldValue = value.checked { fields["checked"] = .bool(fieldValue) }
-        if let fieldValue = value.selected { fields["selected"] = .bool(fieldValue) }
-        if let fieldValue = value.focused { fields["focused"] = .bool(fieldValue) }
-        if let fieldValue = value.scrollable { fields["scrollable"] = .bool(fieldValue) }
-        return .object(fields)
     }
 
     internal static func writeNodeState(_ value: NodeState, to writer: inout JsonStreamWriter) throws {
@@ -1115,37 +1062,15 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal static func encodeNodeVisibilityHidden(_ _: NodeVisibilityHidden) -> JsonValue {
-        .object([
-            "kind": .string("hidden"),
-        ])
-    }
-
     internal static func writeNodeVisibilityHidden(_ _: NodeVisibilityHidden, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"hidden""#)
         writer.byte(0x7D)
-    }
-
-    internal static func encodeNodeVisibilityOffscreen(_ value: NodeVisibilityOffscreen) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["kind"] = .string("offscreen")
-        if let fieldValue = value.direction { fields["direction"] = encodeOffscreenDirection(fieldValue) }
-        return .object(fields)
     }
 
     internal static func writeNodeVisibilityOffscreen(_ value: NodeVisibilityOffscreen, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"offscreen""#)
         try writer.optional(#""direction":"#, value.direction) { field, writer in writer.string(field.rawValue) }
         writer.byte(0x7D)
-    }
-
-    internal static func encodeNodeVisibilityBlocked(_ value: NodeVisibilityBlocked) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["kind"] = .string("blocked")
-        fields["byId"] = .int(Int64(value.byId))
-        fields["byName"] = .string(value.byName)
-        if let fieldValue = value.inferred { fields["inferred"] = .bool(fieldValue) }
-        return .object(fields)
     }
 
     internal static func writeNodeVisibilityBlocked(_ value: NodeVisibilityBlocked, to writer: inout JsonStreamWriter) throws {
@@ -1156,17 +1081,6 @@ internal enum GeneratedWireCodec {
         writer.string(value.byName)
         try writer.optional(#""inferred":"#, value.inferred) { field, writer in writer.bool(field) }
         writer.byte(0x7D)
-    }
-
-    internal static func encodeNodeVisibility(_ value: NodeVisibility) -> JsonValue {
-        switch value {
-        case .hidden(let member):
-            return encodeNodeVisibilityHidden(member)
-        case .offscreen(let member):
-            return encodeNodeVisibilityOffscreen(member)
-        case .blocked(let member):
-            return encodeNodeVisibilityBlocked(member)
-        }
     }
 
     internal static func writeNodeVisibility(_ value: NodeVisibility, to writer: inout JsonStreamWriter) throws {
@@ -1180,25 +1094,11 @@ internal enum GeneratedWireCodec {
         }
     }
 
-    internal static func encodeHitPathM(_ value: HitPathM) -> JsonValue {
-        .object([
-            "verb": .string("M"),
-            "coords": .array(value.coords.map { item in .double(item) }),
-        ])
-    }
-
     internal static func writeHitPathM(_ value: HitPathM, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"verb":"M""#)
         writer.raw(#","coords":"#)
         try writer.array(value.coords) { item, writer in try writer.double(item) }
         writer.byte(0x7D)
-    }
-
-    internal static func encodeHitPathL(_ value: HitPathL) -> JsonValue {
-        .object([
-            "verb": .string("L"),
-            "coords": .array(value.coords.map { item in .double(item) }),
-        ])
     }
 
     internal static func writeHitPathL(_ value: HitPathL, to writer: inout JsonStreamWriter) throws {
@@ -1208,25 +1108,11 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal static func encodeHitPathQ(_ value: HitPathQ) -> JsonValue {
-        .object([
-            "verb": .string("Q"),
-            "coords": .array(value.coords.map { item in .double(item) }),
-        ])
-    }
-
     internal static func writeHitPathQ(_ value: HitPathQ, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"verb":"Q""#)
         writer.raw(#","coords":"#)
         try writer.array(value.coords) { item, writer in try writer.double(item) }
         writer.byte(0x7D)
-    }
-
-    internal static func encodeHitPathC(_ value: HitPathC) -> JsonValue {
-        .object([
-            "verb": .string("C"),
-            "coords": .array(value.coords.map { item in .double(item) }),
-        ])
     }
 
     internal static func writeHitPathC(_ value: HitPathC, to writer: inout JsonStreamWriter) throws {
@@ -1236,33 +1122,11 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal static func encodeHitPathZ(_ value: HitPathZ) -> JsonValue {
-        .object([
-            "verb": .string("Z"),
-            "coords": .array(value.coords.map { item in .double(item) }),
-        ])
-    }
-
     internal static func writeHitPathZ(_ value: HitPathZ, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"verb":"Z""#)
         writer.raw(#","coords":"#)
         try writer.array(value.coords) { item, writer in try writer.double(item) }
         writer.byte(0x7D)
-    }
-
-    internal static func encodeHitPathElement(_ value: HitPathElement) -> JsonValue {
-        switch value {
-        case .m(let member):
-            return encodeHitPathM(member)
-        case .l(let member):
-            return encodeHitPathL(member)
-        case .q(let member):
-            return encodeHitPathQ(member)
-        case .c(let member):
-            return encodeHitPathC(member)
-        case .z(let member):
-            return encodeHitPathZ(member)
-        }
     }
 
     internal static func writeHitPathElement(_ value: HitPathElement, to writer: inout JsonStreamWriter) throws {
@@ -1280,14 +1144,6 @@ internal enum GeneratedWireCodec {
         }
     }
 
-    internal static func encodeHitPath(_ value: HitPath) -> JsonValue {
-        .object([
-            "clip": encodeRect(value.clip),
-            "evenOdd": .bool(value.evenOdd),
-            "elements": .array(value.elements.map { item in encodeHitPathElement(item) }),
-        ])
-    }
-
     internal static func writeHitPath(_ value: HitPath, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"clip":"#)
         try writeRect(value.clip, to: &writer)
@@ -1296,14 +1152,6 @@ internal enum GeneratedWireCodec {
         writer.raw(#","elements":"#)
         try writer.array(value.elements, writeHitPathElement)
         writer.byte(0x7D)
-    }
-
-    internal static func encodeTouchGeometry(_ value: TouchGeometry) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let fieldValue = value.clip { fields["clip"] = encodeRect(fieldValue) }
-        if let fieldValue = value.blockerIds { fields["blockerIds"] = .array(fieldValue.map { item in .int(Int64(item)) }) }
-        if let fieldValue = value.clipsChildren { fields["clipsChildren"] = .bool(fieldValue) }
-        return .object(fields)
     }
 
     internal static func writeTouchGeometry(_ value: TouchGeometry, to writer: inout JsonStreamWriter) throws {
@@ -1316,28 +1164,12 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal static func encodeTouchWindow(_ value: TouchWindow) -> JsonValue {
-        .object([
-            "displayId": .int(Int64(value.displayId)),
-            "touchable": .bool(value.touchable),
-        ])
-    }
-
     internal static func writeTouchWindow(_ value: TouchWindow, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"displayId":"#)
         writer.int(value.displayId)
         writer.raw(#","touchable":"#)
         writer.bool(value.touchable)
         writer.byte(0x7D)
-    }
-
-    internal static func encodeFlutterNodeInfo(_ value: FlutterNodeInfo) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let fieldValue = value.local { fields["local"] = .bool(fieldValue) }
-        if let fieldValue = value.platformViewId { fields["platformViewId"] = .int(fieldValue) }
-        if let fieldValue = value.noBox { fields["noBox"] = .bool(fieldValue) }
-        if let fieldValue = value.clipRect { fields["clipRect"] = encodeRect(fieldValue) }
-        return .object(fields)
     }
 
     internal static func writeFlutterNodeInfo(_ value: FlutterNodeInfo, to writer: inout JsonStreamWriter) throws {
@@ -1347,24 +1179,6 @@ internal enum GeneratedWireCodec {
         try writer.optional(#""noBox":"#, value.noBox) { field, writer in writer.bool(field) }
         try writer.optional(#""clipRect":"#, value.clipRect, writeRect)
         writer.byte(0x7D)
-    }
-
-    internal static func encodeIosNodeInfo(_ value: IosNodeInfo) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let fieldValue = value.windowLevel { fields["windowLevel"] = .double(fieldValue) }
-        if let fieldValue = value.sceneId { fields["sceneId"] = .string(fieldValue) }
-        if let fieldValue = value.geometry { fields["geometry"] = .string(fieldValue) }
-        if let fieldValue = value.enabledSource { fields["enabledSource"] = .string(fieldValue) }
-        if let fieldValue = value.actionSource { fields["actionSource"] = .string(fieldValue) }
-        if let fieldValue = value.textSource { fields["textSource"] = .string(fieldValue) }
-        if let fieldValue = value.mountCandidates { fields["mountCandidates"] = .int(Int64(fieldValue)) }
-        if let fieldValue = value.mountSource { fields["mountSource"] = .string(fieldValue) }
-        if let fieldValue = value.stackIndex { fields["stackIndex"] = .int(Int64(fieldValue)) }
-        if let fieldValue = value.zIndex { fields["zIndex"] = .double(fieldValue) }
-        if let fieldValue = value.paintOrder { fields["paintOrder"] = .string(fieldValue) }
-        if let fieldValue = value.allowsHitTesting { fields["allowsHitTesting"] = .bool(fieldValue) }
-        if let fieldValue = value.placeholder { fields["placeholder"] = .bool(fieldValue) }
-        return .object(fields)
     }
 
     internal static func writeIosNodeInfo(_ value: IosNodeInfo, to writer: inout JsonStreamWriter) throws {
@@ -1385,26 +1199,11 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal static func encodeGestureTap(_ value: GestureTap) -> JsonValue {
-        .object([
-            "kind": .string("tap"),
-            "count": .int(Int64(value.count)),
-        ])
-    }
-
     internal static func writeGestureTap(_ value: GestureTap, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"tap""#)
         writer.raw(#","count":"#)
         writer.int(value.count)
         writer.byte(0x7D)
-    }
-
-    internal static func encodeGestureLongPress(_ value: GestureLongPress) -> JsonValue {
-        .object([
-            "kind": .string("longPress"),
-            "seconds": .double(value.seconds),
-            "maximumDistance": .double(value.maximumDistance),
-        ])
     }
 
     internal static func writeGestureLongPress(_ value: GestureLongPress, to writer: inout JsonStreamWriter) throws {
@@ -1416,25 +1215,11 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal static func encodeGestureDrag(_ value: GestureDrag) -> JsonValue {
-        .object([
-            "kind": .string("drag"),
-            "minimumDistance": .double(value.minimumDistance),
-        ])
-    }
-
     internal static func writeGestureDrag(_ value: GestureDrag, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"drag""#)
         writer.raw(#","minimumDistance":"#)
         try writer.double(value.minimumDistance)
         writer.byte(0x7D)
-    }
-
-    internal static func encodeGestureExclusive(_ value: GestureExclusive) -> JsonValue {
-        .object([
-            "kind": .string("exclusive"),
-            "children": .array(value.children.map { item in encodeGestureTree(item) }),
-        ])
     }
 
     internal static func writeGestureExclusive(_ value: GestureExclusive, to writer: inout JsonStreamWriter) throws {
@@ -1444,25 +1229,11 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal static func encodeGestureSequence(_ value: GestureSequence) -> JsonValue {
-        .object([
-            "kind": .string("sequence"),
-            "children": .array(value.children.map { item in encodeGestureTree(item) }),
-        ])
-    }
-
     internal static func writeGestureSequence(_ value: GestureSequence, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"sequence""#)
         writer.raw(#","children":"#)
         try writer.array(value.children, writeGestureTree)
         writer.byte(0x7D)
-    }
-
-    internal static func encodeGestureSimultaneous(_ value: GestureSimultaneous) -> JsonValue {
-        .object([
-            "kind": .string("simultaneous"),
-            "children": .array(value.children.map { item in encodeGestureTree(item) }),
-        ])
     }
 
     internal static func writeGestureSimultaneous(_ value: GestureSimultaneous, to writer: inout JsonStreamWriter) throws {
@@ -1472,25 +1243,11 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal static func encodeGesturePinch(_ value: GesturePinch) -> JsonValue {
-        .object([
-            "kind": .string("pinch"),
-            "minimumScaleDelta": .double(value.minimumScaleDelta),
-        ])
-    }
-
     internal static func writeGesturePinch(_ value: GesturePinch, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"pinch""#)
         writer.raw(#","minimumScaleDelta":"#)
         try writer.double(value.minimumScaleDelta)
         writer.byte(0x7D)
-    }
-
-    internal static func encodeGestureRotate(_ value: GestureRotate) -> JsonValue {
-        .object([
-            "kind": .string("rotate"),
-            "minimumAngleDelta": .double(value.minimumAngleDelta),
-        ])
     }
 
     internal static func writeGestureRotate(_ value: GestureRotate, to writer: inout JsonStreamWriter) throws {
@@ -1500,51 +1257,14 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal static func encodeGesturePhysicalButtonPress(_ _: GesturePhysicalButtonPress) -> JsonValue {
-        .object([
-            "kind": .string("physicalButtonPress"),
-        ])
-    }
-
     internal static func writeGesturePhysicalButtonPress(_ _: GesturePhysicalButtonPress, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"physicalButtonPress""#)
         writer.byte(0x7D)
     }
 
-    internal static func encodeGestureUnknown(_ _: GestureUnknown) -> JsonValue {
-        .object([
-            "kind": .string("unknown"),
-        ])
-    }
-
     internal static func writeGestureUnknown(_ _: GestureUnknown, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"unknown""#)
         writer.byte(0x7D)
-    }
-
-    internal static func encodeGestureTree(_ value: GestureTree) -> JsonValue {
-        switch value {
-        case .tap(let member):
-            return encodeGestureTap(member)
-        case .longPress(let member):
-            return encodeGestureLongPress(member)
-        case .drag(let member):
-            return encodeGestureDrag(member)
-        case .exclusive(let member):
-            return encodeGestureExclusive(member)
-        case .sequence(let member):
-            return encodeGestureSequence(member)
-        case .simultaneous(let member):
-            return encodeGestureSimultaneous(member)
-        case .pinch(let member):
-            return encodeGesturePinch(member)
-        case .rotate(let member):
-            return encodeGestureRotate(member)
-        case .physicalButtonPress(let member):
-            return encodeGesturePhysicalButtonPress(member)
-        case .unknown(let member):
-            return encodeGestureUnknown(member)
-        }
     }
 
     internal static func writeGestureTree(_ value: GestureTree, to writer: inout JsonStreamWriter) throws {
@@ -1572,16 +1292,6 @@ internal enum GeneratedWireCodec {
         }
     }
 
-    internal static func encodeGesturePriority(_ value: GesturePriority) -> JsonValue { .string(value.rawValue) }
-
-    internal static func encodeGestureBinding(_ value: GestureBinding) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["priority"] = encodeGesturePriority(value.priority)
-        if let fieldValue = value.mask { fields["mask"] = .int(fieldValue) }
-        fields["tree"] = encodeGestureTree(value.tree)
-        return .object(fields)
-    }
-
     internal static func writeGestureBinding(_ value: GestureBinding, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"priority":"#)
         writer.string(value.priority.rawValue)
@@ -1589,20 +1299,6 @@ internal enum GeneratedWireCodec {
         writer.raw(#","tree":"#)
         try writeGestureTree(value.tree, to: &writer)
         writer.byte(0x7D)
-    }
-
-    internal static func encodeOcclusionCoverage(_ value: OcclusionCoverage) -> JsonValue { .string(value.rawValue) }
-
-    internal static func encodeOcclusionSource(_ value: OcclusionSource) -> JsonValue { .string(value.rawValue) }
-
-    internal static func encodeOcclusionBlocker(_ value: OcclusionBlocker) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["byId"] = .int(Int64(value.byId))
-        fields["byName"] = .string(value.byName)
-        if let fieldValue = value.cells { fields["cells"] = .array(fieldValue.map { item in encodeRect(item) }) }
-        fields["source"] = encodeOcclusionSource(value.source)
-        fields["inferred"] = .bool(value.inferred)
-        return .object(fields)
     }
 
     internal static func writeOcclusionBlocker(_ value: OcclusionBlocker, to writer: inout JsonStreamWriter) throws {
@@ -1620,15 +1316,6 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal static func encodeOcclusionEvidence(_ value: OcclusionEvidence) -> JsonValue {
-        .object([
-            "coverage": encodeOcclusionCoverage(value.coverage),
-            "tested": encodeRect(value.tested),
-            "remaining": .array(value.remaining.map { item in encodeRect(item) }),
-            "blockers": .array(value.blockers.map { item in encodeOcclusionBlocker(item) }),
-        ])
-    }
-
     internal static func writeOcclusionEvidence(_ value: OcclusionEvidence, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"coverage":"#)
         writer.string(value.coverage.rawValue)
@@ -1639,36 +1326,6 @@ internal enum GeneratedWireCodec {
         writer.raw(#","blockers":"#)
         try writer.array(value.blockers, writeOcclusionBlocker)
         writer.byte(0x7D)
-    }
-
-    internal static func encodeRawNode(_ value: RawNode) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["id"] = .int(Int64(value.id))
-        fields["className"] = .string(value.className)
-        fields["simpleName"] = .string(value.simpleName)
-        if let fieldValue = value.role { fields["role"] = .string(fieldValue) }
-        if let fieldValue = value.text { fields["text"] = .string(fieldValue) }
-        if let fieldValue = value.label { fields["label"] = .string(fieldValue) }
-        if let fieldValue = value.hint { fields["hint"] = .string(fieldValue) }
-        if let fieldValue = value.value { fields["value"] = .string(fieldValue) }
-        if let fieldValue = value.testId { fields["testId"] = .string(fieldValue) }
-        fields["bounds"] = encodeRect(value.bounds)
-        fields["state"] = encodeNodeState(value.state)
-        if let fieldValue = value.visibility { fields["visibility"] = encodeNodeVisibility(fieldValue) }
-        fields["actions"] = .array(value.actions.map { item in encodeNodeActionKind(item) })
-        fields["origin"] = .string(value.origin)
-        if let fieldValue = value.source { fields["source"] = .string(fieldValue) }
-        if let fieldValue = value.ios { fields["ios"] = encodeIosNodeInfo(fieldValue) }
-        if let fieldValue = value.flutter { fields["flutter"] = encodeFlutterNodeInfo(fieldValue) }
-        if let fieldValue = value.touch { fields["touch"] = encodeTouchGeometry(fieldValue) }
-        if let fieldValue = value.window { fields["window"] = encodeTouchWindow(fieldValue) }
-        if let fieldValue = value.occlusion { fields["occlusion"] = encodeOcclusionEvidence(fieldValue) }
-        if let fieldValue = value.hitPath { fields["hitPath"] = encodeHitPath(fieldValue) }
-        if let fieldValue = value.gesture { fields["gesture"] = encodeGestureBinding(fieldValue) }
-        if let fieldValue = value.actionParams { fields["actionParams"] = encodeActionParams(fieldValue) }
-        if let fieldValue = value.ext { fields["ext"] = encodeHostExtensions(fieldValue) }
-        if let fieldValue = value.children { fields["children"] = .array(fieldValue.map { item in encodeRawNode(item) }) }
-        return .object(fields)
     }
 
     internal static func writeRawNodeHeader(_ value: RawNode, to writer: inout JsonStreamWriter) throws {
@@ -1705,18 +1362,6 @@ internal enum GeneratedWireCodec {
         try writer.optional(#""ext":"#, value.ext) { field, writer in try writeHostExtensions(field, to: &writer) }
     }
 
-    internal static func encodePageNode(_ value: PageNode) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["id"] = .int(Int64(value.id))
-        fields["className"] = .string(value.className)
-        fields["simpleName"] = .string(value.simpleName)
-        if let fieldValue = value.rootId { fields["rootId"] = .int(Int64(fieldValue)) }
-        if let fieldValue = value.isContainer { fields["isContainer"] = .bool(fieldValue) }
-        if let fieldValue = value.isPresented { fields["isPresented"] = .bool(fieldValue) }
-        if let fieldValue = value.children { fields["children"] = .array(fieldValue.map { item in encodePageNode(item) }) }
-        return .object(fields)
-    }
-
     internal static func writePageNodeHeader(_ value: PageNode, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"id":"#)
         writer.int(value.id)
@@ -1737,16 +1382,6 @@ internal enum GeneratedWireCodec {
             afterInput: try optional("afterInput", in: obj) { raw in try asBool(raw, "UiGetTreeParams.afterInput") },
             targetIds: try optional("targetIds", in: obj) { raw in try asArray(raw, "UiGetTreeParams.targetIds").map { item in try asInt(item, "UiGetTreeParams.targetIds[]") } }
         )
-    }
-
-    internal static func encodeUiGetTreeResult(_ value: UiGetTreeResult) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["screen"] = encodeScreenInfo(value.screen)
-        if let fieldValue = value.maxLocalId { fields["maxLocalId"] = .int(Int64(fieldValue)) }
-        fields["roots"] = .array(value.roots.map { item in encodeRawNode(item) })
-        if let fieldValue = value.pages { fields["pages"] = .array(fieldValue.map { item in encodePageNode(item) }) }
-        if let fieldValue = value.truncated { fields["truncated"] = .bool(fieldValue) }
-        return .object(fields)
     }
 
     internal static func writeUiGetTreeResult(_ value: UiGetTreeResult, to writer: inout JsonStreamWriter) throws {
@@ -1770,10 +1405,6 @@ internal enum GeneratedWireCodec {
         }
         try writer.optional(#""truncated":"#, value.truncated) { field, writer in writer.bool(field) }
         writer.byte(0x7D)
-    }
-
-    internal static func asResponse(_ value: UiGetTreeResult, id: String) -> RpcSuccessResponse {
-        RpcSuccessResponse(id: id, result: encodeUiGetTreeResult(value))
     }
 
     internal static func asResponse(_ value: UiLocateResult, id: String) -> RpcSuccessResponse {
@@ -1849,7 +1480,7 @@ internal enum GeneratedRpcOutcome<Result, Deferred> {
 
 internal protocol GeneratedRpcHandler {
     associatedtype Deferred
-    func handleUiGetTree(id: String, params: UiGetTreeParams) throws -> GeneratedRpcOutcome<UiGetTreeResult, Deferred>
+    func handleUiGetTree(id: String, params: UiGetTreeParams) throws -> Deferred
     func handleUiLocate(id: String, params: UiLocateParams) throws -> GeneratedRpcOutcome<UiLocateResult, Deferred>
     func handleRuntimeResolve(id: String, params: IosEvalResolveParams) throws -> GeneratedRpcOutcome<IosEvalResolveResult, Deferred>
     func handleRuntimeExecute(id: String, params: IosEvalExecuteParams) throws -> GeneratedRpcOutcome<EvalValue, Deferred>
@@ -1897,16 +1528,17 @@ internal enum GeneratedDispatcher {
         _ request: RpcRequest,
         to handler: Handler
     ) throws -> GeneratedRpcOutcome<RpcSuccessResponse, Handler.Deferred> {
-        func invoke<Params, Result>(
-            _ decode: (JsonValue) throws -> Params,
-            invalid: String,
-            handler: (String, Params) throws -> GeneratedRpcOutcome<Result, Handler.Deferred>,
-            encode: (Result) -> JsonValue
-        ) throws -> GeneratedRpcOutcome<RpcSuccessResponse, Handler.Deferred> {
-            guard let params = try? decode(.object(request.params ?? [:])) else {
+        func decode<T>(_ read: (JsonValue) throws -> T, _ invalid: String) throws -> T {
+            guard let params = try? read(.object(request.params ?? [:])) else {
                 throw CaptureError(.invalidArgs, invalid)
             }
-            switch try handler(request.id, params) {
+            return params
+        }
+        func response<Result>(
+            _ outcome: GeneratedRpcOutcome<Result, Handler.Deferred>,
+            encode: (Result) -> JsonValue
+        ) -> GeneratedRpcOutcome<RpcSuccessResponse, Handler.Deferred> {
+            switch outcome {
             case .immediate(let result):
                 return .immediate(RpcSuccessResponse(id: request.id, result: encode(result)))
             case .deferred(let work):
@@ -1915,65 +1547,44 @@ internal enum GeneratedDispatcher {
         }
         switch request.method {
         case ProtocolMethods.uiGetTree:
-            return try invoke(
-                GeneratedWireCodec.decodeUiGetTreeParams,
-                invalid: "Invalid tree request",
-                handler: handler.handleUiGetTree
-            ) { result in GeneratedWireCodec.encodeUiGetTreeResult(result) }
+            let params = try decode(GeneratedWireCodec.decodeUiGetTreeParams, "Invalid tree request")
+            return .deferred(try handler.handleUiGetTree(id: request.id, params: params))
         case ProtocolMethods.uiLocate:
-            return try invoke(
-                GeneratedWireCodec.decodeUiLocateParams,
-                invalid: "Invalid locate request",
-                handler: handler.handleUiLocate
-            ) { result in GeneratedWireCodec.encodeUiLocateResult(result) }
+            let params = try decode(GeneratedWireCodec.decodeUiLocateParams, "Invalid locate request")
+            let outcome = try handler.handleUiLocate(id: request.id, params: params)
+            return response(outcome) { result in GeneratedWireCodec.encodeUiLocateResult(result) }
         case ProtocolMethods.runtimeResolve:
-            return try invoke(
-                GeneratedWireCodec.decodeIosEvalResolveParams,
-                invalid: "Invalid eval resolve request",
-                handler: handler.handleRuntimeResolve
-            ) { result in GeneratedWireCodec.encodeIosEvalResolveResult(result) }
+            let params = try decode(GeneratedWireCodec.decodeIosEvalResolveParams, "Invalid eval resolve request")
+            let outcome = try handler.handleRuntimeResolve(id: request.id, params: params)
+            return response(outcome) { result in GeneratedWireCodec.encodeIosEvalResolveResult(result) }
         case ProtocolMethods.runtimeExecute:
-            return try invoke(
-                GeneratedWireCodec.decodeIosEvalExecuteParams,
-                invalid: "Invalid eval execution request",
-                handler: handler.handleRuntimeExecute
-            ) { result in GeneratedWireCodec.encodeEvalValue(result) }
+            let params = try decode(GeneratedWireCodec.decodeIosEvalExecuteParams, "Invalid eval execution request")
+            let outcome = try handler.handleRuntimeExecute(id: request.id, params: params)
+            return response(outcome) { result in GeneratedWireCodec.encodeEvalValue(result) }
         case ProtocolMethods.runtimeRelease:
-            return try invoke(
-                GeneratedWireCodec.decodeEvalReleaseParams,
-                invalid: "Invalid eval release request",
-                handler: handler.handleRuntimeRelease
-            ) { result in GeneratedWireCodec.encodeEvalReleaseResult(result) }
+            let params = try decode(GeneratedWireCodec.decodeEvalReleaseParams, "Invalid eval release request")
+            let outcome = try handler.handleRuntimeRelease(id: request.id, params: params)
+            return response(outcome) { result in GeneratedWireCodec.encodeEvalReleaseResult(result) }
         case ProtocolMethods.runtimeFlutterResolve:
-            return try invoke(
-                GeneratedWireCodec.decodeFlutterEvalResolveRpcParams,
-                invalid: "Invalid Flutter eval resolve request",
-                handler: handler.handleRuntimeFlutterResolve
-            ) { result in GeneratedWireCodec.encodeFlutterEvalResolveResult(result) }
+            let params = try decode(GeneratedWireCodec.decodeFlutterEvalResolveRpcParams, "Invalid Flutter eval resolve request")
+            let outcome = try handler.handleRuntimeFlutterResolve(id: request.id, params: params)
+            return response(outcome) { result in GeneratedWireCodec.encodeFlutterEvalResolveResult(result) }
         case ProtocolMethods.runtimeFlutterRelease:
-            return try invoke(
-                GeneratedWireCodec.decodeEvalReleaseParams,
-                invalid: "Invalid Flutter eval release request",
-                handler: handler.handleRuntimeFlutterRelease
-            ) { result in GeneratedWireCodec.encodeEvalReleaseResult(result) }
+            let params = try decode(GeneratedWireCodec.decodeEvalReleaseParams, "Invalid Flutter eval release request")
+            let outcome = try handler.handleRuntimeFlutterRelease(id: request.id, params: params)
+            return response(outcome) { result in GeneratedWireCodec.encodeEvalReleaseResult(result) }
         case ProtocolMethods.inputType:
-            return try invoke(
-                GeneratedWireCodec.decodeInputTypeParams,
-                invalid: "Invalid editor request",
-                handler: handler.handleInputType
-            ) { result in GeneratedWireCodec.encodeInputEditResult(result) }
+            let params = try decode(GeneratedWireCodec.decodeInputTypeParams, "Invalid editor request")
+            let outcome = try handler.handleInputType(id: request.id, params: params)
+            return response(outcome) { result in GeneratedWireCodec.encodeInputEditResult(result) }
         case ProtocolMethods.inputFill:
-            return try invoke(
-                GeneratedWireCodec.decodeInputFillParams,
-                invalid: "Invalid editor request",
-                handler: handler.handleInputFill
-            ) { result in GeneratedWireCodec.encodeInputEditResult(result) }
+            let params = try decode(GeneratedWireCodec.decodeInputFillParams, "Invalid editor request")
+            let outcome = try handler.handleInputFill(id: request.id, params: params)
+            return response(outcome) { result in GeneratedWireCodec.encodeInputEditResult(result) }
         case ProtocolMethods.inputPerformEditorAction:
-            return try invoke(
-                GeneratedWireCodec.decodeInputPerformEditorActionParams,
-                invalid: "Invalid editor request",
-                handler: handler.handleInputPerformEditorAction
-            ) { result in GeneratedWireCodec.encodeInputEditResult(result) }
+            let params = try decode(GeneratedWireCodec.decodeInputPerformEditorActionParams, "Invalid editor request")
+            let outcome = try handler.handleInputPerformEditorAction(id: request.id, params: params)
+            return response(outcome) { result in GeneratedWireCodec.encodeInputEditResult(result) }
         default:
             throw CaptureError(.unsupported, "Unsupported method: \(request.method)")
         }

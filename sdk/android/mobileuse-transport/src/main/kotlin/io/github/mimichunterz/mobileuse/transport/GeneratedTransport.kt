@@ -871,27 +871,10 @@ internal object GeneratedWireCodec {
         is UIKitCreationStack -> encodeUIKitCreationStack(value)
     }
 
-    internal fun encodeNodeActionKind(value: NodeActionKind): JsonValue = JsonString(value.wireValue)
-
-    internal fun encodeOffscreenDirection(value: OffscreenDirection): JsonValue = JsonString(value.wireValue)
-
-    internal fun encodeSwipeDirection(value: SwipeDirection): JsonValue = JsonString(value.wireValue)
-
-    internal fun encodeDragAxis(value: DragAxis): JsonValue = JsonString(value.wireValue)
-
-    internal fun encodeLongClickActionParams(value: LongClickActionParams): JsonObject = jsonObject { map ->
-        value.minimumDurationMs?.let { map["minimumDurationMs"] = JsonNumber.of(it) }
-    }
-
     internal fun writeLongClickActionParams(value: LongClickActionParams, writer: JsonStreamWriter) {
         writer.byte(0x7B)
         writer.optional("\"minimumDurationMs\":", value.minimumDurationMs) { writer.double(it) }
         writer.byte(0x7D)
-    }
-
-    internal fun encodeDragActionParams(value: DragActionParams): JsonObject = jsonObject { map ->
-        value.axis?.let { map["axis"] = encodeDragAxis(it) }
-        value.minimumDistance?.let { map["minimumDistance"] = JsonNumber.of(it) }
     }
 
     internal fun writeDragActionParams(value: DragActionParams, writer: JsonStreamWriter) {
@@ -901,11 +884,6 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun encodeLongPressDragActionParams(value: LongPressDragActionParams): JsonObject = jsonObject { map ->
-        value.minimumDurationMs?.let { map["minimumDurationMs"] = JsonNumber.of(it) }
-        value.minimumDistance?.let { map["minimumDistance"] = JsonNumber.of(it) }
-    }
-
     internal fun writeLongPressDragActionParams(value: LongPressDragActionParams, writer: JsonStreamWriter) {
         writer.byte(0x7B)
         writer.optional("\"minimumDurationMs\":", value.minimumDurationMs) { writer.double(it) }
@@ -913,21 +891,10 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun encodeSwipeActionParams(value: SwipeActionParams): JsonObject = jsonObject { map ->
-        value.direction?.let { map["direction"] = encodeSwipeDirection(it) }
-    }
-
     internal fun writeSwipeActionParams(value: SwipeActionParams, writer: JsonStreamWriter) {
         writer.byte(0x7B)
         writer.optional("\"direction\":", value.direction) { writer.string(it.wireValue) }
         writer.byte(0x7D)
-    }
-
-    internal fun encodeActionParams(value: ActionParams): JsonObject = jsonObject { map ->
-        value.longClick?.let { map["longClick"] = encodeLongClickActionParams(it) }
-        value.drag?.let { map["drag"] = encodeDragActionParams(it) }
-        value.longPressDrag?.let { map["longPressDrag"] = encodeLongPressDragActionParams(it) }
-        value.swipe?.let { map["swipe"] = encodeSwipeActionParams(it) }
     }
 
     internal fun writeActionParams(value: ActionParams, writer: JsonStreamWriter) {
@@ -937,14 +904,6 @@ internal object GeneratedWireCodec {
         writer.optional("\"longPressDrag\":", value.longPressDrag) { writeLongPressDragActionParams(it, writer) }
         writer.optional("\"swipe\":", value.swipe) { writeSwipeActionParams(it, writer) }
         writer.byte(0x7D)
-    }
-
-    internal fun encodeNodeState(value: NodeState): JsonObject = jsonObject { map ->
-        map["enabled"] = JsonBool(value.enabled)
-        value.checked?.let { map["checked"] = JsonBool(it) }
-        value.selected?.let { map["selected"] = JsonBool(it) }
-        value.focused?.let { map["focused"] = JsonBool(it) }
-        value.scrollable?.let { map["scrollable"] = JsonBool(it) }
     }
 
     internal fun writeNodeState(value: NodeState, writer: JsonStreamWriter) {
@@ -957,31 +916,15 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun encodeNodeVisibilityHidden(@Suppress("UNUSED_PARAMETER") value: NodeVisibilityHidden): JsonObject = JsonObject(mapOf(
-        "kind" to JsonString("hidden"),
-    ))
-
     internal fun writeNodeVisibilityHidden(@Suppress("UNUSED_PARAMETER") value: NodeVisibilityHidden, writer: JsonStreamWriter) {
         writer.raw("{\"kind\":\"hidden\"")
         writer.byte(0x7D)
-    }
-
-    internal fun encodeNodeVisibilityOffscreen(value: NodeVisibilityOffscreen): JsonObject = jsonObject { map ->
-        map["kind"] = JsonString("offscreen")
-        value.direction?.let { map["direction"] = encodeOffscreenDirection(it) }
     }
 
     internal fun writeNodeVisibilityOffscreen(value: NodeVisibilityOffscreen, writer: JsonStreamWriter) {
         writer.raw("{\"kind\":\"offscreen\"")
         writer.optional("\"direction\":", value.direction) { writer.string(it.wireValue) }
         writer.byte(0x7D)
-    }
-
-    internal fun encodeNodeVisibilityBlocked(value: NodeVisibilityBlocked): JsonObject = jsonObject { map ->
-        map["kind"] = JsonString("blocked")
-        map["byId"] = JsonNumber.of(value.byId)
-        map["byName"] = JsonString(value.byName)
-        value.inferred?.let { map["inferred"] = JsonBool(it) }
     }
 
     internal fun writeNodeVisibilityBlocked(value: NodeVisibilityBlocked, writer: JsonStreamWriter) {
@@ -994,23 +937,12 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun encodeNodeVisibility(value: NodeVisibility): JsonObject = when (value) {
-        is NodeVisibilityHidden -> encodeNodeVisibilityHidden(value)
-        is NodeVisibilityOffscreen -> encodeNodeVisibilityOffscreen(value)
-        is NodeVisibilityBlocked -> encodeNodeVisibilityBlocked(value)
-    }
-
     internal fun writeNodeVisibility(value: NodeVisibility, writer: JsonStreamWriter) {
         when (value) {
             is NodeVisibilityHidden -> writeNodeVisibilityHidden(value, writer)
             is NodeVisibilityOffscreen -> writeNodeVisibilityOffscreen(value, writer)
             is NodeVisibilityBlocked -> writeNodeVisibilityBlocked(value, writer)
         }
-    }
-
-    internal fun encodeHitPathM(value: HitPathM): JsonObject = jsonObject { map ->
-        map["verb"] = JsonString("M")
-        map["coords"] = JsonArray(value.coords.map { item -> JsonNumber.of(item) })
     }
 
     internal fun writeHitPathM(value: HitPathM, writer: JsonStreamWriter) {
@@ -1020,21 +952,11 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun encodeHitPathL(value: HitPathL): JsonObject = jsonObject { map ->
-        map["verb"] = JsonString("L")
-        map["coords"] = JsonArray(value.coords.map { item -> JsonNumber.of(item) })
-    }
-
     internal fun writeHitPathL(value: HitPathL, writer: JsonStreamWriter) {
         writer.raw("{\"verb\":\"L\"")
         writer.raw(",\"coords\":")
         writer.array(value.coords) { writer.double(it) }
         writer.byte(0x7D)
-    }
-
-    internal fun encodeHitPathQ(value: HitPathQ): JsonObject = jsonObject { map ->
-        map["verb"] = JsonString("Q")
-        map["coords"] = JsonArray(value.coords.map { item -> JsonNumber.of(item) })
     }
 
     internal fun writeHitPathQ(value: HitPathQ, writer: JsonStreamWriter) {
@@ -1044,11 +966,6 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun encodeHitPathC(value: HitPathC): JsonObject = jsonObject { map ->
-        map["verb"] = JsonString("C")
-        map["coords"] = JsonArray(value.coords.map { item -> JsonNumber.of(item) })
-    }
-
     internal fun writeHitPathC(value: HitPathC, writer: JsonStreamWriter) {
         writer.raw("{\"verb\":\"C\"")
         writer.raw(",\"coords\":")
@@ -1056,24 +973,11 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun encodeHitPathZ(value: HitPathZ): JsonObject = jsonObject { map ->
-        map["verb"] = JsonString("Z")
-        map["coords"] = JsonArray(value.coords.map { item -> JsonNumber.of(item) })
-    }
-
     internal fun writeHitPathZ(value: HitPathZ, writer: JsonStreamWriter) {
         writer.raw("{\"verb\":\"Z\"")
         writer.raw(",\"coords\":")
         writer.array(value.coords) { writer.double(it) }
         writer.byte(0x7D)
-    }
-
-    internal fun encodeHitPathElement(value: HitPathElement): JsonObject = when (value) {
-        is HitPathM -> encodeHitPathM(value)
-        is HitPathL -> encodeHitPathL(value)
-        is HitPathQ -> encodeHitPathQ(value)
-        is HitPathC -> encodeHitPathC(value)
-        is HitPathZ -> encodeHitPathZ(value)
     }
 
     internal fun writeHitPathElement(value: HitPathElement, writer: JsonStreamWriter) {
@@ -1086,12 +990,6 @@ internal object GeneratedWireCodec {
         }
     }
 
-    internal fun encodeHitPath(value: HitPath): JsonObject = jsonObject { map ->
-        map["clip"] = encodeRect(value.clip)
-        map["evenOdd"] = JsonBool(value.evenOdd)
-        map["elements"] = JsonArray(value.elements.map { item -> encodeHitPathElement(item) })
-    }
-
     internal fun writeHitPath(value: HitPath, writer: JsonStreamWriter) {
         writer.raw("{\"clip\":")
         writeRect(value.clip, writer)
@@ -1100,12 +998,6 @@ internal object GeneratedWireCodec {
         writer.raw(",\"elements\":")
         writer.array(value.elements) { writeHitPathElement(it, writer) }
         writer.byte(0x7D)
-    }
-
-    internal fun encodeTouchGeometry(value: TouchGeometry): JsonObject = jsonObject { map ->
-        value.clip?.let { map["clip"] = encodeRect(it) }
-        value.blockerIds?.let { map["blockerIds"] = JsonArray(it.map { item -> JsonNumber.of(item) }) }
-        value.clipsChildren?.let { map["clipsChildren"] = JsonBool(it) }
     }
 
     internal fun writeTouchGeometry(value: TouchGeometry, writer: JsonStreamWriter) {
@@ -1118,24 +1010,12 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun encodeTouchWindow(value: TouchWindow): JsonObject = jsonObject { map ->
-        map["displayId"] = JsonNumber.of(value.displayId)
-        map["touchable"] = JsonBool(value.touchable)
-    }
-
     internal fun writeTouchWindow(value: TouchWindow, writer: JsonStreamWriter) {
         writer.raw("{\"displayId\":")
         writer.int(value.displayId)
         writer.raw(",\"touchable\":")
         writer.bool(value.touchable)
         writer.byte(0x7D)
-    }
-
-    internal fun encodeFlutterNodeInfo(value: FlutterNodeInfo): JsonObject = jsonObject { map ->
-        value.local?.let { map["local"] = JsonBool(it) }
-        value.platformViewId?.let { map["platformViewId"] = JsonNumber.of(it) }
-        value.noBox?.let { map["noBox"] = JsonBool(it) }
-        value.clipRect?.let { map["clipRect"] = encodeRect(it) }
     }
 
     internal fun writeFlutterNodeInfo(value: FlutterNodeInfo, writer: JsonStreamWriter) {
@@ -1145,22 +1025,6 @@ internal object GeneratedWireCodec {
         writer.optional("\"noBox\":", value.noBox) { writer.bool(it) }
         writer.optional("\"clipRect\":", value.clipRect) { writeRect(it, writer) }
         writer.byte(0x7D)
-    }
-
-    internal fun encodeIosNodeInfo(value: IosNodeInfo): JsonObject = jsonObject { map ->
-        value.windowLevel?.let { map["windowLevel"] = JsonNumber.of(it) }
-        value.sceneId?.let { map["sceneId"] = JsonString(it) }
-        value.geometry?.let { map["geometry"] = JsonString(it) }
-        value.enabledSource?.let { map["enabledSource"] = JsonString(it) }
-        value.actionSource?.let { map["actionSource"] = JsonString(it) }
-        value.textSource?.let { map["textSource"] = JsonString(it) }
-        value.mountCandidates?.let { map["mountCandidates"] = JsonNumber.of(it) }
-        value.mountSource?.let { map["mountSource"] = JsonString(it) }
-        value.stackIndex?.let { map["stackIndex"] = JsonNumber.of(it) }
-        value.zIndex?.let { map["zIndex"] = JsonNumber.of(it) }
-        value.paintOrder?.let { map["paintOrder"] = JsonString(it) }
-        value.allowsHitTesting?.let { map["allowsHitTesting"] = JsonBool(it) }
-        value.placeholder?.let { map["placeholder"] = JsonBool(it) }
     }
 
     internal fun writeIosNodeInfo(value: IosNodeInfo, writer: JsonStreamWriter) {
@@ -1181,22 +1045,11 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun encodeGestureTap(value: GestureTap): JsonObject = jsonObject { map ->
-        map["kind"] = JsonString("tap")
-        map["count"] = JsonNumber.of(value.count)
-    }
-
     internal fun writeGestureTap(value: GestureTap, writer: JsonStreamWriter) {
         writer.raw("{\"kind\":\"tap\"")
         writer.raw(",\"count\":")
         writer.int(value.count)
         writer.byte(0x7D)
-    }
-
-    internal fun encodeGestureLongPress(value: GestureLongPress): JsonObject = jsonObject { map ->
-        map["kind"] = JsonString("longPress")
-        map["seconds"] = JsonNumber.of(value.seconds)
-        map["maximumDistance"] = JsonNumber.of(value.maximumDistance)
     }
 
     internal fun writeGestureLongPress(value: GestureLongPress, writer: JsonStreamWriter) {
@@ -1208,21 +1061,11 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun encodeGestureDrag(value: GestureDrag): JsonObject = jsonObject { map ->
-        map["kind"] = JsonString("drag")
-        map["minimumDistance"] = JsonNumber.of(value.minimumDistance)
-    }
-
     internal fun writeGestureDrag(value: GestureDrag, writer: JsonStreamWriter) {
         writer.raw("{\"kind\":\"drag\"")
         writer.raw(",\"minimumDistance\":")
         writer.double(value.minimumDistance)
         writer.byte(0x7D)
-    }
-
-    internal fun encodeGestureExclusive(value: GestureExclusive): JsonObject = jsonObject { map ->
-        map["kind"] = JsonString("exclusive")
-        map["children"] = JsonArray(value.children.map { item -> encodeGestureTree(item) })
     }
 
     internal fun writeGestureExclusive(value: GestureExclusive, writer: JsonStreamWriter) {
@@ -1232,21 +1075,11 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun encodeGestureSequence(value: GestureSequence): JsonObject = jsonObject { map ->
-        map["kind"] = JsonString("sequence")
-        map["children"] = JsonArray(value.children.map { item -> encodeGestureTree(item) })
-    }
-
     internal fun writeGestureSequence(value: GestureSequence, writer: JsonStreamWriter) {
         writer.raw("{\"kind\":\"sequence\"")
         writer.raw(",\"children\":")
         writer.array(value.children) { writeGestureTree(it, writer) }
         writer.byte(0x7D)
-    }
-
-    internal fun encodeGestureSimultaneous(value: GestureSimultaneous): JsonObject = jsonObject { map ->
-        map["kind"] = JsonString("simultaneous")
-        map["children"] = JsonArray(value.children.map { item -> encodeGestureTree(item) })
     }
 
     internal fun writeGestureSimultaneous(value: GestureSimultaneous, writer: JsonStreamWriter) {
@@ -1256,21 +1089,11 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun encodeGesturePinch(value: GesturePinch): JsonObject = jsonObject { map ->
-        map["kind"] = JsonString("pinch")
-        map["minimumScaleDelta"] = JsonNumber.of(value.minimumScaleDelta)
-    }
-
     internal fun writeGesturePinch(value: GesturePinch, writer: JsonStreamWriter) {
         writer.raw("{\"kind\":\"pinch\"")
         writer.raw(",\"minimumScaleDelta\":")
         writer.double(value.minimumScaleDelta)
         writer.byte(0x7D)
-    }
-
-    internal fun encodeGestureRotate(value: GestureRotate): JsonObject = jsonObject { map ->
-        map["kind"] = JsonString("rotate")
-        map["minimumAngleDelta"] = JsonNumber.of(value.minimumAngleDelta)
     }
 
     internal fun writeGestureRotate(value: GestureRotate, writer: JsonStreamWriter) {
@@ -1280,35 +1103,14 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun encodeGesturePhysicalButtonPress(@Suppress("UNUSED_PARAMETER") value: GesturePhysicalButtonPress): JsonObject = JsonObject(mapOf(
-        "kind" to JsonString("physicalButtonPress"),
-    ))
-
     internal fun writeGesturePhysicalButtonPress(@Suppress("UNUSED_PARAMETER") value: GesturePhysicalButtonPress, writer: JsonStreamWriter) {
         writer.raw("{\"kind\":\"physicalButtonPress\"")
         writer.byte(0x7D)
     }
 
-    internal fun encodeGestureUnknown(@Suppress("UNUSED_PARAMETER") value: GestureUnknown): JsonObject = JsonObject(mapOf(
-        "kind" to JsonString("unknown"),
-    ))
-
     internal fun writeGestureUnknown(@Suppress("UNUSED_PARAMETER") value: GestureUnknown, writer: JsonStreamWriter) {
         writer.raw("{\"kind\":\"unknown\"")
         writer.byte(0x7D)
-    }
-
-    internal fun encodeGestureTree(value: GestureTree): JsonObject = when (value) {
-        is GestureTap -> encodeGestureTap(value)
-        is GestureLongPress -> encodeGestureLongPress(value)
-        is GestureDrag -> encodeGestureDrag(value)
-        is GestureExclusive -> encodeGestureExclusive(value)
-        is GestureSequence -> encodeGestureSequence(value)
-        is GestureSimultaneous -> encodeGestureSimultaneous(value)
-        is GesturePinch -> encodeGesturePinch(value)
-        is GestureRotate -> encodeGestureRotate(value)
-        is GesturePhysicalButtonPress -> encodeGesturePhysicalButtonPress(value)
-        is GestureUnknown -> encodeGestureUnknown(value)
     }
 
     internal fun writeGestureTree(value: GestureTree, writer: JsonStreamWriter) {
@@ -1326,14 +1128,6 @@ internal object GeneratedWireCodec {
         }
     }
 
-    internal fun encodeGesturePriority(value: GesturePriority): JsonValue = JsonString(value.wireValue)
-
-    internal fun encodeGestureBinding(value: GestureBinding): JsonObject = jsonObject { map ->
-        map["priority"] = encodeGesturePriority(value.priority)
-        value.mask?.let { map["mask"] = JsonNumber.of(it) }
-        map["tree"] = encodeGestureTree(value.tree)
-    }
-
     internal fun writeGestureBinding(value: GestureBinding, writer: JsonStreamWriter) {
         writer.raw("{\"priority\":")
         writer.string(value.priority.wireValue)
@@ -1341,18 +1135,6 @@ internal object GeneratedWireCodec {
         writer.raw(",\"tree\":")
         writeGestureTree(value.tree, writer)
         writer.byte(0x7D)
-    }
-
-    internal fun encodeOcclusionCoverage(value: OcclusionCoverage): JsonValue = JsonString(value.wireValue)
-
-    internal fun encodeOcclusionSource(value: OcclusionSource): JsonValue = JsonString(value.wireValue)
-
-    internal fun encodeOcclusionBlocker(value: OcclusionBlocker): JsonObject = jsonObject { map ->
-        map["byId"] = JsonNumber.of(value.byId)
-        map["byName"] = JsonString(value.byName)
-        value.cells?.let { map["cells"] = JsonArray(it.map { item -> encodeRect(item) }) }
-        map["source"] = encodeOcclusionSource(value.source)
-        map["inferred"] = JsonBool(value.inferred)
     }
 
     internal fun writeOcclusionBlocker(value: OcclusionBlocker, writer: JsonStreamWriter) {
@@ -1370,13 +1152,6 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun encodeOcclusionEvidence(value: OcclusionEvidence): JsonObject = jsonObject { map ->
-        map["coverage"] = encodeOcclusionCoverage(value.coverage)
-        map["tested"] = encodeRect(value.tested)
-        map["remaining"] = JsonArray(value.remaining.map { item -> encodeRect(item) })
-        map["blockers"] = JsonArray(value.blockers.map { item -> encodeOcclusionBlocker(item) })
-    }
-
     internal fun writeOcclusionEvidence(value: OcclusionEvidence, writer: JsonStreamWriter) {
         writer.raw("{\"coverage\":")
         writer.string(value.coverage.wireValue)
@@ -1387,34 +1162,6 @@ internal object GeneratedWireCodec {
         writer.raw(",\"blockers\":")
         writer.array(value.blockers) { writeOcclusionBlocker(it, writer) }
         writer.byte(0x7D)
-    }
-
-    internal fun encodeRawNode(value: RawNode): JsonObject = jsonObject { map ->
-        map["id"] = JsonNumber.of(value.id)
-        map["className"] = JsonString(value.className)
-        map["simpleName"] = JsonString(value.simpleName)
-        value.role?.let { map["role"] = JsonString(it) }
-        value.text?.let { map["text"] = JsonString(it) }
-        value.label?.let { map["label"] = JsonString(it) }
-        value.hint?.let { map["hint"] = JsonString(it) }
-        value.value?.let { map["value"] = JsonString(it) }
-        value.testId?.let { map["testId"] = JsonString(it) }
-        map["bounds"] = encodeRect(value.bounds)
-        map["state"] = encodeNodeState(value.state)
-        value.visibility?.let { map["visibility"] = encodeNodeVisibility(it) }
-        map["actions"] = JsonArray(value.actions.map { item -> encodeNodeActionKind(item) })
-        map["origin"] = JsonString(value.origin)
-        value.source?.let { map["source"] = JsonString(it) }
-        value.ios?.let { map["ios"] = encodeIosNodeInfo(it) }
-        value.flutter?.let { map["flutter"] = encodeFlutterNodeInfo(it) }
-        value.touch?.let { map["touch"] = encodeTouchGeometry(it) }
-        value.window?.let { map["window"] = encodeTouchWindow(it) }
-        value.occlusion?.let { map["occlusion"] = encodeOcclusionEvidence(it) }
-        value.hitPath?.let { map["hitPath"] = encodeHitPath(it) }
-        value.gesture?.let { map["gesture"] = encodeGestureBinding(it) }
-        value.actionParams?.let { map["actionParams"] = encodeActionParams(it) }
-        value.ext?.let { map["ext"] = encodeHostExtensions(it) }
-        value.children?.let { map["children"] = JsonArray(it.map { item -> encodeRawNode(item) }) }
     }
 
     internal fun writeRawNodeHeader(value: RawNode, writer: JsonStreamWriter) {
@@ -1451,16 +1198,6 @@ internal object GeneratedWireCodec {
         writer.optional("\"ext\":", value.ext) { writeHostExtensions(it, writer) }
     }
 
-    internal fun encodePageNode(value: PageNode): JsonObject = jsonObject { map ->
-        map["id"] = JsonNumber.of(value.id)
-        map["className"] = JsonString(value.className)
-        map["simpleName"] = JsonString(value.simpleName)
-        value.rootId?.let { map["rootId"] = JsonNumber.of(it) }
-        value.isContainer?.let { map["isContainer"] = JsonBool(it) }
-        value.isPresented?.let { map["isPresented"] = JsonBool(it) }
-        value.children?.let { map["children"] = JsonArray(it.map { item -> encodePageNode(item) }) }
-    }
-
     internal fun writePageNodeHeader(value: PageNode, writer: JsonStreamWriter) {
         writer.raw("{\"id\":")
         writer.int(value.id)
@@ -1481,14 +1218,6 @@ internal object GeneratedWireCodec {
             afterInput = obj.entries["afterInput"]?.let { it.asBoolean("UiGetTreeParams.afterInput") },
             targetIds = obj.entries["targetIds"]?.let { it.asArray("UiGetTreeParams.targetIds").items.map { item -> item.asInt("UiGetTreeParams.targetIds[]") } }
         )
-    }
-
-    internal fun encodeUiGetTreeResult(value: UiGetTreeResult): JsonObject = jsonObject { map ->
-        map["screen"] = encodeScreenInfo(value.screen)
-        value.maxLocalId?.let { map["maxLocalId"] = JsonNumber.of(it) }
-        map["roots"] = JsonArray(value.roots.map { item -> encodeRawNode(item) })
-        value.pages?.let { map["pages"] = JsonArray(it.map { item -> encodePageNode(item) }) }
-        value.truncated?.let { map["truncated"] = JsonBool(it) }
     }
 
     internal fun writeUiGetTreeResult(value: UiGetTreeResult, writer: JsonStreamWriter) {
@@ -1562,9 +1291,6 @@ internal object GeneratedWireCodec {
 
     internal fun decodeInputPerformEditorActionParams(params: Map<String, JsonValue>?): InputPerformEditorActionParams =
         decodeInputPerformEditorActionParams(JsonObject(params.orEmpty()))
-
-    internal fun asResponse(value: UiGetTreeResult, id: String): RpcSuccessResponse =
-        RpcSuccessResponse(id, encodeUiGetTreeResult(value))
 
     internal fun asResponse(value: UiLocateResult, id: String): RpcSuccessResponse =
         RpcSuccessResponse(id, encodeUiLocateResult(value))

@@ -85,10 +85,6 @@ function emitObjectEncoder(def: ObjectPlan): string[] {
     lines.push("    }");
   }
 
-  if (def.stream) {
-    lines.push(...emitWireStreamWrite(def.name, def.stream));
-  }
-
   return lines;
 }
 
@@ -196,7 +192,11 @@ export function emitWireCodecs(
     if (decode) {
       lines.push("", ...emitSwiftTypeDecoder(def, WIRE_DECODER));
     }
-    if (encode && def.kind === "discriminatedUnion" && streamable.has(def.name)) {
+    if (target === "test" || !streamable.has(def.name)) continue;
+    if (def.kind === "object" && def.stream) {
+      lines.push(...emitWireStreamWrite(def.name, def.stream));
+    }
+    if (def.kind === "discriminatedUnion") {
       lines.push(
         "",
         `    internal static func write${def.name}(_ value: ${def.name}, to writer: inout JsonStreamWriter) throws {`,

@@ -519,6 +519,50 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
     expect(generate).toThrow(/Android serviceType is required for ui/);
   });
 
+  it("only streams tree responses and preserves normal codecs for shared dependencies", () => {
+    const ir = buildIR(PROTOCOL_SCHEMAS);
+    const plan = buildGenerationPlan(ir, ["UiGetTreeResult", "EvalValue"], SDK_MODULES);
+    const swift = emitSwiftTransport(plan, constants);
+    expect(swift).toContain(
+      "func handleUiGetTree(id: String, params: UiGetTreeParams) throws -> Deferred",
+    );
+    expect(swift).toContain("return .deferred(try handler.handleUiGetTree(");
+    for (const sdk of [emitKotlinTransport(plan, constants), swift]) {
+      expect(sdk).not.toContain("encodeUiGetTreeResult(");
+      expect(sdk).not.toContain("encodeRawNode(");
+      expect(sdk).not.toContain("encodePageNode(");
+      expect(sdk).toContain("writeUiGetTreeResult(");
+      expect(sdk).toContain("writeRawNodeHeader(");
+      expect(sdk).toContain("writePageNodeHeader(");
+      for (const type of ["ScreenInfo", "EvalValue"]) {
+        expect(sdk).toContain(`encode${type}(`);
+        expect(sdk).toContain(`write${type}(`);
+      }
+    }
+    for (const peer of [emitKotlinTestPeer(plan), emitSwiftTestPeer(plan)]) {
+      expect(peer).toContain("decodeUiGetTreeResult(");
+      expect(peer).toContain("encodeRawNode(");
+      expect(peer).not.toContain("encodeUiGetTreeResult(");
+      expect(peer).not.toContain("writeRawNodeHeader");
+    }
+
+    const ui = SDK_MODULES.find((mod) => mod.key === "UI");
+    const tree = ui?.methods.find((method) => method.streaming);
+    expect.assert(ui && tree);
+    const modules = [
+      { ...ui, methods: [...ui.methods, { ...tree, key: "COPY", name: "copy", streaming: false }] },
+    ];
+    const shared = buildGenerationPlan(ir, ["UiGetTreeResult"], modules);
+    for (const code of [
+      emitKotlinTransport(shared, constants),
+      emitSwiftTransport(shared, constants),
+    ]) {
+      expect(code).toContain("encodeUiGetTreeResult(");
+      expect(code).toContain("encodeRawNode(");
+      expect(code).toContain("writeUiGetTreeResult(");
+    }
+  });
+
   it("limits transport codecs to each platform and follows new RPC dependencies", () => {
     const ir = buildIR(PROTOCOL_SCHEMAS);
     const plan = buildGenerationPlan(ir, [], SDK_MODULES);
