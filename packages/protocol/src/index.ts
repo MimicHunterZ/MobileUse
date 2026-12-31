@@ -269,23 +269,19 @@ function matchesReceipt(input: InputParams, data: InputResult): boolean {
     const refs = [...Object.keys(added), ...Object.keys(changed), ...removed];
     if (new Set(refs).size !== refs.length) return false;
     const deleted = new Set(removed);
-    const parents = new Map<string, string>();
-    for (const ref of refs) {
-      if (!Number.isSafeInteger(Number(ref.slice(1)))) return false;
-      const fields = added[ref] ?? changed[ref];
-      if (fields && !validDiffFields(fields)) return false;
-      if (typeof fields?.parent === "string") {
-        if (deleted.has(fields.parent)) return false;
-        parents.set(ref, fields.parent);
-      }
-    }
     const visited = new Map<string, string>();
-    for (const start of parents.keys()) {
-      let ref: string | undefined = start;
+    for (const start of refs) {
+      if (!Number.isSafeInteger(Number(start.slice(1)))) return false;
+      let ref: string | null | undefined = start;
       while (ref && !visited.has(ref)) {
+        const fields: (typeof added)[string] | undefined = added[ref] ?? changed[ref];
+        if (!fields) break;
+        if (!validDiffFields(fields)) return false;
         visited.set(ref, start);
-        ref = parents.get(ref);
+        ref = fields.parent;
+        if (ref && deleted.has(ref)) return false;
       }
+      // Reaching a different walk is a shared ancestor, reaching our own is a cycle.
       if (ref && visited.get(ref) === start) return false;
     }
   }
