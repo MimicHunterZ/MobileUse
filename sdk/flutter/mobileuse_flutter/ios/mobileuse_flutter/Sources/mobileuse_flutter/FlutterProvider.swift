@@ -139,7 +139,8 @@ final class FlutterProvider: NodeProvider {
             }
 
             ctx.registry.retainVirtualKeys(provider: self.id, host: host, localKeys: snapshot.liveKeys)
-            var nodes: [Int: (id: Int, node: RawNode)] = [:]
+            // A forward reference needs only the local ID and the blocker's geometry.
+            var nodes: [Int: (id: Int, bounds: Rect, clip: Rect?)] = [:]
             var registerStack = Array(roots.reversed())
             while let node = registerStack.popLast() {
                 try Task.checkCancellation()
@@ -152,7 +153,7 @@ final class FlutterProvider: NodeProvider {
                 ) {
                     FlutterNodeHandle(attachment: attachment, sources: snapshot.sources, id: node.id)
                 }
-                nodes[node.id] = (assigned, node)
+                nodes[node.id] = (assigned, node.bounds, node.flutter?.clipRect)
                 if let children = node.children, !children.isEmpty {
                     registerStack.append(contentsOf: children.reversed())
                 }
@@ -160,13 +161,13 @@ final class FlutterProvider: NodeProvider {
 
             var mountedViews: Set<ObjectIdentifier> = []
 
-            @MainActor func screenFrame(_ node: RawNode) -> CGRect {
-                host.convert(Self.frame(node), to: screenSpace)
+            @MainActor func screenFrame(_ rect: Rect) -> CGRect {
+                host.convert(Self.rectValue(rect), to: screenSpace)
             }
 
-            @MainActor func clip(_ node: RawNode) -> CGRect {
-                guard let rect = node.flutter?.clipRect.map(Self.rectValue) else { return hostClip }
-                return host.convert(rect, to: screenSpace).intersection(hostClip)
+            @MainActor func clip(_ rect: Rect?) -> CGRect {
+                guard let rect else { return hostClip }
+                return screenFrame(rect).intersection(hostClip)
             }
 
             @MainActor func mountedSubtree(
@@ -181,7 +182,7 @@ final class FlutterProvider: NodeProvider {
                         if !includeHidden { return nil }
                         throw CaptureError(.internal, "Missing Flutter blocker")
                     }
-                    let rect = screenFrame(blocker.node).intersection(clip(blocker.node))
+                    let rect = screenFrame(blocker.bounds).intersection(clip(blocker.clip))
                     return (blocker.id, rect.intersection(visibleRect))
                 }
                 return Self.applyBlockers(overlays, to: root)
@@ -194,43 +195,28 @@ final class FlutterProvider: NodeProvider {
                 guard let localId = nodes[node.id]?.id else {
                     throw CaptureError(.internal, "Missing Flutter node id mapping for \(node.id)")
                 }
-                let screenRect = screenFrame(node)
-                let remappedLocalVisibility: NodeVisibility?
-                switch node.visibility {
-                case .blocked(let blocked):
-                    if let blockerId = nodes[blocked.byId]?.id {
-                        remappedLocalVisibility = .blocked(.init(
-                            byId: blockerId,
-                            byName: blocked.byName,
-                            inferred: blocked.inferred
-                        ))
-                    } else if includeHidden {
+                let screenRect = screenFrame(node.bounds)
+                var local = node.visibility
+                if case .blocked(let blocked) = local {
+                    let blocker = nodes[blocked.byId]
+                    if blocker == nil && includeHidden {
                         throw CaptureError(.internal, "Missing Flutter blocker id mapping for \(blocked.byId)")
-                    } else {
-                        remappedLocalVisibility = nil
                     }
-                case .hidden(let hidden):
-                    remappedLocalVisibility = .hidden(hidden)
-                case .offscreen(let offscreen):
-                    remappedLocalVisibility = .offscreen(offscreen)
-                case nil:
-                    remappedLocalVisibility = nil
+                    local = blocker.map {
+                        .blocked(.init(byId: $0.id, byName: blocked.byName, inferred: blocked.inferred))
+                    }
                 }
 
-                let localClip = clip(node)
+                let localClip = clip(node.flutter?.clipRect)
                 let visibility: NodeVisibility?
                 if hostHidden {
                     visibility = .hidden(.init())
-                } else if case .hidden = remappedLocalVisibility {
-                    visibility = remappedLocalVisibility
-                } else if let hostOffscreen = MobileUseUIKit.offscreen(
-                    screenRect,
-                    clip: localClip,
-                    scrollBounds: traversal.scrollBounds
-                ) {
-                    visibility = hostOffscreen
+                } else if case .hidden = local {
+                    visibility = local
                 } else {
-                    visibility = remappedLocalVisibility
+                    visibility = MobileUseUIKit.offscreen(
+                        screenRect, clip: localClip, scrollBounds: traversal.scrollBounds
+                    ) ?? local
                 }
 
                 let visibleRect = screenRect.intersection(localClip)
@@ -296,14 +282,9 @@ final class FlutterProvider: NodeProvider {
         )
     }
 
-    private static func frame(_ node: RawNode) -> CGRect {
-        let bounds = node.bounds
-        return CGRect(x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height)
-    }
-
     private static func applyBlockers(_ overlays: [(Int, CGRect)], to root: RawNode) -> RawNode {
         root.mapSubtree { node, children in
-            let rect = node.touch?.clip.map(rectValue) ?? frame(node)
+            let rect = node.touch?.clip.map(rectValue) ?? rectValue(node.bounds)
             let ids = overlays.compactMap { id, overlay in rect.intersects(overlay) ? id : nil }
             var result = node.replacing(children: .some(children))
             if !ids.isEmpty {

@@ -131,7 +131,7 @@ enum FlutterSnapshotDecoder {
         }
         return FlutterSnapshot(
             roots: Array(roots.reversed()),
-            sources: FlutterSources(table: table, parents: rows.map(\.parentId)),
+            sources: FlutterSources(table: table, parents: table.byNode.isEmpty ? [] : rows.map(\.parentId)),
             isolateId: elements.isolateId,
             elementIds: elements.byNode,
             elementKeys: keys,

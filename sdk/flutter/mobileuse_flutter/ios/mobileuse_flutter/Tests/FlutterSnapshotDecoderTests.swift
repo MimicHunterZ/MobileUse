@@ -481,20 +481,25 @@ private struct FakeFlutterChannelError: FlutterChannelError {
 }
 
 @Test func flutterChannelReplyClassifiesRawReplies() {
-    #expect(FlutterChannelReply(rawReply: "payload") == .string("payload"))
+    func classify(_ raw: Any?) -> FlutterChannelReply {
+        FlutterChannelReply(rawReply: raw, notImplementedSentinel: nil)
+    }
+
+    #expect(classify("payload") == .string("payload"))
     #expect(
-        FlutterChannelReply(rawReply: FakeFlutterChannelError(code: "NOT_FOUND", message: "detached"))
+        classify(FakeFlutterChannelError(code: "NOT_FOUND", message: "detached"))
             == .error(code: "NOT_FOUND", message: "detached")
     )
     #expect(
-        FlutterChannelReply(rawReply: FakeFlutterChannelError(code: "INTERNAL", message: nil))
+        classify(FakeFlutterChannelError(code: "INTERNAL", message: nil))
             == .error(code: "INTERNAL", message: nil)
     )
-    #expect(FlutterChannelReply(rawReply: nil) == .invalid)
-    #expect(FlutterChannelReply(rawReply: 42) == .invalid)
-    #expect(FlutterChannelReply(rawReply: NSNull()) == .invalid)
+    #expect(classify(nil) == .invalid)
+    #expect(classify(42) == .invalid)
+    #expect(classify(NSNull()) == .invalid)
 
     let sentinel = NSObject()
+    #expect(classify(sentinel) == .invalid)
     #expect(FlutterChannelReply(rawReply: sentinel, notImplementedSentinel: sentinel) == .notImplemented)
     #expect(FlutterChannelReply(rawReply: NSObject(), notImplementedSentinel: sentinel) == .invalid)
 }

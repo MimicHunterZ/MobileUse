@@ -10,38 +10,24 @@ public final class MobileUsePlugin: NSObject, FlutterPlugin {
     #if DEBUG && os(iOS) && targetEnvironment(simulator)
     static let pluginKey = "MobileUsePlugin"
 
-    @MainActor
-    private final class WeakPluginBox {
+    private struct WeakPlugin {
         weak var value: MobileUsePlugin?
-
-        init(_ value: MobileUsePlugin) {
-            self.value = value
-        }
     }
 
     @MainActor
-    private static var activeBoxes: [WeakPluginBox] = []
+    private static var plugins: [WeakPlugin] = []
     @MainActor
     private static var registeredBridge = false
 
     @MainActor
+    private static func removeDetachedPlugins() {
+        plugins.removeAll { $0.value?.channel == nil }
+    }
+
+    @MainActor
     private static func activeEvalChannels() -> [FlutterEvalChannel] {
-        activeBoxes.removeAll { $0.value == nil || $0.value?.channel == nil }
-        return activeBoxes.compactMap { $0.value?.evalChannel }
-    }
-
-    @MainActor
-    private static func registerActive(_ plugin: MobileUsePlugin) {
-        activeBoxes.removeAll { $0.value == nil || $0.value === plugin }
-        activeBoxes.append(WeakPluginBox(plugin))
-    }
-
-    @MainActor
-    private static func unregisterActive(_ id: ObjectIdentifier) {
-        activeBoxes.removeAll { box in
-            guard let value = box.value else { return true }
-            return ObjectIdentifier(value) == id
-        }
+        removeDetachedPlugins()
+        return plugins.compactMap { $0.value?.evalChannel }
     }
 
     private var channel: FlutterMethodChannel?
@@ -55,7 +41,8 @@ public final class MobileUsePlugin: NSObject, FlutterPlugin {
         registrar.addMethodCallDelegate(instance, channel: channel)
         registrar.publish(instance)
         MainActor.assumeIsolated {
-            registerActive(instance)
+            removeDetachedPlugins()
+            plugins.append(WeakPlugin(value: instance))
             if !registeredBridge {
                 registeredBridge = true
                 MobileUseUIKit.registerProvider(FlutterProvider.shared)
@@ -78,10 +65,7 @@ public final class MobileUsePlugin: NSObject, FlutterPlugin {
         channel?.setMethodCallHandler(nil)
         channel = nil
         ready = false
-        let id = ObjectIdentifier(self)
-        MainActor.assumeIsolated {
-            Self.unregisterActive(id)
-        }
+        MainActor.assumeIsolated { Self.removeDetachedPlugins() }
     }
     #else
     public static func register(with registrar: FlutterPluginRegistrar) {}
