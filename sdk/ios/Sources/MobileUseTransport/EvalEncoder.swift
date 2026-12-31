@@ -93,7 +93,6 @@ private struct ObjectPointerSignature: Sendable {
 internal struct EvalEncoder {
     private static let maxSafeInt64: Int64 = 9_007_199_254_740_991
     private static let minSafeInt64: Int64 = -9_007_199_254_740_991
-    private static let maxSafeUInt64: UInt64 = 9_007_199_254_740_991
     private static let maxSafeDecimal = Decimal(maxSafeInt64)
     private static let minSafeDecimal = Decimal(minSafeInt64)
 
@@ -260,16 +259,9 @@ internal struct EvalEncoder {
 
     private static func referenceMapEntries(_ object: AnyObject) -> [(Any, Any)]? {
         if let dict = object as? NSDictionary {
-            var entries: [(Any, Any)] = []
-            entries.reserveCapacity(dict.count)
-            for (key, val) in dict {
-                entries.append((key, val))
-            }
-            return entries
+            return dict.map { ($0.key, $0.value) }
         }
-        if let mapClass = NSClassFromString("NSMapTable"),
-           (object as? NSObject)?.isKind(of: mapClass) == true {
-            let table = unsafeDowncast(object, to: NSMapTable<AnyObject, AnyObject>.self)
+        if let table = object as? NSMapTable<AnyObject, AnyObject> {
             guard ObjectPointerSignature.shared.matches(table.keyPointerFunctions),
                   ObjectPointerSignature.shared.matches(table.valuePointerFunctions) else {
                 return nil
@@ -297,9 +289,7 @@ internal struct EvalEncoder {
         if let set = object as? NSSet {
             return set.allObjects
         }
-        if let hashClass = NSClassFromString("NSHashTable"),
-           (object as? NSObject)?.isKind(of: hashClass) == true {
-            let table = unsafeDowncast(object, to: NSHashTable<AnyObject>.self)
+        if let table = object as? NSHashTable<AnyObject> {
             guard ObjectPointerSignature.shared.matches(table.pointerFunctions) else {
                 return nil
             }
@@ -314,16 +304,16 @@ internal struct EvalEncoder {
         if let s = value as? String { return .string(s) }
         if let sub = value as? Substring { return .string(String(sub)) }
         if let ch = value as? Character { return .string(String(ch)) }
-        if let n = value as? Int { return encodeInt64(Int64(n)) }
+        if let n = value as? Int { return encodeInteger(n) }
         if let n = value as? Int8 { return .int(Int64(n)) }
         if let n = value as? Int16 { return .int(Int64(n)) }
         if let n = value as? Int32 { return .int(Int64(n)) }
-        if let n = value as? Int64 { return encodeInt64(n) }
-        if let u = value as? UInt { return encodeUInt64(UInt64(u)) }
+        if let n = value as? Int64 { return encodeInteger(n) }
+        if let u = value as? UInt { return encodeInteger(u) }
         if let u = value as? UInt8 { return .int(Int64(u)) }
         if let u = value as? UInt16 { return .int(Int64(u)) }
         if let u = value as? UInt32 { return .int(Int64(u)) }
-        if let u = value as? UInt64 { return encodeUInt64(u) }
+        if let u = value as? UInt64 { return encodeInteger(u) }
         if let d = value as? Double { return encodeDouble(d) }
         if let f = value as? Float { return encodeDouble(Double(f)) }
         #if arch(arm64)
@@ -346,9 +336,9 @@ internal struct EvalEncoder {
         case CChar(UInt8(ascii: "f")), CChar(UInt8(ascii: "d")):
             return encodeDouble(num.doubleValue)
         case CChar(UInt8(ascii: "I")), CChar(UInt8(ascii: "L")), CChar(UInt8(ascii: "Q")):
-            return encodeUInt64(num.uint64Value)
+            return encodeInteger(num.uint64Value)
         default:
-            return encodeInt64(num.int64Value)
+            return encodeInteger(num.int64Value)
         }
     }
 
@@ -368,18 +358,11 @@ internal struct EvalEncoder {
         return encodeDouble(num.doubleValue)
     }
 
-    private static func encodeInt64(_ value: Int64) -> EvalData {
-        if value >= minSafeInt64 && value <= maxSafeInt64 {
-            return .int(value)
+    private static func encodeInteger(_ value: some FixedWidthInteger) -> EvalData {
+        guard let number = Int64(exactly: value), (minSafeInt64...maxSafeInt64).contains(number) else {
+            return .string(String(value))
         }
-        return .string(String(value))
-    }
-
-    private static func encodeUInt64(_ value: UInt64) -> EvalData {
-        if value <= maxSafeUInt64 {
-            return .int(Int64(value))
-        }
-        return .string(String(value))
+        return .int(number)
     }
 
     private static func encodeDouble(_ value: Double) -> EvalData {
