@@ -102,7 +102,12 @@ export class MobileUseDaemonServer {
     this.appLink = new AppLink(this.discovery, this.registry, {
       daemonVersion: MOBILEUSE_DAEMON_VERSION,
     });
-    this.snapshotQuery = new SnapshotQuery(this.locks, this.registry, this.appLink);
+    this.snapshotQuery = new SnapshotQuery(
+      this.locks,
+      this.registry,
+      this.appLink,
+      this.registry.snapshots,
+    );
     this.input = bindDeviceInput(
       this.locks,
       this.devices,
@@ -338,8 +343,7 @@ export class MobileUseDaemonServer {
     [DaemonMethod.LOGS]: (params, context) =>
       this.track(handleLogs(this.locks, this.devices, params, context)),
 
-    [DaemonMethod.TREE_GET]: (params, timeoutMs, signal, reply) =>
-      this.snapshotQuery.tree(params, timeoutMs, signal, reply),
+    [DaemonMethod.TREE_GET]: (params, context) => this.snapshotQuery.tree(params, context),
 
     [DaemonMethod.INPUT]: async (params, { timeoutMs, signal, reply }) => {
       try {
@@ -377,9 +381,7 @@ export class MobileUseDaemonServer {
       );
       return this.track(evaluation);
     },
-    [DaemonMethod.LOCATE]: (params, timeoutMs, signal) =>
-      this.snapshotQuery.locate(params, timeoutMs, signal),
-    [DaemonMethod.FIND]: (params, timeoutMs, signal, reply) =>
-      this.snapshotQuery.find(params, timeoutMs, signal, reply),
+    [DaemonMethod.LOCATE]: (params, context) => this.snapshotQuery.locate(params, context),
+    [DaemonMethod.FIND]: (params, context) => this.snapshotQuery.find(params, context),
   };
 }
