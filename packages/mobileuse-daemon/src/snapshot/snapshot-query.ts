@@ -13,8 +13,9 @@ import {
   type TreeGetYamlResult,
   type UiLocateParams,
 } from "@mimichunterz/mobileuse-protocol";
-import { RpcProtocolError, type RpcReplyOptions } from "@mimichunterz/mobileuse-rpc";
+import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { LockManager } from "../lock-manager.ts";
+import type { RequestContext } from "../request.ts";
 import type { AppLink } from "../session/app-link.ts";
 import {
   type ConnectedApp,
@@ -25,36 +26,43 @@ import {
 import { serializeTreeJson, serializeTreeText, serializeTreeYaml } from "../tree/tree-service.ts";
 import { findNodes } from "./find.ts";
 import { symbolizeCreation } from "./ios-symbols.ts";
-import type { SnapshotRead } from "./snapshot-store.ts";
+import type { SnapshotRead, SnapshotStore } from "./snapshot-store.ts";
+import type { SnapshotStores } from "./snapshot-stores.ts";
+
+type CaptureContext = Pick<RequestContext, "timeoutMs" | "signal" | "reply">;
+type Queue = Pick<LockManager, "enqueueLocked">;
+type Applications = Pick<Registry, "resolveApp">;
+type Discovery = Pick<AppLink, "scanApps">;
+type Snapshots = Pick<SnapshotStores, "snapshotStore" | "locateTarget">;
 
 // Leave time for the SDK timeout response to reach the CLI.
 const SDK_TIMEOUT_MARGIN_MS = 200;
 
 export class SnapshotQuery {
-  private readonly locks: LockManager;
-  private readonly registry: Registry;
-  private readonly appLink: AppLink;
+  private readonly locks: Queue;
+  private readonly apps: Applications;
+  private readonly discovery: Discovery;
+  private readonly snapshots: Snapshots;
 
-  constructor(locks: LockManager, registry: Registry, appLink: AppLink) {
+  constructor(locks: Queue, apps: Applications, discovery: Discovery, snapshots: Snapshots) {
     this.locks = locks;
-    this.registry = registry;
-    this.appLink = appLink;
+    this.apps = apps;
+    this.discovery = discovery;
+    this.snapshots = snapshots;
   }
 
   public async tree(
     params: TreeGetParams,
-    timeoutMs: number,
-    signal: AbortSignal,
-    reply: RpcReplyOptions,
+    context: CaptureContext,
   ): Promise<TreeGetYamlResult | TreeGetTextResult | TreeGetJsonResult> {
     const { rootId, depth } = params;
     const full = params.full === true;
     const format = params.format ?? DEFAULT_TREE_FORMAT;
 
-    return this.withApp(params, signal, async (app) => {
-      const store = this.registry.snapshotStore(app);
+    return this.withApp(params, context.signal, async (app) => {
+      const store = this.snapshots.snapshotStore(app);
       const root = rootId === undefined ? undefined : store.requireRef(app.connection, rootId);
-      const snapshot = await this.capture(app, timeoutMs, signal, reply, {
+      const snapshot = await this.capture(app, store, context, {
         kind: "tree",
         ...(root !== undefined && { root }),
       });
@@ -78,12 +86,7 @@ export class SnapshotQuery {
     });
   }
 
-  public async find(
-    params: FindParams,
-    timeoutMs: number,
-    signal: AbortSignal,
-    reply: RpcReplyOptions,
-  ): Promise<FindResult> {
+  public async find(params: FindParams, context: CaptureContext): Promise<FindResult> {
     if (
       params.text === undefined &&
       params.className === undefined &&
@@ -94,8 +97,9 @@ export class SnapshotQuery {
         "find needs at least one of text, --class or --id",
       );
     }
-    return this.withApp(params, signal, async (app) => {
-      const { raw, snapshotId, snapshotPath } = await this.capture(app, timeoutMs, signal, reply, {
+    return this.withApp(params, context.signal, async (app) => {
+      const store = this.snapshots.snapshotStore(app);
+      const { raw, snapshotId, snapshotPath } = await this.capture(app, store, context, {
         kind: "find",
       });
       return { snapshotId, snapshotPath, matches: findNodes(raw.roots, params) };
@@ -104,15 +108,14 @@ export class SnapshotQuery {
 
   public locate(
     params: LocateParams,
-    timeoutMs: number,
-    signal: AbortSignal,
+    { signal, timeoutMs }: Pick<RequestContext, "signal" | "timeoutMs">,
   ): Promise<LocateResult> {
     return this.withApp(params, signal, async (app, active) => {
       if (!hasUiMethod(app, SdkModule.UI.LOCATE)) {
         throw new RpcProtocolError("UNSUPPORTED", "SDK with locate support required");
       }
       requireForeground(app);
-      const target = this.registry.snapshotStore(app).locateTarget(app.connection, params.ref);
+      const target = this.snapshots.locateTarget(app, params.ref);
       const checkTarget = () => {
         active.throwIfAborted();
         if (!target.isCurrent())
@@ -152,15 +155,15 @@ export class SnapshotQuery {
     fn: (app: ConnectedApp, active: AbortSignal) => Promise<T>,
   ): Promise<T> {
     return this.locks.enqueueLocked(params, signal, async (deviceId, unlocked) => {
+      const active = AbortSignal.any([signal, unlocked]);
       let app: ConnectedApp;
       try {
-        app = this.registry.resolveApp(deviceId, params.app);
+        app = this.apps.resolveApp(deviceId, params.app);
       } catch (err) {
         if (!(err instanceof RpcProtocolError) || err.code !== "NOT_FOUND") throw err;
-        const waiting = AbortSignal.any([signal, unlocked]);
-        const mismatches = await this.appLink.scanApps(deviceId, waiting);
-        waiting.throwIfAborted();
-        app = this.registry.resolveApp(deviceId, params.app, mismatches);
+        const mismatches = await this.discovery.scanApps(deviceId, active);
+        active.throwIfAborted();
+        app = this.apps.resolveApp(deviceId, params.app, mismatches);
       }
       if (!hasUiMethod(app, SdkModule.UI.GET_TREE)) {
         throw new RpcProtocolError(
@@ -168,24 +171,21 @@ export class SnapshotQuery {
           `App ${app.appId} does not declare ${SdkMethod.UI_GET_TREE} capability`,
         );
       }
-      return fn(app, AbortSignal.any([signal, unlocked]));
+      return fn(app, active);
     });
   }
 
   private capture(
     app: ConnectedApp,
-    timeoutMs: number,
-    signal: AbortSignal,
-    reply: RpcReplyOptions,
+    store: SnapshotStore,
+    { signal, timeoutMs, reply }: CaptureContext,
     query: SnapshotRead,
   ) {
     requireForeground(app);
-    return this.registry
-      .snapshotStore(app)
-      .refresh(app.connection, signal, Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS), {
-        ...query,
-        reply,
-        checkForeground: () => requireForeground(app),
-      });
+    return store.refresh(app.connection, signal, Math.max(1, timeoutMs - SDK_TIMEOUT_MARGIN_MS), {
+      ...query,
+      reply,
+      checkForeground: () => requireForeground(app),
+    });
   }
 }
