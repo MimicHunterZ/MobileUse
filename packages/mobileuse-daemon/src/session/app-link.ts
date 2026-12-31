@@ -19,14 +19,12 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { type HeartbeatOptions, RpcConnection } from "@mimichunterz/mobileuse-rpc";
 import type { DeviceDiscoveryBackend } from "../discovery/adb-backend.ts";
-import type {
-  AndroidDevice,
-  DeviceWatch,
-  DiscoveredSocket,
-  ForwardHandle,
-  IosDevice,
-  TcpEndpoint,
-} from "../discovery/device.ts";
+import type { DiscoveredSocket, ForwardHandle, TcpEndpoint } from "../discovery/device.ts";
+import {
+  type DeviceDirectory,
+  DeviceDiscovery,
+  INITIAL_DEVICES_TIMEOUT_MS,
+} from "../discovery/device-directory.ts";
 import { SharedTasks } from "../discovery/shared-task.ts";
 import type { SimctlBackend } from "../discovery/simctl-backend.ts";
 import type { ConnectedApp, Registry } from "./registry.ts";
@@ -88,7 +86,7 @@ function protocolMismatch(sdkProtocol: number): SessionRejectParams {
 export async function verifyOwner(
   hello: SessionIdentity,
   source: DiscoveredSocket | SimctlBackend,
-  registry: Registry,
+  devices: Pick<DeviceDirectory, "getDevice">,
   signal: AbortSignal,
 ): Promise<string | SessionRejectParams> {
   if ("deviceId" in source) {
@@ -99,7 +97,7 @@ export async function verifyOwner(
   }
 
   const udid = hello.device.simulatorUdid;
-  const device = udid && registry.getDevice(udid);
+  const device = udid && devices.getDevice(udid);
   if (
     hello.sdk.platform !== "ios" ||
     !device ||
@@ -109,7 +107,7 @@ export async function verifyOwner(
     return { code: "NOT_FOUND", message: "SDK does not match a booted iOS simulator" };
   }
   const apps = await source.listRunningApps(device.id, signal);
-  if (apps.get(hello.app.pid) !== hello.app.id || !registry.getDevice(device.id)) {
+  if (apps.get(hello.app.pid) !== hello.app.id || !devices.getDevice(device.id)) {
     return { code: "NOT_FOUND", message: "SDK does not match a running simulator app" };
   }
   return device.id;
@@ -136,10 +134,9 @@ export class AppLink {
   private readonly dormantProbes = new Map<string, DormantProbe>();
   private readonly stopController = new AbortController();
   private readonly heartbeatSuspensions = new WeakMap<RpcConnection, Set<symbol>>();
-  private deviceWatch: DeviceWatch | undefined;
-  private watchedDevices: AndroidDevice[] = [];
-  private bootedSimulators: IosDevice[] = [];
-  private readonly inflightDevices = new SharedTasks<void, void>();
+  private readonly devices: DeviceDirectory;
+  private readonly discovery: DeviceDiscovery;
+  private readonly ownedDiscovery?: DeviceDiscovery;
   private readonly inflightAndroid = new Map<string, Promise<AppProtocolMismatch[]>>();
   private readonly inflightSimulators = new SharedTasks<
     void,
@@ -147,55 +144,43 @@ export class AppLink {
   >();
   private stopped = false;
 
-  constructor(backend: DeviceDiscoveryBackend, registry: Registry, options: AppLinkOptions) {
-    this.backend = backend;
-    this.simulators = options.simulators;
+  constructor(
+    source: DeviceDiscoveryBackend | DeviceDiscovery,
+    registry: Registry,
+    options: AppLinkOptions,
+  ) {
     this.registry = registry;
+    this.devices = registry.devices;
+    if (source instanceof DeviceDiscovery) {
+      this.discovery = source;
+    } else {
+      this.discovery = new DeviceDiscovery(this.devices, source, options.simulators);
+      this.ownedDiscovery = this.discovery;
+    }
+    this.backend = this.discovery.backend;
+    this.simulators = this.discovery.simulators;
     this.daemonVersion = options.daemonVersion;
     this.heartbeat = {
       intervalMs: options.heartbeatIntervalMs ?? 5000,
       timeoutMs: options.heartbeatTimeoutMs ?? 10_000,
     };
-    this.initialDevicesTimeoutMs = options.initialDevicesTimeoutMs ?? 3000;
+    this.initialDevicesTimeoutMs = options.initialDevicesTimeoutMs ?? INITIAL_DEVICES_TIMEOUT_MS;
   }
 
-  public async start(): Promise<void> {
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, this.initialDevicesTimeoutMs);
-      this.deviceWatch = this.backend.watchDevices((devices) => {
-        if (this.stopped) return;
-        this.watchedDevices = devices;
-        this.publishDevices();
-        clearTimeout(timer);
-        resolve();
-      });
-    });
-  }
-
-  private publishDevices(): void {
-    this.registry.updateDevices([...this.watchedDevices, ...this.bootedSimulators]);
+  public start(): Promise<void> {
+    return this.ownedDiscovery?.start(this.initialDevicesTimeoutMs) ?? Promise.resolve();
   }
 
   public async refreshDevices(deviceId: string | undefined, signal: AbortSignal): Promise<void> {
     signal.throwIfAborted();
-    const simulators = this.simulators;
-    if (this.stopped || !simulators) return;
-    if (deviceId && this.registry.getDevice(deviceId)?.platform === "android") return;
-    await this.inflightDevices.run(undefined, signal, async (active) => {
-      const devices = await simulators.listDevices(active);
-      // An abandoned refresh must not evict input clients or overwrite a newer publication.
-      active.throwIfAborted();
-      simulators.input.retainDevices(devices);
-      this.bootedSimulators = devices;
-      this.publishDevices();
-    });
+    if (this.stopped) return;
+    const waiting = AbortSignal.any([signal, this.stopController.signal]);
+    await this.discovery.refreshDevices(deviceId, waiting);
   }
 
   public async stop(): Promise<void> {
     this.stopped = true;
     this.stopController.abort();
-    this.deviceWatch?.close();
-    this.deviceWatch = undefined;
     for (const rpc of this.pending) rpc.close();
     const dormantVerifying: Promise<SimulatorQueryError | undefined>[] = [];
     for (const probe of [...this.dormantProbes.values()]) {
@@ -205,11 +190,8 @@ export class AppLink {
     this.dormantProbes.clear();
     this.registry.closeAll();
     await Promise.all([
-      this.backend.input?.close?.(),
-      this.inflightDevices.stop(),
+      this.ownedDiscovery?.stop(),
       this.inflightSimulators.stop(),
-      this.simulators?.input.close(),
-      this.simulators?.stop(),
       Promise.allSettled(this.inflightAndroid.values()),
       Promise.allSettled(dormantVerifying),
     ]);
@@ -240,7 +222,7 @@ export class AppLink {
   ): Promise<AppProtocolMismatch[]> {
     signal.throwIfAborted();
     if (this.stopped) return [];
-    if (this.simulators && deviceId && this.registry.getDevice(deviceId)?.platform === "ios") {
+    if (this.simulators && deviceId && this.devices.getDevice(deviceId)?.platform === "ios") {
       // Existing sockets track disconnects and foreground changes. Every new
       // session still has to prove its UDID, PID and bundle via launchctl.
       const mismatches = await this.scanSimulatorPorts(this.simulators, deviceId, signal, "cached");
@@ -250,18 +232,18 @@ export class AppLink {
     await this.refreshDevices(deviceId, signal);
     signal.throwIfAborted();
     if (this.stopped) return [];
-    const platform = deviceId ? this.registry.getDevice(deviceId)?.platform : undefined;
+    const platform = deviceId ? this.devices.getDevice(deviceId)?.platform : undefined;
     const scans: Promise<AppProtocolMismatch[]>[] = [];
     if (!deviceId || platform === "android") {
       const android: Promise<AppProtocolMismatch[]>[] = [];
-      for (const dev of this.watchedDevices) {
+      for (const dev of this.discovery.watchedDevices) {
         if (dev.state === "online" && (!deviceId || dev.id === deviceId)) {
           android.push(this.scanAndroid(dev.id));
         }
       }
       if (android.length > 0) scans.push(waitForAndroid(signal, android));
     }
-    if (this.simulators && this.bootedSimulators.length && (!deviceId || platform === "ios")) {
+    if (this.simulators && this.discovery.hasSimulators && (!deviceId || platform === "ios")) {
       scans.push(this.scanSimulatorPorts(this.simulators, deviceId, signal, "refreshed"));
     }
     return (await Promise.all(scans)).flat();
@@ -554,14 +536,14 @@ export class AppLink {
   ): Promise<string | SessionRejectParams> {
     const udid = hello.device.simulatorUdid;
     if (source !== this.simulators || hello.sdk.platform !== "ios" || !udid) {
-      return verifyOwner(hello, source, this.registry, signal);
+      return verifyOwner(hello, source, this.devices, signal);
     }
     try {
-      if (refreshUnknown && !this.registry.getDevice(udid)) {
+      if (refreshUnknown && !this.devices.getDevice(udid)) {
         await this.refreshDevices(undefined, signal);
       }
       signal.throwIfAborted();
-      return await verifyOwner(hello, source, this.registry, signal);
+      return await verifyOwner(hello, source, this.devices, signal);
     } catch (cause) {
       signal.throwIfAborted();
       throw new SimulatorQueryError(udid, cause);

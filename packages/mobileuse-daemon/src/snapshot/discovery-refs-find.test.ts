@@ -2233,7 +2233,7 @@ esac
       const started = Promise.withResolvers<AbortSignal>();
       const refresh = Promise.withResolvers<void>();
       // A shared refresh may still complete after this request loses its right to unlock.
-      daemon.appLink.refreshDevices = (_deviceId, signal) => {
+      daemon.discovery.refreshDevices = (_deviceId, signal) => {
         started.resolve(signal);
         return refresh.promise;
       };

@@ -1,5 +1,3 @@
-import { hash } from "node:crypto";
-import { join } from "node:path";
 import {
   type AppProtocolMismatch,
   type AppView,
@@ -9,8 +7,10 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { type RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice, ForwardHandle } from "../discovery/device.ts";
+import { DeviceDirectory } from "../discovery/device-directory.ts";
 import { resolveMobileUsePaths } from "../paths.ts";
-import { SnapshotStore } from "../snapshot/snapshot-store.ts";
+import type { SnapshotStore } from "../snapshot/snapshot-store.ts";
+import { SnapshotStores } from "../snapshot/snapshot-stores.ts";
 
 export interface ConnectedApp {
   socketKey: string;
@@ -39,13 +39,6 @@ export function requireForeground(app: ConnectedApp): void {
 
 export type AppSummaryView = AppView;
 
-function snapshotSegment(id: string): string {
-  // Keep names distinct even on case-insensitive filesystems.
-  const name = id.replace(/[A-Z]+/g, "~$&~");
-  if (/^[\w-][\w.-]*$/.test(id) && !id.endsWith(".") && name.length <= 255) return name;
-  return `@${hash("sha256", Buffer.from(id, "utf16le"))}`;
-}
-
 export function rejectIncompatibleApps(protocolMismatches: AppProtocolMismatch[]): void {
   if (!protocolMismatches.length) return;
   const message = protocolMismatches
@@ -55,70 +48,34 @@ export function rejectIncompatibleApps(protocolMismatches: AppProtocolMismatch[]
 }
 
 export class Registry {
-  private readonly devices = new Map<string, DiscoveredDevice>();
   private readonly appsBySocketKey = new Map<string, ConnectedApp>();
-  private readonly stores = new Map<string, SnapshotStore>();
-  private readonly artifactsDir: string;
-
-  constructor(artifactsDir = resolveMobileUsePaths().artifactsDir) {
-    this.artifactsDir = artifactsDir;
-  }
-
-  public updateDevices(list: DiscoveredDevice[]): void {
-    const nextIds = new Set(list.map((d) => d.id));
-    for (const existingId of this.devices.keys()) {
-      if (!nextIds.has(existingId)) {
-        this.devices.delete(existingId);
-      }
-    }
+  public readonly devices = new DeviceDirectory(() => {
     for (const app of this.appsBySocketKey.values()) {
-      if (app.hello.sdk.platform === "ios" && !nextIds.has(app.deviceId)) {
+      if (app.hello.sdk.platform === "ios" && !this.devices.getDevice(app.deviceId)) {
         this.unregisterApp(app.socketKey);
       }
     }
-    for (const dev of list) {
-      this.devices.set(dev.id, dev);
-    }
+  });
+  public readonly snapshots: SnapshotStores;
+
+  constructor(artifactsDir = resolveMobileUsePaths().artifactsDir) {
+    this.snapshots = new SnapshotStores(artifactsDir);
+  }
+
+  public updateDevices(list: DiscoveredDevice[]): void {
+    this.devices.updateDevices(list);
   }
 
   public listDevices(): DiscoveredDevice[] {
-    return [...this.devices.values()];
+    return this.devices.listDevices();
   }
 
   public getDevice(deviceId: string): DiscoveredDevice | undefined {
-    return this.devices.get(deviceId);
+    return this.devices.getDevice(deviceId);
   }
 
   public resolveSingleDevice(explicitDeviceId?: string): DiscoveredDevice {
-    if (explicitDeviceId) {
-      const found = this.devices.get(explicitDeviceId);
-      if (!found) {
-        throw new RpcProtocolError("NOT_FOUND", `Device "${explicitDeviceId}" not found`, {
-          kind: "device",
-          deviceId: explicitDeviceId,
-        });
-      }
-      return found;
-    }
-
-    const online = [...this.devices.values()].filter((d) => d.state === "online");
-    if (online.length === 0) {
-      throw new RpcProtocolError("NOT_FOUND", "No online devices connected", {
-        kind: "device",
-      });
-    }
-    if (online.length > 1) {
-      throw new RpcProtocolError("AMBIGUOUS", "Multiple devices connected; specify -d/--device", {
-        devices: online.map((d) => d.id),
-      });
-    }
-    const single = online[0];
-    if (!single) {
-      throw new RpcProtocolError("NOT_FOUND", "No online devices connected", {
-        kind: "device",
-      });
-    }
-    return single;
+    return this.devices.resolveSingleDevice(explicitDeviceId);
   }
 
   public registerApp(app: ConnectedApp): void {
@@ -134,7 +91,7 @@ export class Registry {
     const existing = this.appsBySocketKey.get(socketKey);
     if (!existing) return;
     this.appsBySocketKey.delete(socketKey);
-    this.stores.get(this.appSnapshotKey(existing))?.invalidate(existing.connection);
+    this.snapshots.invalidate(existing);
     existing.connection.close();
     void existing.forward?.close();
   }
@@ -212,17 +169,7 @@ export class Registry {
   }
 
   public snapshotStore(app: ConnectedApp): SnapshotStore {
-    const key = this.appSnapshotKey(app);
-    let store = this.stores.get(key);
-    if (!store) {
-      store = new SnapshotStore(join(this.artifactsDir, key));
-      this.stores.set(key, store);
-    }
-    return store;
-  }
-
-  private appSnapshotKey(app: ConnectedApp): string {
-    return join(snapshotSegment(app.deviceId), snapshotSegment(app.appId));
+    return this.snapshots.snapshotStore(app);
   }
 
   public closeAll(): void {
