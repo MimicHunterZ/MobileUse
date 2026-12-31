@@ -34,3 +34,29 @@ describe("LockManager.enqueueLocked", () => {
     expect(order).toEqual(["new"]);
   });
 });
+
+it("keeps expiry, explicit release and reentrant acquisition independent across devices", () => {
+  let now = 0;
+  const locks = new LockManager(() => now);
+  const a = locks.acquire("a", { ttlMs: 10 });
+  const b = locks.acquire("b", { ttlMs: 20 });
+  const expired = locks.authorize(a.lockId, "a").unlocked;
+  const released = locks.authorize(b.lockId, "b").unlocked;
+  const replacements: string[] = [];
+  released.addEventListener("abort", () => replacements.push(locks.acquire("b").lockId));
+
+  now = 10;
+  expect(locks.list()).toEqual([b]);
+  expect(expired.aborted).toBe(false);
+  expect(() => locks.release({ lockId: a.lockId })).toThrow(/invalid or expired/);
+  expect(() => locks.release({ deviceId: "a", lockId: b.lockId })).toThrow(/conflicts/);
+  expect(locks.release({ force: true, deviceId: "b" })).toEqual({
+    released: true,
+    deviceId: "b",
+    lockId: b.lockId,
+  });
+  expect(released.reason).toMatchObject({ code: "LOCK_REQUIRED" });
+  expect(() => locks.authorize(b.lockId, "b")).toThrow(/invalid or expired/);
+  expect(locks.list().map(({ lockId }) => lockId)).toEqual(replacements);
+  expect(replacements).toHaveLength(1);
+});
