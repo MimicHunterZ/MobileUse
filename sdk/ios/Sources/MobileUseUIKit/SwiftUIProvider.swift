@@ -109,18 +109,19 @@ private struct SwiftUIFreezer {
         let hidden: Bool
         let allowsHit: Bool
         let inButton: Bool
+        let enclosingBranch: Branch?
     }
 
-    private struct Branch {
+    private final class Branch {
         let index: Int
         let slot: StackSlot
+        var targets: [Occlusion.StackMember] = []
         var paintOrder: (Double, Int) { (slot.zIndex, index) }
-    }
 
-    private struct FrozenNode {
-        let raw: RawNode
-        let hitPath: HitPath?
-        let targets: [Occlusion.StackMember]
+        init(index: Int, slot: StackSlot) {
+            self.index = index
+            self.slot = slot
+        }
     }
 
     let rootSpace: LayoutSpace
@@ -131,7 +132,7 @@ private struct SwiftUIFreezer {
 
     mutating func freeze(_ roots: [ParsedSwiftUINode]) throws -> [RawNode] {
         hasResolvedLayout = false
-        let state = FreezeState(space: rootSpace, hidden: false, allowsHit: true, inButton: false)
+        let state = FreezeState(space: rootSpace, hidden: false, allowsHit: true, inButton: false, enclosingBranch: nil)
         let frozen = try roots.map { try freeze($0, state: state, branch: nil).raw }
         guard hasResolvedLayout else {
             throw CaptureError(.internal, "SwiftUI snapshot merge failed: missing layout")
@@ -143,7 +144,7 @@ private struct SwiftUIFreezer {
         _ node: ParsedSwiftUINode,
         state: FreezeState,
         branch: Branch?
-    ) throws -> FrozenNode {
+    ) throws -> (raw: RawNode, hitPath: HitPath?) {
         try Task.checkCancellation()
         let host = rootSpace.view
         let id = registry.idForCandidate(
@@ -177,20 +178,24 @@ private struct SwiftUIFreezer {
         } else {
             childSpace = state.space
         }
+        let activeBranch = branch ?? state.enclosingBranch
+        let start = activeBranch?.targets.count ?? 0
+        let native = node.attachment?.subtree
+        if let native { activeBranch?.targets.append(.mount(native.id)) }
         let childState = FreezeState(
             space: childSpace,
             hidden: hidden,
             allowsHit: allowsHit,
-            inButton: state.inButton || node.isButton
+            inButton: state.inButton || node.isButton,
+            enclosingBranch: activeBranch
         )
-        var frozenChildren: [FrozenNode] = []
+        var inheritedPath: HitPath?
         var nested: [RawNode] = []
         for (index, child) in node.children.enumerated() {
             let frozen = try freeze(child, state: childState, branch: branches?[index])
-            frozenChildren.append(frozen)
             nested.append(frozen.raw)
+            if node.children.count == 1, !child.isButton { inheritedPath = frozen.hitPath }
         }
-        let native = node.attachment?.subtree
         if let native { nested.append(native) }
 
         let (rect, source) = resolve(node: node, native: native, in: state.space, nested: nested)
@@ -214,10 +219,8 @@ private struct SwiftUIFreezer {
                 screen: state.space.screen,
                 clip: state.space.convert(layout).intersection(state.space.clip)
             )
-        } else if node.children.count == 1, !node.children[0].isButton {
-            hitPath = frozenChildren[0].hitPath
         } else {
-            hitPath = nil
+            hitPath = inheritedPath
         }
 
         var actions = GestureActions()
@@ -260,28 +263,22 @@ private struct SwiftUIFreezer {
         )
 
         guard allowsHit, !resolvedHidden else {
-            return FrozenNode(raw: raw, hitPath: hitPath, targets: [])
+            activeBranch?.targets.removeSubrange(start...)
+            return (raw, hitPath)
         }
         if let branches {
-            let order = branches.indices.sorted { branches[$0].paintOrder < branches[$1].paintOrder }
-            occlusion.stack(id, branches: order.map { index in
-                Occlusion.StackBranch(
-                    targets: frozenChildren[index].targets,
-                    conditional: branches[index].slot.conditional
-                )
+            let order = branches.sorted { $0.paintOrder < $1.paintOrder }
+            occlusion.stack(id, branches: order.map {
+                Occlusion.StackBranch(targets: $0.targets, conditional: $0.slot.conditional)
             })
+            // Preserve child traversal order when this stack contributes to an enclosing branch.
+            for child in branches { activeBranch?.targets += child.targets }
         }
-        var targets: [Occlusion.StackMember] = native.map { [.mount($0.id)] } ?? []
-        for child in frozenChildren {
-            targets += child.targets
+        let independent = !state.inButton && (hasGesture || (node.text != nil && source != "shared"))
+        if node.isButton || independent, let target = occlusion.register(raw, owner: state.space.view, rect: clipped) {
+            activeBranch?.targets.append(.target(target.id))
         }
-        guard node.isButton || (!state.inButton && (hasGesture || (node.text != nil && source != "shared"))) else {
-            return FrozenNode(raw: raw, hitPath: hitPath, targets: targets)
-        }
-        if let target = occlusion.register(raw, owner: state.space.view, rect: clipped) {
-            targets.append(.target(target.id))
-        }
-        return FrozenNode(raw: raw, hitPath: hitPath, targets: targets)
+        return (raw, hitPath)
     }
 
     private func resolve(
