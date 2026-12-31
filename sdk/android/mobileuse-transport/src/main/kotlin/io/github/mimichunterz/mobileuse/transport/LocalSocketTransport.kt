@@ -86,7 +86,8 @@ internal class LocalSocketTransport(
             Log.e(TAG, "Failed to bind abstract socket @$socketName", e)
             null
         }
-        listener = SessionListener(server)
+        // LocalServerSocket has close() on API 24 but implements Closeable only from API 28.
+        listener = SessionListener(server?.let { Closeable(it::close) })
         if (server != null) {
             thread(name = "mobileuse-accept", isDaemon = true) { acceptLoop(server) }
             Log.i(TAG, "Listening on localabstract:$socketName")
