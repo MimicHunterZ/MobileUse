@@ -199,6 +199,17 @@ import Testing
     }
 }
 
+@Test func wideContainersResumeAtTheNextSiblingAfterNestedValues() throws {
+    let fields = Dictionary(uniqueKeysWithValues: (0..<4096).map { i in
+        ("k\(i)", JsonValue.array([.int(Int64(i)), .array([]), .object([:])]))
+    })
+    let expected = fields.keys.map { key in
+        #""\#(key)":[\#(key.dropFirst()),[],{}]"#
+    }.joined(separator: ",")
+    let data = try GeneratedWireCodec.stringifyJson(.array([.object(fields), .null]), capacity: 0)
+    #expect(String(decoding: data, as: UTF8.self) == "[{\(expected)},null]")
+}
+
 @Test func alternatingArraysAndObjectsKeepAllDelimitersAndEscapedKeys() throws {
     var value = JsonValue.double(-0.0)
     var expected = "0"
