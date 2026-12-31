@@ -1,6 +1,6 @@
 #!/usr/bin/env node
+import { writeLogStatus } from "./commands/logs/pipe.ts";
 import { runCli } from "./index.ts";
-import { writeLogStatus } from "./log-pipe.ts";
 
 const result = await runCli(process.argv.slice(2));
 if (result.stdout) process.stdout.write(result.stdout);

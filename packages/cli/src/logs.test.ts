@@ -7,10 +7,29 @@ import { join } from "node:path";
 import { resolveMobileUsePaths } from "@mimichunterz/mobileuse-daemon/client";
 import { DaemonMethod } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection } from "@mimichunterz/mobileuse-rpc";
-import { expect, it } from "vitest";
+import { expect, expectTypeOf, it } from "vitest";
+import { hello, listen } from "../test/daemon.ts";
 import { commandArgs, parseArgv, scriptArgs } from "./argv.ts";
-import { parseLogs } from "./commands/logs.ts";
+import type { LogConsumer } from "./commands/logs/client.ts";
+import { parseLogs } from "./commands/logs/command.ts";
+import type { DaemonClient } from "./daemon-client.ts";
 import { runCli } from "./index.ts";
+
+it("requires a consumer for logs and excludes subscriptions from ordinary calls", () => {
+  type Call = Parameters<DaemonClient["call"]>;
+  expectTypeOf<typeof DaemonMethod.LOGS>().not.toExtend<Call[0]>();
+  expectTypeOf<Call[2]>().not.toHaveProperty("logs");
+  expectTypeOf<Parameters<DaemonClient["logs"]>[2]>().toEqualTypeOf<LogConsumer>();
+});
+
+it("checks the final logs response even when no records were delivered", async () => {
+  const { paths } = await listen((_, { method }) =>
+    method === DaemonMethod.CLI_HELLO ? hello : { records: [] },
+  );
+  const result = await runCli(["logs"], { paths, env: {} });
+  expect(result).toMatchObject({ exitCode: 6, stdout: "" });
+  expect(JSON.parse(result.stderr ?? "").error.code).toBe("PROTOCOL_MISMATCH");
+});
 
 it("parses the same log filters for the shell and scripts", () => {
   const args = commandArgs(

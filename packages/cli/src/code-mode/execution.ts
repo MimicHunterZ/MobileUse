@@ -10,7 +10,7 @@ import { RpcProtocolError, RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
 import { type ScriptOptions, scriptArgs, scriptOptions } from "../argv.ts";
 import { scriptEvalArgs } from "../commands/eval.ts";
 import { scriptGestureArgs } from "../commands/input.ts";
-import { scriptLogs } from "../commands/logs.ts";
+import { scriptLogs } from "../commands/logs/script.ts";
 import {
   beforeSendFailure,
   type CommandResult,
@@ -102,7 +102,8 @@ export class Execution {
     return this.track(async () => {
       let callbackFailed = false;
       try {
-        const { args, logs } = this.parse(path, operands, options);
+        const command = this.parse(path, operands, options);
+        const { args } = command;
         const effectiveArgs =
           control?.timeoutMs !== undefined && control.timeoutMs < args.timeoutMs
             ? { ...args, timeoutMs: control.timeoutMs }
@@ -111,12 +112,11 @@ export class Execution {
           effectiveArgs,
           startedAt,
           (data) => report({ command: path, status: "pending", data }),
-          logs?.consume,
           control?.signal,
         );
-        if (logs?.failure) {
+        if ("failure" in command && command.failure) {
           callbackFailed = true;
-          throw logs.failure.cause;
+          throw command.failure.cause;
         }
         report({
           command: path,
@@ -155,13 +155,13 @@ export class Execution {
     try {
       const flags = scriptOptions(path, options);
       if (path === "gesture") return { args: scriptGestureArgs(flags, this.defaults) };
-      const logs = path === "logs" ? scriptLogs(flags) : undefined;
+      if (path === "logs") return scriptLogs(flags, this.defaults);
       const args =
         path === "eval"
           ? scriptEvalArgs(flags, this.defaults)
-          : scriptArgs(path, operands, logs?.filters ?? flags, this.defaults);
+          : scriptArgs(path, operands, flags, this.defaults);
       if (args.path !== path) throw new Error("Unexpected command path");
-      return { args, logs };
+      return { args };
     } catch (cause) {
       throw beforeSendFailure(path, cause);
     }

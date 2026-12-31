@@ -9,9 +9,10 @@ import {
   type MobileUsePaths,
   resolveMobileUsePaths,
 } from "@mimichunterz/mobileuse-daemon/client";
-import { DaemonMethod, PROTOCOL_VERSION } from "@mimichunterz/mobileuse-protocol";
+import { DaemonMethod, LOGS_DELIVER, PROTOCOL_VERSION } from "@mimichunterz/mobileuse-protocol";
 import { RpcConnection, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { bindDaemon, type CallDaemon } from "./call-daemon.ts";
+import { bindDaemon } from "./call-daemon.ts";
+import { bindLogs } from "./commands/logs/client.ts";
 
 const START_LOCK_STALE_MS = 15_000;
 const START_WAIT_TIMEOUT_MS = 5_000;
@@ -31,10 +32,7 @@ function resolveDaemonBinPath(): string {
   return fileURLToPath(new URL("../dist/daemon-bin.mjs", import.meta.url));
 }
 
-export interface DaemonClient {
-  call: CallDaemon;
-  close(): void;
-}
+export type DaemonClient = Awaited<ReturnType<typeof handshake>>;
 
 function hasErrorCode(err: unknown, code: string): boolean {
   return typeof err === "object" && err !== null && "code" in err && err.code === code;
@@ -79,9 +77,14 @@ async function waitForSocket(socketPath: string, signal: AbortSignal): Promise<S
   );
 }
 
-async function handshake(socket: Socket, signal?: AbortSignal): Promise<DaemonClient> {
+async function handshake(socket: Socket, signal?: AbortSignal) {
   const rpc = new RpcConnection(socket);
-  const call = bindDaemon(rpc);
+  const { call, start } = bindDaemon(rpc);
+  const logs = bindLogs(start);
+  rpc.onRequest(({ method, params }, signal) => {
+    if (method === LOGS_DELIVER) return logs.deliver(params, signal);
+    throw new RpcProtocolError("PROTOCOL_MISMATCH", "Unexpected mobileuse-daemon request");
+  });
   const close = () => rpc.close();
   signal?.addEventListener("abort", close, { once: true });
   try {
@@ -91,7 +94,7 @@ async function handshake(socket: Socket, signal?: AbortSignal): Promise<DaemonCl
     close();
     throw err;
   }
-  return { call, close };
+  return { call, logs: logs.request, close };
 }
 
 export async function connectExistingDaemon(paths?: MobileUsePaths): Promise<DaemonClient | null> {

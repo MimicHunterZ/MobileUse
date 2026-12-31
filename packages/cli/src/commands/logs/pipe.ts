@@ -2,7 +2,7 @@ import { closeSync, constants, fstatSync, openSync, writeSync } from "node:fs";
 import { createRequire } from "node:module";
 import { ReadStream } from "node:tty";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import type { LogConsumer } from "./commands/logs.ts";
+import type { LogConsumer } from "./client.ts";
 
 function pipeCheck(): (() => void) | undefined {
   const { fd } = process.stdout;
@@ -14,7 +14,8 @@ function pipeCheck(): (() => void) | undefined {
   }
   // Linux accepts zero-byte pipe writes before checking for readers.
   try {
-    return createRequire(import.meta.url)(`../dist/mobileuse-log-pipe-${process.arch}.node`);
+    const dist = import.meta.filename.endsWith(".ts") ? "../../../dist" : ".";
+    return createRequire(import.meta.url)(`${dist}/mobileuse-log-pipe-${process.arch}.node`);
   } catch (cause) {
     throw new RpcProtocolError(
       "UNSUPPORTED",
@@ -69,7 +70,7 @@ export async function writeLogStatus(
   }
 }
 
-export function monitorLogPipe(stop: (error: NodeJS.ErrnoException) => void) {
+function monitorLogPipe(stop: (error: NodeJS.ErrnoException) => void) {
   const check = pipeCheck();
   const terminal = terminalOutput(process.stdout);
   const output = terminal ?? process.stdout;
@@ -118,4 +119,20 @@ export function monitorLogPipe(stop: (error: NodeJS.ErrnoException) => void) {
       terminal?.destroy();
     },
   };
+}
+
+export async function pipeLogs(
+  execute: (consume: LogConsumer) => Promise<unknown>,
+  close: () => void,
+) {
+  let pipeError: NodeJS.ErrnoException | undefined;
+  using pipe = monitorLogPipe((error) => {
+    pipeError ??= error;
+    close();
+  });
+  try {
+    await execute(pipe.consume);
+  } catch (error) {
+    if (pipeError?.code !== "EPIPE") throw pipeError ?? error;
+  }
 }
