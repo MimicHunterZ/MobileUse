@@ -10,7 +10,6 @@ import io.github.mimichunterz.mobileuse.core.NodeHandle
 import io.github.mimichunterz.mobileuse.core.NodeRegistry
 import io.github.mimichunterz.mobileuse.core.OverlayBlocker
 import io.github.mimichunterz.mobileuse.core.PerfKeys
-import io.github.mimichunterz.mobileuse.core.PerformanceContext
 import io.github.mimichunterz.mobileuse.core.PerformanceTrace
 import io.github.mimichunterz.mobileuse.core.RectPx
 import io.github.mimichunterz.mobileuse.core.RequestContext
@@ -35,14 +34,17 @@ import io.github.mimichunterz.mobileuse.protocol.UiGetTreeResult
 import io.github.mimichunterz.mobileuse.protocol.UiLocateParams
 import io.github.mimichunterz.mobileuse.protocol.UiLocateResult
 
-internal class UiModule(private val capture: UiCapture) : UiService {
+internal class UiModule(private val ctx: MobileUseContext) : UiService {
+    private val adapterRunner = NodeAdapterRunner(ctx.adapters)
+    private val viewProvider = ViewProvider(delegates = ctx.providers, adapters = adapterRunner)
+
     override suspend fun locate(params: UiLocateParams, context: RequestContext): UiLocateResult {
         val checkCoroutine = currentRequestCheck()
         val checkActive: () -> Unit = {
             checkCoroutine()
             context.checkActive()
         }
-        return capture.withTarget(params.localId, forEval = false, registry = context.registry, callerActive = context.isActive) { target ->
+        return withTarget(params.localId, context.registry, context.isActive, forEval = false) { target ->
             when (target) {
                 is SourceLocatedHandle -> target.locate(checkActive)
                 is View -> locateXml(target, checkActive)
@@ -51,27 +53,17 @@ internal class UiModule(private val capture: UiCapture) : UiService {
         }
     }
 
-    override suspend fun getTree(params: UiGetTreeParams, context: RequestContext): UiGetTreeResult {
-        context.checkActive()
-        return capture.read(params, context.registry, context.isActive, context.perf)
-    }
-}
-
-internal class UiCapture(private val ctx: MobileUseContext) {
-    private val adapterRunner = NodeAdapterRunner(ctx.adapters)
-    private val viewProvider = ViewProvider(delegates = ctx.providers, adapters = adapterRunner)
-
     suspend fun <T> withTarget(
         id: Int,
-        forEval: Boolean,
         registry: NodeRegistry,
         callerActive: () -> Boolean,
+        forEval: Boolean,
         operation: suspend (Any) -> T,
     ): T {
         val virtual = registry.isVirtual(id)
         val backgroundEval = forEval && virtual && !ctx.foregroundTracker.isForeground
         if (virtual && !backgroundEval) {
-            read(UiGetTreeParams(targetIds = listOf(id)), registry, callerActive, null)
+            getTree(UiGetTreeParams(targetIds = listOf(id)), RequestContext(registry, callerActive))
         }
         return MainThread.runSuspending {
             ensureRequestActive(callerActive)
@@ -110,13 +102,11 @@ internal class UiCapture(private val ctx: MobileUseContext) {
         return target
     }
 
-    suspend fun read(
-        params: UiGetTreeParams,
-        registry: NodeRegistry,
-        callerActive: () -> Boolean,
-        perfCtx: PerformanceContext?,
-    ): UiGetTreeResult {
-        ensureRequestActive(callerActive)
+    override suspend fun getTree(params: UiGetTreeParams, context: RequestContext): UiGetTreeResult {
+        context.checkActive()
+        val registry = context.registry
+        val perfCtx = context.perf
+        val callerActive = context.isActive
         params.targetIds?.forEach(registry::requireKnown)
         if (params.afterInput == true) {
             MainThread.awaitInputFrames {
