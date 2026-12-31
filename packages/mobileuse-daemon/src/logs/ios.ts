@@ -89,16 +89,39 @@ function decode(line: string) {
   return { record, image, uuid, boot, at, identityChange };
 }
 
-function events(lines: string[]) {
-  const batch = [];
-  for (const line of lines) {
-    const event = decode(line);
-    if (event) batch.push(event);
-  }
-  return batch;
-}
+type Event = NonNullable<ReturnType<typeof decode>>;
 
-type Event = ReturnType<typeof events>[number];
+async function* logEvents(
+  device: string,
+  query: LogQuery,
+  clauses: readonly string[],
+  window: readonly string[] = [],
+) {
+  const { follow } = query.params;
+  const args = [
+    "simctl",
+    "spawn",
+    device,
+    "log",
+    follow ? "stream" : "show",
+    "--style",
+    "ndjson",
+    ...(follow ? ["--level", "debug"] : ["--info", "--debug"]),
+    "--predicate",
+    ['type == "logEvent"', ...clauses].join(" AND "),
+    ...window,
+  ];
+  const chunks = readChunks("xcrun", args, query.signal, follow ? query.abort : undefined);
+  for await (const lines of lineBatches(chunks, "ndjson")) {
+    // Even an empty batch signals that a live source has opened.
+    const batch: Event[] = [];
+    for (const line of lines) {
+      const event = decode(line);
+      if (event) batch.push(event);
+    }
+    yield batch;
+  }
+}
 
 function historyOwners() {
   const owners = new Map<number, { boot: string; uuid: string; at: number; app: string }>();
@@ -122,7 +145,7 @@ function historyOwners() {
 }
 
 function records(
-  batch: Event[],
+  batch: readonly Event[],
   paths: Map<string, string>,
   history: ReturnType<typeof historyOwners> | undefined,
 ) {
@@ -151,35 +174,14 @@ async function follow(
   const subscribed = Promise.withResolvers<void>();
   const checked = new Set<string>();
   const sources = [applicationPredicate, `NOT (${applicationPredicate})`];
-  let opened = 0;
+  const waiting = new Set(sources);
   let observed = false;
-  let ready = false;
   async function read(predicate: string) {
-    const args = [
-      "simctl",
-      "spawn",
-      device,
-      "log",
-      "stream",
-      "--style",
-      "ndjson",
-      "--level",
-      "debug",
-      "--predicate",
-      `type == "logEvent" AND ${predicate}`,
-    ];
-    let first = true;
-    const chunks = readChunks("xcrun", args, signal, query.abort);
-    for await (const lines of lineBatches(chunks, "ndjson")) {
-      if (first) {
-        first = false;
-        opened++;
-      }
-      const batch = events(lines);
-      if (!ready) {
+    for await (const batch of logEvents(device, query, [predicate])) {
+      if (waiting.size || !observed) {
+        waiting.delete(predicate);
         observed ||= batch.length > 0;
-        if (opened === sources.length && observed) {
-          ready = true;
+        if (!waiting.size && observed) {
           await query.ready();
           subscribed.resolve();
         }
@@ -219,27 +221,8 @@ export function appHistoryPredicate(paths: Map<string, string>, apps: string[]) 
   return `(${candidates.join(" OR ")})`;
 }
 
-function byPid(pids: number[]) {
+function byPid(pids: readonly number[]) {
   return `(${pids.map((pid) => `processID == ${pid}`).join(" OR ")})`;
-}
-
-async function* show(device: string, signal: AbortSignal, clauses: string[], window: string[]) {
-  const args = [
-    "simctl",
-    "spawn",
-    device,
-    "log",
-    "show",
-    "--style",
-    "ndjson",
-    "--info",
-    "--debug",
-    "--predicate",
-    ['type == "logEvent"', ...clauses].join(" AND "),
-    ...window,
-  ];
-  const chunks = readChunks("xcrun", args, signal);
-  for await (const lines of lineBatches(chunks, "ndjson")) yield events(lines);
 }
 
 export async function iosLogs(device: IosDevice, query: LogQuery) {
@@ -259,7 +242,7 @@ export async function iosLogs(device: IosDevice, query: LogQuery) {
   const start = since !== undefined && since > 0 ? `@${Math.floor(since / 1000)}` : undefined;
   const history = historyOwners();
   const checked = new Set<number>();
-  for await (const batch of show(device.id, signal, clauses, start ? ["--start", start] : [])) {
+  for await (const batch of logEvents(device.id, query, clauses, start ? ["--start", start] : [])) {
     if (start) {
       // A time window can begin after the app's RunningBoard handshake.
       const missing = new Set<number>();
@@ -275,7 +258,7 @@ export async function iosLogs(device: IosDevice, query: LogQuery) {
         }
       }
       if (missing.size) {
-        const earlier = show(device.id, signal, [byPid([...missing])], ["--end", start]);
+        const earlier = logEvents(device.id, query, [byPid([...missing])], ["--end", start]);
         for await (const rows of earlier) {
           for (const row of rows) history(row);
         }
