@@ -158,7 +158,7 @@ internal class UiModule(private val ctx: MobileUseContext) : UiService {
                             val modal = above.firstOrNull { WindowRoots.isModalWindow(windowRoots[it]) }
                             val overlays = above.map { windows[it] }
                             val traversal = TraversalContext(screenRect, clip, null, 1f, modal?.let(windows::get), overlays) { child, next ->
-                                viewProvider.dispatch(child, snapCtx, next, null, null, null)
+                                viewProvider.dispatch(child, snapCtx, next)
                             }
                             traversal.snapshotChild(root, traversal)
                         }

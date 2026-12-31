@@ -45,6 +45,38 @@ class TreeLogicTest {
     }
 
     @Test
+    fun adapterMembershipChecksCyclesByIdentityAndSupportsDeepChainsAndCancellation() {
+        class Group(val children: MutableList<Any> = mutableListOf()) {
+            override fun equals(other: Any?) = other is Group
+            override fun hashCode() = 0
+        }
+        val adapter = object : NodeAdapter<Group> {
+            override val targetType = Group::class.java
+            override fun describe(target: Group, builder: NodeMetadataBuilder) = Unit
+            override fun children(target: Group) = target.children
+        }
+        val provider = ViewProvider(emptyList(), NodeAdapterRunner(listOf(adapter)))
+        val leaf = Any()
+        val root = Group()
+        var end = root
+        repeat(5000) {
+            end = Group().also { end.children.add(it) }
+        }
+        end.children.add(root)
+        end.children.add(leaf)
+        provider.checkAdapterChild(root, leaf) { true }
+        val absent = assertFailsWith<MobileUseException> {
+            provider.checkAdapterChild(root, Any()) { true }
+        }
+        assertEquals(ErrorCode.NOT_HITTABLE, absent.code)
+        var remaining = 50
+        val cancelled = assertFailsWith<MobileUseException> {
+            provider.checkAdapterChild(root, leaf) { --remaining > 0 }
+        }
+        assertEquals(ErrorCode.TIMEOUT, cancelled.code)
+    }
+
+    @Test
     fun checksNodeAndPageOccurrencesWithoutCountingReferencesToRoots() {
         val child = RawNode(
             2, "Child", "Child", bounds = Rect(0.0, 0.0, 5.0, 5.0),
