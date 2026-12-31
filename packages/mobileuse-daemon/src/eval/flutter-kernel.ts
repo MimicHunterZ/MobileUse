@@ -90,9 +90,9 @@ function readU30(buf: Buffer, pos: number, limit: number): [number, number] {
   ];
 }
 
-function splitKernelComponents(raw: Buffer): Array<[number, number]> {
+function splitKernelComponents(raw: Buffer): Buffer[] {
   if (!raw.length) throw new RpcProtocolError("INTERNAL", "Empty Dart kernel blob");
-  const components: Array<[number, number]> = [];
+  const components: Buffer[] = [];
   let pos = raw.length;
   while (pos > 0) {
     if (pos < 12) {
@@ -112,11 +112,11 @@ function splitKernelComponents(raw: Buffer): Array<[number, number]> {
         `Invalid Dart kernel component magic at offset ${start}`,
       );
     }
-    components.push([start, pos]);
+    // Kernel offsets are relative to the component, even in a concatenated file.
+    components.push(raw.subarray(start, pos));
     pos = start;
   }
-  components.reverse();
-  return components;
+  return components.reverse();
 }
 
 interface PackageConfigEntry {
@@ -126,40 +126,28 @@ interface PackageConfigEntry {
   languageVersion: string;
 }
 
-function* componentPackages(
-  raw: Buffer,
-  start: number,
-  componentEnd: number,
-): Generator<PackageConfigEntry> {
-  const libCount = raw.readUInt32BE(componentEnd - 8);
-  const libOffsStart = componentEnd - 8 - (libCount + 1) * 4;
+function* componentPackages(raw: Buffer): Generator<PackageConfigEntry> {
+  const libCount = raw.readUInt32BE(raw.length - 8);
+  const libraries = raw.length - 8 - (libCount + 1) * 4;
   const indexFixedBytes = 36;
-  if (libOffsStart < start + 8 + indexFixedBytes) {
+  const indexStart = libraries - indexFixedBytes;
+  if (indexStart < 8) {
     throw new RpcProtocolError("INTERNAL", "Truncated Dart Kernel component index");
   }
 
-  const srcTableRel = raw.readUInt32BE(libOffsStart - indexFixedBytes);
-  const constTableRel = raw.readUInt32BE(libOffsStart - indexFixedBytes + 4);
-  const lastLibEnd = raw.readUInt32BE(libOffsStart + libCount * 4);
-  const indexStartRel = libOffsStart - indexFixedBytes - start;
-
-  if (
-    srcTableRel < 8 ||
-    srcTableRel !== lastLibEnd ||
-    srcTableRel + 4 > constTableRel ||
-    constTableRel > indexStartRel
-  ) {
+  const sources = raw.readUInt32BE(indexStart);
+  const constants = raw.readUInt32BE(indexStart + 4);
+  const lastLibEnd = raw.readUInt32BE(libraries + libCount * 4);
+  if (sources < 8 || sources !== lastLibEnd || sources + 4 > constants || constants > indexStart) {
     throw new RpcProtocolError("INTERNAL", "Invalid Dart Kernel source table");
   }
 
-  const srcTableAbs = start + srcTableRel;
-  const constTableAbs = start + constTableRel;
-  const count = raw.readUInt32BE(srcTableAbs);
-  const sourceIndexAbs = constTableAbs - count * 4;
+  const count = raw.readUInt32BE(sources);
+  const sourceIndex = constants - count * 4;
   if (
-    (count === 0 && (libCount !== 0 || sourceIndexAbs !== srcTableAbs + 4)) ||
-    sourceIndexAbs < srcTableAbs + 4 ||
-    (count > 0 && raw.readUInt32BE(sourceIndexAbs) !== srcTableRel + 4)
+    (count === 0 && (libCount !== 0 || sourceIndex !== sources + 4)) ||
+    sourceIndex < sources + 4 ||
+    (count > 0 && raw.readUInt32BE(sourceIndex) !== sources + 4)
   ) {
     throw new RpcProtocolError("INTERNAL", "Invalid Dart Kernel source index");
   }
@@ -167,9 +155,9 @@ function* componentPackages(
   // Library.fileUri indexes UriSource, which also contains parts and non-package sources.
   // A single component can contain libraries from packages with different Dart versions.
   for (let i = 0; i < libCount; i++) {
-    const offset = start + raw.readUInt32BE(libOffsStart + i * 4);
-    const end = start + raw.readUInt32BE(libOffsStart + (i + 1) * 4);
-    if (offset < start + 8 || end > srcTableAbs || offset >= end) {
+    const offset = raw.readUInt32BE(libraries + i * 4);
+    const end = raw.readUInt32BE(libraries + (i + 1) * 4);
+    if (offset < 8 || end > sources || offset >= end) {
       throw new RpcProtocolError("INTERNAL", "Invalid Dart Kernel library offset");
     }
     const [major, minorPos] = readU30(raw, offset + 1, end); // Skip flags.
@@ -180,10 +168,10 @@ function* componentPackages(
     if (source >= count)
       throw new RpcProtocolError("INTERNAL", "Invalid Dart Kernel fileUri index");
 
-    const index = sourceIndexAbs + source * 4;
-    const pos = start + raw.readUInt32BE(index);
-    const limit = source + 1 === count ? sourceIndexAbs : start + raw.readUInt32BE(index + 4);
-    if (pos < srcTableAbs + 4 || pos >= limit || limit > sourceIndexAbs) {
+    const index = sourceIndex + source * 4;
+    const pos = raw.readUInt32BE(index);
+    const limit = source + 1 === count ? sourceIndex : raw.readUInt32BE(index + 4);
+    if (pos < sources + 4 || pos >= limit || limit > sourceIndex) {
       throw new RpcProtocolError("INTERNAL", "Invalid Dart Kernel source offset");
     }
     const [uriLen, uriPos] = readU30(raw, pos, limit);
@@ -220,8 +208,8 @@ export function synthesizePackageConfig(
   const raw = readFileSync(kernelBlobPath);
   const pkgInfo = new Map<string, PackageConfigEntry>();
 
-  for (const [start, end] of splitKernelComponents(raw)) {
-    for (const entry of componentPackages(raw, start, end)) {
+  for (const component of splitKernelComponents(raw)) {
+    for (const entry of componentPackages(component)) {
       if (!pkgInfo.has(entry.name)) pkgInfo.set(entry.name, entry);
     }
   }
