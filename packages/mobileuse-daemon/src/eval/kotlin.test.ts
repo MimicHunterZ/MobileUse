@@ -329,7 +329,7 @@ describe("LineMap and diagnostic rewriting", () => {
     );
 
     const runtimeRewritten = rewriteEvalFailure(
-      `java.lang.IllegalStateException: fail\n  at com.app.Repo.load(Repo.kt:12)\n  at Snippet.kt:${lineMap.bodyRawStart + 1}\n  at Snippet.kt:${lineMap.factoryStart + 2}\n  at Snippet.kt:1`,
+      `java.lang.IllegalStateException: fail\n  at com.app.Repo.load(Repo.kt:12)\n  at Snippet.kt:${lineMap.bodyRawStart + 1}\n  at Snippet.kt:${lineMap.factoryStart + 2}\n  at Snippet.kt:1\n  at Snippet.kt:${lineMap.bodyRawEnd + 4}`,
       lineMap,
     );
     expect(runtimeRewritten).toBe(

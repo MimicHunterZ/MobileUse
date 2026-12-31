@@ -42,6 +42,7 @@ export interface LineMap {
   readonly factoryStart: number;
   readonly factoryEnd: number;
   readonly bodyRawStart: number;
+  readonly bodyRawEnd: number;
   readonly bodyUserStart: number;
   readonly userLines: readonly string[];
 }
@@ -82,6 +83,7 @@ export function wrapSnippet(code: string, file?: string): { snippet: string; lin
   const factoryStart = header.split(/\r\n?|\n/).length;
   const factoryEnd = factoryStart + FACTORY_LINES.length - 1;
   const bodyRawStart = factoryEnd + 1;
+  const bodyRawEnd = bodyRawStart + countLineBreaks(bodyPart);
   const bodyUserStart = 1 + importLineBreaks;
   const snippet = `${header}${FACTORY_LINES.join("\n")}
 ${bodyPart}
@@ -99,6 +101,7 @@ ${bodyPart}
       factoryStart,
       factoryEnd,
       bodyRawStart,
+      bodyRawEnd,
       bodyUserStart,
       userLines: code.split(/\r\n?|\n/),
     },
@@ -158,7 +161,9 @@ export function rewriteEvalFailure(message: string, lineMap: LineMap): string {
   for (const line of lines) {
     const frameMatch = runtimeSnippetFrameLine.exec(line);
     if (frameMatch) {
-      const mapped = mapSnippetLine(Number(frameMatch[1]), lineMap);
+      const rawLine = Number(frameMatch[1]);
+      if (rawLine > lineMap.bodyRawEnd) continue;
+      const mapped = mapSnippetLine(rawLine, lineMap);
       if (mapped.kind !== "user") continue;
       const rewritten = `  at ${lineMap.label}:${mapped.line}`;
       if (output.at(-1) !== rewritten) output.push(rewritten);
