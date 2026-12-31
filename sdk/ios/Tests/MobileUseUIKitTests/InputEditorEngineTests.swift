@@ -314,4 +314,51 @@ func inputEditorChecksCancellationBeforeTouchingEditor() async {
     let events = await task.value
     #expect(events.isEmpty)
 }
+
+@Test
+@MainActor
+func inputEditorRangeFailureDependsOnWhetherUnmarkAlreadyRan() {
+    for marked in [false, true] {
+        let field = FakeTextInputEditor()
+        let view = FakeTextInputEditor()
+        view.editorKind = .textView
+        field.hasMarkedText = marked
+        view.hasMarkedText = marked
+        if marked {
+            field.onUnmark = { [weak field] in field?.selectionRange = nil }
+            view.onUnmark = { [weak view] in view?.documentLength = nil }
+        } else {
+            field.selectionRange = nil
+            view.documentLength = nil
+        }
+        let delivery: InputEditFailure = marked ? .unknown : .not_sent
+        let selection = marked ? "lost selection" : "has no valid selection range"
+        let document = marked ? "lost document range" : "has no valid document range"
+        #expect(throws: InputEditError(.unsupported, "Focused text input \(selection)", delivery: delivery)) {
+            _ = try InputEditorEngine.type("x", on: field)
+        }
+        #expect(throws: InputEditError(.unsupported, "Focused text input \(document)", delivery: delivery)) {
+            _ = try InputEditorEngine.fill("x", on: view)
+        }
+        #expect(field.events == (marked ? ["unmark"] : []))
+        #expect(view.events == (marked ? ["unmark"] : []))
+    }
+}
+
+@Test
+@MainActor
+func inputEditorRechecksCustomInputsAfterCompositionWithoutAskingForUIKitOffsets() throws {
+    let custom = FakeTextInputEditor()
+    custom.editorKind = .custom
+    custom.selectionRange = nil
+    custom.documentLength = nil
+    #expect(try InputEditorEngine.type("a", on: custom) == InputEditResult())
+    #expect(try InputEditorEngine.fill("b", on: custom) == InputEditResult())
+    custom.hasMarkedText = true
+    custom.onUnmark = { [weak custom] in custom?.documentEmpty = nil }
+    #expect(throws: InputEditError(.unsupported, "Focused text input lost document range", delivery: .unknown)) {
+        _ = try InputEditorEngine.fill("c", on: custom)
+    }
+    #expect(custom.events == ["insert(a)", "replace(b)", "unmark"])
+}
 #endif
