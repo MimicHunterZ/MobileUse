@@ -197,6 +197,20 @@ class CycleNode(val label: String) {
 
 class CustomWidget(val businessTitle: String) : android.view.View()
 
+class CollectionProbe {
+    val list = arrayListOf<Any?>().also { it.add(it) }
+    val repeated = listOf(list, list)
+    val numbers = IntArray(22) { it }
+    val key = PoisonToString("key")
+    val entries = linkedMapOf<Any, Any?>(key to list).also { it["self"] = it }
+    val many = (0..21).toList()
+    val manyEntries = many.associateWith { it }
+    val broken = object : AbstractCollection<Int>() {
+        override val size: Int get() = error("size")
+        override fun iterator(): Iterator<Int> = error("iterator")
+    }
+}
+
 class Subject : BaseModel() {
     val delegated: String by lazy { "delegated-ok" }
     var isVisible: Boolean = true
@@ -213,6 +227,11 @@ class Subject : BaseModel() {
     internal val internalProp: String = "internal-val"
     internal fun internalPing(code: Int): String = "pong:$code"
 
+    fun primitives(z: Boolean, b: Byte, s: Short, c: Char, f: Float, d: Double) = listOf(z, b, s, c, f, d)
+    fun specific(x: CharSequence?): String = "cs:$x"
+    fun specific(x: String?): String = "string:$x"
+    fun mixed(x: String, y: Any) = "first"
+    fun mixed(x: Any, y: String) = "second"
     fun overload(x: Int): String = "int:$x"
     fun overload(x: Long): String = "long:$x"
     fun ambiguous(x: CharSequence): String = "cs:$x"
@@ -320,6 +339,17 @@ fun main() {
     check(scope.call(subject, "internalPing", 8) == "pong:8", "internal $ method call failed")
     check(scope.callStatic(Subject::class.java.name, "staticSum", 3, 4L) == 7L, "callStatic by name failed")
 
+    val primitives = arrayOf(true, 1.toByte(), 2.toShort(), 'a', 1.5f, 3.25)
+    check(scope.call(subject, "primitives", *primitives) == primitives.toList(), "primitive boxing failed")
+    check(scope.call(subject, "specific", null) == "string:null", "null should choose the more specific type")
+    check(scope.call(subject, "specific", "text") == "string:text", "exact match failed")
+    val mixed = expectThrows<IllegalArgumentException>("ambiguous arguments") {
+        scope.call(subject, "mixed", "a", "b")
+    }
+    check(mixed.message!!.contains("mixed(String, Object)") && mixed.message!!.contains("mixed(Object, String)"), "mixed overloads missing")
+    expectThrows<NoSuchMethodException>("non-suspend") {
+        runBlockingMinimal { scope.callSuspend(subject, "overload", 3) }
+    }
     val noMatch = expectThrows<NoSuchMethodException>("no matching overload") {
         scope.call(subject, "overload", "bad")
     }
@@ -375,6 +405,22 @@ fun main() {
     val widgetFields = widgetInspected["fields"] as Map<String, Any?>
     check(widgetFields["businessTitle"] == "header", "inspect should keep subclass fields")
     check(!widgetFields.containsKey("mInternalFlags"), "inspect should stop before android.view.View")
+
+    val probe = CollectionProbe()
+    val preview = scope.inspect(probe, 4)["fields"] as Map<*, *>
+    val cycle = listOf("<cycle ArrayList>")
+    check(preview["list"] == cycle, "list cycle")
+    check(preview["repeated"] == listOf(cycle, cycle), "siblings should not be treated as cycles")
+    val entryValues = preview["entries"] as Map<*, *>
+    check(entryValues["self"] == "<cycle LinkedHashMap>", "map cycle")
+    check(entryValues["<\${probe.key.javaClass.name}>"] == cycle && probe.key.calls == 0, "unsafe map key")
+    val truncated = (0..19).toList() + "... (+2 more)"
+    check(preview["numbers"] == truncated && preview["many"] == truncated, "collection and array truncation")
+    check((preview["manyEntries"] as Map<*, *>)["..."] == "+2 more", "map truncation")
+    check((preview["broken"] as String).endsWith("(size=?)"), "broken collection")
+    val shallow = scope.inspect(probe, 1)["fields"] as Map<*, *>
+    check(shallow["numbers"] == "int[](size=22)", "array summary")
+    check(shallow["entries"] == "LinkedHashMap(size=2)", "map summary")
 
     // 6. methods
     val filtered = scope.methods(subject, "overload")
