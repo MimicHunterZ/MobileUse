@@ -19,8 +19,8 @@ type ParsedFlags = {
   [O in Token as O["name"]]?: O extends { kind: "flag" } ? true : string[];
 };
 
-export interface ParsedArgs {
-  readonly path: Path | CommandGroup | undefined;
+export interface ParsedArgs<P extends Path = Path> {
+  readonly path: P | CommandGroup | undefined;
   readonly positionals: readonly string[];
   readonly flags: ParsedFlags;
 }
@@ -241,10 +241,10 @@ export function diagnosticTimeoutMs(raw: string | undefined) {
   }
 }
 
-export function commandArgs(
-  args: ParsedArgs,
+export function commandArgs<P extends Path>(
+  args: ParsedArgs<P>,
   env: Record<string, string | undefined>,
-): CommandArgs {
+): CommandArgs<P> {
   const { path, flags } = args;
   if (!isCommand(path))
     throw new RpcProtocolError(
@@ -288,7 +288,7 @@ export function commandArgs(
   const timeoutMs = commandTimeoutMs(values.timeout);
   if (path !== "run") delete values.timeout;
   // The selected usage and its option parsers establish the types indexed by path.
-  return { path, operands, values, timeoutMs } as CommandArgs;
+  return { path, operands, values, timeoutMs } as CommandArgs<P>;
 }
 
 export type ScriptOptions = readonly (Record<string, unknown> | undefined)[];
@@ -315,8 +315,8 @@ type ScriptScope = { timeout: string } & Partial<
   Record<keyof CommandArgs<"run">["values"], string | undefined>
 >;
 
-export function scriptArgs(
-  path: Path,
+export function scriptArgs<P extends Path>(
+  path: P,
   operands: readonly string[],
   options: Record<string, unknown>,
   scope: ScriptScope | "local",

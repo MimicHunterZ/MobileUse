@@ -65,7 +65,6 @@ function compileMatcher(args: readonly unknown[], name: string): SnapshotPredica
     };
   }
   const parsedArgs = scriptArgs("find", [], scriptOptions(name, [criteria]), "local");
-  if (parsedArgs.path !== "find") throw new Error("Unexpected command path");
   const parsed = parseFind(parsedArgs);
   return (node) => matchesFindCriteria(node, parsed);
 }

@@ -165,7 +165,6 @@ export class Execution {
         path === "eval"
           ? scriptEvalArgs(flags, this.defaults)
           : scriptArgs(path, operands, flags, this.defaults);
-      if (args.path !== path) throw new Error("Unexpected command path");
       return { args };
     } catch (cause) {
       throw beforeSendFailure(path, cause);

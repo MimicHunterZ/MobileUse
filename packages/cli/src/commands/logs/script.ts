@@ -31,7 +31,6 @@ export function scriptLogs(
     }
   };
   const args = scriptArgs("logs", [], filters, defaults);
-  if (args.path !== "logs") throw new Error("Unexpected command path");
   return {
     args: { ...args, consume },
     get failure() {
