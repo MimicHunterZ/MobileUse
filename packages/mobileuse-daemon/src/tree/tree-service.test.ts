@@ -660,23 +660,27 @@ describe("snapshot grouping and compact text", () => {
     expect(raw).toEqual(original);
   });
 
-  it("keeps sibling order and folded counts across a deep chain of forks", () => {
-    const depth = 12_000;
-    const leaf = (id: number) => makeNode({ id, simpleName: "Text", text: "item" });
-    let branch = leaf(2);
-    for (let i = 0; i < depth; i++) {
-      branch = makeNode({
-        id: 3 + 2 * i,
-        simpleName: "Layout",
-        children: [branch, leaf(4 + 2 * i)],
-      });
-    }
-    const json = serializeTreeJson("snap", sample(branch));
-    expect(json.tree[0]?.children?.map((node) => node.id)).toEqual(
-      Array.from({ length: depth + 1 }, (_, i) => 2 + 2 * i),
-    );
-    expect(json.counters).toEqual({ "@1": { folded: depth } });
-  });
+  it.each(["folded", "offscreen"] as const)(
+    "keeps sibling order and counts across a deep chain of %s forks",
+    (kind) => {
+      const depth = 12_000;
+      const leaf = (id: number) => makeNode({ id, simpleName: "Text", text: "item" });
+      let branch = leaf(2);
+      for (let i = 0; i < depth; i++) {
+        branch = makeNode({
+          id: 3 + 2 * i,
+          simpleName: "Layout",
+          ...(kind === "offscreen" && { visibility: { kind } }),
+          children: [branch, leaf(4 + 2 * i)],
+        });
+      }
+      const json = serializeTreeJson("snap", sample(branch));
+      expect(json.tree[0]?.children?.map((node) => node.id)).toEqual(
+        Array.from({ length: depth + 1 }, (_, i) => 2 + 2 * i),
+      );
+      expect(json.counters).toEqual({ "@1": { [kind]: depth } });
+    },
+  );
 
   it("matches outer rows on the original descendants even if only one row restores inner groups", () => {
     const row = (id: number, x: number, gap: number) =>
@@ -717,6 +721,44 @@ describe("snapshot grouping and compact text", () => {
     const detached = serializeTreeJson("snap", { screen: baseScreen, roots: children });
     expect(detached.tree.map((item) => item.id)).toEqual([12, 13, 22, 23]);
     expect(detached.counters).toBeUndefined();
+  });
+
+  it("stops equal-bounds group promotion at an offscreen or differently sized wrapper", () => {
+    const wrapped = (item: RawNode, barrier: RawNode) =>
+      makeNode({
+        id: item.id - 2,
+        simpleName: "Outer",
+        bounds: item.bounds,
+        children: [{ ...barrier, children: [item] }],
+      });
+    const first = card(10, 0);
+    const second = card(20, 100);
+    const raw = sample(
+      wrapped(
+        first,
+        makeNode({
+          id: 9,
+          simpleName: "Outside",
+          bounds: first.bounds,
+          visibility: { kind: "offscreen" },
+        }),
+      ),
+      wrapped(
+        second,
+        makeNode({
+          id: 19,
+          simpleName: "Narrow",
+          bounds: { ...second.bounds, width: 99 },
+        }),
+      ),
+    );
+    const grouped = serializeTreeJson("snap", raw);
+    expect(grouped.tree[0]?.children?.map((item) => item.id)).toEqual([10, 20]);
+    expect(grouped.counters).toEqual({
+      "@1": { offscreen: 1, folded: 3 },
+      "@10": { folded: 1, hidden: 1 },
+      "@20": { folded: 1, hidden: 1 },
+    });
   });
 
   it("requires both spatial separation and ordered structure on the same pair", () => {

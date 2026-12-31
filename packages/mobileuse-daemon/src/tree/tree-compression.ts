@@ -76,6 +76,7 @@ interface Parent {
   disabled?: boolean;
   kind: "window" | "lift" | "fold" | "keep" | "blocked";
   branches: Branch[];
+  start: number;
   counters: TreeCounters;
 }
 
@@ -112,26 +113,22 @@ function finishBranch(node: RawNode, level: Parent, parent: Parent) {
   if (level === parent) return;
   const { kind, branches, counters } = level;
   if (kind === "lift" || kind === "window") {
-    if (!branches.length) return;
-    addCounters(parent.counters, counters);
-    for (const child of branches) {
-      if ("leaves" in child) child.liftable = false;
-      parent.branches.push(child);
-    }
+    // Offscreen containers append directly to the nearest visible ancestor.
+    if (branches.length > level.start) addCounters(parent.counters, counters);
     return;
   }
   if (kind === "fold" && branches.length < 2) {
     counters.folded++;
     const child = branches[0];
     if (child) parent.branches.push(child);
-    if (child && "leaves" in child && child.liftable) {
+    // Only a direct child can extend a chain of equal-bounds wrappers.
+    if (child && "leaves" in child && node.children?.includes(child.node)) {
       const inner = child.node;
       if (inner.origin === node.origin && sameRect(node.bounds, inner.bounds)) {
         child.node = node;
         addCounters(child.counters, counters);
         return;
       }
-      child.liftable = false;
     }
     addCounters(parent.counters, counters);
     return;
@@ -146,7 +143,6 @@ function finishBranch(node: RawNode, level: Parent, parent: Parent) {
       counters,
       children: branches,
       leaves,
-      liftable: true,
       grouped: false,
     });
     return;
@@ -162,7 +158,7 @@ function reduceTree(
   anchorIds: ReadonlySet<number>,
   hiddenPages: Set<number>,
 ): DisplayNode[] {
-  const root: Parent = { kind: "window", branches: [], counters: emptyCounters() };
+  const root: Parent = { kind: "window", branches: [], start: 0, counters: emptyCounters() };
   let remaining = explicitRoot ? 0 : anchorIds.size;
   const skippedChildren: RawNode[][] = [];
 
@@ -207,12 +203,14 @@ function reduceTree(
       // Promoted roots have no common displayed parent and cannot form a group.
       kind = parent.kind === "window" ? "window" : "fold";
     }
+    const branches = kind === "window" || kind === "lift" ? parent.branches : [];
     return {
       kind,
       origin: node.origin,
       disabled: parent.disabled || !node.state.enabled,
       scrollable: parent.scrollable || Boolean(node.state.scrollable),
-      branches: [],
+      branches,
+      start: branches.length,
       counters: emptyCounters(),
     };
   }

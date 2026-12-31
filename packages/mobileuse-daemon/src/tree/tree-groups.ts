@@ -7,7 +7,6 @@ interface Candidate {
   counters: TreeCounters;
   children: Branch[];
   leaves: number;
-  liftable: boolean;
   grouped: boolean;
 }
 
