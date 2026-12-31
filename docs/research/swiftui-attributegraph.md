@@ -6,21 +6,22 @@
 
 ## 接手入口
 
-1. 先读 [ADR 0017 的引用语义](../adr/0017-session-node-references.md#引用与身份)和 [ADR 0018 的实施边界](../adr/0018-swiftui-attributegraph-identity.md)。保留现有挂载、动作归属、选点和错误分类。此次只改 iOS SDK 及相应构建、测试、文档。
-2. 原型和原始数据在本仓库本地 `artifacts/swiftui-identity-20261220/`。该目录按项目约定由 Git 忽略。换机器或工作树时，从原工作树复制该目录，或在仓库根目录解开 `artifacts/swiftui-identity-20261220.zip`。先看目录内的 `README.md` 与校验清单。
-3. **从 `perf26.zip` 的 `Sources/MobileUseUIKit/` 入手。** `Probe.swift` 取图与遍历，`Reader.swift` 读值，`SwiftUIProvider.swift` 串联解析，`SwiftUIIdentity.swift` 构造候选。对照 `ios16-perf.zip` 中的 `graph/Sources/` 与 `native/Sources/`。两个版本的性能原型共同使用自有记录 `Tagged`，可省去直接构造系统私有 Swift 类型的依赖。实验开关、计时驱动、强制解包及硬编码路径留在实验材料中。
-4. 正式实现从 [SwiftUIAttributeGraph](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIAttributeGraph.swift) 进入，经 [SwiftUIProvider](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIProvider.swift) 解析与计数，由 [NodeRegistry](../../sdk/ios/Sources/MobileUseCore/NodeRegistry.swift) 延续会话绑定。
+原型和原始数据在本地 `artifacts/swiftui-identity-20261220/`。换机器或工作树时，复制该目录或在仓库根目录解开 `artifacts/swiftui-identity-20261220.zip`。文件索引和校验清单见包内 `README.md` 与 `SHA256SUMS`。
+
+对照 `perf26.zip` 的 `Sources/MobileUseUIKit/` 和 `ios16-perf.zip` 的 `graph/Sources/`、`native/Sources/`。两版性能原型都用 `Tagged` 避免直接构造系统私有 Swift 类型。实验开关、计时驱动、强制解包及硬编码路径留在实验材料中。
 
 ### 离线复核
 
-在仓库根目录执行以下命令。Python 校验直接读取存档，不启动设备。最后一条命令使用当前工作树的 TypeScript 源码与既有依赖，记录基线用 Node 24.21.0。比较时只忽略首行提交号。基线和逐轮结果见 `ref-replay.txt`。
+在已装依赖的仓库根目录离线复核。基线使用 Node 24.21.0。存档脚本依赖旧包名和旧版 `describeChanges` 签名，下方命令只在回放时适配当前源码，保持存档原样。
 
 ```bash
 set -o pipefail
 D="$PWD/artifacts/swiftui-identity-20261220"
 (cd "$D" && shasum -a 256 -c SHA256SUMS)
 python3 "$D/verify.py"
-MOBILEUSE_ROOT="$PWD" bash "$D/ref-replay.sh" "$D/ios16-single-pass.zip" \
+sed -e 's|packages/mused/|packages/mobileuse-daemon/|g' \
+    -e 's|describeChanges(previous,snapshot)|describeChanges(previous,snapshot,"json")|' "$D/ref-replay.sh" \
+  | MOBILEUSE_ROOT="$PWD" bash -s -- "$D/ios16-single-pass.zip" \
   | sed '1d' | diff -u <(sed '1d' "$D/ref-replay.txt") -
 ```
 
@@ -44,19 +45,19 @@ MOBILEUSE_ROOT="$PWD" bash "$D/ref-replay.sh" "$D/ios16-single-pass.zip" \
 | 同源遍历 | `AGSubgraphGetTreeRoot` 起始，按 child iterator 顺序遍历。与两版系统行为一致，flags 最低位置位、无属性或无元类型的元素不生成记录，子元素提升至当前层 | 保留完整顺序、现有取消与失败传播。身份和值来自同一元素，系统树只用作实验对照 |
 | 读取属性 | 通过 `AGTreeElementGetValue/GetType` 取得主属性与元类型，值迭代器取得附加属性。按实际元类型以 `AGGraphGetValue` 和 `_openExistential` 在本次读取内复制值 | 保留原解析器所需的 type、value、position、size、transform、environment、phase、displayList、layoutComputer。16.0 的 position 和 size、26.5 的 size 取包装对象的 value。不要跨帧保存裸地址 |
 | 复核属性 | `AGCreateWeakAttribute` 取得完整弱属性，`AGWeakAttributeGetAttribute` 核对当前属性。读取 `AGAttributeNil`，原型观察值为 2 | 保留完整弱属性中的代次信息。区分当前元素无有效候选、旧属性失效与整次采集失败。勿把示例的数值阈值和结构偏移当作系统契约 |
-| 登记身份 | 精确元类型使用含泛型实参的 `ObjectIdentifier`。在实际输出节点上取身份，宿主内先计数再调用 [NodeRegistry.idForCandidate](../../sdk/ios/Sources/MobileUseCore/NodeRegistry.swift#L154) | 按钮的动作和归属记录可以不同。保留原有归属算法。树序号、业务 ID、位置、文字和测试令牌只用于独立核验 |
+| 登记身份 | 精确元类型使用含泛型实参的 `ObjectIdentifier`。在实际输出节点上取身份，宿主内先计数再调用 [NodeRegistry.idForCandidate](../../sdk/ios/Sources/MobileUseCore/NodeRegistry.swift) | 按钮的动作和归属记录可以不同。保留原有归属算法。树序号、业务 ID、位置、文字和测试令牌只用于独立核验 |
 
 **兼容边界。** 实测为 Apple Silicon、Xcode 26.6、Debug、arm64 模拟器，部署目标 iOS 15.0，运行 iOS 16.0 (20A360) 与 26.5 (23F77)。两版默认 `SWIFTUI_VIEW_DEBUG=511`，保留[宿主已有配置](../../sdk/ios/Sources/MobileUseRuntime/MobileUseRuntime.m#L47)。16.0 的系统记录缺少可绑定的初始化和赋值入口。26.5 的 `ag-single.zip` 使用私有初始化函数和 setter 构造了真实 `_ViewDebug.Data`，性能版改用了 `Tagged`。两版都依赖私有符号、迭代器布局、动态值和调用约定。普通 Debug 宿主无需业务插桩。
 
 iOS 27.0、27.1 真机 SDK 镜像的 [SwiftUI](https://github.com/xybp888/iOS-SDKs/blob/e006ed40fc54e646622695c057bf430cc4babd57/iPhoneOS27.0.sdk/System/Library/Frameworks/SwiftUI.framework/SwiftUI.tbd#L3056)、[SwiftUICore](https://github.com/xybp888/iOS-SDKs/blob/e006ed40fc54e646622695c057bf430cc4babd57/iPhoneOS27.0.sdk/System/Library/Frameworks/SwiftUICore.framework/SwiftUICore.tbd#L55688)、[AttributeGraph](https://github.com/xybp888/iOS-SDKs/blob/e006ed40fc54e646622695c057bf430cc4babd57/iPhoneOS27.1.sdk/System/Library/PrivateFrameworks/AttributeGraph.framework/AttributeGraph.tbd#L10-L130) 列有上述遍历和读取入口。[27.2 符号表](https://raw.githubusercontent.com/xybp888/iOS-SDKs/master/iPhoneOS27.2.sdk/System/Library/PrivateFrameworks/AttributeGraph.framework/AttributeGraph.tbd)仅核过根、主值、创建和解析弱属性四个符号。iOS 16.1、18.5、26.5 的真机 SDK 符号表也核对过上述四个核心入口。模拟器运行覆盖见下节。
 
-**接入边界。** [SwiftPM](../../Package.swift) 与 [Flutter CocoaPods](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter.podspec) 共用 [MobileUseRuntime.h](../../sdk/ios/Sources/MobileUseRuntime/include/MobileUseRuntime.h) 的迭代器布局和 `swiftcall` 桥。宿主取图优先使用成对的 getter，缺少 getter 时沿继承链读取同一根子图。所有环境只遍历一次 AttributeGraph。未保留原型中的原生记录对照路径。单个弱属性复核失败只影响该节点的可复用性。
+原型中的原生记录对照路径没有进入正式 SDK。私有调用约定和迭代器布局见 [MobileUseRuntime.h](../../sdk/ios/Sources/MobileUseRuntime/include/MobileUseRuntime.h)。
 
 ### 注册表与错误
 
-[SimulatorSession](../../sdk/ios/Sources/MobileUseTransport/SimulatorSession.swift) 每次延续上一份有效注册表，验证目标后释放当次观察结果。取消、失败、迟到请求不得推进绑定。两版原型都保留了原注册表。现行缺证据为 `NOT_HITTABLE`、候选冲突为 `AMBIGUOUS`、已释放或不属于该会话为 `STALE_REF`。宿主仍在但旧属性无法复核时，16.0 原型拒绝旧号并返回 `NOT_HITTABLE`。弱属性失效本身不能证明外层控件已销毁。
+两版原型都保留了原注册表。宿主仍在但旧属性无法复核时，16.0 原型拒绝旧号并返回 `NOT_HITTABLE`。弱属性失效本身无法确认外层控件已销毁。
 
-[NodeRegistryTests](../../sdk/ios/Tests/MobileUseCoreTests/NodeRegistryTests.swift) 覆盖跨宿主独立编号、原候选冲突后恢复、临时号持续拒绝及证据失效。原型对存活宿主下的历史弱属性键缺少回收策略，正式实现见[实时节点查询](../architecture/live-node-queries.md#2-让手势读取当前几何)。
+原型对存活宿主下的历史弱属性键缺少回收策略。现行处理见[实时节点查询](../architecture/live-node-queries.md#2-让手势读取当前几何)和[注册表回归测试](../../sdk/ios/Tests/MobileUseCoreTests/NodeRegistryTests.swift)。
 
 ## 从原始问题到验证结果
 

@@ -88,8 +88,6 @@ sequenceDiagram
 
 同一引用可以跨多次移动或滚动使用。旧控件销毁时不会自动改点同名控件。原对象被列表复用时，操作作用于它当前展示的内容。读取位置到实际按下之间，页面仍可能变化。
 
-落点规则见[选点和坐标](#选点和坐标)。始终只发送一次。显式坐标不参与选点。
-
 Compose 通过宿主和布局实例确认当前节点。重组后重新读取语义和位置。仅有 `pointerInput` 的节点即使没有 `click` 声明，也可以按有效引用操作。
 
 SwiftUI 在原宿主内按[弱属性和精确元类型](ui-snapshot.md#swiftui)复核目标。仅重建内部文字时，仍可按原按钮引用点击。按钮本身重建或候选冲突时拒绝发送。能确认身份但只有共享布局且缺少独立手势区域时返回 `UNSUPPORTED`。重叠控件可能对应相同位置，父子手势也可能同时触发。
@@ -108,8 +106,8 @@ Flutter 按原 Element 读取当前绘制对象、坐标、裁剪和遮挡。引
 | 窗口根或依赖编号冲突，或关联证据不一致 | `PROTOCOL_MISMATCH` |
 | 边界为空、隐藏、几何不足、仅有共享位置或不在默认屏 | `UNSUPPORTED` |
 | 目标在屏幕或祖先视口外 | `OFFSCREEN` |
-| 确认没有可用触摸位置，例如窗口不可触摸、系统栏或键盘完整覆盖 | `NOT_HITTABLE`，退出码 3，`error.message` 给出依据 |
-| 准备期间键盘或系统栏区域变化 | `UNSUPPORTED`，退出码 6 |
+| 确认没有可用触摸位置，例如窗口不可触摸、系统栏或键盘完整覆盖 | `NOT_HITTABLE`，`error.message` 给出依据 |
+| 准备期间键盘或系统栏区域变化 | `UNSUPPORTED` |
 
 iOS 模拟器点击使用随 `mobileuse-daemon` 分发的 macOS 辅助程序，部署目标为 macOS 15.6，开发机还需满足所选 Xcode 的系统要求。随包提供的方向查询与触摸计数程序在 Apple Silicon 的 iOS 模拟器内运行，最低部署目标为 iOS 15.0。[模拟器 HID 服务](#4-设备后端与框架扩展)不支持输入时返回 `UNSUPPORTED`。
 
@@ -161,11 +159,11 @@ DTUHID 按 UDID 查找 UniversalHID 的 XPC 端点。首次连接前，[计数�
 
 [选点逻辑](../../packages/mobileuse-daemon/src/input/tap-point.ts) 按[选点和坐标](#选点和坐标)计算候选区域。矩形采用左闭右开的整数像素范围，直线和二次、三次贝塞尔曲线按扫描线计算内部区间，保留奇偶或非零填充规则。后端先量化坐标，选点逻辑复核量化后的点仍在区域内。曲线按纵坐标极值拆分为单调段，各段按下端点包含、上端点排除的数值区间计算交点。只剩单行区间时，优先选择能容纳较大正方形的内部点，避免最长单行贴近曲线边界。
 
-设备后端从 `dumpsys window -a` 读取焦点和键盘触摸区域，从 `dumpsys input` 读取默认屏的系统栏触摸区域。准备期间键盘或系统栏区域变化时停止发送。选点不关联目标进程的实时输入窗口，也不使用快照中其他窗口的遮挡编号。其他窗口的覆盖不参与扣除和避让，上层模态窗口也不阻断发送，点击由发送时实际位于上层的窗口接收。跨窗口遮挡与模态识别暂不处理，候选方案见[讨论草案 #58](https://github.com/MimicHunterZ/MobileUse/issues/58)。窗口内的布局使用本次手势查询的记录。
+设备后端从 `dumpsys window -a` 读取焦点和键盘触摸区域，从 `dumpsys input` 读取默认屏的系统栏触摸区域。准备期间键盘或系统栏区域变化时停止发送。窗口内布局取自本次手势查询，[跨窗口遮挡](#实时定位)不参与选点。
 
 ### Android 触摸执行
 
-[AdbInput](../../packages/mobileuse-daemon/src/input/adb-input.ts) 将已经选点的点击、长按、双击、滑动和拖动转换为[有序关键帧](../../packages/mobileuse-daemon/src/input/touch-plan.ts)，与自定义手势共用[轨迹执行器](../../packages/mobileuse-daemon/native/MobileUseGesture.java)。点击的按下和抬起分成两帧，使用相同的事件时间戳，按下确认后立即抬起。自定义轨迹仍要求单条轨迹内的时间严格递增。
+[Android 轨迹执行器](../../packages/mobileuse-daemon/native/MobileUseGesture.java)将点击的按下和抬起分成两帧，使用相同的事件时间戳，按下确认后立即抬起。自定义轨迹仍要求单条轨迹内的时间严格递增。
 
 [触摸连接](../../packages/mobileuse-daemon/src/input/adb-touch.ts)按设备和 `transportId` 复用。首次请求通过 `adb shell -T` 写入只读临时 JAR，以 shell 身份运行 `app_process`。[注入层](../../packages/mobileuse-daemon/native/MobileUseTouch.java)调用系统输入服务，逐次等待原生确认。应用由系统窗口分发接收触摸。发布包内含[构建产物](../../packages/mobileuse-daemon/native/build-touch.sh)，运行时只需 adb。
 
@@ -181,39 +179,31 @@ SwiftUI 在当前宿主采集期间解析[挂载与布局](ui-snapshot.md#swiftu
 
 ### 编辑操作
 
-[`type`](../../.agents/skills/mobileuse/references/type.md)、[`fill`](../../.agents/skills/mobileuse/references/fill.md) 和 [`key action`](../../.agents/skills/mobileuse/references/key.md#触发编辑器动作) 在设备队列里重新选择应用。省略 `--app` 时也先扫描，所有已连接进程参与唯一性判断。[守护进程](../../packages/mobileuse-daemon/src/input/editor.ts)检查 SDK 声明的 `input.{type,fill,performEditorAction}` 能力，提交前复核设备、原连接、前台和剩余时间。协议版本 2 向后兼容：旧版未声明 `input` 模块的 SDK 会在发送前返回 `UNSUPPORTED`（`delivery=not_sent`）。编辑命令不解析节点引用，也不主动点击。应用可在响应输入或动作时切换焦点。
-
-两端有两处平台差异：Android 由守护进程经 `dumpsys window` 核对默认屏焦点窗口的包名与 PID，SDK 在编辑连接指定的 Handler 上执行；iOS 模拟器无 `dumpsys` 焦点窗口查询，守护进程复核设备在线、会话连接与前台状态，应用是否处于活跃前台、是否唯一前景场景以及当前有效焦点由 iOS SDK 在 `@MainActor` 主线程原子核对。
+[`type`](../../.agents/skills/mobileuse/references/type.md)、[`fill`](../../.agents/skills/mobileuse/references/fill.md) 和 [`key action`](../../.agents/skills/mobileuse/references/key.md#触发编辑器动作) 在设备队列内扫描应用，即使省略 `--app`，也要在该设备的全部已连接应用中确定唯一进程。[守护进程](../../packages/mobileuse-daemon/src/input/editor.ts)在提交前复核设备、原连接、前台、剩余时间和 SDK 能力。协议 2 的旧 SDK 未声明编辑能力时，返回 `UNSUPPORTED`、`delivery=not_sent`。编辑操作只使用执行时的焦点，不接受节点引用，也不主动点击。
 
 #### Android
 
-[Android SDK](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/ServedEditor.kt) 在主线程定位有焦点的窗口与 View，核对输入法管理器正在服务该 View 且接受文本，读取当前连接和编辑器信息。连接只供本次请求使用。缺少编辑连接返回 `NOT_FOUND`，系统内部字段不可用返回 `UNSUPPORTED`。[编辑服务](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/InputModule.kt) 使用连接指定的 Handler，未指定时使用宿主 View 的 Handler。每次写入前检查取消状态，复核原窗口、View、连接和编辑器信息。Flutter 在此时额外[检查编辑客户端](flutter.md#编辑客户端)。
+守护进程通过 `dumpsys window` 核对默认屏焦点窗口的包名与 PID。[Android SDK](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/ServedEditor.kt) 在主线程找出输入法正在服务的 View 和当前连接。缺少连接返回 `NOT_FOUND`，系统内部字段不可用返回 `UNSUPPORTED`。连接只供本次请求使用。
 
-| 操作 | Android 编辑器收到的请求 |
-|---|---|
-| `type` | 结束组字，保留框内已有文字。在光标或选区调用一次 `commitText(text, 1)`。 |
-| `fill` | 结束组字并请求全选。分别读取选区前后一个字符，仅在两侧都明确为空时提交一次文本。空串用于清空。Compose 的全选返回值可能与实际选区不同。 |
-| `key action` | 优先使用带标签的自定义动作，否则从 `imeOptions` 提取明确动作。调用一次 `performEditorAction`，无明确动作返回 `UNSUPPORTED`。 |
+[编辑服务](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/InputModule.kt) 在连接指定的 Handler 上执行，未指定时使用宿主 View 的 Handler。每次写入前检查取消状态，复核原窗口、View、连接、编辑器信息和 [Flutter 客户端](flutter.md#编辑客户端)。
+
+`type` 与 `fill` 都先结束组字，再提交一次文本。`fill` 还要确认全选，例如 Compose 的返回值可能与实际选区不符，只有选区前后都明确为空时才允许替换。`key action` 只触发已声明的编辑器动作。具体分支见[编辑用例](../../sdk/android/mobileuse-sdk/src/test/kotlin/io/github/mimichunterz/mobileuse/sdk/EditorTest.kt)。
 
 #### iOS 模拟器
 
-[iOS 编辑服务](../../sdk/ios/Sources/MobileUseUIKit/UIKitInputService.swift)（编辑状态机见 [InputEditorEngine.swift](../../sdk/ios/Sources/MobileUseUIKit/InputEditorEngine.swift)）仅使用公开 API（`UIResponder`、`UITextInput`、`UITextInputTraits`），不依赖 iOS 私有 API 或 Flutter 私有字段，`MobileUse` / `MobileUseUIKit` 保持零 Flutter 依赖。覆盖 UIKit（iOS 15+）、SwiftUI（iOS 16+）与 Flutter（3.35+，iOS 16+ 模拟器）。
+[iOS 编辑服务](../../sdk/ios/Sources/MobileUseUIKit/UIKitInputService.swift) 在 `@MainActor` 同步核对[前台窗口](../../sdk/ios/Sources/MobileUseUIKit/UIKitSnapshot.swift)和当前 `firstResponder`，使用公开的 `UITextInput` 接口。无活跃前景窗口返回 `APP_NOT_FOREGROUND`，有多个可见前景场景返回 `AMBIGUOUS`。仅有键盘辅助窗口的场景不计入。编辑器必须属于前台窗口、自身未隐藏且仍能成为第一响应者，否则返回 `NOT_FOUND`。
 
-执行全部在 `@MainActor` 同步完成，先按以下规则定位当前编辑器：
+SwiftUI 的 `@FocusState = nil` 到下一帧才生效。[Flutter 客户端](flutter.md#编辑客户端)也可能在键盘隐藏前已经失效。两者都以操作抵达主线程时的状态为准。
 
-1. 复用 [`UIKitSnapshot.activeWindows()`](../../sdk/ios/Sources/MobileUseUIKit/UIKitSnapshot.swift) 规则校验 `UIApplication.shared.applicationState == .active` 与唯一前景 `UIWindowScene`：非 `.active`（含后台或系统弹窗遮挡）或无可见前景应用窗口返回 `APP_NOT_FOREGROUND`；多个前景场景同时含可见非 `UITextEffectsWindow` 窗口返回 `AMBIGUOUS`。
-2. 通过公开 `UIApplication.shared.sendAction(_:to: nil, from: nil, for: nil)` 捕获当前 `firstResponder`。
-3. 核对 `firstResponder` 遵守 `UITextInput`、所属可见窗口位于本次 `activeWindows()` 中，且 `canBecomeFirstResponder == true`（在 Flutter 失焦短窗口内拦截已失效客户端，见[Flutter 编辑客户端](flutter.md#编辑客户端)）。任一条件不满足返回 `NOT_FOUND`。SwiftUI `@FocusState = nil` 在下一帧生效，以到达 `@MainActor` 时的实时状态为准，不加固定等待。
+[编辑状态机](../../sdk/ios/Sources/MobileUseUIKit/InputEditorEngine.swift)在结束组字后重新核对范围，UIKit 标准输入框按 UTF-16 范围预检委托。委托拒绝时立即停止，保留应用自己的处理，仍报告 `delivery=sent`。以下情况容易造成额外副作用。
 
-| 操作 | iOS 模拟器编辑器收到的请求 |
-|---|---|
-| `type` | 校验 `selectedTextRange` 非空（否则 `UNSUPPORTED`）。越过写入边界后，若存在 `markedTextRange` 先调 `unmarkText()` 保留组字文字；对 `UITextField` / `UITextView` 按 UTF-16 `NSRange` 预检 `delegate` 的 `shouldChange*`（返回 `false` 立即停止并报告 `delivery=sent`，保留应用拦截或改写）；密码 `UITextField`（含 SwiftUI `SecureField`）通过 `replace(selectedTextRange, withText: text)` 仅修改当前选区，避免 UIKit 内部状态在 `insertText` 时清空既有内容；其余标准框与非 UIKit 编辑框（如 `FlutterTextInputView`，跳过 `shouldChangeText` 以免 `type "\n"` 误触发提交）调用一次 `insertText(text)`。 |
-| `fill` | 校验文档起止范围 `all` 非空（否则 `UNSUPPORTED`）。`markedTextRange == nil && all.isEmpty && text.isEmpty` 时直接返回 `delivery=sent`，避免空框重复清空触发多余回调。越过写入边界后，先 `unmarkText()` 并重算全文 UTF-16 范围；对 `UITextField` / `UITextView` 预检 `delegate` 的 `shouldChange*`；通过后单次原子调用 `replace(all, withText: text)`，兼容 Flutter `enableInteractiveSelection: false` 且拒绝清空时不残留全选选区。 |
-| `key action` | 核对遵守 `UITextInputTraits` 且 `returnKeyType != .default`，且非多行 `UITextView`（含 SwiftUI `TextEditor`），否则返回 `UNSUPPORTED`。`UITextField`（含 SwiftUI `TextField` / `SecureField`）先查 `delegate?.textFieldShouldReturn?(tf) ?? true`，返回 `true` 时再调 `insertText("\n")` 以覆盖 `.primaryActionTriggered` 与 `.onSubmit`，无双触发且不插换行；其他 `UITextInput`（含 `FlutterTextInputView`）在写入前确认响应 `shouldChangeText(in:replacementText:)` 且 `selectedTextRange` 非空，再调用一次 `shouldChangeText(in: range, replacementText: "\n")` 派发动作。 |
+- `type` 对安全输入框只替换当前选区，避免 `insertText` 清空已有内容。Flutter 文本插入跳过提交预检，以免换行误触发提交。
+- `fill` 单次替换全文，避免拒绝写入后残留全选。空框无组字时重复清空不触发额外回调。
+- `key action` 拒绝默认返回键和多行 `UITextView`。单行框由返回键委托决定是否继续。其他编辑器需有选区且支持 `shouldChangeText`，通过一次换行预检派发动作，避免双触发。分支和失败回执见[编辑用例](../../sdk/ios/Tests/MobileUseUIKitTests/InputEditorEngineTests.swift)。
 
 #### 发送确认与失败语义
 
-CLI 和守护进程分别跟踪各自的 RPC 写入。编辑请求写出后，只有 SDK 明确确认尚未越过写入边界（包括参数/解码错误、缺能力、非活跃前台、多前景、无有效焦点、无明确动作、多行拒绝、提前取消）时才报告 `delivery=not_sent`。一旦进入写入边界（结束组字、全选、委托预检、文本写入或提交动作均可能触发应用回调），此后发生异常、取消或超时均报告 `delivery=unknown`，省略 `release`，不自动重发。收到有效成功响应后返回 `via=sdk`、`delivery=sent`，继续[观察界面](live-node-queries.md)。采集失败保留回执并标明 `ui.kind=unavailable`。应用仍可过滤或拒绝文本，业务动作需单独核实。Android 方案取舍见 [ADR 0028](../adr/0028-android-editor-input.md)。
+CLI 和守护进程分别跟踪各自的 RPC 写入。请求写出后，只有 SDK 明确确认未越过写入边界才报告 `delivery=not_sent`。结束组字、全选、委托预检、写入和提交动作都可能触发回调。越过边界后发生异常、取消或超时，报告 `delivery=unknown`，省略 `release`，禁止自动重发。成功后继续[观察界面](live-node-queries.md)，观察失败仍保留回执并标明 `ui.kind=unavailable`。应用仍可过滤或拒绝文本，业务效果需单独核实。Android 方案取舍见 [ADR 0028](../adr/0028-android-editor-input.md)。
 
 ### 设备按键
 
@@ -227,7 +217,7 @@ Android 通过一次 `input keyevent` 发送，退格使用 `KEYCODE_DEL`。iOS 
 2. 比较目标查询结果与当前屏幕方向、尺寸等定位依据，变化导致坐标失效时停止发送。把目标几何与快照中的裁剪、窗口限制及设备可核实的系统栏、键盘区域结合。操作期间这些约束变化时复核。应用内新弹窗和布局移动不从设备状态识别。
 3. 保留 [ADR 0012](../adr/0012-reference-tap-occlusion.md) 的点击规则。扣除系统和窗口限制后，优先避开普通遮挡和[独立子动作](../adr/0006-control-capabilities.md)，按矩形短边、面积选择内部点。只有 1 px 露出也保留。同窗口普通控件全部覆盖时，在扣除普通覆盖前的有效区域取中心或合法内部点，不越过键盘或系统栏。保留孔洞、分离区域与路径，复核设备量化后的落点。滑动另查起止点与轨迹。
 4. 混排按具体后代计算。例如 Flutter 只遮住原生挂载点中间的按钮时，分别用三个按钮的区域与遮挡证据求交。挂载点中心的 `blocked` 不能推及整棵子树。反向覆盖同理。
-5. 视口外返回 `OFFSCREEN`。系统或窗口限制排空有效区域时返回 `NOT_HITTABLE` 并解释依据。普通覆盖、单点落空、有限样本、静态提示和窄边都不足以证明这一点。几何不足返回 `UNSUPPORTED`。透明导航层或加载遮罩可能接收点击，见 [#56](https://github.com/MimicHunterZ/MobileUse/issues/56)。禁止真实输入试探或补发。
+5. 按[定位失败条件](#实时定位)区分视口外、确认不可触摸和几何证据不足。普通覆盖、单点落空、有限样本、静态提示和窄边都不能排除可用位置。禁止真实输入试探或补发。
 
 ### 双击
 
@@ -253,9 +243,9 @@ Indigo 滑动期间，辅助程序向 `mobileuse-daemon` 报告已确认的触�
 
 ### 自定义手势
 
-[`gesture`](../../.agents/skills/mobileuse/references/gesture.md) 一次提交全部轨迹。CLI 从参数或标准输入解析 JSON，Code Mode 复制数组，二者共用结构和时间顺序校验。按引用时依据原节点实时查询得到的完整 `bounds` 将整组坐标换算为屏幕 px。引用只提供坐标系，跳过点击选点、遮挡避让和滑动区间选择。所有显式关键点在量化前后都需落在当前屏幕内。
+[`gesture`](../../.agents/skills/mobileuse/references/gesture.md) 一次提交全部轨迹。引用仅用作坐标系，按原节点当前完整 `bounds` 转换为屏幕 px。跳过点击选点、遮挡避让和滑动区间选择，所有显式关键点在量化前后都要落在当前屏幕内。
 
-[轨迹准备](../../packages/mobileuse-daemon/src/input/tracks.ts)按时间合并各指的关键点。每个时刻只传递退出的触点编号以及新开始或改变的线段，未改变的触点沿用原线段。同刻先释放再加入，复用已释放的编号。分配过的编号数量就是最大同时接触数。准备后复核屏幕、设备、会话、焦点、取消及剩余时间。首指按下后的每组触摸沿用同一次定位，设备队列覆盖整个时间轴，包括没有活动触点的空档。
+[轨迹准备](../../packages/mobileuse-daemon/src/input/tracks.ts)按时间合并各指的关键点。同刻先释放再加入，复用已释放的编号，保留仍在接触的手指身份。准备后复核屏幕、设备、会话、焦点、取消及剩余时间。首指按下后的每组触摸沿用同一次定位，设备队列覆盖整个时间轴，包括没有活动触点的空档。
 
 辅助程序按单调时钟计算所有活动触点的线性插值。显式关键点即使已经晚于计划也按顺序提交，下一区间从上一关键点确认后开始计时。这样折返、到达后停留、其他手指加入和组间空档一起顺延，总截止时间保持不变。辅助程序在原生事件获确认时记录时间，再报告关键点序号及相对起点的实际耗时。[守护进程](../../packages/mobileuse-daemon/src/input/track-progress.ts)复核顺序与时长，以最后一次抬起或计划内取消获确认的时间为终点，排除随后写出进度的等待。绑定支持采集的应用时，整组成功后只观察一次。
 

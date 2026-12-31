@@ -4,13 +4,7 @@
 
 ## 1. 调研结论
 
-| # | 结论 |
-|---|---|
-| F1 | 自研 `FlutterProvider`，拆成两半：Kotlin 半边在 SDK 内，认领 `FlutterView`；Dart 半边是 App 内的 pub 包 `mobileuse_flutter`，负责遍历 Flutter 的树。两半经 MethodChannel 通信。 |
-| F2 | Flutter 子树在 **SDK 内**通过两阶段采集拼进原生树，不在 `mobileuse-daemon` 做多源合并。`mobileuse-daemon`、协议沿用现有结构。压缩问题见 §6.1。 |
-| F3 | 数据源与 Flutter 官方调试工具相同（Element 树 + RenderObject + 语义），但在进程内直接调用，不经 VM Service：直接遍历 Element，Inspector 摘要树作对照，几何与遮挡用坐标变换和命中测试，语义字段与动作读语义节点。 |
-| F4 | Flutter 引擎的无障碍桥（`AccessibilityBridge`）只作兜底，不作主数据源。 |
-| F5 | 在 Debug 构建中验证创建位置与 Widget 类型。正式插件依赖见 §7。 |
+原型选择在 SDK 内拼接子树。Dart 直接遍历 Element，结合 RenderObject、语义和命中测试补足 [Inspector 摘要缺失的证据](#43-弹窗场景实测摘要树)。例如弹窗打开后，摘要仍列出底层的五个编辑按钮，却没有遮罩及其遮挡关系。
 
 ## 2. 背景：为什么纯 Flutter 也算混排
 
@@ -45,7 +39,7 @@ DecorView
 | Widget 树 | `inspector.getRootWidgetTree`（结构化 JSON） | 有类型名、层级、`textPreview`、`valueId`；没有坐标、状态、动作、可见性 |
 | 布局 | `inspector.getLayoutExplorerNode` | 每个节点调用一次，只给相对父节点的偏移 |
 | 语义树 | `debugDumpSemanticsTreeInTraversalOrder` | 只输出文本 dump，没有结构化接口 |
-| 执行任意 Dart | VM Service `evaluate` | 依赖 flutter tool 的表达式编译服务（需 `flutter run` / `attach` 会话与本地源码） |
+| 执行任意 Dart | VM Service `evaluate` | 早期实验依赖 flutter tool 的编译服务，后续另验[无宿主源码求值](flutter-runtime-probe.md#双端实验结果) |
 | 交互 | flutter_driver 扩展 | 需在 App 内调用 `enableFlutterDriverExtension()` |
 
 结论：**通道（VM Service）能用，现成的数据不够**。官方工具链里没有“带全局坐标与动作的结构化语义树”。
@@ -125,27 +119,9 @@ await prober.tap(computedFinder);
 
 - 商品页保留 399 个 Element。两个 ProductCard 分组和嵌套动作独立展示，禁用按钮可见。局部展开与 find 命中同一 InkWell，换快照后旧引用失效。业务分组仍用创建位置和内容数量推断。
 - 两个 FlutterView 各绑定独立引擎。按所属引擎的 `platformViewsControllerDelegator.getPlatformViewById` 查找，两端 ID 0 均回挂正确。3 个原生控件与 2 个缩放色块对照截图，边界各分量误差 ≤ 1 px。
-- 采集后、回填前替换路由，宿主检测到路由版本变化，丢弃旧结果并重采一次。同路由内更新未覆盖。正式实现只校验宿主与引擎，跨帧一致性另见 [#1](https://github.com/MimicHunterZ/MobileUse/issues/1)。
+- 采集后、回填前替换路由，宿主检测到路由版本变化，丢弃旧结果并重采一次。同路由内更新未覆盖。现行[挂载复核](../architecture/flutter.md#2-引擎生命周期与通道)不检查路由版本。跨帧一致性另见 [#1](https://github.com/MimicHunterZ/MobileUse/issues/1)。
 
-**早期摘要树对照方案**。沿用 §4.3 的弹窗 demo，Dart 半边按以下步骤产出 `AsyncSubtree` JSON：
-
-1. 调 `getRootWidgetSummaryTree(group)` 得到结构、类型名、文字。
-2. 对每个 `valueId` 调 `toObject` 拿到 `Element`，向下找到首个 `RenderBox`。
-3. 补字段：`bounds`（`getTransformTo(null)` 映射 `paintBounds`）；`blocked`（中心点 `hitTestInView`）；`actions` / `state` / `label`（语义节点）。
-4. 输出 JSON，喂给 `mobileuse-daemon` 现有压缩逻辑，检查 YAML。
-
-验收：
-- 5 个“编辑”按钮与 FAB 标记为 `blocked by @<弹窗遮罩或弹窗节点>`，`inferred: false`。
-- `ElevatedButton` 带 `click`，压缩后不被折叠。
-- `AlertDialog` 中的 `TextButton` / `FilledButton` 带 `click` 且未被遮挡。
-- `bounds` 与 flutter_driver `getCenter` 结果一致。
-
-原型要解决的拼接细节（数据都拿得到，问题在“怎么对上”）：
-- 摘要树中的 `StatelessWidget` 等包装层没有自己的 `RenderObject`，需向下找首个绘制节点；多个摘要节点共享同一 `RenderBox` 时如何去重。
-- 一个按钮由多层 Widget 组成，语义动作要挂到摘要树中显示的那个节点上。
-- 命中测试接住点击的对象如何映射回最近的已编号节点（作为 `byId`）。
-
-另测 Android 宿主端到端耗时，分别记录 Dart 遍历与序列化、MethodChannel 往返、原生拼接和主线程连续占用。对比直接遍历 Element 的结果，验证滚动、缩放和多个挂载点下的节点归属。
+[早期摘要树对照方案](https://github.com/MimicHunterZ/MobileUse/blob/9b169e9fbd482fc13da3ea0b7c10736de3ed85d1/docs/research/flutter.md#L130-L148)尝试用 `toObject(valueId, group)` 找到 Element，再关联绘制、语义和命中路径。多个包装节点可共用一个 RenderBox，按绘制对象去重时，动作来源与展示节点的对应关系仍需单独核对。弹窗与按钮的实际对照见[控件能力实验](#9-控件能力动作归属与触摸命中)。
 
 ### 6.2 Android 接入结果
 
@@ -169,62 +145,31 @@ await prober.tap(computedFinder);
 
 ## 7. 单插件接入验证
 
-沿用现有快照协议和 `SnapshotContext.defer`。临时构建、VM Service 与原生动态注入不进入正式接入链路。
+这轮 Android 实验由宿主编译插件源码。后续改为[双 AAR 接入](../adr/0027-flutter-android-aar.md)。
 
 1. **单依赖接入**。本地插件在 Debug 源集编译 `sdk/android` 的 protocol、core、sdk、flutter 源码，复用清单与 ServiceLoader 声明。插件引入 AndroidX Startup 和 HiddenApiBypass，Flutter 工具提供匹配引擎的 embedding。宿主仅声明开发依赖，移除手动挂载的 AAR、JAR 和 Dart 初始化。
-2. **启动与多引擎**。Flutter 3.47.6 在用户 `main()` 前调用 `dartPluginClass.registerWith()`。每个根 isolate 只注册一次，等待宿主创建 Binding，检查间隔从 16 ms 递增至 1024 ms。开启语义并等首帧渲染后，向所属引擎报告就绪。替换第二个引擎时，示例延迟 11 秒再在自定义 Zone 内创建 Binding，超过原型的 10 秒上限。CLI 在等待期间返回 `NOT_FOUND`，随后自动恢复，两个 ID 为 0 的 PlatformView 分别挂回对应引擎。
+2. **启动与多引擎**。Flutter 3.47.6 在用户 `main()` 前调用 `dartPluginClass.registerWith()`。替换第二个引擎时，示例延迟 11 秒再在自定义 Zone 内创建 Binding，超过原型的 10 秒上限。CLI 在等待期间返回 `NOT_FOUND`，随后自动恢复，两个 ID 为 0 的 PlatformView 分别挂回对应引擎。
 3. **Release 隔离**。同一工程通过产物检查。Release 依赖图、合并清单、DEX 和 R8 映射均无 SDK，Dart AOT 编译记录无采集器。Flutter 自动生成的异常提示仍含插件名 `mobileuse_flutter`。切换构建模式需让 Flutter 重新生成原生注册文件，见[接入说明](../../sdk/flutter/README.md#应用接入)。
 
 原型分支 `codex/flutter-connect-probe` 曾核对同一冻结快照的 YAML、完整 JSON、`find`、局部展开和截图。
 
 ## 8. 早期接口与正式实现的差异
 
-以下保留最初的设计供追溯。代码采用统一的 `NodeProvider` 与 `SnapshotContext.defer`。早期的 `AsyncNodeProvider`、`AsyncSubtree` 和 Route 上报未进入正式链路。首版的手动初始化已由插件自动注册取代。有关采集顺序、节点和引用，见 [UI 快照架构](../architecture/ui-snapshot.md)。
+[原始接口草案](https://github.com/MimicHunterZ/MobileUse/blob/9b169e9fbd482fc13da3ea0b7c10736de3ed85d1/docs/research/flutter.md#L182-L223)单独设计了 `AsyncNodeProvider`。正式实现沿用 `NodeProvider`，见[异步子树与失败处理](../architecture/ui-snapshot.md#异步子树与失败处理)。
 
 ### 8.1 异步挂载点（WebView / Flutter）
 
-- **适用范围**：子树数据不在 Android 主线程 / JVM 内、只能发消息后等待回复的框架——Flutter（UI 树在 Dart isolate，经 MethodChannel 获取）、WebView（DOM 在渲染进程，经 `evaluateJavascript` 获取）。Compose 与 View 同处主线程，仍走同步 `snapshot`，不受影响。拼接发生在 **SDK 内**（不在 `mobileuse-daemon` 做多源合并），`mobileuse-daemon`、协议、压缩与 YAML 均不感知。
-- **SPI**：异步 Provider 在同步 SPI 之上追加一个方法，`snapshot()` 只产出挂载点占位：
-  ```kotlin
-  interface AsyncNodeProvider : NodeProvider {
-    // 阶段 1 由 snapshot() 返回挂载点自身节点（origin 仍为宿主框架，children 留空）并登记 PendingMount
-    // 阶段 2 在主线程之外等待结果；回调在主线程投递
-    fun snapshotAsync(mount: Any, mountCtx: MountContext, ctx: SnapshotContext, done: (AsyncSubtree) -> Unit)
-  }
-  ```
-  - `MountContext`：阶段 1 结束前由 `TraversalContext` 冻结成**可序列化**的值对象——挂载点屏幕矩形、`clipRect`、`accumulatedAlpha`、`scrollBounds`、`modalBlocker` 与 `overlayBlockers`（**惰性 `resolveId` 在冻结时立即求值为本地 id**，因为阶段 2 不能再访问宿主 View）。Provider 可按需把它换算到子框架自身坐标系后下发（如 Flutter 换算为 FlutterView 局部逻辑像素）。
-  - `AsyncSubtree`：子框架返回的节点树，节点用子框架内的稳定 key 标识（如 Flutter Inspector `valueId`），尚未分配本地 id；`blocked.byId` 同样先用 key 表示；可选附带 `pages` 贡献（页面归属）与内嵌原生视图占位（如 Flutter `platformViewId`）。
-- **流程**（原型按当时的 2 秒等待上限测量；只有阶段 1、3、4 占用主线程）：
-  1. **阶段 1（主线程，同步）**：照常遍历全部窗口；遇到 `AsyncNodeProvider` 认领的挂载点，产出占位节点、冻结 `MountContext`、登记 `PendingMount`。遍历结束即**释放主线程**。
-  2. **阶段 2（主线程空闲等待）**：对所有 `PendingMount` 并发调用 `snapshotAsync`，每个挂载点使用剩余预算作为独立超时。**等待期间不得阻塞主线程**——Flutter 3.29+ 默认合并 UI 线程与平台线程，MethodChannel 回复也经主线程消息循环投递，阻塞等待即死锁。
-  3. **回填（主线程，同步）**：逐个把 `AsyncSubtree` 挂到占位节点的 `children`；按 key 调 `NodeRegistry.idForVirtual(key)` 分配本地 id（`NodeRegistry` 非线程安全，只在主线程写），同时把 `blocked.byId` 的 key 换成 id；坐标由 Provider 换算回屏幕坐标（Android px、iOS pt）。
-  4. **内嵌原生视图（主线程，同步）**：`AsyncSubtree` 中的原生视图占位（如 Flutter `platformViewId`）由 Provider 解析为真实 View 后调 `traversal.snapshotChild(...)` 挂回；若因此又遇到新的异步挂载点，重复阶段 2~4，直到没有待处理挂载点或预算耗尽。
-  5. 全部完成后才合并 `pages` 贡献并读取 `NodeRegistry.maxIssuedId` 写入 `maxLocalId`。
-- **超时与取消（候选）**：任一挂载点超时，整份快照返回 `TIMEOUT`，不返回残缺树；RPC 取消或 `SnapshotContext.isActive() == false` 时放弃所有未完成的 `snapshotAsync`。
-- **已知边界**：原生树与异步子树的采集时刻可能不同。原型需测量时间差，并检查等待期间页面切换的影响。
-- 不改动 `ViewProvider`、`ComposeProvider`、`mobileuse-daemon` 与协议。
+草案为 Flutter 和 WebView 预留异步接口。遍历时冻结挂载点几何、裁剪和遮挡信息，登记 `PendingMount`，后台等候 `AsyncSubtree`。回填时才把子树里的节点键和遮挡引用换成本地编号，回挂原生视图后可能再次发现挂载点。
+
+原型的等待预算为 2 秒，任一挂载点超时即放弃整次采集。**等待期间必须释放主线程。** MethodChannel 回复经主线程消息循环投递，阻塞等待会造成死锁。原生树和异步子树仍可能跨帧，切换路由的实验见[两轮快照原型](#61-两轮快照原型)。
 
 ### 8.2 FlutterProvider
 
-- **两半结构**：Kotlin 半边（SDK 内）认领 `io.flutter.embedding.android.FlutterView`，提供 `MountContext` 并负责坐标换算、回填与 `PlatformView` 回交；Dart 半边（App 内的 pub 包 `mobileuse_flutter`）遍历 Flutter 树并产出 `AsyncSubtree`。两半经 MethodChannel 通信，走 §8.1 的两阶段采集。
-- **数据源**（均在 Dart isolate 进程内调用，不经 VM Service）：
-  - 结构与类型名：从 `rootElement` 递归遍历已挂载 Element，读取 `widget.runtimeType`。Inspector 摘要仅供对照。
-  - 几何：`Element` 向下找到首个 `RenderBox`，用 `getTransformTo(null)` 映射 `paintBounds` 得到 FlutterView 局部逻辑像素矩形；Kotlin 半边乘 `devicePixelRatio` 并叠加挂载点屏幕原点。
-  - 遮挡：照搬 flutter_driver `hitTestable()` 的做法，在节点中心点调 `WidgetsBinding.instance.hitTestInView`，命中路径不含自身 `RenderObject` 即 `blocked`，`byId` 取命中路径首个可映射到已编号节点的对象，`inferred: false`。外层 `MountContext.modalBlocker` / `overlayBlockers` 照常透传。
-  - 语义字段与动作：读节点自身语义（`actions`、`enabled`、`checked`、`label`、`value`、`identifier`）；`text` 取 `RenderParagraph` 文本或 `EditableText` 的 `controller.text`。
-- **字段映射**：`simpleName` / `className` = `widgetRuntimeType`；`testId` 优先 `Semantics.identifier`，其次 `ValueKey<String>`；`origin = "flutter"`；Widget 创建位置写入 `ext.flutter.creationLocation`（供后续 `source.resolve`）。按 Widget 树逐节点输出，不读合并语义树，因此与节点文字不上提的规则一致。
-- **前提与已知边界**：
-  - App 需加 `mobileuse_flutter` 依赖并在 `main()` 中初始化（可限 `kDebugMode`）；Dart 代码无法像 Android 那样经 JVMTI 免集成注入。
-  - 摘要树与 Widget 类型名依赖 `--track-widget-creation`，默认仅 debug 构建开启；该原型只支持 debug。
-  - 初始化时即开启语义树（`ensureSemantics()` 句柄随 SDK 生命周期持有）；**不得在 `snapshotAsync` 内临时开启**，语义树要等下一帧才生成。
-  - 懒加载列表（`ListView.builder` 等）只统计已构建的子项，与压缩视图的视口外统计同口径。
-  - iOS 侧可用 Swift 对接，排期待定；Dart 半边两端共用。
-
-- **Provider 贡献页面**：异构框架内的页面概念（如 Flutter `Navigator` 的 `Route`）由对应 Provider 随子树一并上报（§8.1 `AsyncSubtree.pages`），`UiModule` 将其作为宿主页面控制器（如承载 `FlutterView` 的 `Activity`）的子页面合并进 `pages`，`rootId` 指向该 Route 在节点树中的根节点；同样经 `NodeRegistry` 分配编号。
+早期草案要求在 `main()` 手动初始化，因语义树要到下一帧才生成，不能等收到快照请求再开启。后续采用[插件自动注册](#7-单插件接入验证)。草案还考虑将 Widget 创建位置写入 `ext.flutter.creationLocation`，并通过 `AsyncSubtree.pages` 将 Navigator Route 作为宿主页面的子页面上报。两项均未按草案接入，当前来源查询见[Flutter 源码定位](../architecture/runtime.md#flutter)。
 
 ## 9. 控件能力、动作归属与触摸命中
 
-针对 [#4](https://github.com/MimicHunterZ/MobileUse/issues/4)，在 Flutter 3.47.6、Android API 37 arm64 Debug 示例上扩展表单、卡片、列表与透明遮罩。首帧后遍历 Element，记录创建位置、绘制对象、`debugSemantics`、父子语义编号及合并标志。对各控件布局中心调用 `hitTestInView`。下表的 S 编号来自单次实验，各场景独立编号。第一列为 Agent 应引用的 Element，实际 `@ref` 由每份冻结快照分配。
+针对 [#4](https://github.com/MimicHunterZ/MobileUse/issues/4)，在 Flutter 3.47.6、Android API 37 arm64 Debug 示例上扩展表单、卡片、列表与透明遮罩。首帧后遍历 Element，记录创建位置、绘制对象、`debugSemantics`、父子语义编号及合并标志。对各控件布局中心调用 `hitTestInView`。下表的 S 编号来自单次实验，各场景独立编号。第一列是实验选择的 Element。会话引用见[实时节点查询](../architecture/live-node-queries.md)。
 
 | 展示与引用目标 | 语义来源 | 中心点命中路径节选 |
 |---|---|---|
@@ -266,7 +211,7 @@ Flutter 3.47.6 的商品卡片和长列表在首次采集后各执行 10 次压�
 | 商品卡片 | 12.77 → 3.67 | 143.5 → 86.5 |
 | 长列表 | 31.05 → 8.46 | 226.0 → 112.5 |
 
-以上采集中均未超时。模拟器负载和 Debug 预热差异较大，尤其是改造前的长列表前几次采集。数据用于检查示例在现有 2 秒预算下的表现，真实业务页面的耗时仍需单独测量。
+以上采集中均未超时。模拟器负载和 Debug 预热差异较大，尤其是改造前的长列表前几次采集。数据用于检查示例在当时 2 秒预算下的表现，真实业务页面的耗时仍需单独测量。
 
 ### 9.2 Android View 按需读取无障碍信息
 

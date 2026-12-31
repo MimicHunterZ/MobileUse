@@ -5,9 +5,13 @@ import { type DefaultTreeAdapterTypes, parseFragment } from "parse5";
 export function markdownPage(file: string, text: string) {
   const anchors = new Set<string>();
   const links = new Map<string, string>();
+  const external = new Set<string>();
   const body = text.replace(/^---\r?\n[\s\S]*?\n---\s*\n/, "");
   function addLink(href: string) {
-    if (/^(https?:|mailto:)/i.test(href)) return;
+    if (/^(https?:|mailto:)/i.test(href)) {
+      external.add(href);
+      return;
+    }
     const [path] = href.split(/[?#]/);
     const decoded = decodeURIComponent(path ?? "");
     const target = posix.isAbsolute(decoded)
@@ -46,7 +50,7 @@ export function markdownPage(file: string, text: string) {
     if (token.type === "link" || token.type === "image") addLink(token.href);
     if (token.type === "html") visitHtml(parseFragment(token.raw));
   });
-  return { links, anchors, body };
+  return { links, anchors, body, external };
 }
 
 export function linkErrors(

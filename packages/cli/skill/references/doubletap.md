@@ -2,7 +2,7 @@
 
 按[点击目标](tap.md#选择点击目标)选择引用或坐标。控件无需声明 `doubleClick`。两次点击只选点一次，其他排队的设备操作等到双击结束才执行。如果第一次点击使页面移动，第二次仍使用原坐标。若需要先打开页面再点击新控件，改用两次 `tap`，中间重新查询目标。
 
-以下示例任选其一。间隔用毫秒数，命令总超时 `--timeout` 需要单位，须给排队、选点、两次点击、间隔和界面采集留出时间。
+以下示例任选其一。设置 `--timeout` 时为排队、选点、两次点击、间隔和界面采集留出时间。
 
 ```bash
 mobileuse doubletap @12
@@ -13,7 +13,7 @@ mobileuse doubletap 540,1200 --interval 150 --timeout 5s --format json
 
 ## 中断后核对进度
 
-双击中断时，若 `error.data.delivery=unknown`，查看 `error.data.completedTaps`。它统计已确认按下并抬起的次数，含提前抬起。
+`error.data.delivery=unknown` 时，`error.data.completedTaps` 统计已确认按下并抬起的次数，含提前抬起。
 
 | completedTaps | 核对方法                                                                               |
 | ------------- | -------------------------------------------------------------------------------------- |

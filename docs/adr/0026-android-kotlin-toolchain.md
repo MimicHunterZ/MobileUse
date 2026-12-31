@@ -31,11 +31,11 @@ Android 原生 SDK、Flutter 的 Android 宿主和 Kotlin 片段以 Kotlin 2.0.0
 
 ## 安装与执行
 
-`mobileuse setup android` 按随版本固定的清单逐个校验 JAR。已有完整安装可直接复用。其余优先从 Gradle、Maven 本地缓存、`KOTLIN_HOME` 和 Android Studio 复制内容一致的文件，只从 Maven Central 补齐缺件。并发、下载中断或校验失败都不得暴露半套工具链。完整校验后原子发布到 MobileUse 自有的版本目录。不同版本并存，升级不清除旧版。
+[`mobileuse setup android`](../architecture/runtime.md#运行时与资源释放) 可复用内容一致的本地 JAR。并发、下载中断或校验失败都不得暴露半套工具链。完整校验后原子发布到独立版本目录，不同版本并存。
 
 一次实验中编译器与运行依赖共 8 个 JAR，加上片段标准库约 64 MiB。独立安装让其他命令免于承担这部分下载，也让首次求值的时限只覆盖求值流程。守护进程离线读取指定版本，缺件或损坏时返回 `COMPILE_ERROR` 和 `not_started`，提示重新安装。执行时不再搜索系统 Kotlin，也不回退到其他版本。
 
-JDK、Android SDK 与 D8 由开发机提供。沿用[平台类路径与反射](0016-android-eval-platform-classpath.md)，无需读取宿主工程。继续选择本机已安装的最高可用数字版本平台和 Build Tools，JVM 目标为 17，D8 使用 `--min-api 24`。脱糖不补齐任意 Framework API。片段在 API 24 调用 API 26 才有的 `NotificationChannel` 时，保留实际异常和执行状态，由 Agent 核对副作用后选择替代办法。失败不回滚，执行结果未知时不得自动重放。
+JDK、Android SDK 与 D8 由开发机提供。沿用[平台类路径与反射](0016-android-eval-platform-classpath.md)，无需读取宿主工程。脱糖无法补齐任意 Framework API。例如片段在 API 24 调用 API 26 才有的 `NotificationChannel` 时，保留实际异常和执行状态，由 Agent 核对副作用后选择替代办法。失败不回滚，执行结果未知时不得自动重放。
 
 ## 升级边界
 

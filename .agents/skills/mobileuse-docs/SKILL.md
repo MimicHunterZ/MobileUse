@@ -1,49 +1,24 @@
 ---
 name: mobileuse-docs
-description: 维护 MobileUse 的领域术语、架构决策和项目文档。用于讨论并确定概念边界、记录 ADR、整理原型与调研、同步代码变更后的架构和命令契约、维护并生成 mobileuse Skill，以及检查文档与实现的偏差。
+description: 维护 MobileUse 术语、架构、ADR、调研记录和命令手册，核对文档与实际行为的差异。
 ---
 
 # MobileUse 文档维护
 
-先看仓库根目录的 `AGENTS.md` 和 [系统架构](../../../docs/architecture.md)，按改动范围查阅相关文档。用户要求先讨论或只审核时，列出差异、依据和建议，暂不写入。
+先核对改动涉及的[系统边界](../../../docs/architecture.md)、调用入口和实测结果。同一事实只维护一处，其他页面用相对链接。例如[旧快照策略](../../../docs/adr/0001-current-snapshot.md)保留原取舍，引用有效期查[实时查询](../../../docs/architecture/live-node-queries.md)。
 
 ## 选择记录位置
 
-同一规则只在一处维护，其他页面用相对链接引用。包清单、协议线格式、构建步骤和已自动执行的检查直接链接到定义。例如版本随工具包变化，接入示例用 `mobileuse --version` 查询当前值。
-
-| 变化           | 维护位置                                                          | 写什么                                                            |
-| -------------- | ----------------------------------------------------------------- | ----------------------------------------------------------------- |
-| 项目介绍       | [README](../../../README.md) | 面向谁、能解决什么开发问题、支持范围与文档入口 |
-| 本地开发       | [开发与示例验证](../../../docs/development.md) | 仓库构建环境、可复现的操作和结果 |
-| 领域概念       | `GLOSSARY.md`                                                     | 统一名称、含义、适用范围和易混用词                                |
-| 重要取舍       | `docs/adr/NNNN-slug.md`                                           | 背景、决定、选择理由及必要代价                                    |
-| 系统边界       | `docs/architecture.md`                                            | 进程与模块边界、关键运行时不变量和专题入口                        |
-| 运行机制       | `docs/architecture/<主题>.md`                                     | 现行数据流、状态、失败路径和扩展边界                              |
-| 命令契约 | [命令定义](../../../packages/cli/src/definitions/) | 用法、选项、默认值、约束、结果字段与出现条件 |
-| 操作指导 | [手册源文](../../../packages/cli/skill/) | 入口维护跨命令流程，[错误处理](../../../packages/cli/skill/references/errors.md)集中说明通用恢复步骤，各命令页保留具体场景、示例和特有的处理方法 |
-| 命令导航 | [CLI](../../../docs/cli.md) | 链接生成的[命令手册](../mobileuse/SKILL.md#命令索引)与对应参考页 |
-| 宿主接入       | `sdk/<平台>/README.md`                                            | 依赖、构建注意事项、迁移和可复现的验收命令                        |
-| 调研与原型     | `docs/research/<主题>.md`                                         | 环境、源码依据、对照方案、实验结果、限制与提交                    |
-| 进度与待决问题 | [GitHub Issues](https://github.com/MimicHunterZ/MobileUse/issues) | 主规格、子任务依赖、验收条件与讨论草案                            |
-
-`docs/design/discussion.md` 仅供本地参考，禁止提交，也禁止从入库文档链接它。
-
-## 术语、ADR 与同步
-
-- **术语（[术语表](../../../GLOSSARY.md)）**：只收录项目特有概念，用粗体词条加一两句定义，必要时用 `_避免_` 标明歧义词；遇到边界模糊时用失败路径和具体场景检验。
-- **ADR**：仅当决定同时满足**逆转成本高、缺少背景难以理解、存在真实替代方案**时新增；沿用四位编号，替代旧决策时在旧记录标明替代关系。
-- **随实现维护**：原型落地后把正式机制迁入架构/命令页，未采用方案留在调研记录；只更新受影响的章节。
-- **表达格式**：简体中文结论，保留实际类名与字段名；跨进程/线程顺序用时序图，映射用表格；合并重复描述，保留边界条件与可复现细节。
+- [术语表](../../../GLOSSARY.md)只定义项目特有概念，遇到歧义用失败案例区分。[架构专题](../../../docs/architecture/)说明当前状态归属、数据流与失败路径。
+- 同时满足难以逆转、背景难以推断、有真实备选方案时才写 [ADR](../../../docs/adr/)。记录决定及代价，被替代时从旧记录指向新决定。未决问题留在 [Issues](https://github.com/MimicHunterZ/MobileUse/issues)。
+- [调研](../../../docs/research/)保留环境、提交、对照、实验结果和复验条件。[项目首页](../../../README.md)和各平台 SDK README 面向使用者，仓库构建与设备验收放在[本地开发](../../../docs/development.md)。
 
 ## 同步命令手册
 
-1. 按 [ADR 0021](../../../docs/adr/0021-cli-skill-generation.md) 对照解析、帮助、协议与实际回执更新定义。跨参数校验保留在 [commands](../../../packages/cli/src/commands/)，同步更新约束说明和合法、非法调用用例。
-2. 复核 [入口源文](../../../packages/cli/skill/SKILL.md)和 [references](../../../packages/cli/skill/references/) 中的目标选择、操作顺序、示例、失败状态和重试条件。命令路径中的空格映射为文件名中的连字符。增删或改名时同步处理分派、源文和项目文档链接。实现机制保留在架构文档中。
-3. 运行 `pnpm run skills:generate`，检查 [分发目录](../mobileuse/) 中的索引、用法、字段和包内链接。生成器报告人工编辑或未知文件时先核对内容，将需保留的改动移回源文件。仅分发完整的 `mobileuse/`，随定义、源文一起提交生成结果。
-4. 运行 `pnpm run skills:check` 和 `pnpm run check`。涉及协议时用 `pnpm run codegen` 同步生成协议与手册。另将分发目录单独复制到仓库外，按实际 CLI 验证示例和操作判断。开发环境已安装 `skill-creator` 时，对副本运行其 `scripts/quick_validate.py`。
+对照解析、帮助和实际回执更新[命令定义](../../../packages/cli/src/definitions/)。跨参数约束同时核对[命令实现](../../../packages/cli/src/commands/)与正反例。按 [ADR 0021](../../../docs/adr/0021-cli-skill-generation.md) 分工，在[手册源文](../../../packages/cli/skill/)补操作顺序、场景与重试判断，通用恢复步骤集中到[错误处理](../../../packages/cli/skill/references/errors.md)。
+
+运行 `pnpm run skills:generate`。如发现分发页被人工编辑，先保存差异并把有效内容移回源文。将[完整分发目录](../mobileuse/)单独复制到仓库外，用本次构建的 CLI 核对示例与失败路径。已安装 skill-creator 时对副本运行 `scripts/quick_validate.py`。随源文交付生成结果，运行 `pnpm run check`。
 
 ## 验证
 
-- 渲染改动过的 Mermaid 图，核对跨线程与跨进程的先后关系。
-- 按真实 schema、序列化逻辑或 CLI 输出核对 YAML/JSON 示例；对照同一快照时只采集一次，从 `snapshotPath` 读取完整 JSON 核对。
-- 运行 `pnpm exec vitest run scripts/docs.test.ts` 和 `git diff --check`。
+改调研中的历史引用时，在包含对应提交的仓库执行 `pnpm run docs:history`。渲染改动过的 Mermaid 图并核对跨线程顺序。用真实协议或回执核对示例，比较同次采集的不同展示时读取同一个 `snapshotPath`。仅改文档运行 `pnpm exec vitest run scripts/docs.test.ts`，提交前运行 `git diff --check`。

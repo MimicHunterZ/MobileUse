@@ -40,5 +40,7 @@ Pods/
 .env
 .env.*
 
+/docs/design/discussion.md
+
 # Build artifacts
 /artifacts/

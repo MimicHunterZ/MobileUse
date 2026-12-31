@@ -15,6 +15,7 @@
     "version:check": "node scripts/version.ts --check",
     "skills:generate": "node scripts/skills/generate.ts",
     "skills:check": "node scripts/skills/generate.ts --check",
+    "docs:history": "node scripts/check-doc-history.ts",
     "codegen": "pnpm --filter @mimichunterz/mobileuse-protocol-source run codegen && pnpm run skills:generate",
     "codegen:check": "pnpm --filter @mimichunterz/mobileuse-protocol-source run codegen:check && pnpm run skills:check",
     "build": "pnpm -r --filter './packages/*' run build",

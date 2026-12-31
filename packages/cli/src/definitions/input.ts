@@ -78,7 +78,7 @@ export const pressFields = {
 export const textFields = {
   ...inputFields,
   action: ["必有", "文本操作"],
-  delivery: ["必有", "编辑器已接受操作，最终内容由应用决定"],
+  delivery: ["必有", "SDK 已处理编辑请求，应用仍可拒绝或改写文本"],
   ui: ["必有", inputFields.ui[1]],
 } as const satisfies Record<
   keyof Extract<InputResult, { action: "type" | "fill" }>,
@@ -87,6 +87,7 @@ export const textFields = {
 
 export const keyFields = {
   ...inputFields,
-  key: ["必有", "已发送的设备按键或编辑器动作"],
+  key: ["必有", "请求的设备按键或编辑器动作"],
+  delivery: ["必有", "设备按键已发出，或 SDK 已处理编辑器动作请求"],
   ui: ["action 必有，设备按键绑定应用且支持采集时", inputFields.ui[1]],
 } as const satisfies Record<keyof Extract<InputResult, { key: string }>, readonly [string, string]>;

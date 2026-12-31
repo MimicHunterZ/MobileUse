@@ -90,6 +90,7 @@ test("mixed changes take the union, unknown and release inputs keep all checks",
 test("the required status covers every CI job, including new platform checks", () => {
   const file = new URL("../.github/workflows/ci.yml", import.meta.url);
   const { result, ...checks } = parse(readFileSync(file, "utf8")).jobs;
+  expect(result.name, "Keep the status required by branch protection").toBe("CI result");
   expect(result.needs.toSorted()).toEqual(Object.keys(checks).sort());
 });
 

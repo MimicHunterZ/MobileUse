@@ -14,7 +14,7 @@ Flutter 页面从原生窗口开始采集。`FlutterProvider` 找到挂载的引
 
 ## 2. 引擎生命周期与通道
 
-Dart 采集器通过[生成的通道类型](../../sdk/flutter/mobileuse_flutter/lib/src/generated_protocol.dart)组织快照，原生端将引擎局部编号和坐标转换到宿主空间。双方使用同一个引擎的 `io.github.mimichunterz.mobileuse/tree` 通道。
+Dart 采集器和原生插件通过同一引擎的[快照通道](../../sdk/flutter/mobileuse_flutter/lib/src/generated_protocol.dart)通信。原生端将引擎局部编号和坐标转换到宿主空间。
 
 ```mermaid
 sequenceDiagram
@@ -35,7 +35,7 @@ sequenceDiagram
 
 Flutter 工具从 `src/main` 发现 [Android 插件入口](../../sdk/flutter/mobileuse_flutter/android/src/main/java/io/github/mimichunterz/mobileuse/flutter/MobileUsePlugin.java)。Debug 变体委托给 [MobileUseBridge](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/MobileUseBridge.kt)。每个入口持有独立委托，查找引擎时核对其插件注册表中的实例是否就是该委托的入口。解绑时从活跃列表移除，清空处理器、通道和 `ready`。Release 和 Profile 若编译入口则使用[空实现](../../sdk/flutter/mobileuse_flutter/android/src/noop/java/io/github/mimichunterz/mobileuse/flutter/MobileUseFlutter.java)。
 
-Flutter 3.47.6 的 Dart 注册器在用户 `main()` 前执行。[Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart) 等待 `BindingBase.debugBindingType()` 非空，检查间隔从 16 ms 逐次翻倍至 1024 ms，之后保持该间隔。慢启动不会因固定的等待上限漏注册。
+Flutter 3.47.6 的 Dart 注册器在用户 `main()` 前执行。[Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart)等待宿主自行初始化 Binding，不设固定等待上限，以免漏掉慢启动的引擎。
 
 | 场景 | 行为 |
 |---|---|
@@ -50,7 +50,7 @@ Flutter 3.47.6 的 Dart 注册器在用户 `main()` 前执行。[Dart 采集器]
 ### 编辑客户端
 
 - **Android**：Flutter 输入框失焦后，`FlutterView` 可能仍有焦点并保留旧编辑连接。API 24 上，搜索提交后 Dart 已经释放客户端，此时旧连接仍会接受文本，输入框却没有变化。仅检查 Android 窗口、宿主 View 和连接身份会漏掉此状态。[FlutterProvider](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/FlutterProvider.kt) 通过 `InputConnectionGuard` 参与[编辑前复核](ui-input.md#编辑操作)。对于 `FlutterView` 上的 `InputConnectionAdaptor`，[客户端检查](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/FlutterEditor.kt)要求当前目标为 `FRAMEWORK_CLIENT`、客户端 ID 匹配且双方持有同一个编辑对象。失效返回 `NOT_FOUND`，无法读取 embedding 内部字段返回 `UNSUPPORTED`。嵌入的原生输入框继续走 Android 检查。纯原生应用无需引入 Flutter。
-- **iOS 模拟器**：无需 Flutter 桥接拦截或私有字段访问。`FlutterTextInputView` 遵守公开协议 `UITextInput` 与 `UITextInputTraits`，其 `canBecomeFirstResponder` 直接反映底层 `_textInputClient != 0`，iOS SDK 在 `@MainActor` 检查 `canBecomeFirstResponder == true` 即可在 Dart `clearClient` 到 `hide` 的短窗口内拒绝已失效客户端并返回 `NOT_FOUND`。`type` 直接调用 `insertText` 走 Dart `TextInputFormatter` 与 `onChanged`（不先调用 `shouldChangeText`，避免 `\n` 误触发提交）；`fill` 单次调用 `replace(all, withText:)`，在 `enableInteractiveSelection: false` 上仍生效且拒绝清空时不残留选区；`key action` 在非 `.default` 的 `returnKeyType` 下调用 `shouldChangeText(in:replacementText: "\n")` 派发单次提交（`TextInputAction.newline` 映射为 `.default`，返回 `UNSUPPORTED`）。`MobileUse` / `MobileUseUIKit` 保持零 Flutter 依赖。
+- **iOS 模拟器**的 `FlutterTextInputView` 遵守 `UITextInput` 和 `UITextInputTraits`。在 Dart `clearClient` 到 `hide` 之间，`canBecomeFirstResponder` 已反映客户端失效。[iOS 编辑服务](ui-input.md#ios-模拟器)据此拒绝写入，无需引入 Flutter 或访问私有字段。`type` 仍经过 Dart 格式化与 `onChanged`，`fill` 在禁用交互选区时也能替换全文。`TextInputAction.newline` 对应默认返回键，无法作为显式提交动作。
 
 ## 3. Dart 子树
 
@@ -58,11 +58,10 @@ Flutter 3.47.6 的 Dart 注册器在用户 `main()` 前执行。[Dart 采集器]
 
 | 数据 | 采集方式 |
 |---|---|
-| 结构与身份 | `widget.runtimeType` 生成 `simpleName` 和 `flutter.<类型>`。[位置采集器](../../sdk/flutter/mobileuse_flutter/lib/src/widget_sources.dart)结合 `debugIsWidgetLocalCreation` 和创建文件判定 `flutter.local`，本地 Widget 的 `ValueKey<String>` 对应 `testId` |
+| 创建来源 | [位置采集器](../../sdk/flutter/mobileuse_flutter/lib/src/widget_sources.dart)结合 Inspector 标记和创建文件判定 `flutter.local`。字段映射见[统一节点模型](ui-snapshot.md#字段来源) |
 | 几何 | `findRenderObject()` 取得已布局的 RenderBox，用 `getTransformTo(null)` 映射布局矩形。Android 不传参数时乘 `devicePixelRatio` 后传递保留小数的局部 px，宿主变换完成后才分别向上取整四边，保留左闭右开区间内的整数像素；iOS 传入 `unit: "pt"` 直接输出局部逻辑点（`pt`）。未布局时标记 `flutter.noBox` |
 | 可见性 | `Offstage` 和透明度为零的 `Opacity` 向后代传播隐藏状态。视口和 `ClipRect` 参与裁剪，完全移出裁剪区时记录方向 |
-| 文字与状态 | 文字来自 Text。Flutter 内置和独立 Material 包各自定义 TextField，均读取输入提示和显式控制器内容，`obscureText` 为真时省略值。状态优先取自语义标志，输入框结合 RenderEditable 的只读和焦点状态。字段对应关系见 [统一节点模型](ui-snapshot.md#3-节点与页面) |
-| 语义与动作 | 读取 `RenderObject.debugSemantics` 中的点击、长按、输入和四向滚动及偏移滚动动作。勾选与开关状态共用 `checked`，混合状态省略该字段。禁用控件保留状态并清空动作 |
+| 文字与状态 | Flutter 内置和独立 Material 包各自定义 TextField。两者都读取输入提示和显式控制器内容，`obscureText` 为真时省略值。混合勾选状态保留缺省，禁用控件保留状态并清空动作 |
 | 原生挂载点 | `RenderAndroidView.controller.viewId` 与 `RenderUiKitView.viewController.id` 写入 `flutter.platformViewId`。Dart 通过通道内的 `flutter.clipRect` 传递各级视口和 `ClipRect`（含自定义矩形）相交后的裁剪区域（单位同 `bounds`），同时对可见的平台视图节点执行 `hitTestInView` 以识别 Flutter 弹层遮挡 |
 
 **动作归属。** [Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart)按语义节点身份去重，已并入父级的语义由合并边界提供。优先关联最近的本地 Widget。应用创建的控件保留本地标记，`material_ui` 和 `cupertino_ui` 包内部创建的实现节点从本地范围排除。源码位置表、业务分组和动作归属共用同一判定。独立子操作共用外层包装时，另保留其语义来源节点。路由与阻断语义的边界隔开外层应用和弹层。按钮下的 Text 仍单独保留，内部 InkWell 可通过 `find --class InkWell` 查到。设计取舍见 [ADR 0006](../adr/0006-control-capabilities.md)。
@@ -73,7 +72,7 @@ Flutter 3.47.6 的 Dart 注册器在用户 `main()` 前执行。[Dart 采集器]
 
 部分视口把滚动信息放在没有独立 Element 的子语义节点上。遍历完当前 Element 的子树后，采集器检查当前语义节点的直接子节点。如果子节点带有滚动位置、尚未采集且未合并到父节点，采集器就用它的语义补充滚动容器的状态和动作。长列表的 `scroll` 归属 ListView，各列表项的 `click` 仍归属各自的按钮。
 
-**业务分组。** 本地创建的 `StatelessWidget` 或 `StatefulWidget` 至少有一个本地创建的直接子节点，且子树中至少有两个内容节点时，可标记为 `role: "group"`。内容节点包括 `Text`、带动作的节点、禁用节点和声明了 `checked` 的节点。这些节点自身不作为分组。分组只影响压缩展示，完整树保留原层级。
+**业务分组。** [采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart)结合本地创建信息与子树内容识别业务分组。例如商品卡片可以在压缩视图中保留，内部单纯排版的行列仍可折叠。分组只影响展示，完整树保留原层级。
 
 **遮挡。** 采集器独立登记触摸监听器、手势处理器和吸收触摸的绘制对象。对可见控件的可见矩形中心调用 `hitTestInView`。路径缺少目标绘制对象时，在与目标的共同祖先之前查找遮挡者。直接命中时写入 `visibility.byId` 和 `inferred: false`。吸收触摸的 `RenderAbsorbPointer` 自身不加入路径，按首个命中对象与子对象的空间关系推断，标记 `inferred: true`。透明控件和禁用控件即使没有动作也可拦截触摸。中心点落空且找不到遮挡者时不标记遮挡。见[原型对照](../research/flutter.md#9-控件能力动作归属与触摸命中)。
 
@@ -123,7 +122,7 @@ Dart 端按 Element 身份分配编号，仅弱引用原对象。通道响应包
 
 ### 目标复核与临时引用
 
-`evalResolve`、`evalRelease` 和 `evalClose` 复用 `io.github.mimichunterz.mobileuse/tree` 通道。原生服务传入强类型参数，生成的调用对象绑定方法名、请求编码和结果解码。
+目标解析与释放复用[引擎通道](#2-引擎生命周期与通道)。
 
 原生 SDK 在转发时附上会话编号。解析 `@ref` 时，由原生主线程复核宿主挂载状态与引擎代次，再向所属引擎传递 Dart `elementId`。无目标且存在多个活跃引擎时，原生服务释放探测用的临时引用，返回 `AMBIGUOUS` 并列出候选 Isolate。
 

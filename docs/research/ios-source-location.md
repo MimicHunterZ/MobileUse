@@ -1,6 +1,6 @@
 # iOS 源码定位调研
 
-> 本文记录 `8210b65` 上的原型与接入建议。iOS 模拟器已支持[源码定位](../architecture/runtime.md#ios-模拟器)。按 [ADR 0017](../adr/0017-session-node-references.md)，SDK 通过[会话内的 `localId`](../../sdk/ios/Sources/MobileUseTransport/SimulatorSession.swift) 复核原目标，再查询来源。
+> 本文记录 `8210b65` 上的原型与接入建议。现行机制见 [iOS 源码定位](../architecture/runtime.md#ios-模拟器)和 [ADR 0017](../adr/0017-session-node-references.md)。
 
 当时建议沿用 [`mobileuse locate @ref`](../../.agents/skills/mobileuse/references/locate.md)，先返回快照中可核对的页面、组件和标识。有匹配的构建产物时，再给出自定义类型声明和方法定义。UIKit 的创建、属性写入和 SwiftUI 的控件调用各需独立证据，结果应写清行号指向什么。
 
@@ -61,7 +61,7 @@ xcrun swift-frontend -emit-silgen -Onone -g -emit-verbose-sil \
   rg 'function_ref .*6ButtonV.*_6action'
 ```
 
-实验基线使用 `SWIFTUI_VIEW_DEBUG=63`。[现行启动代码](../../sdk/ios/Sources/MobileUseRuntime/MobileUseRuntime.m)默认设为 `511`，保留宿主预设值。本机 SDK 的 `SwiftUICore.swiftinterface` 第 14615–14658 行列出 `_ViewDebug.Property` 的九项属性，包含类型、值、几何、环境等，未提供调用文件、行列或指令地址。仅扩大记录掩码没有可直接读取的源码字段。按标题、兄弟次序或宿主地址匹配无法可靠区分重复控件。
+实验基线使用 `SWIFTUI_VIEW_DEBUG=63`。本机 SDK 的 `SwiftUICore.swiftinterface` 第 14615–14658 行列出 `_ViewDebug.Property` 的九项属性，包含类型、值、几何、环境等，未提供调用文件、行列或指令地址。仅扩大记录掩码没有可直接读取的源码字段。按标题、兄弟次序或宿主地址匹配无法可靠区分重复控件。
 
 ## 双版本原型
 
@@ -94,7 +94,8 @@ xcrun swift-frontend -emit-silgen -Onone -g -emit-verbose-sil \
 
 ## 原型阶段的接入建议
 
-1. 先在 [`SnapshotStore`](../../packages/mobileuse-daemon/src/snapshot/snapshot-store.ts) 的完整快照上验证结构查询。按 [父节点索引](../../packages/mobileuse-daemon/src/snapshot/snapshot-nodes.ts) 和页面 `rootId` 找最近页面，页面引用单独处理。自定义组件身份由 SDK 在解析时保留，避免守护进程猜测框架类名。Flutter 的 Widget 位置应由 [Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart)提供，当时只记录本地来源标志等信息。回挂的 UIKit 子树仍按原生节点处理。
-2. 正式接入时沿用 [`ui.locate`](../../protocol/schema/ui.ts) 的代次与本地编号，扩展结果类型，区分归属、定义、构造调用、写入和处理函数。保持 [现有前台、连接、引用和对象存活检查](../../.agents/skills/mobileuse/references/locate.md)。[`SnapshotQuery`](../../packages/mobileuse-daemon/src/snapshot/snapshot-query.ts) 当时只支持 Android，iOS 的 [握手](../../sdk/ios/Sources/MobileUseTransport/SimulatorServer.swift)和[请求分发](../../sdk/ios/Sources/MobileUseTransport/SimulatorSession.swift)只支持采集。SDK 与守护进程的契约需一起更新。
-3. 每次采集新建 [`NodeRegistry`](../../sdk/ios/Sources/MobileUseCore/NodeRegistry.swift)，首次 `beginSnapshot()` 后计数均为 1，当时的响应省略代次。建议用 `ui.getTree` 请求 UUID 标识该代，会话仅保留成功发布的一代、对象弱引用与按本地编号冻结的证据。新采集开始、断连时作废旧表，防止取消或迟到响应覆盖新表。`SwiftUINodeHandle` 只弱持有宿主，查询时不能按旧路径重找子视图。
-4. 将双版本样例接到正式命令，补测树刷新、断连、对象释放、Cell 复用及未插桩场景。涉及本机符号化时另验缺失产物、UUID 不匹配、旧路径和重复定义。UIKit 的属性修改历史可独立评估。
+原型计划先从完整快照的父节点索引和页面 `rootId` 查找所属页面，单独处理页面引用。自定义组件由 SDK 提供身份，避免守护进程猜测框架类名。当时 Dart 只记录了本地来源标志等信息，建议由 Dart 提供 Widget 位置，回挂的 UIKit 子树仍按原生节点取证。
+
+当时 `SnapshotQuery.locate` 仅支持 Android，iOS 只提供采集。每次采集新建 `NodeRegistry`，`beginSnapshot()` 后代次总为 1，回包省略代次。原方案拟用 `ui.getTree` 的请求 UUID 配合本地编号定位，只保留一代对象弱引用与冻结证据，刷新或断连时作废，防止迟到响应覆盖新表。[会话引用](../adr/0017-session-node-references.md#引用与身份)已替代这套方案。`SwiftUINodeHandle` 仅弱持有宿主，无法按旧路径确认子视图。
+
+当时建议区分归属、定义、构造调用、写入和处理函数，并在正式命令中复验刷新、断连、对象释放、Cell 复用和未插桩场景。符号化需另验缺失产物、UUID 不匹配、旧路径和重复定义。UIKit 属性修改历史可独立评估。

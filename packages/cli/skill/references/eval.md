@@ -1,6 +1,6 @@
 ## 选择运行时
 
-按[选择设备与应用](../SKILL.md#选择设备与应用)和[设备锁](../SKILL.md#设备锁)确认进程并持锁。先用只读表达式确认运行时和业务对象。无目标时可直接求值，无需采集界面。
+先用只读表达式确认运行时和业务对象。无目标时可直接求值，无需采集界面。
 
 `mobileuse-daemon` 依次根据以下信息选择运行时。出现冲突时返回 `INVALID_ARGS`，片段未执行。
 
@@ -11,7 +11,7 @@
 
 ## 等待异步结果
 
-直接在片段里等待需要的操作，命令只返回一次结果。后续读取依赖写入时，先等待写入完成。启动回调或独立任务后立即返回，命令可能在业务操作完成前结束。
+后续读取依赖写入时，先等写入完成。启动回调或独立任务后立即返回，命令可能在业务操作完成前结束。
 
 等待期间应用可以继续处理界面事件，同一设备的后续命令仍在排队。避免在片段里等待需要下一条 `mobileuse tap` 才能完成的操作。访问界面前重新检查目标是否仍挂载、是否仍代表原业务对象。
 
@@ -33,7 +33,7 @@ mobileuse eval --runtime native -- '-1 - 2'
 mobileuse eval @12 '(self as android.widget.TextView).text.toString()'
 ```
 
-高版本标准库 API 编译失败时改用基线支持的写法。设备缺少平台 API 时可能已执行部分代码，先检查副作用再选替代实现。访问业务类或 AndroidX 类型需通过反射，片段内置了以下函数风格辅助方法（位于 `EvalScope` 接收者上，与用户 `import` 别名隔离）：
+高版本标准库 API 编译失败时改用基线支持的写法。设备缺少平台 API 时可能已执行部分代码，先检查副作用再选替代实现。访问业务类或 AndroidX 类型需要反射，可直接使用以下辅助函数。`EvalScope` 接收者上的函数与用户 `import` 别名隔离。
 
 | 函数                                                                       | 用途与关键行为                                                                                                                                                                       |
 | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -59,14 +59,14 @@ ids.filter { it.startsWith("scroll/") }.associateWith { id ->
 }
 ```
 
-执行 `mobileuse eval --file query.kt`，核对 `data.value` 中的两个滚动场景。若已有带 `label` 字段的业务对象句柄，可直接用 `prop` 读取或用 `inspect` 探查字段：
+执行 `mobileuse eval --file query.kt`，核对 `data.value` 中的两个滚动场景。已有带 `label` 字段的业务对象句柄时，可用 `prop` 读取或用 `inspect` 查看字段。
 
 ```sh
 mobileuse eval "$handle" 'prop(requireNotNull(self), "label")'
 mobileuse eval "$handle" 'inspect(self)'
 ```
 
-片段支持 `suspend` 调用。例如在 Android Demo 的 `structure/native` 场景中，用 `mobileuse tree --full --format json` 取得 `CaseScenarioActivity` 的页面引用，先用 `callSuspend` 读取用户名，再按方法名传参改名，最后用 `mobileuse find --id input_user` 核对界面。
+在 Android Demo 的 `structure/native` 场景中，用 `mobileuse tree --full --format json` 取得 `CaseScenarioActivity` 的页面引用。先用 `callSuspend` 读取用户名，再按方法名传参改名，最后用 `mobileuse find --id input_user` 核对界面。
 
 ```sh
 mobileuse eval @12 'callSuspend(requireNotNull(self), "userName")'
@@ -112,7 +112,7 @@ return (self as? UILabel)?.text'
 
 ### Flutter
 
-宿主需接入 `mobileuse_flutter`。有外部 `flutter run` 或 `flutter attach` 时复用编译服务。独立执行时需本机存在匹配的 Flutter SDK，版本不匹配返回 `UNSUPPORTED`，检查 `MOBILEUSE_FLUTTER_ROOT`、`FLUTTER_ROOT`、`PATH` 或 FVM 安装。无活跃引擎时返回 `NOT_FOUND`，等待引擎就绪。只需检查宿主时可显式选择 `--runtime native`。多个引擎返回 `AMBIGUOUS` 时，绑定目标引擎的节点或句柄。`--thread worker` 返回 `UNSUPPORTED`。
+宿主需接入 `mobileuse_flutter`。有外部 `flutter run` 或 `flutter attach` 时复用编译服务。独立执行时需本机存在匹配的 Flutter SDK，版本不匹配返回 `UNSUPPORTED`，检查 `MOBILEUSE_FLUTTER_ROOT`、`FLUTTER_ROOT`、`PATH` 或 FVM 安装。无活跃引擎时返回 `NOT_FOUND`，等待引擎就绪。多个引擎返回 `AMBIGUOUS` 时，绑定目标引擎的节点或句柄。`--thread worker` 返回 `UNSUPPORTED`。
 
 | 目标    | 注入变量与默认作用域                                                                                                                                                        |
 | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -136,7 +136,7 @@ mobileuse eval "$handle" 'self.bump(5)'
 mobileuse eval "$handle" 'self._secretCount'
 ```
 
-直接返回 `Future` 时，`data.value` 是完成值。下面的第一条命令得到 `42`。第二条绑定 StatefulElement，等待一帧后检查组件是否仍挂载。集合里的 `Future` 需要在片段内自行等待，例如用 `Future.wait`。
+第一条命令得到 `42`。第二条绑定 StatefulElement，等待一帧后检查组件是否仍挂载。集合里的 `Future` 需要在片段内自行等待，例如用 `Future.wait`。
 
 ```sh
 mobileuse eval --runtime flutter 'Future.value(42)'

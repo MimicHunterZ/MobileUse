@@ -55,12 +55,14 @@
 
 ## 原型暴露的底层约束与正式实现收敛
 
-1. **零源码必须提供合成 `package_config.json`**：向 `frontend_server` 传入 `--initialize-from-dill <kernel_blob.bin>` 且省略 `--packages` 时，CFE 无法从 `package:*` 入口反推包映射，初始化与表达式编译均失败。正式实现从 `kernel_blob.bin` 尾部按每段末尾 4 字节大端 `componentFileSizeInBytes` 反向切分串联 Component，读取首库 U30 语言版本 `(major, minor)` 并匹配段内 `package:` 与 `file:` URI 合成 `configVersion: 2` 的临时配置。
-2. **多版本 Flutter / FVM 须同时校验 Dart 版本与 Kernel 格式号**：Kernel 格式随引擎演进变更（如 Dart `3.11.5` 为 `v127`，`3.13.5` 为 `v138`），仅靠 `PATH` 默认 `flutter` 会因格式不兼容初始化失败。正式实现扫描 `MOBILEUSE_FLUTTER_ROOT`、`FLUTTER_ROOT`、`PATH`、`$FVM_CACHE_PATH/versions/*` 及常见版本管理器目录，纯文件读取各 SDK 的 Dart 版本与 `platform_strong.dill` 字节 4–7 格式版本号；优先精确双匹配，其次同格式号且同主次版本，无匹配时返回 `UNSUPPORTED` 并列出目标版本与候选清单。
-3. **Dart 静态字段预热、禁用双下划线作用域键与单行输入折叠**：Dart `static final` 惰性初始化在首次访问前经 VM Service `getObject` 读取返回 `@Sentinel (NotInitialized)`，因此插件初始化与 `evalResolve` 阶段必须显式触发桥接运行时与 `_pendingPins` 求值。Dart VM 拒绝 `evaluate.scope` 中含 `__` 的键名，桥接变量采用公有驼峰名 `muBridge`。`frontend_server` 的 `compile-expression` 按单行读取表达式，发送前须剥离单行与嵌套块注释并将多行片段折叠为单行，同时拦截顶层 `import` 语句提示改用 `--library`。
-4. **经 `getObject` 解析运行时声明库与一次性 `consumePin`**：Flutter 无 `dart:mirrors`，且在 DDS 协同模式下 VM Service `InstanceRef.id` 与当前客户端隔离空间绑定，因此 `runtime.flutterResolve` 仅返回 `vmServiceUri`、`isolateId` 与可选 `pinId`，由 `mobileuse-daemon` 建连后经 `getObject` 读取 `_pendingPins[pinId]` 提取精确类型对象引用并沿 `class.id` 解析默认声明库（优先级 `state > widget > self`）。正常执行路径在包装闭包入口第一时间调用 `muBridge.consumePin(pinId)` 释放钉住，免除成功路径的 `release` 往返；编译失败、建连失败、超时或断连时由 `mobileuse-daemon` 的 `finally` 调 `runtime.flutterRelease` 并辅以 Dart 侧短 TTL 定时器兜底。
-5. **DDS HTTP `302` 跟随（RFC 6455 Upgrade 握手探测）、Android 宿主机 DDS 地址与 `ServiceRegistered` 探测**：外部 `flutter attach` 启用 DDS 后会调用 `_yieldControlToDDS` 接管原 VM Service 端口：原 `/ws` 端点返回 HTTP `302` 指向宿主机 DDS 地址，且进程内 `Service.getInfo()` 会随之更新为宿主机 DDS URI（Android 上该端口位于宿主机而非设备端）。此外，未启用 DDS 时若向原生 Dart `vm-service` 的 `/ws` 发送不带 `Upgrade: websocket` 头的普通 HTTP GET，服务端 `WebSocketTransformer.upgrade` 会抛出未捕获的 `WebSocketException` 导致整个 `vm-service` 隔离体崩溃。同时，在 DDS 上重复调用 `registerService("compileExpression", ...)` 会按客户端独立命名空间返回 `Success`，无法像裸 VM Service 那样通过错误码 `111` 判断冲突。正式实现在建连前使用标准 RFC 6455 `Upgrade: websocket` 握手头探测 `/ws`（收到 `101` 时正常发 Close 帧关闭，收到 `302` 时解析 `Location` 转为 `ws://.../ws`；Android 端转发目标不可达时自动回落校验宿主机 `127.0.0.1` 对应端口并释放多余转发），建连后立即 `streamListen("Service")` 并通过 `ServiceRegistered` 重放事件判定是否进入协同模式；单次求值结束即在 `finally` 关闭短连接，确保随时允许外部 `flutter attach` 附着。
-6. **iOS 模拟器后台 `vm-service` 隔离体保护**：在 S9 前后台实验中，iOS 模拟器应用退到后台被 RunningBoard 挂起后，若继续对 VM Service 端口发起连接并超时关闭，应用恢复前台时其内部 `vm-service` 隔离体可能进入不可恢复的断连状态。正式实现在 iOS 平台上将 `requireForeground(app)` 前置到 `runtime.flutterResolve` 之前，并在触发端口探测前二次复核，后台直接返回 `APP_NOT_FOREGROUND`（`execution: "not_started"`）且不触碰端口、不重试；Android 后台进程不被内核冻结，继续允许后台求值。
+S2、S3 对照了 Kernel 格式与包映射。仅用 `PATH` 中的 Flutter 可能选中不兼容的 SDK。即使传入 `--initialize-from-dill <kernel_blob.bin>`，省略 `--packages` 仍会让 CFE 无法从 `package:*` 入口推断依赖。
+
+- **变量绑定。** 首次访问惰性初始化的 `static final` 字段前，`getObject` 返回 `@Sentinel (NotInitialized)`。Dart VM 拒绝 `evaluate.scope` 中含 `__` 的键，`frontend_server` 的 `compile-expression` 按单行读取。DDS 下的 `InstanceRef.id` 只在当前客户端的对象 ID 空间中有效。
+- **DDS 接管。** `flutter attach` 调用 `_yieldControlToDDS` 后，`Service.getInfo()` 可能直接返回开发机的 DDS 地址。此时 Android 设备上没有对应端口。DDS 允许不同客户端重复注册 `compileExpression`，原生 VM Service 的冲突错误码 `111` 无法识别这种情况。
+- **连接风险。** 对未启用 DDS 的原生 `/ws` 端点发送缺少 `Upgrade: websocket` 的 HTTP GET，`WebSocketTransformer.upgrade` 会抛出未捕获的 `WebSocketException`，导致 `vm-service` 隔离体崩溃。
+- **S9 前后台切换。** iOS 模拟器上的后台应用被 RunningBoard 挂起后，继续连接 VM Service 端口并超时关闭，应用回到前台时 `vm-service` 隔离体可能持续断连。Android 实验中后台仍可求值。
+
+S4 的 `consumePin` 和 S6 的分片回读属于原型。现行流程见[目标复核与临时引用](../architecture/flutter.md#目标复核与临时引用)和[执行时序](../architecture/flutter.md#mobileuse-daemon-短连接双模式执行)。
 
 ## 命令回归
 

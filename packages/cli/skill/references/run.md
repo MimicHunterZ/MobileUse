@@ -1,6 +1,6 @@
 ## 示例
 
-短脚本可直接传入参数。多行脚本可用带引号的 heredoc，避免 Shell 展开脚本中的变量。
+多行脚本可用带引号的 heredoc，避免 Shell 展开脚本中的变量。
 
 ```sh
 mobileuse run 'return await Promise.resolve({ count: 3 })'
@@ -35,7 +35,7 @@ return basename(path)
 
 脚本不会自动补写 `await`。有依赖的操作逐条等待，独立任务可用 `await Promise.all(...)`。脚本正常返回前等待已发起的 MobileUse 命令完成。普通定时器和监听器不会延长运行时间。
 
-选项请传普通对象。异步获取目标时先等待结果，例如 `await mobileuse.input.key("ENTER", await getTarget())`。直接传 Promise、thenable、Map 或 Proxy 会在发送前报 `INVALID_ARGS`。接受选项的远端命令都可单独指定超时，例如 `await mobileuse.find({ text: "登录", timeout: "30s" })`。
+用普通对象传入选项。异步获取目标时先等待结果，例如 `await mobileuse.input.key("ENTER", await getTarget())`。接受选项的远端命令可单独指定超时，例如 `await mobileuse.find({ text: "登录", timeout: "30s" })`。
 
 命令失败会抛出带有[错误码](errors.md) `code`、`message` 和可选 `data` 的异常。脚本可捕获异常并继续。脚本主体运行时抛出的 `SyntaxError`（如解析无效 JSON）记为 `INTERNAL`。`mobileuse.eval()` 保留远端错误码，收到 `COMPILE_ERROR` 时也要检查此前输入的回执。
 
@@ -43,7 +43,7 @@ return basename(path)
 
 ## 点击
 
-`await mobileuse.input.tap(button.ref)` 会在发送前复核原控件和可点击位置。按全屏物理像素点击时传 `{ x: 120, y: 360 }` 或 `"120,360"`。第二个参数可指定 `device`、`app`、`lock` 和 `timeout`。脚本直接取得完整 JSON 回执。
+`await mobileuse.input.tap(button.ref)` 会在发送前复核原控件和可点击位置。按全屏物理像素点击时传 `{ x: 120, y: 360 }` 或 `"120,360"`。所有 `mobileuse.input` 方法都可在选项对象中指定 `device`、`app`、`lock` 和 `timeout`，成功时直接返回回执的 `data`。
 
 批量点击用 `for...of` 逐条等待。下面的示例复用 `MOBILEUSE_LOCK` 和 `MOBILEUSE_APP`，假设已把两个可依次点击的控件引用分别设为环境变量 `FIRST_REF` 和 `SECOND_REF`。
 
@@ -78,11 +78,11 @@ return await mobileuse.input.key("action")
 TS
 ```
 
-[fill](fill.md) 和 [type](type.md) 直接传原始字符串，例如 `await mobileuse.input.fill("")` 清空，`await mobileuse.input.type("--help")` 输入字面文本。第二个参数可指定 `device`、`app`、`lock` 和 `timeout`。每次调用都重新获取当前编辑焦点。应用可能过滤文字或自动换框，提交前按需复查内容与焦点。[key action](key.md#触发编辑器动作) 可能直接提交，结果未知时先核对业务状态。
+[fill](fill.md) 和 [type](type.md) 直接传原始字符串，例如 `await mobileuse.input.fill("")` 清空，`await mobileuse.input.type("--help")` 输入字面文本。每次调用都重新获取当前编辑焦点。应用可能过滤文字或自动换框，提交前复查内容与焦点。[key action](key.md#触发编辑器动作) 可能直接提交，结果未知时先核对业务状态。
 
 ## 手势与按键
 
-以下每行独立执行。先设置 `MOBILEUSE_LOCK` 和 `MOBILEUSE_APP`，把引用和坐标换成当前页面的目标。可在选项对象中指定 `device`、`app`、`lock` 和 `timeout`。手势时间以毫秒计，`timeout` 需要单位。
+以下每行独立执行。先设置 `MOBILEUSE_LOCK` 和 `MOBILEUSE_APP`，把引用和坐标换成当前页面的目标。手势时间以毫秒计，`timeout` 需要单位。
 
 ```sh
 mobileuse run 'return await mobileuse.input.doubletap("@12", { interval: 100 })'
@@ -96,11 +96,11 @@ mobileuse run 'return await mobileuse.input.gesture({ target: "@12", tracks: [[[
 mobileuse run 'return await mobileuse.input.key("DELETE")'
 ```
 
-手势默认时长见[双击](doubletap.md)、[长按](longpress.md)、[滑动](swipe.md)和[拖动](drag.md)。只给滑动方向时从屏幕中心开始。按方向移动时，`distance` 用正整数表示像素，用 0 到 1 之间的小数表示比例。指定终点时再传 `distance` 会得到 `INVALID_ARGS` 和 `delivery=not_sent`。滑动的两个端点都要用坐标，拖动可混用引用和坐标。
+时长见[双击](doubletap.md)和[长按](longpress.md)。[滑动](swipe.md)和[拖动](drag.md)按方向移动时才传 `distance`。
 
-[自定义手势](gesture.md)接收一个选项对象，`tracks` 直接传数组。省略 `target` 使用全屏物理像素。`end` 默认为 `"up"`。要在结束时[取消仍按下的触点](gesture.md#取消触摸)，用 `mobileuse.input.gesture({ tracks, end: "cancel" })`。多指操作在同一次调用中提交，分次调用会排队。按[旋转示例](gesture.md#在非正方形区域旋转)生成曲线。
+[自定义手势](gesture.md)接收一个选项对象，`tracks` 直接传数组。要在结束时[取消仍按下的触点](gesture.md#取消触摸)，用 `mobileuse.input.gesture({ tracks, end: "cancel" })`。多指操作在同一次调用中提交，分次调用会排队。按[旋转示例](gesture.md#在非正方形区域旋转)生成曲线。
 
-[按键](key.md)作用于当前焦点，`BACK` 仅支持 Android。确认输入框已聚焦后，依次退格、提交，再查询提交结果。
+[按键](key.md)作用于当前焦点。确认输入框已聚焦后，依次退格、提交，再查询提交结果。
 
 ```sh
 mobileuse run <<'TS'
@@ -114,7 +114,7 @@ return results
 TS
 ```
 
-输入失败时检查异常的 `data.delivery` 和 `data.release`。双击中断时再检查 `data.completedTaps`。值为 1 时先核对单击效果，字段缺失时次数未知。保留回执，避免自动补点或重放。
+输入失败时检查异常的 `data.delivery` 和 `data.release`。双击中断时再按 [`data.completedTaps` 核对进度](doubletap.md#中断后核对进度)。保留回执，避免自动补点或重放。
 
 ## 设备与锁
 
@@ -139,18 +139,18 @@ TS
 
 ## 一次采集，多次本地查询
 
-用 `const snapshot = await mobileuse.tree()` 取得冻结快照。`snapshot.tree` 是根节点数组，包含隐藏、视口外和压缩展示时折叠的节点。`snapshot.snapshotId` 和 `snapshot.snapshotPath` 标识这次采集及其完整文件。传入 `mobileuse.tree({ ref, device, app, lock })` 时各项可选，指定 `ref` 后仅返回原节点或页面的当前子树；局部子树根的 `parent` 为 `undefined`，向上查询不会越界到外部祖先。查询全局树时省略 `ref`，显式传入 `ref: undefined` 会报 `INVALID_ARGS`。
+用 `const snapshot = await mobileuse.tree()` 取得冻结快照。`snapshot.tree` 是根节点数组，包含隐藏、视口外和压缩展示时折叠的节点。`snapshot.snapshotId` 和 `snapshot.snapshotPath` 标识这次采集及其完整文件。`mobileuse.tree({ ref, device, app, lock })` 的各项均可省略。指定 `ref` 后只返回当前子树，子树根的 `parent` 为 `undefined`，向上查询止于该根。查询全局树时省略 `ref`。
 
-本地查询不发 RPC、不落盘、不发布新引用、不推进差异基线，全部支持结构化条件 `{ text, className, testId, exact }`（沿用 [find](find.md) 匹配规则）和同步谓词 `node => boolean`：
+本地查询复用同一次采集，不发 RPC、不写新文件、不发布新引用，也不推进差异基线。条件可用 `{ text, className, testId, exact }`（沿用 [find](find.md) 匹配规则）或同步谓词 `node => boolean`。
 
-- `snapshot.find(criteria)`：按先序遍历搜索整份快照中的全部节点，返回节点数组。
-- `node.find(criteria)`：按先序遍历搜索该节点的全部后代（不含自身），返回节点数组。
-- `node.closest(criteria)`：沿 `node` 到当前根的路径由近到远查找，返回首个命中节点或 `undefined`。
-- `node.parent` 与 `node.children`：读取同一快照内的直接父节点（根为 `undefined`）和直接子节点数组（叶子为 `[]`）。
+- `snapshot.find(criteria)` 按先序搜索整份快照，返回节点数组。
+- `node.find(criteria)` 按先序搜索该节点的全部后代，不含自身，返回节点数组。
+- `node.closest(criteria)` 从自身向上查到当前根，返回首个命中节点或 `undefined`。
+- `node.parent` 和 `node.children` 指向同一快照内的直接父节点与子节点数组。根的父节点为 `undefined`，叶子的子节点为 `[]`。
 
-本地查询返回的节点直接保留快照节点的全部自身字段（`bounds`、`state`、`actions`、`visibility`、平台元数据及 `ext` 等），并补充 `ref`、`parent`、`children` 与查询方法。脚本通过 `return node` 或数组/对象返回节点时，保留全部自身字段与 `ref`，并将 `parent` 序列化为 `"@id"`（根省略）、`children` 序列化为 `["@id", ...]`（叶子为 `[]`），避免循环引用和带出整棵子树；`return snapshot` 和 `return snapshot.tree` 仍保留原始嵌套树结构。
+本地节点保留 `bounds`、`state`、`actions`、`visibility`、平台元数据、`ext` 等自身字段，另有 `ref`、`parent`、`children` 和查询方法。返回单个节点或放在数组、对象里返回时，自身字段和 `ref` 原样保留，`parent` 和 `children` 分别变成父引用和子引用数组。根省略 `parent`。要保留原始嵌套树，用 `return snapshot` 或 `return snapshot.tree`。
 
-从旧脚本迁移本地查询时，注意字段变化：父引用改读 `node.parent?.ref`，短类名用 `node.simpleName`（`node.className` 保留完整类名），可用性读 `node.state.enabled`，可见性读结构化 `node.visibility`。传给输入、定位或求值的仍是 `node.ref`。实时 `await mobileuse.find(...)` 仍返回精简 `matches` 契约。
+迁移旧脚本时，父引用改读 `node.parent?.ref`，短类名读 `node.simpleName`，完整类名读 `node.className`。可用性和可见性分别读 `node.state.enabled` 和 `node.visibility`。输入、定位或求值仍传 `node.ref`。实时 `await mobileuse.find(...)` 仍返回精简的 `matches`。
 
 在重复列表中按业务内容限定行范围，缺失装饰时返回空数组、重名时保留全部候选，不向上跨行猜测目标。下面的示例先确认唯一标题，再限定在所属行容器内读取文字与勾选图标。
 
@@ -169,22 +169,25 @@ return {
 TS
 ```
 
-列表容器发生滚动或复用后，旧 `@ref` 可能已被同一控件复用来显示另一条数据。滚动后应重新采集并按业务文字或标识重新定位目标行，不要沿用滚动前的行引用。
+列表滚动后，同一控件可能已显示另一条数据。重新采集并按业务文字或标识定位目标行，避免沿用旧行引用。
 
 ## 等待条件（waitFor）
 
-用 `await mobileuse.waitFor(resolve, options?)` 在开发机按轮询等待页面或应用内状态变化。首轮立即采集新快照并执行 `resolve(snapshot)`，支持同步与异步回调；上一轮回调完全结束后才经过轮询间隔开始下一轮，轮次不重入。轮询间隔与执行回调期间会释放设备队列，因此可在回调内调用同一设备的只读 `mobileuse.eval(...)`。
+`await mobileuse.waitFor(resolve, options?)` 立即采集快照，执行同步或异步 `resolve(snapshot)`。每轮回调结束后才开始计时，间隔结束后重新采集。间隔和回调期间不占用设备队列，可在回调内调用同一设备的只读 `mobileuse.eval(...)`。
 
-- 返回值判定：回调最终结果为 `undefined`、`null`、`false` 或空数组 `[]` 时继续轮询；为 `true`、非空数组、节点或业务对象时立即原样返回（节点仍保留 `.find()`、`.closest()` 等本地查询能力）。
-- 失败传播：回调同步抛错、Promise 拒绝或采集失败（如 `DISCONNECTED`、`APP_NOT_FOREGROUND`）时立即向上传播；总截止时间到期未满足条件时抛出 `TIMEOUT`。
-- 选项：`options` 可透传 `device`、`app`、`lock`、`ref`，并支持：
-  - `timeout`：总截止时间时长字符串（如 `"15s"`），默认继承 `run --timeout`（未传时为 `"10s"`）；单轮采集超时同时受剩余时间截断。
-  - `interval`：两轮之间的等待间隔时长字符串（如 `"250ms"`），默认 `"250ms"`。
-  - `signal`：可选 `AbortSignal`，取消时立即中止当前等待或采集并抛出 `signal.reason`（默认 `AbortError`），不再发起新一轮。
+**在轮询外执行点击、滑动、输入和提交。** 回调可能运行多次，把点击写在回调里可能导致重复提交。等待超时或取消不会撤销已发出的命令，结果未知时禁止自动重放。
 
-每次成功返回的全局采集都会推进同一会话的差异基线（传入 `ref` 做局部子树等待时保留原基线）。旧快照的值不会随页面刷新改变。
+回调返回 `undefined`、`null`、`false` 或 `[]` 时继续轮询，其他结果原样返回。节点仍可用 `.find()` 和 `.closest()`。回调抛错、Promise 被拒绝或采集失败时，等待立即结束并抛出错误。到期仍未满足条件时抛出 `TIMEOUT`。
 
-已持锁并选定 Android Demo 计数器页面时，先采集旧快照并点击一次，再用 `waitFor` 等待计数更新：
+`options` 可传 `device`、`app`、`lock`、`ref` 和以下选项。
+
+- `timeout` 限定总时长，默认继承 `run --timeout`，单轮采集最多使用剩余时间。
+- `interval` 指定两轮之间的间隔，默认 `"250ms"`。
+- `signal` 接受 `AbortSignal`。取消时立即中止等待或采集，抛出 `signal.reason`（默认 `AbortError`），不再发起新一轮。
+
+每次成功的全局采集都会更新同一会话的差异基线，传 `ref` 等待局部子树则保留原基线。旧快照的值不会随页面刷新改变。
+
+在 Android Demo 计数器页面持锁后，先采集旧快照并点击一次，再用 `waitFor` 等待计数更新。
 
 ```sh
 mobileuse run <<'TS'
@@ -202,7 +205,7 @@ return { before: beforeText, after: updated.text, ref: updated.ref }
 TS
 ```
 
-同一组件内等待多个条件成立，或等待加载节点消失：
+可以在同一组件内等待多个条件成立，也可以等待加载节点消失。
 
 ```sh
 mobileuse run <<'TS'
@@ -217,7 +220,7 @@ return cards.map(card => card.ref)
 TS
 ```
 
-结合应用内只读求值等待业务状态就绪：
+也可以结合应用内只读求值等待业务状态就绪。
 
 ```sh
 mobileuse run <<'TS'
@@ -234,11 +237,9 @@ return await mobileuse.waitFor(async s => {
 TS
 ```
 
-`waitFor` 的回调会重复执行，应只在回调内做只读观察。点击、滑动、输入、提交等有副作用的命令应放在 `waitFor` 之外显式编排；等待超时或取消不会撤销已发出的命令，也禁止在结果未知时自动重放。
-
 ## 实时查询与源码定位
 
-`mobileuse.find({ text, className, testId, exact })` 每次采集完整界面，返回 `matches`、`snapshotId` 和 `snapshotPath`。前三个条件至少提供一个，多个条件须同时满足。`exact` 只影响文本匹配。未命中时 `matches` 为空数组。匹配规则和可见性见 [find](find.md)。
+`mobileuse.find({ text, className, testId, exact })` 每次重新采集完整界面，筛选条件与返回字段见 [find](find.md)。
 
 已持锁并选定前台应用时，以下示例在 Android Demo 计数器页面查找递增按钮。只有唯一匹配时才定位源码。
 
@@ -251,7 +252,7 @@ return await mobileuse.locate(button.ref)
 TS
 ```
 
-`mobileuse.locate(ref, { device, app, lock })` 的第二个参数可省略。它复核原节点，返回 `ref` 和 `location`，不发布新快照。`location.kind` 为 `unavailable` 时查看 `reason`，其他来源见 [locate](locate.md)。
+`mobileuse.locate(ref, { device, app, lock })` 的第二个参数可省略。`location.kind` 为 `unavailable` 时查看 `reason`，其他来源见 [locate](locate.md)。
 
 ## 跨设备查询
 
@@ -270,7 +271,7 @@ TS
 
 ## 应用内求值
 
-TypeScript 在开发机上运行。`mobileuse.eval({ code })` 将 Kotlin、Swift 或 Dart 片段发给目标应用，也可以用 `file` 代替 `code`，相对路径从当前工作目录解析。用 `target` 传入普通 CLI 或脚本取得的 `@ref` 或对象句柄。可指定 `device`、`app`、`lock`、`timeout`、`runtime`、`thread` 和 `library`，选择规则见 [eval](eval.md#选择运行时)。
+`mobileuse.eval({ code })` 将 Kotlin、Swift 或 Dart 片段发给目标应用，也可以用 `file` 代替 `code`，相对路径从当前工作目录解析。用 `target` 传入普通 CLI 或脚本取得的 `@ref` 或对象句柄。可指定 `device`、`app`、`lock`、`timeout`、`runtime`、`thread` 和 `library`，选择规则见 [eval](eval.md#选择运行时)。
 
 外层 `await mobileuse.eval(...)` 等待命令回执。应用内的异步调用遵循[片段的等待规则](eval.md#等待异步结果)。在 Flutter Demo 的 eval 页面持锁并选定应用后，以下脚本先等待 Dart 的 Future 返回对象，再通过句柄读取计数。仅在初值为 7 时增加 5，最后一次读取应得到 12。
 
@@ -285,4 +286,4 @@ return { before, after: await read() }
 TS
 ```
 
-捕获异常后检查 `error.data.execution`。未捕获时还可从 `error.data.commands` 查看此前各次求值的状态、成功时的线程和绑定目标。`not_started` 时按错误码修正参数、代码或绑定。`failed` 时异常之前的写入可能保留，`unknown` 时请求已写出且缺少确定回执。后两种情况都先用只读表达式或界面核对业务值，避免重复写入。句柄失效时重新获取对象并检查身份，保留目标绑定。
+捕获异常后按 [`error.data.execution`](eval.md#失败与取消)判断执行状态。未捕获时还可从 `error.data.commands` 查看各次求值状态、成功时的线程与绑定目标。`failed` 或 `unknown` 时写入可能已生效，先用只读表达式或界面核对业务值，避免重复写入。句柄失效时重新获取并核对对象身份。

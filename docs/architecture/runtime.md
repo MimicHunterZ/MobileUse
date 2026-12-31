@@ -21,26 +21,20 @@
 
 ### Flutter
 
-Android 和 iOS 模拟器共用 [Flutter Debug 插件](../../sdk/flutter/README.md)。启用 Widget 创建追踪后，`kind: flutter` 按 Element 层级由内向外列出目标自身和所有具有创建位置的本地祖先。每项保留 Flutter 报告的文件 URI、列号 `column`、本地创建标记 `local` 以及与目标相隔的层数 `depth`。只有 `depth: 0` 表示目标自身。目标的位置缺失时可以直接从祖先开始，重复调用保留各自的层数。
+[Flutter Debug 插件](../../sdk/flutter/README.md)启用 Widget 创建追踪后，按 Element 层级由内向外收集目标自身和有创建位置的本地祖先。目标位置缺失时可从祖先开始，重复调用保留各自的层数。未开启追踪或没有可用位置时返回 `unavailable`。
 
-例如查询按钮内的 `InkWell` 可以同时获得框架创建该节点的位置、外层按钮和商品卡片的应用调用位置。查询嵌入的原生子控件时使用其平台的定位规则。未开启创建追踪或没有可用位置时返回 `unavailable`。
+例如查询按钮内的 `InkWell` 可以同时取得框架创建该节点的位置、外层按钮和商品卡片的应用调用位置。嵌入的原生子控件按所属平台取证。
 
 ### iOS 模拟器
 
-按[接入说明](../../sdk/ios/README.md#源码定位)选择需要的位置来源。
+[定位配置](../../sdk/ios/README.md#源码定位)决定有哪些证据可用。SwiftUI 取最近的带标记调用，框架内部节点可能继承外层调用。Storyboard 和 XIB 指向资源声明，同一声明可实例化多次。
 
-| `location.kind` | 证据与含义 |
-|---|---|
-| `swiftUI` | `calls` 包含最近一次带标记的 SwiftUI 调用。文件名相对于打标时的源码根，`column` 为 UTF-8 字节列。框架内部节点可能继承外层调用，循环创建的多个实例也可共享同一行 |
-| `interfaceBuilder` | `sourcePath` 为原始 Storyboard 或 XIB 的相对路径，`line` 为开标签起始行，`objectId` 为文档内对象 ID。同一个 XIB 的多次实例化指向同一声明 |
-| `uiKit` | `calls` 按从内到外的顺序列出创建时可解析的应用调用帧，每帧包含构建时路径、行号和符号。可能包含工厂、框架和初始化调用。组件复用后仍指向首次构造，属性写入另行追踪 |
-
-UIKit 按原对象查询自身证据，外层 SwiftUI 声明需要对应的 SwiftUI 引用。
+UIKit 查询原对象首次构造时的应用栈帧，复用后仍会指向原构造位置。属性写入需要另行追踪，查外层 SwiftUI 声明需使用外层引用。
 
 ### Android
 
-- **Compose**：在 Debug 宿主按 Compose 版本添加 `debugImplementation("androidx.compose.ui:ui-tooling-data:<版本>")` 并重新启动。SDK 在首次组合前启用检查信息。查询时在宿主的检查表中找同一布局对象，从内向外收集有编译位置的具名调用。优先显示包哈希匹配宿主应用或 Activity 包的候选，其他库与业务包仍会列出。返回文件名、包哈希、行与源码偏移，指的是**调用处**。多个节点可能源自同一行。APK 的编译位置未经本机源码或构建变体验证。
-- **XML 源码**：安装使用 [Debug 构建插件](../../sdk/android/README.md#debug-xml-源码位置) 构建的 App 时，SDK 优先读取 View 的有效来源标记，API 24 起可用。返回 APK 资源名、拥有者（宿主 Gradle 模块或 AAR 坐标）、相对于该拥有者的 XML 路径，以及开标签的原始行。独立生成布局指向生成后的 XML。
+- **Compose** 在宿主[接入检查依赖](../../sdk/android/README.md#compose)后，由 SDK 在首次组合前启用检查信息。查询时匹配同一布局对象，从内向外收集具名调用，优先显示包哈希匹配宿主应用或 Activity 包的候选。多个节点可来自同一调用行，APK 记录的编译位置仍需对照本机源码和构建变体。
+- **XML 源码** 使用 [Debug 构建插件](../../sdk/android/README.md#debug-xml-源码位置)打标后，API 24 起可优先读取 View 的有效来源标记。独立生成布局指向生成后的 XML。
 - **XML 系统反查**：没有可信标记时，Android 10 / API 29 起查 View 的膨胀布局。当前资源配置可解析时附 APK 路径。仅当 ID 在该布局有唯一合适的控件声明时才附候选行。业务标签 `<tag>` 的键不参与控件匹配。包内编译行号可能与源码开标签不同，缺少 AAR 归属。API 24–28 在无可信标记时返回不可用。
 - 动态创建且没有 XML 来源的 View、没有采集表的 Compose 或不支持的节点返回 `kind: unavailable` 并说明原因。不要求开启系统无障碍或连接源码调试器。
 
@@ -58,15 +52,13 @@ AAPT2 链接时附加 Debug overlay。宿主实际已有其他链接参数时传
 
 每次安装独立暂存，按[固定清单](../../packages/mobileuse-daemon/src/eval/kotlin-jars.ts)逐一核对所有 JAR 的字节数和 SHA-256，全部通过后在同版本发布锁内复查并重命名。不同版本并存。守护进程按自己的主目录和指定版本逐次校验，缺件或损坏时在发送前失败，不下载、不搜索系统 Kotlin。仅补装文件不需要重启。
 
-[片段编译](../../packages/mobileuse-daemon/src/eval/kotlin.ts)用 Kotlin/JVM 2.0.21 和编译器自身依赖启动编译器。片段语言与 API 为 2.0，JVM 目标 17，编译类路径只含 `android.jar` 与 stdlib 2.0.0。求值编译器按 [ADR 0026](../adr/0026-android-kotlin-toolchain.md) 独立管理，不随 [SDK 构建插件升级](../adr/0027-flutter-android-aar.md)或宿主 KGP 改变。
-
-Android SDK 依次按 `ANDROID_HOME`、`ANDROID_SDK_ROOT`、系统默认目录定位，平台和 Build Tools 各自选含目标 JAR 的最高数字版本。D8 用同一份标准库作类路径，以 API 24 为下限，只转换片段与辅助代码。访问业务类型需反射，见 [ADR 0016](../adr/0016-android-eval-platform-classpath.md)。
+[Kotlin 片段编译](../../packages/mobileuse-daemon/src/eval/kotlin.ts)按 [ADR 0026](../adr/0026-android-kotlin-toolchain.md) 独立选择工具链，不随 [SDK 构建插件](../adr/0027-flutter-android-aar.md)或宿主 KGP 升级。片段只依赖[本机 Android 平台和指定标准库](../../packages/mobileuse-daemon/src/eval/toolchain.ts)。D8 用同一份标准库作类路径，只转换片段与辅助代码。业务类型通过[反射](../adr/0016-android-eval-platform-classpath.md)访问。
 
 [EvalModule](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/EvalModule.kt) 在可调试进程内为每次执行创建独立的类加载器，父加载器来自应用。API 24–25 通过应用私有缓存加载 DEX；API 26 支持单个内存 DEX 缓冲区，多个内存 DEX 缓冲区需 API 27+。节点在主线程解析，切换到工作线程执行时，界面可能已变化。
 
-[片段工厂](../../packages/mobileuse-daemon/src/eval/kotlin.ts)返回 `suspend () -> Any?`，内部以同包独立文件 `EvalHelpers.kt` 中的 `EvalScope(app, self)` 作为接收者（隔离用户 `import` 别名），提供 `clazz`、`prop`、`setProp`、`call`、`callStatic`、`callSuspend`、`inspect`、`methods`、`onMain` 与 `onWorker` 等内置辅助函数。SDK 在原请求协程内调用工厂：主线程模式在复核节点后直接进入片段，挂起期间让出主线程；`callSuspend` 将当前 `Continuation` 作为反射调用的末尾参数；`onMain` 与 `onWorker` 通过 `suspendCoroutine` 在主线程 `Handler` 与短生命周期 daemon 线程间切换，不持有常驻线程池以避免泄漏每次求值创建的类加载器。请求取消会传给可取消的挂起点。
+[辅助函数](../../packages/mobileuse-daemon/src/eval/kotlin-helpers.ts)以独立文件提供 `EvalScope(app, self)`，避免用户 `import` 别名影响辅助代码。SDK 在原请求协程中执行片段。主线程模式在复核节点后直接进入片段，挂起时让出主线程，取消可传到支持取消的挂起点。`callSuspend` 向反射调用传递当前续体。跨线程操作使用主线程 `Handler` 与短生命周期工作线程，避免常驻线程池持有本次类加载器。
 
-错误诊断按职责分界：[EvalModule](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/EvalModule.kt) 在执行失败时递归解包 `InvocationTargetException`、过滤内部反射与辅助栈帧并保留业务帧和原始 `Snippet.kt` 行号；`mobileuse-daemon` 在[片段编译](../../packages/mobileuse-daemon/src/eval/kotlin.ts)时生成唯一 `LineMap`，统一将编译错误（`COMPILE_ERROR`）与运行期堆栈（`EVAL_FAILED`）中的 `Snippet.kt` 行号映射回用户源码（或 `--file` 文件名），并对非平台包引用错误附带平台类路径提示。
+执行失败时，SDK 解包反射异常，过滤内部辅助栈帧，保留业务帧和 `Snippet.kt` 行号。守护进程用编译时的同一份 `LineMap` 将编译错误和运行期堆栈映回用户源码，遇到非平台包引用错误时提示类路径范围。
 
 **iOS 模拟器原生。** 以下以绑定目标的求值为例。调试器附着后会暂停应用，SDK 此时无法正常响应 RPC。[短调试会话](../../packages/mobileuse-daemon/src/eval/ios.ts)将需要 SDK 配合的步骤安排在附着前后。
 

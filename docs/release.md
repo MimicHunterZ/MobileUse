@@ -28,7 +28,7 @@ pnpm run version:set "$version"
 git diff --stat
 ```
 
-`version:set` 同步 `VERSION`、组件版本、README 和三端接入示例，并重新生成 Agent Skill。Android SDK、Flutter Android 插件、XML Locate 插件和 Gradle Marker 构建时读取 `VERSION`。协议版本独立维护。手动修改 `VERSION` 后用 `pnpm run version:sync` 同步。
+手动修改 `VERSION` 后用 `pnpm run version:sync` [同步发布版本](../scripts/version.ts)。协议版本独立维护。
 
 根据上次发布以来的改动，在 [CHANGELOG.md](../CHANGELOG.md) 顶部添加唯一的版本章节，例如 `## [0.1.3] - YYYY-MM-DD`，填写实际日期、用户可见变化及必要的迁移步骤。以下 `notes` 命令输出的正文会直接用于 GitHub Release。
 
@@ -99,16 +99,7 @@ run_id=$(gh run list -w release.yml --event push --branch "$tag" --commit "$sha"
 test -n "$run_id" && gh run watch "$run_id" --exit-status
 ```
 
-[工作流](../.github/workflows/release.yml) 依次执行以下作业。全部成功后再报告发布完成。
-
-| 作业 | 成功条件 |
-|---|---|
-| `candidate` | 提交属于 `main`，标签与 `VERSION` 一致。通过检查、npm 离线安装验证，生成包含 npm 包、Maven 文件和清单的 `candidate` artifact。 |
-| `central` | 核对清单摘要、远端标签及注册表，签名上传并逐字节复验[发布清单](../sdk/android/central/bundle.py)中的 Android 模块、XML Locate 插件和 Marker。 |
-| `npm` | 复核 Central 产物，通过 OIDC 发布并核对 tarball、SHA-512 和 dist-tag。正式版指向 `latest`，预发布指向 `beta` 或 `rc`。 |
-| `release` | 用 CHANGELOG 正文创建 GitHub Release，beta 和 rc 标为预发布。 |
-
-**Flutter Android 发布边界。** [发布清单](../sdk/android/central/bundle.py)覆盖六个 SDK 模块（含 `mobileuse-flutter`）、XML Locate 插件和 Marker，共 36 个 Maven 主文件。Git 标签可能先于 Maven 产物可见。等到同版产物与候选逐字节一致并完成后续作业，再宣布可用。缺包时按[失败恢复](#失败恢复)处理。
+等待[发布工作流](../.github/workflows/release.yml)的候选包、Maven Central、npm 和 GitHub Release 作业全部成功。Git 标签可能先于 Flutter Android 所需的 Maven 产物可见。确认 [Android 发布清单](../sdk/android/central/bundle.py)中的远端文件与候选包逐字节一致后再通知用户。缺包时按[失败恢复](#失败恢复)处理。
 
 ```bash
 gh run view "$run_id" --json headSha,conclusion,url
@@ -116,14 +107,14 @@ gh release view "$tag" --json tagName,isDraft,isPrerelease,url
 npm view "@mimichunterz/mobileuse@$version" version bin dist-tags --registry=https://registry.npmjs.org/
 ```
 
-核对提交、版本、`mobileuse` 命令和发布类型，交付 Release 及工作流链接。
+核对提交、版本、`mobileuse` 命令和发布类型。正式版的 dist-tag 应为 `latest`，预发布版为 `beta` 或 `rc`。交付 Release 及工作流链接。
 
 ## 失败恢复
 
 先用 `gh run view "$run_id" --log-failed` 定位失败步骤。保留原标签、运行和候选包，禁止强推、移动标签或用另一份构建覆盖同版。
 
-- **npm 已接受但暂不可见**。发布脚本约每 15 秒查询一次，最多 40 次。若仍超时，用上面的 `npm view` 等待版本和 dist-tag 可见，再重跑失败作业。若报 `ENEEDAUTH`，核对下方 Trusted Publisher 设置。
-- **Central 发布未完成**。脚本约每分钟复验一次，最多 20 次。若已有 `central-upload-v<VERSION>` 上传记录、上传响应丢失或文件只公开了一部分，用日志中的 deployment ID 到 [Central Portal](https://central.sonatype.com/) 核实。处理中继续等待。只有确认失败且无在途请求后，才可归档并移除对应上传记录。记录过期也不能证明从未上传。
+- **npm 已接受但暂不可见**。[发布脚本](../scripts/release.py)查询超时后，用上面的 `npm view` 等待版本和 dist-tag 可见，再重跑失败作业。若报 `ENEEDAUTH`，核对下方 Trusted Publisher 设置。
+- **Central 发布未完成**。若已有 `central-upload-v<VERSION>` 上传记录、上传响应丢失或文件只公开了一部分，用日志中的 deployment ID 到 [Central Portal](https://central.sonatype.com/) 核实。处理中继续等待。只有确认失败且无在途请求后，才可归档并移除对应上传记录。记录过期后仍需核实上传状态。
 - **渠道内容冲突**。停止发布并报告差异。需要改代码或替换已公开产物时使用新版本。
 
 确认可以恢复后执行 `gh run rerun "$run_id" --failed`，再用 `gh run watch "$run_id" --exit-status` 跟踪。已公开且与候选一致的产物会跳过。

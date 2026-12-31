@@ -2,8 +2,6 @@
 
 [版本验收 #28](https://github.com/MimicHunterZ/MobileUse/issues/28) 在 `codex/ios-readonly-snapshot-12` 的 `0770f8e` 上增加验收计时。两台模拟器共 44 次无引用的 `tree` 均返回完整快照。万行懒加载列表的主线程重复采集中位耗时均超过 60 Hz 的单帧间隔（约 16.7 ms），连续刷新可能打断渲染。
 
-按[现行查询规则](../../.agents/skills/mobileuse/references/tree.md#选择查询范围)，`tree`、`find` 和 `tree @ref` 每次都会完整采集。只需复查同一时刻的数据时，直接读取该次结果的 `snapshotPath`，避免重复采集。
-
 环境为 Apple M5、macOS 26.5、Xcode 26.6（17F113）、iOS SDK 26.5、Swift 6.3.3、Python 3.15、Node.js 24.21.0、pnpm 12.11.2、JDK 21。下方原交付数据来自 `b546f382` 的 [iOS 16.0 和 26.5 测量记录](https://github.com/MimicHunterZ/MobileUse/blob/9cdcc70ef174e1e0aff2e9d641c40055420e9cbb/docs/research/ios-performance.md#L7)。两种机型、模拟器调度和系统缓存都会影响耗时。数据用于同一示例回归，不设性能门槛。
 
 ## 统一动作和页面摘要复测
@@ -71,30 +69,4 @@
 | Android API 37 | `MobileUse_API37` 只读无快照实例，协议测试与 Debug 构建通过，默认 View 和 Compose 设备测试 21/21 |
 | 工作区 | `pnpm run check` 通过，Kotlin 和 Swift 协议生成一致，TypeScript 构建、类型检查与 40 项测试通过。Biome 报告本地 6 份 HTML 超过配置的 1 MiB，未对这些文件执行静态检查 |
 
-从仓库根目录执行以下命令。模拟器运行步骤见 [iOS SDK 开发验收](ios-validation.md)，依次执行双版本快照、设备隔离、生命周期和[性能脚本](ios-validation.md#性能与交付验收)。Android 测试选择已启动的 API 37 模拟器，设备隔离步骤复用安装好的 Debug demo。
-
-```sh
-pnpm run check
-swift build
-swift test
-sim=$(xcrun --sdk iphonesimulator --show-sdk-path)
-dev=$(xcrun --sdk iphoneos --show-sdk-path)
-swift build --triple arm64-apple-ios15.0-simulator --sdk "$sim" --scratch-path .build/lsp-ios -Xcc -isysroot -Xcc "$sim"
-swift build --triple arm64-apple-ios15.0 --sdk "$dev" --scratch-path .build/device-ios -Xcc -isysroot -Xcc "$dev"
-for root in .build/lsp-ios .build/device-ios; do
-  for object in "$root"/debug/MobileUse*.build/*.o; do xcrun vtool -show-build "$object"; done
-done
-(cd sdk/android && ./gradlew :mobileuse-protocol:test :mobileuse-core:assembleDebug :mobileuse-sdk:assembleDebug :demo-app:assembleDebug)
-```
-
-本机另用 `lsp-diagnostics` 检查变更的 Swift 文件。先按上节构建模拟器依赖，再编译包含计时代码的独立宿主，最后运行诊断。
-
-```sh
-target=arm64-apple-ios15.0-simulator
-(cd demos/ios && LINK_MOBILEUSE=1 swift build --triple "$target" --sdk "$sim" --scratch-path .build/lsp-ios \
-  -Xcc -isysroot -Xcc "$sim" -Xswiftc -DPERFORMANCE -Xswiftc -DMOBILEUSE_PERFORMANCE \
-  -Xswiftc -Xclang-linker -Xswiftc "-isysroot$sim")
-LINK_MOBILEUSE=1 python3 ~/home/.agents/skills/lsp-diagnostics/lspcheck.py --ios-target "$target" \
-  sdk/ios/Sources/MobileUseCore/SimulatorSession.swift sdk/ios/Sources/MobileUseUIKit/UIKitSnapshot.swift \
-  demos/ios/Sources/Host/Host.swift demos/ios/Sources/Host/Performance.swift
-```
+当时的[构建、部署版本检查与 Swift 诊断命令](https://github.com/MimicHunterZ/MobileUse/blob/e94261608eeabb144234fe73898137334dfd35b0/docs/research/ios-performance.md#L59-L86)对应交付提交 `e9426160`。模拟器依次运行双版本快照、设备隔离、生命周期和[性能验收](ios-validation.md#性能与交付验收)。隔离实验复用 API 37 模拟器上已安装的 Debug 示例。

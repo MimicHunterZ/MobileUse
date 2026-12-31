@@ -93,9 +93,7 @@
 
 ## 复验方法
 
-[本地 Maven 产物与宿主矩阵](../development.md#flutter-android-本地-maven-产物)说明如何运行桥接单测和构建对照。发布模块使用固定的最低版本 embedding，无需传入开发机的引擎版本。
-
-用 [Flutter Demo](../../demos/flutter/build.sh) 构建对照宿主。以下命令适用于 Flutter 3.47.6，`stress` 在新生成的宿主中选用外置 KGP 2.5.0 和 stdlib 2.0.0。3.35.0 用 `minimum`，3.47.6 模板默认 KGP 用 `current`，3.50.3 内置 Kotlin 用 `builtin`。省略 `MOBILEUSE_FLUTTER_ANDROID_HOST` 保留模板默认工具链。
+桥接单测和宿主矩阵见[本地 Maven 产物](../development.md#flutter-android-本地-maven-产物)。复现 Flutter 3.47.6 的压力组时，用[宿主配置](../../scripts/flutter-android-host.sh)中的 `stress` 构建 [Demo](../../demos/flutter/build.sh)。
 
 ```bash
 MOBILEUSE_FLUTTER_ANDROID_HOST=stress bash demos/flutter/build.sh

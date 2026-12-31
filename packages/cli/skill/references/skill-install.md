@@ -1,6 +1,6 @@
 ## 使用场景与示例
 
-升级 CLI 后重新安装随包手册，默认写入 `~/.agents/skills/mobileuse`。只想供当前项目使用时，指定项目的 Skill 父目录。
+升级 CLI 后重新安装随包手册。仅供当前项目使用时选第二条命令。
 
 ```bash
 mobileuse skill install

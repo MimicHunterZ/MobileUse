@@ -1,6 +1,6 @@
 ## 查询已有日志
 
-先按[设备锁](../SKILL.md#设备锁)取得锁。无须先运行 `apps`。用 `--app` 指定包名或 Bundle ID。进程号单独传给 `--pid`。已有 `MOBILEUSE_APP` 时可沿用 `apps` 返回的单个 `target`，设备须与锁一致，显式 `--pid` 优先。启动采集请使用不带 PID 的应用标识。
+取得[设备锁](../SKILL.md#设备锁)后可直接查日志，无需先运行 `apps`。已有 `MOBILEUSE_APP` 时可沿用 `apps` 返回的单个 `target`，设备须与锁一致，显式 `--pid` 优先。启动采集用不带 PID 的应用标识。
 
 ```sh
 mobileuse logs --app com.example.shop --since 5m --tag Login --tag Auth --level warn
@@ -10,7 +10,7 @@ mobileuse logs --since 5m --timeout 60s > logs.jsonl
 
 系统可能已淘汰历史。Android 用 Logcat 中的 UID 和安装信息识别应用，已退出进程可能只有包名。iOS 模拟器按系统记录的进程身份识别第三方应用。只要身份记录仍在，应用卸载或改名重装后仍可用原 Bundle ID 查询历史。缺少身份时去掉 `--app`，按 PID 或正文查询。系统未保存的 Debug 消息和普通打印无法事后补回。
 
-iOS 上仅指定 `--app` 时需要扫描系统保留的应用日志。较大的归档可能超过默认的 10s 期限。优先用 `--since` 限定时间范围，已知进程号时加上 `--pid`。需要完整历史时可显式延长期限，例如 `mobileuse logs --app com.example.shop --timeout 90s`。
+iOS 上只按 `--app` 扫描大归档可能超时。优先用 `--since` 限定时间范围，已知进程号时加上 `--pid`。需要完整历史时可延长期限，例如 `mobileuse logs --app com.example.shop --timeout 90s`。
 
 ## 实时监听
 
@@ -32,7 +32,7 @@ mobileuse logs --app com.example.shop --launch --follow --timeout 30s
 
 监听就绪时，应用可能仍在启动。若应用已运行，去掉 `--launch` 监听后续输出。结束监听保留应用进程。查询启动崩溃时可按 `--tag AndroidRuntime` 查看堆栈。
 
-iOS 模拟器在同一条 JSONL 流里通过 `source` 区分 `oslog`、`stdout`、`stderr`。Swift `print` 和可用的 Dart 标准流按行返回。应用 stderr 也写入 JSONL，CLI 自身的就绪和错误信息单独写到 stderr。标准流通常没有线程、标签或日志级别，指定这些筛选项会排除标准流。可用 `--text` 跨来源查找。指定 `--since` 时仍可读取本次启动的标准流，`receivedAt` 仅表示开发机接收时间。
+iOS 模拟器将统一日志、Swift `print` 和可用的 Dart 标准流写入同一条 JSONL 流，用 `source` 区分。应用的 stderr 也在其中，CLI 的就绪和错误信息单独写到 stderr。标准流通常缺少线程、标签或日志级别，指定这些筛选项会排除标准流。跨来源查找用 `--text`。
 
 从主屏幕或其他工具启动时，标准流沿用原有去向。普通查询或后开监听只能看到平台仍提供的记录。需要普通打印时，等应用退出后再使用 `--launch --follow` 复现。
 

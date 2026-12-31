@@ -41,6 +41,6 @@
 
 ## 正式实现的跨边界约束
 
-- **三段式时序与心跳暂停**：进程被 LLDB 挂起期间无法响应 TCP 请求，也无法回复心跳 `pong`。`mobileuse-daemon` 须在附着前通过 SDK RPC 完成目标校验与强引用钉住，附着前暂停该连接的心跳超时计时，在 `finally` 完成 `detach` 后再恢复心跳并通知 SDK 释放钉住引用。
-- **前台检查**：受 iOS 后台进程内核冻结限制，iOS `eval` 在发起前须核对 `app.foreground === true`，后台状态直接返回 `APP_NOT_FOREGROUND` 与 `not_started`。
-- **栈帧选取与常驻工作线程**：空闲线程栈顶的系统 C 帧和无源行号的合成 `thunk` 帧缺少宿主 Swift 模块导入上下文。主线程优先选取非 SDK 的 `.swift` 源码帧或宿主 `.app/` 内的 `$main` 帧；SDK 内部常驻一个休眠的 Swift 工作线程（采用信号中断安全的睡眠循环，避免 `ptrace` 寄存器恢复触发 `CFRunLoop` Mach 端口陷阱），为 `--thread worker` 提供稳定的 Swift 编译单元栈帧。
+LLDB 挂起应用期间，SDK 无法处理 RPC 或回复心跳。前后台切换、引用释放和调试器分离的顺序见[运行时与资源释放](../architecture/runtime.md#运行时与资源释放)。
+
+空闲线程栈顶的系统 C 帧和无源行号的合成 `thunk` 帧缺少宿主 Swift 模块上下文。为给 `--thread worker` 提供稳定的 Swift 栈帧，[工作线程](../../sdk/ios/Sources/MobileUseTransport/MobileUseEvalBridge.swift)改用可中断的睡眠循环，避免 `ptrace` 恢复寄存器时触发 `CFRunLoop` 的 Mach 端口陷阱。

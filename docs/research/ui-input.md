@@ -1,6 +1,6 @@
 # 操作前选点、设备注入与命中观察
 
-> 本文按实验日期保留原型、[冻结快照定位](../adr/0013-snapshot-target-resolution.md)及设备输入的实测结果。现行 [ADR 0017](../adr/0017-session-node-references.md) 规定引用手势在发送前复核原控件并读取当前几何，操作后再采集界面。实现见[实时节点查询](../architecture/live-node-queries.md)，移动和替换实验见[会话引用接入后的 Android 实测](live-target-resolution.md#会话引用接入后的-android-实测)。
+> 本文按实验日期保留原型、[冻结快照定位](../adr/0013-snapshot-target-resolution.md)及设备输入的实测结果。现行方案见 [ADR 0017](../adr/0017-session-node-references.md) 和[实时节点查询](../architecture/live-node-queries.md)，移动和替换实验见[会话引用接入后的 Android 实测](live-target-resolution.md#会话引用接入后的-android-实测)。
 
 ## 现有快照能提供哪些几何证据
 
@@ -39,7 +39,7 @@ Android 和 Compose 已在采集时计算部分裁剪与上层覆盖，输出的
 ## 从快照重新定位
 
 - **RecyclerView**。读首行的 View 身份、稳定数据 ID 与矩形。更新数据后，首行 View 身份和 y 范围 490–622 px 不变，点击回调从 0 变为 100。滚动后该 View 绑定到 109，y 范围变成 782–914 px，点按得到 109。这类业务数据身份问题见 #55。
-- **LazyColumn**。使用默认位置键替换数据，首行语义 ID 4、布局对象标识和 y 范围 1090–1221 px 保持不变，标签和回调从 row0 换成 row100。滚动后观察到布局复用并分配新的语义 ID。已有 [ComposeNodeHandle](../../sdk/android/mobileuse-compose/src/main/kotlin/io/github/mimichunterz/mobileuse/compose/ComposeProvider.kt#L49) 的布局存活检查需要结合可核对的内容标识。
+- **LazyColumn**。使用默认位置键替换数据，首行语义 ID 4、布局对象标识和 y 范围 1090–1221 px 保持不变，标签和回调从 row0 换成 row100。滚动后观察到布局复用并分配新的语义 ID。[基线的布局存活检查](https://github.com/MimicHunterZ/MobileUse/blob/405cf7c48fda3a313fc9523d4b2659cc403ee7a7/sdk/android/mobileuse-compose/src/main/kotlin/io/github/mimichunterz/mobileuse/compose/ComposeProvider.kt#L49-L62)无法区分这种换绑。
 - **UIKit**。以按钮的弱引用和原始标识作为测试绑定。移动后重算得到 (190, 285) pt，点击仍命中原按钮。随后原对象改绑为 item-B，按旧标识查找返回过期，未向新内容发送目标点击。该用例模拟重新绑定，未覆盖 UITableView 实际回收。
 - **Flutter**。按下 row-0 后替换子树。抬起时同点重算命中 row-1，两个宿主都未触发行点击。原始按下路径仍属于旧节点。两个活跃引擎及替换后的新引擎均出现 viewId 0、首个 pointer 1、原生挂载编号 0。关联需包含引擎实例和代次，动作开始时保留节点描述。
 
@@ -62,7 +62,7 @@ iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftU
 | UIKit / SwiftUI | UIApplication 观察到按下视图，UIControl 的发出动作与示例回调可核对。同一 SwiftUI 宿主内多个按钮共享视图和识别器，抬起时 [UITouch.view](https://developer.apple.com/documentation/uikit/uitouch/view) 可为空。同时识别时页面只显示最后一次回调。纵拖后，16.0 本轮显示子视图纵拖，列表首行 y 未变。26.5 首行从 1901 移至 1377 px，回执仍显示前一次“拖动”。结果与原 XCUITest 记录有差异，输入时序和测试构建未完全对齐。 |
 | Flutter | 两端重算的 24 次按下路径都与分发路径一致，同点轻点、长按、横拖分别触发 inner.tap、inner.long、outer.drag。原生控件左侧命中挂载点 0，右侧被 Flutter 遮罩接收。Dart 路径止于挂载点，原生后代仍需宿主验证。参见 [GestureBinding 分发](https://api.flutter.dev/flutter/gestures/GestureBinding/handlePointerEvent.html) 和 [手势竞争](https://docs.flutter.dev/ui/interactivity/gestures)。 |
 
-建议常规结果只在接收者与快照节点能唯一关联时报告确定的 `hit`，候选标记 `inferred`。仅观察到宿主时不虚构内部节点。可用 `--trace` 记录按下、取消、接管、同时识别与结束。若监控不完整，要区分未知与明确未送达。
+原型曾考虑用 `--trace` 记录按下、取消、接管、同时识别与结束，只在接收者能唯一关联到快照节点时报告 `hit`，候选标为 `inferred`。仅观察到宿主时，内部接收者仍未知。现行[输入回执](../architecture/ui-input.md#输入失败回执)区分未发送和交付未知。
 
 ## iOS 后端与中断
 
@@ -74,7 +74,7 @@ iOS 两个系统各记录 7 组 UIKit 操作、14 组区域点击、8 组 SwiftU
 
 ## iOS 点击时长选择
 
-iOS 模拟器的 `tap` 以及 `doubletap` 中的每次点击都按住 50 ms。立即抬起时，窗口可以收齐按抬，SwiftUI `Toggle` 却经常没有切换。该值只用于[内置点击](../../packages/mobileuse-daemon/src/input/simulator-input.ts)，长按时长、拖动停留和自定义轨迹由调用者指定。
+立即抬起时，窗口可以收齐按抬，SwiftUI `Toggle` 却经常没有切换。[内置点击](../../packages/mobileuse-daemon/src/input/simulator-input.ts)选择 50 ms 的依据是两种传输下的开关实际变化。
 
 2026-12-30，macOS 27.3.1、Xcode 27.3、CoreSimulator 1215.3。先在 `dtuhidd` 启动前单独测试 Indigo，再用 DTUHID 点击同一开关中心。每档 20 次，窗口都收到 20 对 `began / ended`。表中为开关实际值变化次数。
 
@@ -85,7 +85,7 @@ iOS 模拟器的 `tap` 以及 `doubletap` 中的每次点击都按住 50 ms。�
 | DTUHID · iOS 18.5 | 0 | 10 | 20 |
 | DTUHID · iOS 26.5 | 5 | 8 | 20 |
 
-Indigo 在按下确认后立即抬起，随机打乱测试顺序并将点击间隔拉长至 0.8～0.9 秒，两版合计切换 9/24 次，50 ms 组为 24/24。Indigo 的 30 ms 组也全通过。选择 50 ms 依据两种传输的共同结果，系统最低时长未知。旧版宿主沿用既有时序。日常回归逐次核对开关值，仅在时序、输入路径或控件处理机制变化影响结论，或出现反例时重做时长对照。
+Indigo 在按下确认后立即抬起，随机打乱测试顺序并将点击间隔拉长至 0.8～0.9 秒，两版合计切换 9/24 次，50 ms 组为 24/24。Indigo 的 30 ms 组也全通过。系统最低时长未知。旧版宿主沿用既有时序。日常回归逐次核对开关值，仅在时序、输入路径或控件处理机制变化影响结论，或出现反例时重做时长对照。
 
 ## DTUHID 就绪与释放确认
 
@@ -121,7 +121,7 @@ Indigo 在按下确认后立即抬起，随机打乱测试顺序并将点击间�
 - 原 Remove 引用返回 `NOT_FOUND`，仍能展开原记录。再次使用原 Move 引用时点击位置右移，重采得到的回调序列为 `move remove move`，底层按钮和替代按钮均未触发。重采与重启 App 后分别核对旧引用返回 `STALE_REF`。
 - 通过 adb 转发直接连接两个版本的真实 SDK。连续两次采集得到相同局部编号，使用前一次采集 ID 定位返回 `STALE_REF`。取消定位后仍能使用当前采集，再建立另一连接抢占会话，沿用原采集 ID 定位被拒绝，重采后恢复。
 - API 26 安装接入前的旧版示例，`find` 能找到 A15 递增按钮。按引用操作返回 `UNSUPPORTED` 和 `not_sent`，重采计数仍为 0。
-- [编号回归](../../packages/mobileuse-daemon/src/snapshot/discovery-refs-find.test.ts)用构造的完整树复现 [#38](https://github.com/MimicHunterZ/MobileUse/issues/38) 的同号节点，另覆盖页面与根重号。搜索保留原行为，目标或依赖的窗口根有编号冲突时仅阻止相关点击。
+- [编号回归](https://github.com/MimicHunterZ/MobileUse/blob/f5dbaf29324d04fe503ae399b64213d87102be3e/packages/mused/src/discovery-refs-find.test.ts#L104-L129)用构造的完整树模拟 [#38](https://github.com/MimicHunterZ/MobileUse/issues/38) 的同号节点，另覆盖页面与根重号。搜索保留原行为，目标或依赖的窗口根有编号冲突时仅阻止相关点击。
 
 ## Android 遮挡与多窗口验证
 
@@ -224,7 +224,7 @@ Indigo 在按下确认后立即抬起，随机打乱测试顺序并将点击间�
 
 ### 安装后的坐标点击
 
-2026-12-17，在 Apple Silicon、macOS 26.5、Xcode 26.6、CoreSimulator 1051.55 上运行安装验收。四个工作区包经 `pnpm pack` 打包后，在临时目录离线执行 npm 安装，禁用安装脚本。安装后的 `mobileuse` 和 `mobileuse-indigo` 均可执行，后者的 Mach-O 最低部署版本为 15.6。用这份安装产物在 iOS 16.0、26.5 上通过上述双模拟器验收，包括辅助进程中断与模拟器重启后的真实触摸。macOS 15 上的运行验证由[独立 CI 作业](../../.github/workflows/ci.yml)执行，部署版本检查与实际运行结果分开记录。
+2026-12-17，在 Apple Silicon、macOS 26.5、Xcode 26.6、CoreSimulator 1051.55 上运行安装验收。四个工作区包经 `pnpm pack` 打包后，在临时目录离线执行 npm 安装，禁用安装脚本。安装后的 `mobileuse` 和 `mobileuse-indigo` 均可执行，后者的 Mach-O 最低部署版本为 15.6。用这份安装产物在 iOS 16.0、26.5 上通过上述双模拟器验收，包括辅助进程中断与模拟器重启后的真实触摸。macOS 15 的[云端运行记录](#模拟器连续点击开销)见下节。
 
 ### 模拟器连续点击开销
 
@@ -351,7 +351,7 @@ Flutter 示例在同一点依次触发轻点、长按和横拖回调，再从列
 
 ## 设备按键与快照隔离
 
-> 现行[按键命令](../../.agents/skills/mobileuse/references/key.md)在指定的应用支持采集时返回操作后的界面。应用退到后台时，[在线查询](../../.agents/skills/mobileuse/references/tree.md#引用与恢复)返回 `APP_NOT_FOREGROUND`。应用恢复前台后，同一连接可继续查询存活控件。见 [iOS 会话验收](ios-validation.md#设备隔离生命周期与-uikit-验收)。
+> 现行行为见[按键命令](../../.agents/skills/mobileuse/references/key.md)、[在线查询](../../.agents/skills/mobileuse/references/tree.md#引用与恢复)和 [iOS 会话验收](ios-validation.md#设备隔离生命周期与-uikit-验收)。
 
 以下为 2026-12-18 的历史结果，按键由 CLI 发送，用前台窗口、重新采集的文本和提交回调核对。当时 `find` 和 `tree @ref` 可读取已有快照。
 

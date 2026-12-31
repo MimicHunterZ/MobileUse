@@ -8,15 +8,15 @@
 
 ## 编号与目标
 
-`d6abfcb` 的 `RefSpace` 先检查连接和本次采集的编号范围，再按 `localId = ref - base + 1` 还原 SDK 局部编号。当时 `SnapshotStore.locateTarget` 向 `locate` 和 `eval` 提供 `generation + localId` 和提交前的有效性检查。完整采集开始后原引用整体过期，单个控件消失时仍可查阅原树。现行 [RefSpace](../../packages/mobileuse-daemon/src/snapshot/ref-space.ts) 按 SDK 会话维护双向映射。
+`d6abfcb` 的 `RefSpace` 先检查连接和本次采集的编号范围，再按 `localId = ref - base + 1` 还原 SDK 局部编号。当时 `SnapshotStore.locateTarget` 向 `locate` 和 `eval` 提供 `generation + localId` 和提交前的有效性检查。完整采集开始后原引用整体过期，单个控件消失时仍可查阅原树。
 
-[Android 注册表](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/NodeRegistry.kt) 按实例身份比较弱引用，[iOS 注册表](../../sdk/ios/Sources/MobileUseCore/NodeRegistry.swift) 用 `ObjectIdentifier` 索引并复核原对象。两端也能登记虚拟节点句柄。把地址或哈希暴露给 CLI 仍需保留会话、对象存活和挂载检查。重建和换绑时的引用规则已由 [ADR 0017](../adr/0017-session-node-references.md#引用与身份) 确定。
+[Android 注册表](../../sdk/android/mobileuse-core/src/main/kotlin/io/github/mimichunterz/mobileuse/core/NodeRegistry.kt) 按实例身份比较弱引用，[iOS 注册表](../../sdk/ios/Sources/MobileUseCore/NodeRegistry.swift) 用 `ObjectIdentifier` 索引并复核原对象。两端也能登记虚拟节点句柄。把地址或哈希暴露给 CLI 仍需保留会话、对象存活和挂载检查。
 
 | 目标 | 调研时的依据 | 当时提出的实时查询要求 |
 |---|---|---|
 | Android View、UIKit | [Android 旧实现](ui-input.md#android-view-引用点击接入验证)跟随移动、拒绝同名替换，[UIKit 原型](ui-input.md#从快照重新定位)核对弱引用与原始标识 | 核对原窗口与有效挂载，重读变换、裁剪和遮挡。原生无障碍元素和适配器虚拟子项需分别验证 |
 | Compose | [`ComposeNodeHandle`](../../sdk/android/mobileuse-compose/src/main/kotlin/io/github/mimichunterz/mobileuse/compose/ComposeProvider.kt) 弱持有宿主和布局对象，检查放置、停用和语义编号 | 重新确认当前动作归属和可触摸区域。已有 [LazyColumn 实验](ui-input.md#从快照重新定位)中，布局对象、语义编号和矩形相同，回调从第 0 项变成第 100 项 |
-| SwiftUI | [`SwiftUINodeHandle`](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIProvider.swift) 持有宿主弱引用和源码记录，注册时使用树路径 | 需要能随目标移动且在重建时失效的标记。标记作用域和嵌套节点是主要缺口 |
+| SwiftUI | [`SwiftUINodeHandle`](https://github.com/MimicHunterZ/MobileUse/blob/d6abfcb3f094c73868b8d16fcaab6cc0d3737f94/sdk/ios/Sources/MobileUseUIKit/SwiftUIProvider.swift#L821-L823) 当时按树路径注册，保存宿主弱引用和源码记录 | 需要能随目标移动且在重建时失效的标记。标记作用域和嵌套节点是主要缺口 |
 | Flutter | [现有采集](../architecture/flutter.md)按引擎返回节点和源码资料 | 在 Dart 保存原 Element 的弱引用，结合引擎、挂载、当前绘制对象及裁剪复核 |
 
 ## SwiftUI
@@ -49,7 +49,7 @@
 
 两版的 `tree @ref` 均仍返回 `snap_02`，主动完整采集后为 `snap_03`，再查旧引用返回 `STALE_REF`。实验用编号和标记关联到新位置，当时的引用手势仍使用旧坐标。
 
-手工标记组中，应用内完整 `getTree` 的第 2–6 次耗时中位数在 iOS 16.0 为 11.00 ms，在 26.5 为 15.00 ms。计时包括 SDK 遍历、挂载和遮挡处理，未含 RPC、查询标记和注入。当时建议单独测量按目标查询及重读所属宿主的成本。现行[手势定位](../architecture/live-node-queries.md)读取完整树，以保留裁剪和遮挡证据。
+手工标记组中，应用内完整 `getTree` 的第 2–6 次耗时中位数在 iOS 16.0 为 11.00 ms，在 26.5 为 15.00 ms。计时包括 SDK 遍历、挂载和遮挡处理，未含 RPC、查询标记和注入。当时建议单独测量按目标查询及重读所属宿主的成本。
 
 ## Flutter
 
@@ -61,7 +61,7 @@ Dart 端保存原 `Element` 的弱引用后，可以在操作前按原对象查�
 
 [Android](../../sdk/android/mobileuse-flutter/src/main/kotlin/io/github/mimichunterz/mobileuse/flutter/FlutterProvider.kt) 和 [iOS](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Sources/mobileuse_flutter/FlutterProvider.swift) 的 `FlutterNodeHandle` 当时已保存宿主弱引用、Dart 局部编号和源码位置表。两个平台的 `target` 都指向宿主，Dart 通道当时只处理 `snapshot`。原方案建议沿用 `SnapshotStore.locateTarget` 的 `generation + localId` 查 SDK 句柄，在请求和回包时复核原宿主、引擎、UI isolate、视图和挂载代次。Dart 端按 `generation` 隔离 `Dart 局部编号 → WeakReference<Element>`，实时查询按原表取回对象，避免按新树前序号重找。
 
-现行 [Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart#L50-L58)为存活的 `Element` 复用编号并保留弱引用。双引擎验收要求重建一个引擎后，另一引擎的引用仍可定位。对重建前的旧目标执行 `locate` 返回 `STALE_REF` 或 `NOT_HITTABLE`。
+双引擎验收要求重建一个引擎后，另一引擎的引用仍可定位。对重建前的旧目标执行 `locate` 返回 `STALE_REF` 或 `NOT_HITTABLE`。
 
 ### 离线实验
 
@@ -94,7 +94,7 @@ MobileUse `d6abfcb`，Flutter 3.47.6（`5fc346839b5`），Dart 3.13.5。临时�
 2. **所有引用手势共用一个定位入口。** 每个手势在按下前集中请求涉及的目标，拖动同时解析两端。SDK 复核身份并返回当前几何，`mobileuse-daemon` 继续[统一选点](../architecture/ui-input.md)和发送。显式坐标保持原样。实时查询无法确认原控件时建议停止发送并说明原因，禁止按旧坐标、文字或相似节点自动重试。原快照与其他目标仍可使用。
 3. **先验证可操作范围。** 以现有可点击节点为基线，优先检查无标记 SwiftUI、嵌套手势、懒加载与 Flutter 混排。比较实际命中、误点、原本可点而被拒绝的数量、每次操作耗时及减少的完整采集次数。查询完成到按下仍有时间差。当前实验支持跟踪部分控件的生命周期，涉及特定业务数据时仍需单独核对绑定。
 
-若默认接入下仍有节点无法找回，需要在增加 Debug 构建标记、缩小可操作范围与保留现行行为之间做取舍。验证完成前建议维持 [ADR 0013](../adr/0013-snapshot-target-resolution.md) 的现行行为。
+难以找回原节点时，当时权衡过增加 Debug 构建标记、缩小可操作范围和保留冻结坐标三种方案。最终取舍见 [ADR 0017](../adr/0017-session-node-references.md#代价与替代关系)。
 
 ## SwiftUI 仅链接 Debug SDK 的复验
 
@@ -140,13 +140,13 @@ MobileUse `d6abfcb`，Flutter 3.47.6（`5fc346839b5`），Dart 3.13.5。临时�
 
 ### 源码位置的覆盖范围与采集耗时
 
-**24/28 统计跨更新识别，28 个样例均未启用正式的源码打标。** 当前 [SwiftUI 源码定位](../../sdk/ios/README.md#swiftui-与-interface-builder)需在构建时为选定文件生成 VFS 副本。[工具](../../sdk/ios/locate/Sources/MarkViews/main.swift)标记 `body` 或显式 `@ViewBuilder` 内独立的构造表达式及修饰链。变量和工厂调用可能没有独立位置，子节点也可能继承外层调用。同名按钮验收核对两个按钮分别位于[第 10、13 行](../../demos/ios/Sources/Host/SwiftUISample.swift#L10-L13)。
+**24/28 统计跨更新识别，28 个样例均未启用正式的源码打标。** 变量和工厂调用可能没有独立位置，子节点也可能继承外层调用。同名按钮验收核对两个按钮分别位于[第 10、13 行](../../demos/ios/Sources/Host/SwiftUISample.swift#L10-L13)。
 
 另一个[分支切换示例](../../demos/ios/Sources/Host/Locate.swift#L12-L17)会在原位置重建同名文字。`d6abfcb` 上切换后旧引用仍返回第 14 行，重新采集才读到第 12 行。后续验证要求旧引用的 `locate`、`tree` 和 `tap` 均返回 `NOT_HITTABLE`，点击未发送。新引用定位到第 12 行。列表重排后第 1 项保留原引用，两项仍共用第 17 行。
 
 在 `d6abfcb` 上，`tree @ref` 展开已有快照，`find` 仅在缺少有效快照时采集，引用手势使用快照几何，`locate` 向 SDK 查询采集时保存的标记。
 
-按[现行查询规则](../architecture/live-node-queries.md)，`tree @ref` 和 `find` 每次都重新采集，引用手势按当前几何选点。iOS [处理 `ui.locate`](../../sdk/ios/Sources/MobileUseTransport/SimulatorSession.swift) 时复核原节点。SwiftUI 的 `resolution=snapshot` 表示使用本次复核时取得的[源码标记](../../sdk/ios/Sources/MobileUseUIKit/SwiftUIProvider.swift#L732-L746)。确认原节点但缺少标记时返回 `unavailable`。
+现行取证时机见 [iOS 源码定位](../architecture/runtime.md#ios-模拟器)。
 
 `SWIFTUI_VIEW_DEBUG` 按属性位选择记录内容。本机 `SwiftUICore.swiftinterface` 第 14615–14648 行给出位序。基线 `+load` 默认 63，[接入后的默认值](../../sdk/ios/Sources/MobileUseRuntime/MobileUseRuntime.m)为 511，保留宿主已有值。63 开启类型、值、变换、位置、尺寸、环境，511 再请求 `phase`、`layoutComputer`、`displayList`。本轮 16.0 分别有 34、1、57 条记录带这三项，26.5 为 32、34、0。绘制项编号及布局对象由实验从这些字段提取。
 

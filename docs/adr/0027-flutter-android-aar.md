@@ -12,32 +12,17 @@
 
 ## 依赖与职责
 
-Flutter App 继续通过一个 Git 开发依赖 `mobileuse_flutter` 自动注册 Dart 和原生插件。下面是 Android Debug 的直接依赖，省略第三方库。两个 AAR 是并列的 Maven 坐标，传递依赖由 Gradle 解析。
+Flutter App 只声明 `mobileuse_flutter` 这一个 Git 开发依赖。[Flutter 工具](https://github.com/flutter/flutter/blob/3.35.0/packages/flutter_tools/lib/src/platform_plugins.dart#L170-L250)需要在 `src/main` 找到与 [pubspec.yaml](../../sdk/flutter/mobileuse_flutter/pubspec.yaml) 一致的 Java 入口。Debug 变体并列引入原生 SDK 和桥接 AAR。这样纯原生宿主不必依赖 Flutter，Release 和 Profile 也无需调试产物。依赖图与服务清单见[发布产物校验](../../sdk/android/central/bundle.py)。
 
-```text
-mobileuse_flutter（Git 插件，MobileUsePlugin.java）
-├── mobileuse-sdk.aar
-│   ├── mobileuse-core.aar → mobileuse-protocol.jar
-│   └── mobileuse-transport.aar → mobileuse-core、mobileuse-protocol
-└── mobileuse-flutter.aar → mobileuse-core
-```
-
-- **Git 插件**在 `android/src/main/java` 保留与 [pubspec.yaml](../../sdk/flutter/mobileuse_flutter/pubspec.yaml) 一致的 `MobileUsePlugin`，供 [Flutter 工具发现](https://github.com/flutter/flutter/blob/3.35.0/packages/flutter_tools/lib/src/platform_plugins.dart#L170-L250)。每个入口实例只转发所属引擎的 attach 和 detach。两个坐标只用 `debugImplementation` 引入。Release 和 Profile 的入口若参与编译，使用空实现，均不引入调试 AAR。
-- **原生 SDK**通过 AndroidX Startup 完成初始化和服务装配，继续负责原生采集、会话及 Kotlin 求值。纯原生宿主不引入桥接或 Flutter 引擎。
-- **桥接 AAR**复用 [mobileuse-flutter](../../sdk/android/mobileuse-flutter/)，收纳 `MobileUseBridge`、`FlutterProvider`、通道、生成的编解码器和 `AndroidFlutterEvalService`。保留 `NodeProvider`、`FlutterEvalService` 两份 ServiceLoader 声明。按 [ADR 0020](0020-protocol-module-boundaries.md)，在 MobileUse 模块中只直接依赖 core。通过引擎注册的实际入口实例核对归属，解绑时移除处理器、清空就绪状态与活跃记录，保持[多引擎和会话语义](../architecture/flutter.md#2-引擎生命周期与通道)。
-- **引擎**以 [Flutter 3.35.0 的 embedding](https://github.com/flutter/flutter/blob/3.35.0/bin/internal/engine.version) 为编译基线，使用非传递的 `compileOnly`。宿主提供实际引擎。AAR 不打包引擎类，POM 和 Gradle Module Metadata 不发布引擎依赖。升级 Flutter 时用同一份最低版本编出的 AAR 检查各宿主的二进制引用和设备行为。
+桥接以 [Flutter 3.35.0 的 embedding](https://github.com/flutter/flutter/blob/3.35.0/bin/internal/engine.version) 为编译基线，宿主提供实际引擎。升级时用同一份最低版本编出的 AAR 检查各宿主的二进制引用和设备行为。多引擎归属与解绑见[引擎生命周期](../architecture/flutter.md#2-引擎生命周期与通道)。
 
 ## Kotlin 版本由谁决定
 
-| 范围 | 决定 |
-|---|---|
-| MobileUse 构建 | Kotlin Android、JVM 和 Compose 编译器插件同步升至 2.2.21。保留 Gradle 8.14、AGP 8.11.1、JDK 21、compileSdk 35 和 JVM 17 字节码目标。六个发布模块统一使用语言与 API 2.0、元数据 2.0.0、普通 stdlib 2.0.0 依赖 |
-| 宿主 | Android API 24+、Flutter 3.35+、Kotlin 和 stdlib 2.0.0+。宿主保留原有外置 KGP 或 AGP 内置 Kotlin，以及上游更高的要求。纯 Java 宿主无需应用 KGP |
-| Kotlin Eval | 仍按 [ADR 0026](0026-android-kotlin-toolchain.md#安装与执行) 单独安装 2.0.21 编译器及自身运行依赖。片段用语言与 API 2.0、stdlib 2.0.0 编译，运行时只使用 App 的标准库 |
+[SDK 构建](../../sdk/android/build.gradle.kts)采用 KGP 2.2.21，语言、API 和元数据保留 2.0 基线。宿主和[求值编译器](0026-android-kotlin-toolchain.md#版本与职责)各自选用兼容的工具链。
 
 2.1.20 能完成构建，但 Gradle 和 AGP 都超出其[完整支持范围](https://kotlinlang.org/docs/gradle-configure-project.html)。2.2.21 覆盖现有组合且支持语言 2.0。2.3、2.4 会提示语言 2.0 已弃用。2.5 移除了这一编译模式，仍能消费 2.0 库。SDK 目前无需 2.1 的语法，提升到 2.2 又会使 Kotlin 2.0 宿主无法读取元数据。以后在构建工具升级或确需新特性时，分别复核[编译器、元数据和标准库](../research/flutter-android-aar.md#语言与标准库的独立对照)。
 
-即使入口全用 Java，Flutter 或 AGP 仍可能为插件启用 Kotlin。插件保留显式的 `api("org.jetbrains.kotlin:kotlin-stdlib:2.0.0")`，避免隐式请求更高版本。它声明最低依赖，允许宿主解析到更高版本。移除插件对 KGP 的主动应用和版本判断、编译器选择、Kotlin 任务配置、跨目录源码与资源拼装，以及重复声明的 Startup、协程和 HiddenApiBypass 依赖。
+即使入口全用 Java，Flutter 或 AGP 仍可能为插件启用 Kotlin。[插件](../../sdk/flutter/mobileuse_flutter/android/build.gradle.kts)显式声明 stdlib 下限，防止隐式请求更高版本，同时允许宿主自行升级。
 
 ## 版本来源与失败边界
 

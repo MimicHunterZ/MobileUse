@@ -25,8 +25,18 @@
     "lineWidth": 100
   },
   "linter": {
-    "enabled": true
+    "enabled": true,
+    "rules": {
+      "style": { "noNonNullAssertion": "error" },
+      "suspicious": { "noExplicitAny": "error", "noTsIgnore": "error" }
+    }
   },
+  "overrides": [
+    {
+      "includes": ["packages/cli/src/definitions/**/*.ts"],
+      "linter": { "rules": { "nursery": { "noUnsafeTypeAssertion": "error" } } }
+    }
+  ],
   "javascript": {
     "formatter": {
       "quoteStyle": "double",
