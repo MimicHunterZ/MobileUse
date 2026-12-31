@@ -1,4 +1,5 @@
 import {
+  type EvalRuntime,
   type PageNode,
   type RawNode,
   type UiGetTreeResult,
@@ -15,8 +16,7 @@ export type GlobalRef = number & { readonly [globalRefs]: true };
 
 interface SessionRefs {
   readonly local: Map<number, GlobalRef>;
-  readonly global: Map<GlobalRef, number>;
-  readonly flutter: Set<GlobalRef>;
+  readonly global: Map<GlobalRef, { localId: number; runtime: EvalRuntime }>;
 }
 
 const maxId = UiLocateParamsSchema.properties.localId.maximum as number;
@@ -36,8 +36,8 @@ export class RefSpace {
 
   public localId(owner: object, ref: number): number {
     const session = this.sessions.get(owner);
-    const local = session?.global.get(ref as GlobalRef);
-    if (local !== undefined) return local;
+    const binding = session?.global.get(ref as GlobalRef);
+    if (binding) return binding.localId;
     if (!session || ref < this.nextRef) {
       throw new RpcProtocolError("STALE_REF", `@${ref} does not belong to this SDK session`, {
         ref: `@${ref}`,
@@ -50,20 +50,13 @@ export class RefSpace {
   }
 
   public isFlutter(owner: object, ref: number): boolean {
-    return this.sessions.get(owner)?.flutter.has(ref as GlobalRef) ?? false;
+    return this.sessions.get(owner)?.global.get(ref as GlobalRef)?.runtime === "flutter";
   }
 
   public freeze(owner: object, raw: LocalTree, targetIds: number[]) {
     const session = this.sessions.get(owner);
-    const additions = new Map<number, GlobalRef>();
-    const flutterAdditions = new Set<GlobalRef>();
-    const numbered = new Set<number>();
-    const register = (id: number) => {
-      if (numbered.has(id) && targetIds.includes(id))
-        throw new RpcProtocolError("AMBIGUOUS", "Multiple current nodes match the same reference");
-      numbered.add(id);
-      return toGlobal(id);
-    };
+    // A blocker or page root can reserve a ref without appearing as a target.
+    const pending = new Map<number, { ref: GlobalRef; runtime?: EvalRuntime }>();
     const first = this.nextRef;
     let next = first;
     if (
@@ -72,30 +65,37 @@ export class RefSpace {
     ) {
       throw new RpcProtocolError("PROTOCOL_MISMATCH", `Invalid maxLocalId: ${raw.maxLocalId}`);
     }
-    const toGlobal = (localId: number): GlobalRef => {
+    const toGlobal = (localId: number, runtime?: EvalRuntime): GlobalRef => {
       if (!Number.isSafeInteger(localId) || localId <= 0 || localId > maxId) {
         throw new RpcProtocolError("PROTOCOL_MISMATCH", `Invalid local reference: ${localId}`);
       }
-      const existing = session?.local.get(localId) ?? additions.get(localId);
-      if (existing !== undefined) return existing;
-      const ref = next++ as GlobalRef;
-      if (!Number.isSafeInteger(next))
-        throw new RpcProtocolError("PROTOCOL_MISMATCH", "Reference exceeds safe integers");
-      additions.set(localId, ref);
-      return ref;
+      let entry = pending.get(localId);
+      if (!entry) {
+        const ref = session?.local.get(localId) ?? (next++ as GlobalRef);
+        if (!Number.isSafeInteger(next))
+          throw new RpcProtocolError("PROTOCOL_MISMATCH", "Reference exceeds safe integers");
+        entry = { ref };
+        pending.set(localId, entry);
+      }
+      if (runtime) {
+        if (entry.runtime && targetIds.includes(localId))
+          throw new RpcProtocolError(
+            "AMBIGUOUS",
+            "Multiple current nodes match the same reference",
+          );
+        if (entry.runtime !== "flutter") entry.runtime = runtime;
+      }
+      return entry.ref;
     };
     const assignRefs = (node: RawNode) => {
-      const globalId = register(node.id);
-      if (node.flutter !== undefined || node.origin === "flutter") {
-        flutterAdditions.add(globalId);
-      }
-      node.id = globalId;
+      const flutter = node.flutter !== undefined || node.origin === "flutter";
+      node.id = toGlobal(node.id, flutter ? "flutter" : "native");
       if (node.visibility?.kind === "blocked") {
         node.visibility = { ...node.visibility, byId: toGlobal(node.visibility.byId) };
       }
       const { touch, occlusion } = node;
       if (touch?.blockerIds) {
-        node.touch = { ...touch, blockerIds: touch.blockerIds.map(toGlobal) };
+        node.touch = { ...touch, blockerIds: touch.blockerIds.map((id) => toGlobal(id)) };
       }
       if (occlusion) {
         node.occlusion = {
@@ -106,7 +106,7 @@ export class RefSpace {
       if (node.children?.length === 0) node.children = [];
     };
     const mapPage = (page: PageNode): PageNode => {
-      const out: PageNode = { ...page, id: register(page.id) };
+      const out: PageNode = { ...page, id: toGlobal(page.id, "native") };
       if (page.rootId !== undefined) out.rootId = toGlobal(page.rootId);
       if (page.children?.length === 0) out.children = [];
       return out;
@@ -115,7 +115,7 @@ export class RefSpace {
       ...normalizeTreeToPixels(raw, assignRefs),
       ...(raw.pages ? { pages: mapTree(raw.pages, mapPage) } : {}),
     };
-    if (targetIds.some((id) => !numbered.has(id)))
+    if (targetIds.some((id) => !pending.get(id)?.runtime))
       throw new RpcProtocolError(
         "NOT_HITTABLE",
         "Target could not be confirmed in the current tree",
@@ -125,14 +125,15 @@ export class RefSpace {
       commit: () => {
         if (first !== this.nextRef || session !== this.sessions.get(owner))
           throw new RpcProtocolError("STALE_REF", "Session changed during capture");
-        const bindings = session ?? {
-          local: new Map<number, GlobalRef>(),
-          global: new Map<GlobalRef, number>(),
-          flutter: new Set<GlobalRef>(),
-        };
-        for (const [local, ref] of additions) bindings.local.set(local, ref);
-        for (const local of numbered) bindings.global.set(toGlobal(local), local);
-        for (const ref of flutterAdditions) bindings.flutter.add(ref);
+        const bindings: SessionRefs = session ?? { local: new Map(), global: new Map() };
+        for (const [localId, { ref, runtime }] of pending) {
+          if (ref >= first) bindings.local.set(localId, ref);
+          if (!runtime) continue;
+          // A later read without Flutter metadata cannot revoke earlier evidence.
+          const current = bindings.global.get(ref);
+          if (!current) bindings.global.set(ref, { localId, runtime });
+          else if (runtime === "flutter") current.runtime = runtime;
+        }
         this.sessions.set(owner, bindings);
         this.nextRef = next;
       },
