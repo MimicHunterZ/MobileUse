@@ -98,3 +98,49 @@ it.skipIf(process.platform === "win32")(
     ]);
   },
 );
+
+it.skipIf(process.platform === "win32")(
+  "publishes an empty frame before restarting the tracker and forgets the old version",
+  async () => {
+    const { backend } = fakeAdb(`printf '%s' '${frame("7")}'`);
+    const versions = vi
+      .spyOn(backend, "runAdb")
+      .mockResolvedValueOnce({ stdout: "15", stderr: "" })
+      .mockResolvedValue({ stdout: "16", stderr: "" });
+    const publications: (string | undefined)[] = [];
+    const done = Promise.withResolvers<void>();
+    const watch = backend.watchDevices(([device]) => {
+      publications.push(device?.osVersion);
+      if (publications.length === 3) {
+        watch.close();
+        done.resolve();
+      }
+    });
+    onTestFinished(() => watch.close());
+    await done.promise;
+    expect(publications).toEqual(["15", undefined, "16"]);
+    expect(versions).toHaveBeenCalledTimes(2);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "discards in-flight and queued device frames after close",
+  async () => {
+    const { backend } = fakeAdb(`printf '%s' '${frame("7")}${frame("8")}'`);
+    const started = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<{ stdout: string; stderr: string }>();
+    const versions = vi.spyOn(backend, "runAdb").mockImplementation(() => {
+      started.resolve();
+      return reply.promise;
+    });
+    const publish = vi.fn<() => undefined>();
+    const watch = backend.watchDevices(publish);
+    onTestFinished(() => watch.close());
+    await started.promise;
+    watch.close();
+    reply.resolve({ stdout: "15", stderr: "" });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(publish).not.toHaveBeenCalled();
+    expect(versions).toHaveBeenCalledTimes(1);
+  },
+);
