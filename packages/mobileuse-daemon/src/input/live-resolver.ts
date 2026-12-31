@@ -1,7 +1,8 @@
 import type { HitPath, RawNode, TouchWindow } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import type { ConnectedApp, Registry } from "../session/registry.ts";
+import type { ConnectedApp } from "../session/registry.ts";
 import type { ResolvedNode, SnapshotEntry } from "../snapshot/snapshot-nodes.ts";
+import type { SnapshotStores } from "../snapshot/snapshot-stores.ts";
 import { walkTree } from "../tree/tree-walk.ts";
 import type {
   ResolvedTargets,
@@ -12,10 +13,10 @@ import type {
 } from "./target-resolver.ts";
 
 export class LiveResolver implements TargetResolver {
-  private readonly registry: Registry;
+  private readonly snapshots: Pick<SnapshotStores, "snapshotStore">;
 
-  constructor(registry: Registry) {
-    this.registry = registry;
+  constructor(snapshots: Pick<SnapshotStores, "snapshotStore">) {
+    this.snapshots = snapshots;
   }
 
   public async resolve(
@@ -25,7 +26,7 @@ export class LiveResolver implements TargetResolver {
     timeoutMs: number,
   ): Promise<ResolvedTargets> {
     const ids = [ref, endRef].filter((id) => id !== undefined);
-    const live = await this.registry
+    const live = await this.snapshots
       .snapshotStore(app)
       .readTargets(app.connection, ids, signal, timeoutMs);
     return {

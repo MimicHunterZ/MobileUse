@@ -4,13 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { expect, it, onTestFinished } from "vitest";
-import { AdbBackend } from "../discovery/adb-backend.ts";
+import { DeviceDirectory } from "../discovery/device-directory.ts";
 import { LockManager } from "../lock-manager.ts";
-import { AppLink } from "../session/app-link.ts";
-import { Registry } from "../session/registry.ts";
 import { bindDeviceInput } from "./input-dispatch.ts";
-import { InputRouter } from "./input-router.ts";
-import { LiveResolver } from "./live-resolver.ts";
 import { SimulatorInput } from "./simulator-input.ts";
 
 const ios = { id: "udid", platform: "ios", model: "", osVersion: "", state: "online" } as const;
@@ -37,18 +33,18 @@ function simulatorRpc(via: "indigo" | "dtuhid", scenario = "normal") {
   );
   const locks = new LockManager();
   const { lockId: lock } = locks.acquire(ios.id);
-  const registry = new Registry(dir);
-  registry.updateDevices([ios]);
-  const link = new AppLink(new AdbBackend("adb", dir), registry, { daemonVersion: "test" });
+  const devices = new DeviceDirectory(() => {});
+  devices.updateDevices([ios]);
   onTestFinished(async () => {
     await backend.close();
-    await link.stop();
     rmSync(dir, { recursive: true, force: true });
   });
   const run = bindDeviceInput(
     locks,
-    new InputRouter(registry, link, new LiveResolver(registry)),
-    registry,
+    devices,
+    async () => {
+      throw new Error("Unexpected app binding");
+    },
     undefined,
     backend,
   );

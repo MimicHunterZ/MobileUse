@@ -1,16 +1,12 @@
 import { type InputParams, type InputResult, SdkModule } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError, type RpcReplyOptions } from "@mimichunterz/mobileuse-rpc";
-import {
-  type ConnectedApp,
-  hasUiMethod,
-  type Registry,
-  requireForeground,
-} from "../session/registry.ts";
+import { type ConnectedApp, hasUiMethod, requireForeground } from "../session/registry.ts";
 import { describeChanges } from "../snapshot/changes.ts";
+import type { SnapshotStores } from "../snapshot/snapshot-stores.ts";
 import type { InputExecutionContext } from "./input-execution.ts";
 
 export async function observeInput(
-  registry: Registry,
+  snapshots: Pick<SnapshotStores, "snapshotStore">,
   app: ConnectedApp,
   { signal, remaining }: InputExecutionContext,
   reply: RpcReplyOptions,
@@ -35,7 +31,7 @@ export async function observeInput(
   try {
     signal.throwIfAborted();
     requireForeground(app);
-    const store = registry.snapshotStore(app);
+    const store = snapshots.snapshotStore(app);
     const { connection } = app;
     let result = receipt;
     await store.refresh(connection, signal, remaining(), {

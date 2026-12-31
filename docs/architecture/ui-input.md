@@ -26,7 +26,7 @@ flowchart TB
     A -.->|"操作后刷新"| SDK
 ```
 
-[InputRouter](../../packages/mobileuse-daemon/src/input/input-router.ts) 使用 [LiveResolver](../../packages/mobileuse-daemon/src/input/live-resolver.ts) 一次查询手势的全部目标，结合设备约束生成操作计划。显式坐标绕过引用解析。[调度模块](../../packages/mobileuse-daemon/src/input/input-dispatch.ts) 提交计划并组装回执，设备后端只接收量化后的动作。
+[InputRouter](../../packages/mobileuse-daemon/src/input/input-router.ts) 按设备锁确定的 ID 读取设备。只有指定应用、使用引用或编辑输入框时才调用[应用绑定](../../packages/mobileuse-daemon/src/input/app-input.ts)，先匹配唯一进程，再核对前台。含引用的手势由 [LiveResolver](../../packages/mobileuse-daemon/src/input/live-resolver.ts) 一次查询全部目标。[调度模块](../../packages/mobileuse-daemon/src/input/input-dispatch.ts) 提交计划并组装回执，设备后端只接收量化后的动作。
 
 [输入执行模块](../../packages/mobileuse-daemon/src/input/input-execution.ts) 负责设备队列、取消与发送状态。CLI 从命令开始计算截止时间。排队、发现、定位和发送共用预算，截止后只留出回传已有结果的时间。新增手势可复用定位和执行路径，后端无法执行时在提交前拒绝。
 

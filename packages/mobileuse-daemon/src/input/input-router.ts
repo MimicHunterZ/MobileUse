@@ -7,21 +7,20 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice } from "../discovery/device.ts";
-import type { AppLink } from "../session/app-link.ts";
-import { type ConnectedApp, type Registry, requireForeground } from "../session/registry.ts";
+import type { DeviceDirectory } from "../discovery/device-directory.ts";
+import type { AppBinding, BindApp } from "./app-input.ts";
 import { checkRegions, checkScreen, type InputDisplay, type InputScreen } from "./input-display.ts";
 import type { InputExecutionContext } from "./input-execution.ts";
 import { type PreparedGesture, prepareGesture } from "./input-gesture.ts";
-import type { TargetResolver } from "./target-resolver.ts";
 
 export type InputPlan = { checkBeforeSend(): void } & (
-  | { editor: EditorInput; app: ConnectedApp }
-  | { key: DeviceKey; app?: ConnectedApp }
+  | { editor: EditorInput; binding: AppBinding }
+  | { key: DeviceKey; binding: AppBinding | undefined }
   | {
       gesture: PreparedGesture;
       screen: InputScreen;
       revalidate(): Promise<void>;
-      app?: ConnectedApp;
+      binding: AppBinding | undefined;
       refs: { target?: string; endTarget?: string };
     }
 );
@@ -32,22 +31,16 @@ export interface InputRoute {
 }
 
 export class InputRouter {
-  private readonly registry: Pick<Registry, "getDevice" | "resolveApp">;
-  private readonly appLink: Pick<AppLink, "scanApps">;
-  private readonly resolver: TargetResolver;
+  private readonly devices: Pick<DeviceDirectory, "getDevice">;
+  private readonly bind: BindApp;
 
-  constructor(
-    registry: Pick<Registry, "getDevice" | "resolveApp">,
-    appLink: Pick<AppLink, "scanApps">,
-    resolver: TargetResolver,
-  ) {
-    this.registry = registry;
-    this.appLink = appLink;
-    this.resolver = resolver;
+  constructor(devices: Pick<DeviceDirectory, "getDevice">, bind: BindApp) {
+    this.devices = devices;
+    this.bind = bind;
   }
 
   public route(params: InputParams, context: InputExecutionContext): InputRoute {
-    const device = this.registry.getDevice(context.deviceId);
+    const device = this.devices.getDevice(context.deviceId);
     if (device?.state !== "online") {
       throw new RpcProtocolError("DISCONNECTED", `Device ${context.deviceId} is not online`);
     }
@@ -56,12 +49,13 @@ export class InputRouter {
 
   private async plan(
     params: InputParams,
-    { deviceId, signal, remaining }: InputExecutionContext,
+    context: InputExecutionContext,
     device: DiscoveredDevice,
     display: InputDisplay,
   ): Promise<InputPlan> {
+    const { deviceId, signal, remaining } = context;
     const checkDevice = () => {
-      const current = this.registry.getDevice(deviceId);
+      const current = this.devices.getDevice(deviceId);
       if (
         current?.state !== "online" ||
         current.platform !== device.platform ||
@@ -75,47 +69,27 @@ export class InputRouter {
       checkDevice();
       remaining();
     };
-    const { ref, endRef } = inputReferences(params);
-    const hasReference = ref !== undefined || endRef !== undefined;
-    const verify = (app: ConnectedApp | undefined) => {
+    const verify = (binding: AppBinding | undefined) => {
       checkDevice();
-      if (
-        app &&
-        (app.connection.isClosed || this.registry.resolveApp(deviceId, params.app) !== app)
-      ) {
-        throw new RpcProtocolError(
-          hasReference ? "STALE_REF" : "DISCONNECTED",
-          "App changed during input preparation",
-        );
-      }
-      if (app) requireForeground(app);
+      binding?.checkSession();
     };
     if (isEditorInput(params)) {
-      const app = await this.bind(params.app, deviceId, signal, check);
-      return { app, editor: params, checkBeforeSend: () => verify(app) };
+      const binding = await this.bind(params, undefined, context, check);
+      return { binding, editor: params, checkBeforeSend: () => verify(binding) };
     }
-    const app =
-      params.app !== undefined || hasReference
-        ? await this.bind(params.app, deviceId, signal, check)
+    const { ref, endRef } = inputReferences(params);
+    const refs =
+      ref !== undefined || endRef !== undefined
+        ? { ...(ref !== undefined && { ref }), ...(endRef !== undefined && { endRef }) }
         : undefined;
-    const checkBeforeSend = () => verify(app);
-    const targets =
-      app && hasReference
-        ? await this.resolver.resolve(
-            app,
-            {
-              ...(ref !== undefined && { ref }),
-              ...(endRef !== undefined && { endRef }),
-            },
-            signal,
-            remaining(),
-          )
-        : undefined;
+    const binding =
+      params.app !== undefined || refs ? await this.bind(params, refs, context, check) : undefined;
+    const checkBeforeSend = () => verify(binding);
     check();
-    if (params.action === "key") {
-      return { checkBeforeSend, key: params.key, ...(app && { app }) };
-    }
-    const initial = await display.screen(app, hasReference);
+    if (params.action === "key") return { binding, checkBeforeSend, key: params.key };
+    const targets = binding?.targets;
+    const screen = () => display.screen(binding?.app, refs !== undefined);
+    const initial = await screen();
     check();
     if (targets) checkScreen(targets.screen, initial);
     const gesture = prepareGesture(params, initial, targets ?? {}, display.quantize);
@@ -123,10 +97,10 @@ export class InputRouter {
     return {
       gesture,
       screen: initial,
-      ...(app && { app }),
+      binding,
       checkBeforeSend,
       async revalidate() {
-        const current = await display.screen(app, hasReference);
+        const current = await screen();
         checkScreen(initial, current);
         checkRegions(initial, current);
         checkBeforeSend();
@@ -137,18 +111,5 @@ export class InputRouter {
         ...(endRef !== undefined && { endTarget: `@${endRef}` }),
       },
     };
-  }
-
-  private async bind(
-    selector: string | undefined,
-    deviceId: string,
-    signal: AbortSignal,
-    check: () => void,
-  ) {
-    const mismatches = await this.appLink.scanApps(deviceId, signal);
-    check();
-    const app = this.registry.resolveApp(deviceId, selector, mismatches);
-    requireForeground(app);
-    return app;
   }
 }
