@@ -70,7 +70,16 @@ export async function writeLogStatus(
   }
 }
 
-function monitorLogPipe(stop: (error: NodeJS.ErrnoException) => void) {
+export async function pipeLogs(
+  execute: (consume: LogConsumer) => Promise<unknown>,
+  close: () => void,
+) {
+  let pipeError: NodeJS.ErrnoException | undefined;
+  function stop(error: NodeJS.ErrnoException) {
+    pipeError ??= error;
+    close();
+  }
+
   const check = pipeCheck();
   const terminal = terminalOutput(process.stdout);
   const output = terminal ?? process.stdout;
@@ -110,29 +119,14 @@ function monitorLogPipe(stop: (error: NodeJS.ErrnoException) => void) {
       }
     }, 250).unref();
   output.on("error", stop);
-  return {
-    consume,
-    [Symbol.dispose]() {
-      clearInterval(timer);
-      end.abort();
-      output.off("error", stop);
-      terminal?.destroy();
-    },
-  };
-}
-
-export async function pipeLogs(
-  execute: (consume: LogConsumer) => Promise<unknown>,
-  close: () => void,
-) {
-  let pipeError: NodeJS.ErrnoException | undefined;
-  using pipe = monitorLogPipe((error) => {
-    pipeError ??= error;
-    close();
-  });
   try {
-    await execute(pipe.consume);
+    await execute(consume);
   } catch (error) {
     if (pipeError?.code !== "EPIPE") throw pipeError ?? error;
+  } finally {
+    clearInterval(timer);
+    end.abort();
+    output.off("error", stop);
+    terminal?.destroy();
   }
 }
