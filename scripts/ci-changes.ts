@@ -29,7 +29,7 @@ function affected(path: string): readonly Check[] {
       "scripts/skills",
       "packages/cli/native",
     ) ||
-    /^packages\/mobileuse-daemon\/src\/eval\/(kotlin-jars|setup-android|toolchain)\.ts$/.test(
+    /^packages\/mobileuse-daemon\/src\/eval\/(binding|kotlin-jars|setup-android|toolchain)\.ts$/.test(
       path,
     ) ||
     /^scripts\/npm-(android|check|install|pack)\.ts$/.test(path) ||
