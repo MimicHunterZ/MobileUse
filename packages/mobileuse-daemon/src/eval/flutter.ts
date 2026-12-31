@@ -32,8 +32,7 @@ import {
   formatVmServiceWsUri,
   parseVmServiceUrl,
   probeVmServiceWsUri,
-  type VmInstanceRef,
-  type VmIsolate,
+  type VmObject,
   VmRpcError,
   VmServiceClient,
 } from "./flutter-vm.ts";
@@ -169,8 +168,8 @@ async function acquireExpressionCompiler(
   host: FlutterEvalHost,
   signal: AbortSignal,
 ): Promise<FrontendLease> {
-  const vm = await client.call<{ version?: string }>("getVM", {}, signal);
-  const vmVersion = vm.version ?? "";
+  const { version } = await client.call("getVM", {}, signal);
+  const vmVersion = typeof version === "string" ? version : "";
 
   let kernel: Awaited<ReturnType<typeof extractAndroidKernelBlob>>;
   if (app.hello.sdk.platform === "android") {
@@ -211,18 +210,18 @@ async function acquireExpressionCompiler(
   return host.frontendPool.acquire(sdk, kernel);
 }
 
-function checkPreparation(result: VmInstanceRef): void {
-  if (result.type === "@Error" || result.type === "Error") {
+function checkPreparation({ type, kind, message, valueAsString }: VmObject): void {
+  if (type === "@Error" || type === "Error") {
     throw new RpcProtocolError(
-      result.kind === "LanguageError" ? "COMPILE_ERROR" : "INTERNAL",
-      result.message || "Dart expression preparation failed",
+      kind === "LanguageError" ? "COMPILE_ERROR" : "INTERNAL",
+      typeof message === "string" && message ? message : "Dart expression preparation failed",
       { execution: "not_started" },
     );
   }
-  if (result.kind !== "Bool" || !["true", "false"].includes(result.valueAsString ?? "")) {
+  if (kind !== "Bool" || (valueAsString !== "true" && valueAsString !== "false")) {
     throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid Flutter eval registration");
   }
-  if (result.valueAsString === "false") {
+  if (valueAsString === "false") {
     throw new RpcProtocolError("STALE_REF", "Flutter eval pin expired or already used");
   }
 }
@@ -279,22 +278,16 @@ export async function executeFlutterEval(
     await client.connect(sessionSignal);
     await client.listenForServices(sessionSignal);
 
-    const isolate = await client.call<VmIsolate>(
-      "getIsolate",
-      { isolateId: resolved.isolateId },
-      sessionSignal,
-    );
     const bridgeCtx = await resolveBridgeContext(
       client,
-      isolate,
-      resolved.pinId,
+      resolved,
       target.kind,
       library,
       sessionSignal,
     );
 
     if (!client.hasService("compileExpression")) {
-      const rootLibUri = isolate.rootLib?.uri;
+      const rootLibUri = bridgeCtx.rootLibraryUri;
       if (!rootLibUri) {
         throw new RpcProtocolError("INTERNAL", "Target Flutter isolate has no root library");
       }
@@ -311,7 +304,7 @@ export async function executeFlutterEval(
     const { isolateId, pinId } = resolved;
     session.remaining();
     const prepared = await client
-      .call<VmInstanceRef>(
+      .call(
         "evaluate",
         {
           isolateId,

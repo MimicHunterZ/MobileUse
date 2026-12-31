@@ -122,7 +122,9 @@ export async function probeVmServiceWsUri(
   return reply.promise;
 }
 
-function isVmObject(value: unknown): value is Record<string, unknown> {
+export type VmObject = Record<string, unknown>;
+
+export function isVmObject(value: unknown): value is VmObject {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
@@ -187,7 +189,7 @@ export class VmServiceClient {
   public readonly closedSignal: AbortSignal = this.disconnected.signal;
   private compileHandler: ((params: VmCompileParams) => Promise<string>) | null = null;
   private services: Map<string, Set<string>> | undefined;
-  private readonly pending = new Map<string, PromiseWithResolvers<unknown>>();
+  private readonly pending = new Map<string, PromiseWithResolvers<VmObject>>();
   private readonly wsUrl: string;
 
   constructor(wsUrl: string) {
@@ -271,19 +273,19 @@ export class VmServiceClient {
     await opened.promise;
   }
 
-  public async call<T = Record<string, unknown>>(
+  public async call(
     method: string,
     params: Record<string, unknown>,
     signal: AbortSignal,
     onSent?: () => void,
-  ): Promise<T> {
+  ): Promise<VmObject> {
     signal.throwIfAborted();
     const ws = this.ws;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       throw new RpcProtocolError("DISCONNECTED", "Dart VM Service is not connected");
     }
     const id = String(this.nextId++);
-    const reply = pendingReply<unknown>(signal, () => this.pending.delete(id));
+    const reply = pendingReply<VmObject>(signal, () => this.pending.delete(id));
     this.pending.set(id, reply);
     try {
       ws.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
@@ -292,7 +294,7 @@ export class VmServiceClient {
       this.pending.delete(id);
       reply.reject(error);
     }
-    return (await reply.promise) as T;
+    return reply.promise;
   }
 
   public async close(): Promise<void> {
@@ -353,18 +355,17 @@ export class VmServiceClient {
     if (typeof id !== "string" || method !== undefined) return;
     const entry = this.pending.get(id);
     if (!entry) return;
-    let failure: VmRpcError | undefined;
     if ("error" in msg) {
       if ("result" in msg || !isVmObject(error)) return;
       const { code, message, data } = error;
       if (typeof code !== "number" || !Number.isSafeInteger(code) || typeof message !== "string")
         return;
-      failure = new VmRpcError(code, message, data);
-    } else if (!isVmObject(result)) return;
-
-    this.pending.delete(id);
-    if (failure) entry.reject(failure);
-    else entry.resolve(result);
+      this.pending.delete(id);
+      entry.reject(new VmRpcError(code, message, data));
+    } else if (isVmObject(result)) {
+      this.pending.delete(id);
+      entry.resolve(result);
+    }
   }
 
   private async handleIncoming(
@@ -401,24 +402,4 @@ export class VmServiceClient {
       respond({ error: { code: 113, message: "Expression compilation error", data: { details } } });
     }
   }
-}
-
-export interface VmLibraryRef {
-  id: string;
-  uri: string;
-}
-
-export interface VmIsolate {
-  id: string;
-  rootLib?: VmLibraryRef;
-  libraries?: VmLibraryRef[];
-}
-
-export interface VmInstanceRef {
-  type?: string;
-  kind?: string;
-  id?: string;
-  message?: string;
-  valueAsString?: string;
-  class?: { id?: string; name?: string };
 }

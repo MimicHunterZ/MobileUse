@@ -1,172 +1,158 @@
-import type { EvalTarget } from "@mimichunterz/mobileuse-protocol";
+import type { EvalTarget, FlutterEvalResolveResult } from "@mimichunterz/mobileuse-protocol";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import type { VmInstanceRef, VmIsolate, VmLibraryRef, VmServiceClient } from "./flutter-vm.ts";
+import { isVmObject, type VmObject, type VmServiceClient } from "./flutter-vm.ts";
 
-interface ResolvedBridgeContext {
-  readonly scope: Record<string, string>;
-  readonly nullBindings: readonly string[];
-  readonly targetLibId: string;
+function objects(value: unknown): VmObject[] {
+  if (value == null) return [];
+  if (Array.isArray(value) && value.every(isVmObject)) return value;
+  throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid Dart VM Service object list");
+}
+
+function stringField(value: unknown, key: string) {
+  const field = isVmObject(value) ? value[key] : undefined;
+  return typeof field === "string" ? field : undefined;
+}
+
+interface VmLibrary extends VmObject {
+  id: string;
+  uri: string;
+}
+
+function isVmLibrary(value: VmObject): value is VmLibrary {
+  const { id, uri } = value;
+  return typeof id === "string" && typeof uri === "string";
+}
+
+function memberId(value: unknown, name: string) {
+  const member = objects(value).find(({ name: candidate }) => candidate === name);
+  return stringField(member, "id");
 }
 
 export async function resolveBridgeContext(
   client: VmServiceClient,
-  isolate: VmIsolate,
-  pinId: string,
+  { isolateId, pinId }: Pick<FlutterEvalResolveResult, "isolateId" | "pinId">,
   targetKind: EvalTarget["kind"],
   library: string | undefined,
   signal: AbortSignal,
-): Promise<ResolvedBridgeContext> {
-  const isolateId = isolate.id;
-  const libs = isolate.libraries ?? [];
-  const bridgeLibRef =
-    libs.find((l) => l.uri === "package:mobileuse_flutter/src/eval_bridge.dart") ??
-    libs.find((l) => l.uri.endsWith("/eval_bridge.dart"));
-  if (!bridgeLibRef) {
+) {
+  const { id, libraries: refs, rootLib } = await client.call("getIsolate", { isolateId }, signal);
+  const libraries = objects(refs);
+  if (!libraries.every(isVmLibrary)) {
+    throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid Dart library reference");
+  }
+  const bridge =
+    libraries.find(({ uri }) => uri === "package:mobileuse_flutter/src/eval_bridge.dart") ??
+    libraries.find(({ uri }) => uri.endsWith("/eval_bridge.dart"));
+  if (!bridge) {
     throw new RpcProtocolError(
       "UNSUPPORTED",
       "mobileuse_flutter eval bridge library is not loaded in target isolate",
     );
   }
-  const bridgeLib = await client.call<{ classes?: Array<{ id: string; name: string }> }>(
-    "getObject",
-    { isolateId, objectId: bridgeLibRef.id },
-    signal,
-  );
-  const bridgeClassRef = bridgeLib.classes?.find((c) => c.name === "MobileUseEvalBridge");
-  if (!bridgeClassRef) {
+
+  if (id !== isolateId) {
+    throw new RpcProtocolError("PROTOCOL_MISMATCH", "Unexpected Flutter isolate");
+  }
+  const getObject = (objectId: string) => client.call("getObject", { isolateId, objectId }, signal);
+  const { classes } = await getObject(bridge.id);
+  const bridgeClass = memberId(classes, "MobileUseEvalBridge");
+  if (!bridgeClass) {
     throw new RpcProtocolError(
       "UNSUPPORTED",
       "MobileUseEvalBridge class not found in target isolate",
     );
   }
-  const bridgeClass = await client.call<{ fields?: Array<{ id: string; name: string }> }>(
-    "getObject",
-    { isolateId, objectId: bridgeClassRef.id },
-    signal,
-  );
-
-  const pinsField = bridgeClass.fields?.find((field) => field.name === "_pendingPins");
+  const { fields: classFields } = await getObject(bridgeClass);
+  const pinsField = memberId(classFields, "_pendingPins");
   if (!pinsField) {
     throw new RpcProtocolError("UNSUPPORTED", "MobileUseEvalBridge._pendingPins field not found");
   }
-  const { staticValue } = await client.call<{ staticValue?: VmInstanceRef }>(
-    "getObject",
-    { isolateId, objectId: pinsField.id },
-    signal,
-  );
-  if (!staticValue?.id || staticValue.type === "@Sentinel") {
+  const { staticValue } = await getObject(pinsField);
+  const pins = stringField(staticValue, "id");
+  if (!pins || stringField(staticValue, "type") === "@Sentinel") {
     throw new RpcProtocolError("INTERNAL", "MobileUseEvalBridge._pendingPins is not initialized");
   }
-  const pinsMap = await client.call<{
-    associations?: Array<{ key?: VmInstanceRef; value?: VmInstanceRef }>;
-  }>("getObject", { isolateId, objectId: staticValue.id }, signal);
-  const assoc = (pinsMap.associations ?? []).find((a) => a.key?.valueAsString === pinId);
-  if (!assoc?.value?.id) {
+  const { associations } = await getObject(pins);
+  const { value: pin } =
+    objects(associations).find(({ key }) => stringField(key, "valueAsString") === pinId) ?? {};
+  const muPin = stringField(pin, "id");
+  if (!muPin) {
     throw new RpcProtocolError("STALE_REF", `Flutter eval pin ${pinId} expired or missing`, {
       execution: "not_started",
     });
   }
 
-  const scope: Record<string, string> = { muPin: assoc.value.id };
+  const scope: Record<string, string> = { muPin };
   const nullBindings: string[] = [];
-  if (targetKind === "unbound") {
-    return {
-      scope,
-      nullBindings,
-      targetLibId: resolveTargetLibrary(isolate, library, undefined).id,
-    };
-  }
-
-  const pinEntry = await client.call<{
-    fields?: Array<{ decl?: { name?: string }; value?: VmInstanceRef }>;
-  }>("getObject", { isolateId, objectId: assoc.value.id }, signal);
-  const fieldByName = new Map<string, VmInstanceRef>();
-  for (const field of pinEntry.fields ?? []) {
-    if (field.decl?.name && field.value) {
-      fieldByName.set(field.decl.name, field.value);
+  let defaultUri: string | undefined;
+  if (targetKind !== "unbound") {
+    const { fields: entries } = await getObject(muPin);
+    const fields = new Map<string, VmObject>();
+    for (const { decl, value } of objects(entries)) {
+      const name = stringField(decl, "name");
+      if (!name || !isVmObject(value)) continue;
+      if (stringField(value, "kind") === "Null") fields.delete(name);
+      else fields.set(name, value);
+    }
+    const names = targetKind === "node" ? ["self", "state", "widget", "renderObject"] : ["self"];
+    for (const name of names) {
+      const id = stringField(fields.get(name), "id");
+      if (id) scope[name] = id;
+      else if (name !== "self") nullBindings.push(name);
+      else
+        throw new RpcProtocolError("STALE_REF", `Flutter eval pin ${pinId} is missing ${name}`, {
+          execution: "not_started",
+        });
+    }
+    if (!library) {
+      const { class: primary } =
+        fields.get("state") ?? fields.get("widget") ?? fields.get("self") ?? {};
+      const classId = stringField(primary, "id");
+      if (classId) {
+        const { library: declared } = await getObject(classId);
+        defaultUri = stringField(declared, "uri");
+      }
     }
   }
 
-  const isNodeTarget = targetKind === "node";
-  const bindingNames = isNodeTarget ? ["self", "state", "widget", "renderObject"] : ["self"];
-  for (const name of bindingNames) {
-    const ref = fieldByName.get(name);
-    if (ref?.id && ref.kind !== "Null") {
-      scope[name] = ref.id;
-    } else if (isNodeTarget && name !== "self") {
-      nullBindings.push(name);
-    } else {
-      throw new RpcProtocolError("STALE_REF", `Flutter eval pin ${pinId} is missing ${name}`, {
-        execution: "not_started",
-      });
-    }
-  }
-
-  let defaultLibraryUri: string | undefined;
-  if (!library) {
-    const primary =
-      pickNonNull(fieldByName.get("state")) ??
-      pickNonNull(fieldByName.get("widget")) ??
-      pickNonNull(fieldByName.get("self"));
-    if (primary?.class?.id) {
-      const clsObj = await client.call<{ library?: { uri?: string } }>(
-        "getObject",
-        { isolateId, objectId: primary.class.id },
-        signal,
-      );
-      defaultLibraryUri = clsObj.library?.uri;
-    }
-  }
-
-  return {
-    scope,
-    nullBindings,
-    targetLibId: resolveTargetLibrary(isolate, library, defaultLibraryUri).id,
-  };
-}
-
-function pickNonNull(ref: VmInstanceRef | undefined): VmInstanceRef | undefined {
-  return ref && ref.kind !== "Null" ? ref : undefined;
+  const rootLibraryUri = stringField(rootLib, "uri");
+  const targetLibId =
+    resolveTargetLibrary(libraries, library, defaultUri) ??
+    (rootLibraryUri && stringField(rootLib, "id"));
+  if (!targetLibId)
+    throw new RpcProtocolError("INTERNAL", "Target Flutter isolate has no root library");
+  return { scope, nullBindings, targetLibId, rootLibraryUri };
 }
 
 function resolveTargetLibrary(
-  isolate: VmIsolate,
-  requestedLibrary: string | undefined,
-  defaultLibraryUri: string | undefined,
-): VmLibraryRef {
-  const libs = isolate.libraries ?? [];
-  if (requestedLibrary) {
-    const exact = libs.find((lib) => lib.uri === requestedLibrary);
-    if (exact) return exact;
-    const normalized = requestedLibrary.startsWith("/")
-      ? requestedLibrary.slice(1)
-      : requestedLibrary;
-    const matches = libs.filter(
-      (lib) => lib.uri.endsWith(`/${normalized}`) || lib.uri.endsWith(`:${normalized}`),
+  libraries: readonly VmLibrary[],
+  requested: string | undefined,
+  defaultUri: string | undefined,
+) {
+  if (!requested)
+    return defaultUri ? libraries.find(({ uri }) => uri === defaultUri)?.id : undefined;
+  const exact = libraries.find(({ uri }) => uri === requested);
+  if (exact) return exact.id;
+  const suffix = requested.replace(/^\//, "");
+  const matches = libraries.filter(
+    ({ uri }) => uri.endsWith(`/${suffix}`) || uri.endsWith(`:${suffix}`),
+  );
+  const [first] = matches;
+  if (!first) {
+    throw new RpcProtocolError(
+      "NOT_FOUND",
+      `Library not found in target Flutter isolate: ${requested}`,
+      {
+        execution: "not_started",
+      },
     );
-    if (matches.length === 0) {
-      throw new RpcProtocolError(
-        "NOT_FOUND",
-        `Library not found in target Flutter isolate: ${requestedLibrary}`,
-        { execution: "not_started" },
-      );
-    }
-    if (matches.length > 1) {
-      throw new RpcProtocolError(
-        "AMBIGUOUS",
-        `Multiple libraries match "${requestedLibrary}": ${matches.map((m) => m.uri).join(", ")}`,
-        { execution: "not_started" },
-      );
-    }
-    return matches[0] as VmLibraryRef;
   }
-
-  if (defaultLibraryUri) {
-    const declared = libs.find((lib) => lib.uri === defaultLibraryUri);
-    if (declared) return declared;
+  if (matches.length > 1) {
+    throw new RpcProtocolError(
+      "AMBIGUOUS",
+      `Multiple libraries match "${requested}": ${matches.map((m) => m.uri).join(", ")}`,
+      { execution: "not_started" },
+    );
   }
-  if (!isolate.rootLib?.id || !isolate.rootLib?.uri) {
-    throw new RpcProtocolError("INTERNAL", "Target Flutter isolate has no root library");
-  }
-  return isolate.rootLib;
+  return first.id;
 }
