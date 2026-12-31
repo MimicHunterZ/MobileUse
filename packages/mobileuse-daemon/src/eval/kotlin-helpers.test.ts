@@ -197,11 +197,29 @@ class CycleNode(val label: String) {
 
 class CustomWidget(val businessTitle: String) : android.view.View()
 
+enum class PoisonEnum {
+    READY;
+
+    override fun toString(): String = error("do not stringify enums")
+}
+
 class CollectionProbe {
     val list = arrayListOf<Any?>().also { it.add(it) }
     val repeated = listOf(list, list)
     val numbers = IntArray(22) { it }
     val key = PoisonToString("key")
+    val cycle = arrayOfNulls<Any?>(1).also { it[0] = it }
+    val keys = linkedMapOf<Any?, Any?>(
+        null to null, 17 to 17, false to false, PoisonEnum.READY to PoisonEnum.READY,
+        Subject::class.java to Subject::class.java, key to key,
+    )
+    val partial = object : AbstractCollection<Int>() {
+        override val size = 2
+        override fun iterator() = sequence {
+            yield(1)
+            error("bad entry")
+        }.iterator()
+    }
     val entries = linkedMapOf<Any, Any?>(key to list).also { it["self"] = it }
     val many = (0..21).toList()
     val manyEntries = many.associateWith { it }
@@ -209,6 +227,17 @@ class CollectionProbe {
         override val size: Int get() = error("size")
         override fun iterator(): Iterator<Int> = error("iterator")
     }
+}
+
+class MethodProperties {
+    fun getTitle() = "test"
+    fun isReady() = true
+    internal fun getCount() = 1
+    fun setTotal(value: Int) = value
+    fun getWithArgument(value: Int) = value
+    fun setWithoutArgument() = 1
+    fun get() = 0
+    fun island() = true
 }
 
 class Subject : BaseModel() {
@@ -318,6 +347,16 @@ fun main() {
     }
     check(missing.message!!.contains("Available:"), "Missing prop should list candidates: \${missing.message}")
 
+    val suggested = MethodProperties()
+    val missingRead = expectThrows<NoSuchFieldException>("missing read") {
+        scope.prop(suggested, "xxx")
+    }
+    check(missingRead.message!!.endsWith("Available: count, isReady, title"), "getter candidates")
+    val missingWrite = expectThrows<NoSuchFieldException>("missing write") {
+        scope.setProp(suggested, "xxx", 0)
+    }
+    check(missingWrite.message!!.endsWith("Available: total"), "setter candidates")
+
     // 3. setProp: setter priority, boolean isXxx setter, field fallback, mismatched setter must NOT bypass
     scope.setProp(subject, "checkedCount", 7)
     check(subject.checkedCount == 7 && subject.setterCalls == 1, "setter priority failed")
@@ -410,6 +449,14 @@ fun main() {
     val preview = scope.inspect(probe, 4)["fields"] as Map<*, *>
     val cycle = listOf("<cycle ArrayList>")
     check(preview["list"] == cycle, "list cycle")
+    check(preview["cycle"] == listOf("<cycle Object[]>"), "array cycle")
+    check((preview["partial"] as String).endsWith("(size=2)"), "failed iteration discards partial items")
+    val keys = preview["keys"] as Map<*, *>
+    check("null" in keys && keys["null"] == null, "null key")
+    check(keys["17"] == 17 && keys["false"] == false, "keys are strings but values keep their types")
+    check(keys["PoisonEnum.READY"] == "PoisonEnum.READY", "enum names")
+    check(keys[Subject::class.java.name] == Subject::class.java.name, "class names")
+    check(keys["<\${probe.key.javaClass.name}>"] is Map<*, *> && probe.key.calls == 0, "opaque keys")
     check(preview["repeated"] == listOf(cycle, cycle), "siblings should not be treated as cycles")
     val entryValues = preview["entries"] as Map<*, *>
     check(entryValues["self"] == "<cycle LinkedHashMap>", "map cycle")

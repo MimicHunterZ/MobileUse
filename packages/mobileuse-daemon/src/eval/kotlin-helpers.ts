@@ -139,43 +139,26 @@ internal class EvalScope(
             linkedMapOf("type" to target.javaClass.name, "fields" to fields)
         }
 
-        private fun preview(value: Any?, depth: Int): Any? = when (value) {
-            null, is Boolean, is Byte, is Short, is Int, is Long, is Float, is Double, is Char, is String -> value
-            is Enum<*> -> "\${value.javaClass.simpleName}.\${value.name}"
-            is Class<*> -> value.name
-            is Collection<*> -> container(value, depth, { value.size }) { size ->
-                val items = ArrayList<Any?>()
-                for (item in value) {
-                    if (items.size == MAX_INSPECT_COLLECTION_ITEMS) {
-                        items.add("... (+\${size - items.size} more)")
-                        break
-                    }
-                    items.add(preview(item, depth - 1))
+        private fun preview(value: Any?, depth: Int): Any? {
+            if (value == null) return null
+            scalar(value)?.let { return it }
+
+            return when {
+                value is Collection<*> -> container(value, depth, { value.size }) { size ->
+                    items(value.asSequence(), size, depth)
                 }
-                items
-            }
-            is Map<*, *> -> container(value, depth, { value.size }) { size ->
-                val entries = LinkedHashMap<String, Any?>()
-                var count = 0
-                for ((key, item) in value.entries) {
-                    if (count == MAX_INSPECT_COLLECTION_ITEMS) {
-                        entries["..."] = "+\${size - count} more"
-                        break
-                    }
-                    entries[safeKeyPreview(key)] = preview(item, depth - 1)
-                    count++
+                value is Map<*, *> -> container(value, depth, { value.size }) { size ->
+                    entries(value, size, depth)
                 }
-                entries
-            }
-            else -> when {
-                value.javaClass.isArray -> array(value, depth)
+                value.javaClass.isArray -> container(value, depth, { JArray.getLength(value) }) { size ->
+                    items((0 until size).asSequence().map { JArray.get(value, it) }, size, depth)
+                }
                 depth <= 0 -> "<\${value.javaClass.name}>"
                 value in path -> "<cycle \${value.javaClass.name}>"
                 else -> inspect(value, depth)
             }
         }
 
-        // An app-defined collection may fail even while reporting its size or iterating.
         private inline fun container(
             value: Any,
             depth: Int,
@@ -187,21 +170,36 @@ internal class EvalScope(
             if (depth <= 0 || size == null) return "$name(size=\${size ?: "?"})"
             if (value in path) return "<cycle $name>"
             return visit(value) {
-                runCatching { readItems(size) }.getOrElse { "$name(size=$size)" }
+                // A failed app iterator falls back to the summary. Array elements have no such fallback.
+                if (value.javaClass.isArray) readItems(size)
+                else runCatching { readItems(size) }.getOrElse { "$name(size=$size)" }
             }
         }
 
-        private fun array(value: Any, depth: Int): Any {
-            val length = JArray.getLength(value)
-            val name = simpleTypeName(value.javaClass)
-            if (depth <= 0) return "$name(size=$length)"
-            if (value in path) return "<cycle $name>"
-            return visit(value) {
-                val limit = minOf(length, MAX_INSPECT_COLLECTION_ITEMS)
-                val items = MutableList(limit) { preview(JArray.get(value, it), depth - 1) }
-                if (length > limit) items.add("... (+\${length - limit} more)")
-                items
+        private fun items(values: Sequence<*>, size: Int, depth: Int): List<Any?> {
+            val result = ArrayList<Any?>()
+            for (item in values) {
+                if (result.size == MAX_INSPECT_COLLECTION_ITEMS) {
+                    result.add("... (+\${size - result.size} more)")
+                    break
+                }
+                result.add(preview(item, depth - 1))
             }
+            return result
+        }
+
+        private fun entries(map: Map<*, *>, size: Int, depth: Int): Map<String, Any?> {
+            val result = LinkedHashMap<String, Any?>()
+            for ((index, entry) in map.entries.withIndex()) {
+                val (key, item) = entry
+                if (index == MAX_INSPECT_COLLECTION_ITEMS) {
+                    result["..."] = "+\${size - index} more"
+                    break
+                }
+                val label = if (key == null) "null" else scalar(key)?.toString() ?: "<\${key.javaClass.name}>"
+                result[label] = preview(item, depth - 1)
+            }
+            return result
         }
     }
 }
@@ -458,17 +456,17 @@ private fun invokeMethod(target: Any?, method: Method, args: Array<out Any?>): A
     }
 }
 
-private fun safeKeyPreview(key: Any?): String = when (key) {
-    null -> "null"
-    is String -> key
-    is Boolean, is Byte, is Short, is Int, is Long, is Float, is Double, is Char -> key.toString()
-    is Enum<*> -> "\${key.javaClass.simpleName}.\${key.name}"
-    is Class<*> -> key.name
-    else -> "<\${key.javaClass.name}>"
+private fun scalar(value: Any): Any? = when (value) {
+    is Boolean, is Byte, is Short, is Int, is Long, is Float, is Double, is Char, is String -> value
+    is Enum<*> -> "\${value.javaClass.simpleName}.\${value.name}"
+    is Class<*> -> value.name
+    else -> null
 }
 
 private fun summarizeProperties(type: Class<*>, query: String, writableOnly: Boolean): String {
     val names = LinkedHashSet<String>()
+    val prefix = if (writableOnly) "set" else "get"
+    val arity = if (writableOnly) 1 else 0
     for (current in hierarchy(type)) {
         if (current != type && current.name in INSPECT_STOP_CLASSES) break
         for (field in current.declaredFields) {
@@ -478,18 +476,12 @@ private fun summarizeProperties(type: Class<*>, query: String, writableOnly: Boo
         }
         for (method in current.declaredMethods) {
             if (Modifier.isStatic(method.modifiers) || method.isBridge || method.isSynthetic) continue
-            val mName = method.name.substringBefore('$')
-            if (writableOnly) {
-                if (method.parameterTypes.size == 1 && mName.startsWith("set") && mName.length > 3 && mName[3].isUpperCase()) {
-                    names.add(mName.substring(3).replaceFirstChar { it.lowercaseChar() })
-                }
-            } else if (method.parameterTypes.isEmpty()) {
-                when {
-                    mName.startsWith("get") && mName.length > 3 && mName[3].isUpperCase() ->
-                        names.add(mName.substring(3).replaceFirstChar { it.lowercaseChar() })
-                    mName.startsWith("is") && mName.length > 2 && mName[2].isUpperCase() ->
-                        names.add(mName)
-                }
+            if (method.parameterTypes.size != arity) continue
+            val name = method.name.substringBefore('$')
+            if (!writableOnly && isBooleanIsName(name)) {
+                names.add(name)
+            } else if (name.startsWith(prefix) && name.getOrNull(prefix.length)?.isUpperCase() == true) {
+                names.add(name.drop(prefix.length).replaceFirstChar { it.lowercaseChar() })
             }
         }
     }
