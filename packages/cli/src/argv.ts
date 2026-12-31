@@ -13,13 +13,11 @@ type Token =
   | (typeof queryOptions)[number]
   | Spec["options"][number]
   | Spec["usages"][number]["options"][number];
-type ValueFlagName = Extract<Token, { kind: "value" }>["name"];
-type BoolFlagName = Extract<Token, { kind: "flag" }>["name"];
 
-interface ParsedFlags {
-  readonly values: Partial<Record<ValueFlagName, string | string[]>>;
-  readonly booleans: ReadonlySet<BoolFlagName>;
-}
+// Keep every occurrence until the selected usage determines whether repetition is valid.
+type ParsedFlags = {
+  [O in Token as O["name"]]?: O extends { kind: "flag" } ? true : string[];
+};
 
 export interface ParsedArgs {
   readonly path: Path | CommandGroup | undefined;
@@ -105,9 +103,7 @@ function optionName(token: string) {
 
 export function parseArgv(argv: readonly string[]): ParsedArgs {
   const positionals: string[] = [];
-  const values: ParsedFlags["values"] = {};
-  const booleans = new Set<BoolFlagName>();
-  const explicit = new Set<string>();
+  const flags: ParsedFlags = {};
   const repeated = new Map<string, string>();
   let invalid: ParseArgvError | undefined;
   function fail(message: string) {
@@ -135,13 +131,14 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
       fail(`Unknown option: ${name}`);
       continue;
     }
-    if (explicit.has(option.name)) repeated.set(option.name, name);
-    explicit.add(option.name);
+    if (Object.hasOwn(flags, option.name)) repeated.set(option.name, name);
     if (option.kind === "flag") {
       if (inline) fail(`Flag ${name} does not accept a value`);
-      booleans.add(option.name);
+      flags[option.name] = true;
       continue;
     }
+    const values = flags[option.name] ?? [];
+    flags[option.name] = values;
     const value = inline ? token.slice(name.length + 1) : argv[i + 1];
     if (
       value === undefined ||
@@ -151,18 +148,12 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
       continue;
     }
     if (!inline) i++;
-    const previous = values[option.name];
-    if (Array.isArray(previous)) previous.push(value);
-    else values[option.name] = previous === undefined ? value : [previous, value];
+    values.push(value);
   }
 
   const path = commandPath(positionals);
   const invalidArgs = (message: string) =>
-    new ParseArgvError(
-      message,
-      path,
-      typeof values.timeout === "string" && !repeated.has("timeout") ? values.timeout : undefined,
-    );
+    new ParseArgvError(message, path, repeated.has("timeout") ? undefined : flags.timeout?.[0]);
   if (invalid)
     throw path && (path === "logs" || inputActions.has(path))
       ? invalidArgs(invalid.message)
@@ -185,7 +176,7 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
     if (!allowed.some((option) => option.name === key && "multiple" in option && option.multiple))
       throw invalidArgs(`Repeated option: ${name}`);
   }
-  for (const name of explicit) {
+  for (const name of Object.keys(flags)) {
     if (!allowed.some((option) => option.name === name))
       throw invalidArgs(`Invalid ${path ?? "global"} option --${name}`);
   }
@@ -194,7 +185,7 @@ export function parseArgv(argv: readonly string[]): ParsedArgs {
     const extra = positionals[spec.output.result.split(" ").length + maxArgs];
     if (extra !== undefined) throw invalidArgs(`Unexpected argument: ${extra}`);
   }
-  return { path, flags: { values, booleans }, positionals };
+  return { path, flags, positionals };
 }
 
 function parseValue(type: ValueType, raw: string) {
@@ -240,7 +231,7 @@ function commandTimeoutMs(raw: unknown) {
   return timeoutMs;
 }
 
-export function diagnosticTimeoutMs(raw: string | string[] | undefined) {
+export function diagnosticTimeoutMs(raw: string | undefined) {
   try {
     return commandTimeoutMs(raw);
   } catch (error) {
@@ -263,20 +254,19 @@ export function commandArgs(
   const usage = matchUsage(commands[path], args.positionals.slice(path.split(" ").length));
   if (!usage) throw new RpcProtocolError("INVALID_ARGS", `Invalid arguments for ${path}`);
   const { options, operands } = usage;
-  for (const name of [...Object.keys(flags.values), ...flags.booleans]) {
+  for (const name of Object.keys(flags)) {
     if (!options.some((option) => option.name === name))
       throw new RpcProtocolError("INVALID_ARGS", `Invalid ${path} option --${name}`);
   }
   const values: Partial<Record<Token["name"], unknown>> = {};
   for (const option of options) {
     if (option.kind === "flag") {
-      if (option.name !== "pretty" && flags.booleans.has(option.name)) values[option.name] = true;
+      if (option.name !== "pretty" && flags[option.name]) values[option.name] = true;
       continue;
     }
     const inherited = "env" in option ? env[option.env] : undefined;
-    const raw =
-      flags.values[option.name] ??
-      (inherited || ("default" in option ? option.default : undefined));
+    const fallback = inherited || ("default" in option ? option.default : undefined);
+    const raw = flags[option.name] ?? (fallback === undefined ? undefined : [fallback]);
     if (raw === undefined) continue;
     const parse = (item: string) => {
       const value = parseValue(option.value, item);
@@ -291,8 +281,8 @@ export function commandArgs(
         parseDurationMs(item, option.name);
       return value;
     };
-    if ("multiple" in option) values[option.name] = (Array.isArray(raw) ? raw : [raw]).map(parse);
-    else if (typeof raw === "string") values[option.name] = parse(raw);
+    if ("multiple" in option) values[option.name] = raw.map(parse);
+    else if (raw.length === 1 && raw[0] !== undefined) values[option.name] = parse(raw[0]);
     else throw new RpcProtocolError("INVALID_ARGS", `Repeated option: --${option.name}`);
   }
   const timeoutMs = commandTimeoutMs(values.timeout);
@@ -332,19 +322,18 @@ export function scriptArgs(
   scope: ScriptScope | "local",
 ) {
   const defaults = scope === "local" ? undefined : scope;
-  const values: ParsedFlags["values"] = defaults ? { timeout: defaults.timeout } : {};
-  const booleans = new Set<BoolFlagName>();
+  const flags: ParsedFlags = defaults ? { timeout: [defaults.timeout] } : {};
   const positionals = [path, ...operands];
   const available = commandOptions(commands[path]);
-  if (path === "tree" || commands[path].output.format === "input") values.format = "json";
-  if (path === "tree") booleans.add("full");
+  if (path === "tree" || commands[path].output.format === "input") flags.format = ["json"];
+  if (path === "tree") flags.full = true;
   for (const [name, value] of Object.entries(options)) {
     if (value === undefined && !(path === "tree" && name === "ref")) continue;
     if (scope === "local" && targetOptions.some((option) => option.name === name))
       throw new RpcProtocolError("INVALID_ARGS", `Unexpected local search option ${name}`);
     if (path === "tree" && (name === "depth" || name === "full" || name === "pretty"))
       throw new RpcProtocolError("INVALID_ARGS", `Unexpected tree option ${name}`);
-    if (name === "format" && values.format)
+    if (name === "format" && flags.format)
       throw new RpcProtocolError("INVALID_ARGS", "Unexpected format option");
     if (
       ((path === "find" && name === "text") || (path === "tree" && name === "ref")) &&
@@ -358,29 +347,26 @@ export function scriptArgs(
       if (path === "find" && item.name === "id") return name === "testId";
       return item.name === name;
     });
-    if (option?.kind === "value" && "multiple" in option) {
-      const entries = Array.isArray(value) ? Array.from(value) : [value];
-      const numeric = "numeric" in option.value;
-      if (
-        !entries.length ||
-        entries.some((item) => typeof item !== "string" && !(numeric && typeof item === "number"))
-      )
-        throw new RpcProtocolError("INVALID_ARGS", `Invalid ${path} option ${name}`);
-      values[option.name] = entries.map(String);
-    } else if (
-      option?.kind === "value" &&
-      (typeof value === "string" ||
-        (typeof value === "number" && ("unit" in option.value || option.name === "distance")))
-    ) {
-      values[option.name] = String(value);
-    } else if (option?.kind === "flag" && typeof value === "boolean") {
-      if (value) booleans.add(option.name);
-    } else {
-      throw new RpcProtocolError("INVALID_ARGS", `Invalid ${path} option ${name}`);
+    if (option?.kind === "flag" && typeof value === "boolean") {
+      if (value) flags[option.name] = true;
+      continue;
     }
+    const invalid = () => new RpcProtocolError("INVALID_ARGS", `Invalid ${path} option ${name}`);
+    if (option?.kind !== "value") throw invalid();
+    const multiple = "multiple" in option;
+    const numeric = multiple
+      ? "numeric" in option.value
+      : "unit" in option.value || option.name === "distance";
+    const entries: unknown[] = multiple && Array.isArray(value) ? Array.from(value) : [value];
+    if (
+      !entries.length ||
+      entries.some((item) => typeof item !== "string" && !(numeric && typeof item === "number"))
+    )
+      throw invalid();
+    flags[option.name] = entries.map(String);
   }
   return commandArgs(
-    { path, flags: { values, booleans }, positionals },
+    { path, flags, positionals },
     {
       MOBILEUSE_DEVICE: defaults?.device,
       MOBILEUSE_APP: defaults?.app,
