@@ -486,40 +486,31 @@ enum SwiftUIReflection {
         }
     }
 
+    // Materialize sibling fields in one Mirror pass. A value can itself be an Optional.
+    private static func fields(of value: Any) -> [String: Any] {
+        var fields: [String: Any] = [:]
+        for case let (label?, child) in Mirror(reflecting: value).children {
+            fields[label] = child
+        }
+        return fields
+    }
+
     private static func resolveAnyTextStorage(_ storage: Any) -> (text: String, source: String?)? {
-        var localizedKey: Any?
-        var table: String?
-        var bundle: Bundle?
-        var firstText: Text?
-        var secondText: Text?
-        var attributed: AttributedString?
-        var resource: Any?
-        for child in Mirror(reflecting: storage).children {
-            switch child.label {
-            case "key": localizedKey = child.value
-            case "table": table = unwrapOptional(child.value) as? String
-            case "bundle": bundle = unwrapOptional(child.value) as? Bundle
-            case "first": firstText = child.value as? Text
-            case "second": secondText = child.value as? Text
-            case "str": attributed = child.value as? AttributedString
-            case "resource": resource = child.value
-            default: break
-            }
+        let data = fields(of: storage)
+        if let key = data["key"] {
+            let table = data["table"].flatMap(unwrapOptional) as? String
+            let bundle = data["bundle"].flatMap(unwrapOptional) as? Bundle ?? .main
+            return resolveLocalizedStorage(key, table: table, bundle: bundle)
         }
-        if let localizedKey {
-            return resolveLocalizedStorage(localizedKey, table: table, bundle: bundle)
-        }
-        if let firstText, let secondText {
-            let lhs = resolveText(firstText)?.text ?? ""
-            let rhs = resolveText(secondText)?.text ?? ""
-            let combined = lhs + rhs
+        if let first = data["first"] as? Text, let second = data["second"] as? Text {
+            let combined = (string(first) ?? "") + (string(second) ?? "")
             return combined.isEmpty ? nil : (combined, nil)
         }
-        if let attributed {
+        if let attributed = data["str"] as? AttributedString {
             return (String(attributed.characters), nil)
         }
-        if #available(iOS 16.0, *), let localizedResource = resource as? LocalizedStringResource {
-            return (String(localized: localizedResource), "localized")
+        if #available(iOS 16.0, *), let resource = data["resource"] as? LocalizedStringResource {
+            return (String(localized: resource), "localized")
         }
         return nil
     }
@@ -527,30 +518,17 @@ enum SwiftUIReflection {
     private static func resolveLocalizedStorage(
         _ localizedKey: Any,
         table: String?,
-        bundle: Bundle?
+        bundle: Bundle
     ) -> (text: String, source: String?)? {
-        var keyString: String?
-        var hasFormatting = false
-        var rawArguments: Any?
-        for child in Mirror(reflecting: localizedKey).children {
-            switch child.label {
-            case "key": keyString = child.value as? String
-            case "hasFormatting": hasFormatting = child.value as? Bool ?? false
-            case "arguments": rawArguments = child.value
-            default: break
-            }
-        }
-        guard let keyString else { return nil }
-        let template = (bundle ?? .main).localizedString(forKey: keyString, value: nil, table: table)
-        guard hasFormatting, let rawArguments else {
+        let data = fields(of: localizedKey)
+        guard let key = data["key"] as? String else { return nil }
+        let template = bundle.localizedString(forKey: key, value: nil, table: table)
+        guard data["hasFormatting"] as? Bool == true, let raw = data["arguments"] else {
             return (template, "localizationKey")
         }
-        let arguments = Mirror(reflecting: rawArguments).children.compactMap { resolveFormatArgument($0.value) }
-        guard !arguments.isEmpty else {
-            return (template, "localizationKey")
-        }
-        let formatted = formatLocalized(template, arguments: arguments)
-        return (formatted, "localizationKey")
+        let arguments = Mirror(reflecting: raw).children.compactMap { resolveFormatArgument($0.value) }
+        let text = arguments.isEmpty ? template : formatLocalized(template, arguments: arguments)
+        return (text, "localizationKey")
     }
 
     private static func resolveFormatArgument(_ argument: Any) -> ResolvedFormatArg? {
@@ -558,15 +536,10 @@ enum SwiftUIReflection {
         for child in Mirror(reflecting: storage).children {
             switch child.label {
             case "value":
-                let tuple = Mirror(reflecting: child.value)
-                var rawValue: Any?
-                var rawFormatter: Any?
-                for item in tuple.children {
-                    if item.label == ".0" { rawValue = item.value }
-                    if item.label == ".1" { rawFormatter = unwrapOptional(item.value) }
-                }
-                guard let value = rawValue else { return nil }
-                if let formatter = rawFormatter as? Formatter, let formatted = formatter.string(for: value) {
+                let tuple = fields(of: child.value)
+                guard let value = tuple[".0"] else { return nil }
+                if let formatter = tuple[".1"].flatMap(unwrapOptional) as? Formatter,
+                   let formatted = formatter.string(for: value) {
                     return .string(formatted)
                 }
                 return classifyFormatValue(value)
