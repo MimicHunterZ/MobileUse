@@ -9,8 +9,9 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { encodeFrame, FrameDecoder, RpcConnection } from "@mimichunterz/mobileuse-rpc";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { AdbBackend } from "../discovery/adb-backend.ts";
-import type { IosDevice } from "../discovery/device.ts";
+import { AdbBackend, type DeviceDiscoveryBackend } from "../discovery/adb-backend.ts";
+import type { AndroidDevice, IosDevice } from "../discovery/device.ts";
+import { DeviceDiscovery } from "../discovery/device-directory.ts";
 import { SimctlBackend } from "../discovery/simctl-backend.ts";
 import { AppLink } from "./app-link.ts";
 import { Registry } from "./registry.ts";
@@ -295,6 +296,106 @@ it("sends welcome as the first frame even when ownership takes longer than the h
   vi.advanceTimersByTime(5001);
   await received.promise;
   expect(frames).toMatchObject([{ method: SdkMethod.SESSION_WELCOME }, { method: SdkMethod.PING }]);
+});
+
+function androidBackend(devices: AndroidDevice[]): DeviceDiscoveryBackend {
+  return {
+    watchDevices(publish) {
+      publish(devices);
+      return { close() {} };
+    },
+    listAppSockets: vi.fn(async () => []),
+    openForward: vi.fn(),
+    async drainForwards() {},
+  };
+}
+
+it("lists and scans the new Android backend when reusing a registry after stop", async () => {
+  const registry = new Registry();
+  for (const id of ["A", "B"]) {
+    const backend = androidBackend([
+      {
+        id,
+        platform: "android",
+        state: "online",
+        transportId: "1",
+        model: "Pixel",
+        osVersion: "15",
+      },
+    ]);
+    const link = new AppLink(backend, registry, {
+      daemonVersion: "test",
+      initialDevicesTimeoutMs: 0,
+    });
+    await link.start();
+    expect(registry.listDevices()).toMatchObject([{ id }]);
+    await link.scanApps(id, new AbortController().signal);
+    expect(backend.listAppSockets).toHaveBeenCalledExactlyOnceWith(id);
+    await link.stop();
+  }
+});
+
+it("refreshes simulators before start when reusing a registry after stop", async () => {
+  const registry = new Registry();
+  for (const id of ["A", "B"]) {
+    const simulators = new SimctlBackend();
+    vi.spyOn(simulators, "listDevices").mockResolvedValue([
+      { id, platform: "ios", state: "online", model: "iPhone", osVersion: "17" },
+    ]);
+    const link = new AppLink(androidBackend([]), registry, { daemonVersion: "test", simulators });
+    await link.refreshDevices(undefined, new AbortController().signal);
+    expect(registry.listDevices()).toMatchObject([{ id }]);
+    await link.stop();
+  }
+});
+
+it("keeps a shared device refresh alive when the SDK session manager stops", async () => {
+  const registry = new Registry();
+  const simulators = new SimctlBackend();
+  const stop = vi.spyOn(simulators, "stop");
+  const started = Promise.withResolvers<AbortSignal>();
+  const result = Promise.withResolvers<IosDevice[]>();
+  const list = vi.spyOn(simulators, "listDevices").mockImplementation((active) => {
+    started.resolve(active);
+    return result.promise;
+  });
+  const discovery = new DeviceDiscovery(registry.devices, androidBackend([]), simulators);
+  const link = new AppLink(discovery, registry, { daemonVersion: "test" });
+  const { signal } = new AbortController();
+  const refresh = discovery.refreshDevices(undefined, signal);
+  const scan = expect(link.scanApps(undefined, signal)).rejects.toMatchObject({
+    name: "AbortError",
+  });
+  const active = await started.promise;
+  await link.stop();
+  await scan;
+  expect(active.aborted).toBe(false);
+  expect(stop).not.toHaveBeenCalled();
+  result.resolve([{ id: "B", platform: "ios", state: "online", model: "iPhone", osVersion: "17" }]);
+  await refresh;
+  expect(list).toHaveBeenCalledTimes(1);
+  expect(registry.listDevices()).toMatchObject([{ id: "B" }]);
+  await discovery.stop();
+  expect(stop).toHaveBeenCalledOnce();
+});
+
+it("closes only sessions on removed simulators without scanning apps on device refresh", async () => {
+  const { link, registry, list, running, signal, devices } = fixture();
+  await listen(hello("A"));
+  await listen(hello("B"));
+  await link.scanApps(undefined, signal);
+  const a = registry.resolveApp("A");
+  const b = registry.resolveApp("B");
+  running.mockClear();
+
+  list.mockResolvedValue(devices.filter((device) => device.id === "B"));
+  await link.refreshDevices(undefined, signal);
+
+  expect(a.connection.isClosed).toBe(true);
+  expect(registry.listApps("A")).toEqual([]);
+  expect(registry.resolveApp("B")).toBe(b);
+  expect(b.connection.isClosed).toBe(false);
+  expect(running).not.toHaveBeenCalled();
 });
 
 it("drops an abandoned device refresh before retry and prevents its late result from publishing or scanning", async () => {

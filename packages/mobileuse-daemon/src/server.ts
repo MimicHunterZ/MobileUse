@@ -23,6 +23,11 @@ import {
 import { RpcConnection, RpcProtocolError, type RpcReplyOptions } from "@mimichunterz/mobileuse-rpc";
 import { MOBILEUSE_DAEMON_VERSION } from "./client.ts";
 import { AdbBackend, type DeviceDiscoveryBackend } from "./discovery/adb-backend.ts";
+import {
+  type DeviceDirectory,
+  DeviceDiscovery,
+  INITIAL_DEVICES_TIMEOUT_MS,
+} from "./discovery/device-directory.ts";
 import { SimctlBackend } from "./discovery/simctl-backend.ts";
 import { parseDurationMs } from "./duration.ts";
 import { executeEval } from "./eval/execute.ts";
@@ -73,6 +78,8 @@ export interface MobileUseDaemonServerOptions {
 export class MobileUseDaemonServer {
   public readonly paths: MobileUsePaths;
   public readonly registry: Registry;
+  public readonly devices: DeviceDirectory;
+  public readonly discovery: DeviceDiscovery;
   public readonly locks: LockManager;
   public readonly appLink: AppLink;
 
@@ -93,9 +100,10 @@ export class MobileUseDaemonServer {
     const backend = options.backend ?? new AdbBackend("adb", this.paths.homeDir);
     const simulators =
       !options.backend && process.platform === "darwin" ? new SimctlBackend() : undefined;
-    this.appLink = new AppLink(backend, this.registry, {
+    this.devices = this.registry.devices;
+    this.discovery = new DeviceDiscovery(this.devices, backend, simulators);
+    this.appLink = new AppLink(this.discovery, this.registry, {
       daemonVersion: MOBILEUSE_DAEMON_VERSION,
-      ...(simulators && { simulators }),
     });
     this.snapshotQuery = new SnapshotQuery(this.locks, this.registry, this.appLink);
     this.input = bindDeviceInput(
@@ -133,7 +141,7 @@ export class MobileUseDaemonServer {
     }
 
     this.startedAt = Date.now();
-    await this.appLink.start();
+    await this.discovery.start(INITIAL_DEVICES_TIMEOUT_MS);
 
     await new Promise<void>((resolve, reject) => {
       const srv = createServer((socket) => this.handleCliSocket(socket));
@@ -175,7 +183,7 @@ export class MobileUseDaemonServer {
     }
 
     await Promise.allSettled(this.running);
-    await this.appLink.stop();
+    await Promise.all([this.appLink.stop(), this.discovery.stop()]);
     this.flutterEvalHost.frontendPool.dispose();
 
     // server.close() already unlinked its socket. A successor may now own both paths.
@@ -257,14 +265,14 @@ export class MobileUseDaemonServer {
     },
 
     [DaemonMethod.DAEMON_STATUS]: async (_params, _timeoutMs, signal) => {
-      await this.appLink.refreshDevices(undefined, signal);
+      await this.discovery.refreshDevices(undefined, signal);
       return {
         running: true,
         version: MOBILEUSE_DAEMON_VERSION,
         protocol: PROTOCOL_VERSION,
         pid: process.pid,
         uptimeMs: Date.now() - this.startedAt,
-        devices: this.registry.listDevices().length,
+        devices: this.devices.listDevices().length,
         apps: this.registry.listApps().length,
         locks: this.locks.list().length,
       };
@@ -281,8 +289,8 @@ export class MobileUseDaemonServer {
     },
 
     [DaemonMethod.DEVICES_LIST]: async (_params, _timeoutMs, signal) => {
-      await this.appLink.refreshDevices(undefined, signal);
-      const devices = this.registry.listDevices().map((d) => ({
+      await this.discovery.refreshDevices(undefined, signal);
+      const devices = this.devices.listDevices().map((d) => ({
         id: d.id,
         platform: d.platform,
         model: d.model,
@@ -301,9 +309,9 @@ export class MobileUseDaemonServer {
     },
 
     [DaemonMethod.LOCK_ACQUIRE]: async (params, _timeoutMs, signal) => {
-      await this.appLink.refreshDevices(params.device, signal);
+      await this.discovery.refreshDevices(params.device, signal);
       signal.throwIfAborted();
-      const dev = this.registry.resolveSingleDevice(params.device);
+      const dev = this.devices.resolveSingleDevice(params.device);
       const ttlMs = params.ttl !== undefined ? parseDurationMs(params.ttl, "ttl") : undefined;
       return this.locks.acquire(dev.id, {
         ...(ttlMs !== undefined && { ttlMs }),
@@ -315,9 +323,9 @@ export class MobileUseDaemonServer {
       const force = params.force === true;
       let deviceId = params.device;
       if (force && !deviceId) {
-        await this.appLink.refreshDevices(undefined, signal);
+        await this.discovery.refreshDevices(undefined, signal);
         signal.throwIfAborted();
-        deviceId = this.registry.resolveSingleDevice().id;
+        deviceId = this.devices.resolveSingleDevice().id;
       }
       return this.locks.release({
         ...(params.lock !== undefined && { lockId: params.lock }),
@@ -332,7 +340,7 @@ export class MobileUseDaemonServer {
 
     [DaemonMethod.LOGS]: async (params, _timeout, signal, _reply, peer) => {
       const { deviceId, unlocked } = this.locks.authorize(params.lock, params.device);
-      const device = this.registry.resolveSingleDevice(deviceId);
+      const device = this.devices.resolveSingleDevice(deviceId);
       return this.track(readLogs(device, params, signal, unlocked, peer));
     },
     [DaemonMethod.TREE_GET]: (params, timeoutMs, signal, reply) =>
