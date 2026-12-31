@@ -7,11 +7,11 @@
 | 入口 | `mobileuse-daemon` 如何确定目标 | SDK 或运行时如何复核 |
 |---|---|---|
 | [`locate @ref`](../../.agents/skills/mobileuse/references/locate.md) | [SnapshotQuery](../../packages/mobileuse-daemon/src/snapshot/snapshot-query.ts) 核对前台和会话，将外部编号换成该连接的 `localId` | 先确认原节点，再读取当前采集的标记或查询原对象。UIKit 创建栈中的应用地址交回开发机符号化 |
-| [`eval @ref`](../../.agents/skills/mobileuse/references/eval.md#对象与线程) | [执行入口](../../packages/mobileuse-daemon/src/eval/execute.ts) 从同一份绑定取得 `localId` 和运行时归属 | 在宿主界面线程核对挂载与实例。没有独立原生实例的 SwiftUI 节点无法直接绑定到 Swift 对象 |
+| [`eval @ref`](../../.agents/skills/mobileuse/references/eval.md#对象与线程) | [目标绑定](../../packages/mobileuse-daemon/src/eval/binding.ts) 从同一份会话映射取得 `localId` 和运行时归属 | 在宿主界面线程核对挂载与实例。没有独立原生实例的 SwiftUI 节点无法直接绑定到 Swift 对象 |
 | `eval obj_…` | 查当前连接内登记的运行时 | 按对象身份查弱引用。原实例被回收后句柄失效 |
 | 无目标的 `eval` | 按[运行时选择规则](../../.agents/skills/mobileuse/references/eval.md#选择运行时)检查参数、源码和应用能力，无需先采集 | 多个 Flutter 引擎同时活跃时需用节点或句柄确定引擎 |
 
-[CLI](../../packages/cli/src/commands/eval.ts) 将内联或文件源码连同文件路径（如有）和绝对截止时间发给 `mobileuse-daemon`。守护进程据此检查后缀、目标和运行时，按剩余时间调度。Android 原生和 iOS 异步求值通过 SDK 连接回传结果，受 [RPC 帧大小](../../protocol/schema/common.ts) 约束。
+[CLI](../../packages/cli/src/commands/eval.ts) 将内联或文件源码连同文件路径（如有）和绝对截止时间发给 `mobileuse-daemon`。[执行入口](../../packages/mobileuse-daemon/src/eval/execute.ts)在设备队列内主动发现并选择 SDK 会话，再按目标、后缀和应用能力核对运行时。即使没有目标也需要 SDK 会话。Android 原生和 iOS 异步求值通过 SDK 连接回传结果，受 [RPC 帧大小](../../protocol/schema/common.ts) 约束。
 
 运行时编码器随结果单独报告本次签发或复用的句柄。`mobileuse-daemon` 只登记这份列表，业务对象返回的同名 `handle`、`type` 字段不会改变后续路由。源码标记和对象身份分别取证，缺少标记可返回 `unavailable`，原目标失效时不能改查同一行创建的另一实例。见 [ADR 0015](../adr/0015-source-location-evidence.md) 和 [ADR 0017](../adr/0017-session-node-references.md)。
 
