@@ -88,4 +88,47 @@ func olderCaptureCannotPublishOverANewerTree(_ method: String) async throws {
     )))
     #expect(try await read("verify", targets: [2]) == [1, 2])
 }
+
+@Test(.timeLimit(.minutes(1)), arguments: [ProtocolMethods.uiLocate, ProtocolMethods.runtimeResolve])
+func successfulLookupDoesNotPublishOtherNodes(_ method: String) async throws {
+    let service = await PausedCapture()
+    defer { service.resume.continuation.finish() }
+    let server = SimulatorServer(ports: 49152...65535, uiService: service)
+    defer { server.stop() }
+    let port = try await SimulatorTestClient.startServer(
+        server,
+        sdk: .init(version: "1", platform: .ios),
+        app: .init(id: "test", name: "Test", version: "1", pid: Int(getpid())),
+        device: .init(osVersion: "16", model: "Simulator", simulatorUdid: UUID().uuidString),
+        screen: service.screen
+    )
+    let client = try SimulatorTestClient(port: port)
+    defer { client.close() }
+    _ = try await client.readMessage()
+    try client.send(SimulatorTestClient.welcomeFrame())
+    try client.send(.request(.init(id: "tree", method: ProtocolMethods.uiGetTree, params: nil, timeoutMs: nil)))
+    guard case .successResponse(let first) = try await client.readMessage() else {
+        Issue.record("Missing initial tree")
+        return
+    }
+    #expect(try GeneratedWireCodec.decodeUiGetTreeResult(first.result).maxLocalId == 1)
+
+    // Both lookups observe a second object while resolving the first one.
+    service.resume.continuation.yield()
+    let params: [String: JsonValue] = method == ProtocolMethods.uiLocate
+        ? ["localId": .int(1)]
+        : ["target": .object(["kind": .string("node"), "localId": .int(1)])]
+    try client.send(.request(.init(id: "lookup", method: method, params: params, timeoutMs: nil)))
+    guard case .successResponse(let result) = try await client.readMessage() else {
+        Issue.record("Expected successful lookup")
+        return
+    }
+    #expect(result.id == "lookup")
+    try client.send(.request(.init(
+        id: "check", method: ProtocolMethods.uiGetTree, params: ["targetIds": .array([.int(2)])], timeoutMs: nil
+    )))
+    #expect(try await client.readMessage() == .errorResponse(.init(
+        id: "check", error: .init(code: .staleRef, message: "Unknown node in this session", data: nil)
+    )))
+}
 #endif

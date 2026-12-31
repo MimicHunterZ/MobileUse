@@ -62,26 +62,49 @@ internal final class SimulatorSession: @unchecked Sendable {
         case inputEdit(InputEditFailure)
     }
 
-    private enum CaptureMode: Sendable {
-        case tree
-        case locate(UiLocateParams)
-        case evalTarget(Int)
-    }
-
     private typealias Work = @Sendable () async throws -> Reply
     private typealias Outcome<Result> = GeneratedRpcOutcome<Result, Work>
 
     private struct SessionRequestHandler: GeneratedRpcHandler {
         let session: SimulatorSession
 
-        private func capture(
-            _ id: String, _ options: UiGetTreeParams, _ mode: CaptureMode
+        // Resolve live targets before releasing observations. Only the selected result leaves the main actor.
+        private func capture<Selection: Sendable>(
+            _ id: String, _ options: UiGetTreeParams,
+            select: @escaping @MainActor @Sendable (any UiService, NodeRegistry, UiGetTreeResult) throws -> Selection,
+            encode: @escaping @Sendable (Selection) throws -> CaptureReply
         ) throws -> Work {
             guard let service = session.uiService else {
                 throw CaptureError(.unsupported, "UI unavailable")
             }
-            return { [base = session.registry] in
-                try await SimulatorSession.capture(id, options, mode, base, service)
+            let base = session.registry
+            @MainActor @Sendable func collect() async throws -> Selection {
+                try Task.checkCancellation()
+                let registry = NodeRegistry(continuing: base)
+                let ids = options.targetIds ?? []
+                guard ids.allSatisfy({ $0 <= registry.maxIssuedId }) else {
+                    throw CaptureError(.staleRef, "Unknown node in this session")
+                }
+                let tree = try await service.getTree(options, registry: registry)
+                try Task.checkCancellation()
+                try registry.validate(ids, in: tree)
+                let selected = try select(service, registry, tree)
+                registry.releaseObservations()
+                return selected
+            }
+            return {
+                #if MOBILEUSE_PERFORMANCE
+                let dispatchedAt = DispatchTime.now().uptimeNanoseconds
+                let selected = try await PerformanceContext.$requestId.withValue(id) {
+                    try await PerformanceContext.$mainDispatchedAt.withValue(dispatchedAt) {
+                        try await collect()
+                    }
+                }
+                #else
+                let selected = try await collect()
+                #endif
+                try Task.checkCancellation()
+                return .capture(base: base, try encode(selected))
             }
         }
 
@@ -92,7 +115,25 @@ internal final class SimulatorSession: @unchecked Sendable {
             if let ids = params.targetIds, ids.isEmpty || !ids.allSatisfy(SimulatorSession.validIds.contains) {
                 throw CaptureError(.invalidArgs, "Invalid tree request")
             }
-            return try capture(id, params, .tree)
+            return try capture(id, params) { _, registry, tree in
+                (tree, registry, registry.observedCount)
+            } encode: { tree, registry, count in
+                #if MOBILEUSE_PERFORMANCE
+                let started = DispatchTime.now().uptimeNanoseconds
+                #endif
+                let payload = try encodeTreeResponse(id: id, result: tree, nodeCount: count)
+                #if MOBILEUSE_PERFORMANCE
+                let duration = DispatchTime.now().uptimeNanoseconds - started
+                var usage = rusage()
+                precondition(getrusage(RUSAGE_SELF, &usage) == 0)
+                let record = "encode id=\(id) duration=\(duration) frameBytes=\(payload.count + 4) maxRSS=\(usage.ru_maxrss)\n"
+                FileHandle.standardOutput.write(Data(record.utf8))
+                #endif
+                guard payload.count <= ProtocolConstants.maxFrameBytes else {
+                    throw CaptureError(.internal, "Snapshot exceeds the RPC frame size")
+                }
+                return .tree(payload, registry)
+            }
         }
 
         func handleUiLocate(
@@ -103,7 +144,12 @@ internal final class SimulatorSession: @unchecked Sendable {
                 throw CaptureError(.invalidArgs, "Invalid locate request")
             }
             let options = UiGetTreeParams(includeHidden: true, targetIds: [params.localId])
-            return .deferred(try capture(id, options, .locate(params)))
+            return .deferred(try capture(id, options) { service, registry, _ in
+                try service.locate(params, registry: registry)
+            } encode: { location in
+                let response = GeneratedWireCodec.asResponse(location, id: id)
+                return .location(try GeneratedWireCodec.encodeMessage(.successResponse(response)))
+            })
         }
 
         private func validate(_ target: EvalTarget) throws {
@@ -136,7 +182,9 @@ internal final class SimulatorSession: @unchecked Sendable {
                 return .immediate(session.resolveResult(pinning: instance))
             case .node(let node):
                 let options = UiGetTreeParams(includeHidden: true, targetIds: [node.localId])
-                return .deferred(try capture(id, options, .evalTarget(node.localId)))
+                return .deferred(try capture(id, options) { _, registry, _ in
+                    UncheckedObject(value: try SimulatorSession.evalInstance(registry.resolve(node.localId)))
+                } encode: { .evalTarget($0) })
             }
         }
 
@@ -512,12 +560,6 @@ internal final class SimulatorSession: @unchecked Sendable {
         }
     }
 
-    private enum CaptureOutcome: Sendable {
-        case tree(UiGetTreeResult, NodeRegistry, Int)
-        case locate(UiLocateResult)
-        case evalTarget(UncheckedObject)
-    }
-
     @MainActor
     private static func evalInstance(_ resolved: AnyObject?) throws -> AnyObject {
         guard let resolved else {
@@ -530,68 +572,6 @@ internal final class SimulatorSession: @unchecked Sendable {
             return target
         }
         return resolved
-    }
-
-    private static func capture(
-        _ id: String, _ options: UiGetTreeParams, _ mode: CaptureMode, _ base: NodeRegistry?, _ uiService: any UiService
-    ) async throws -> Reply {
-        @MainActor @Sendable func collect() async throws -> CaptureOutcome {
-            try Task.checkCancellation()
-            let registry = NodeRegistry(continuing: base)
-            let ids = options.targetIds ?? []
-            guard ids.allSatisfy({ $0 <= registry.maxIssuedId }) else {
-                throw CaptureError(.staleRef, "Unknown node in this session")
-            }
-            let tree = try await uiService.getTree(options, registry: registry)
-            try Task.checkCancellation()
-            try registry.validate(ids, in: tree)
-            let outcome: CaptureOutcome
-            switch mode {
-            case .tree:
-                outcome = .tree(tree, registry, registry.observedCount)
-            case .locate(let locateParams):
-                outcome = .locate(try uiService.locate(locateParams, registry: registry))
-            case .evalTarget(let evalId):
-                outcome = .evalTarget(UncheckedObject(value: try evalInstance(registry.resolve(evalId))))
-            }
-            registry.releaseObservations()
-            return outcome
-        }
-        #if MOBILEUSE_PERFORMANCE
-        let dispatchedAt = DispatchTime.now().uptimeNanoseconds
-        let outcome = try await PerformanceContext.$requestId.withValue(id) {
-            try await PerformanceContext.$mainDispatchedAt.withValue(dispatchedAt) {
-                try await collect()
-            }
-        }
-        #else
-        let outcome = try await collect()
-        #endif
-        try Task.checkCancellation()
-        switch outcome {
-        case .evalTarget(let evalObject):
-            return .capture(base: base, .evalTarget(evalObject))
-        case .locate(let location):
-            let response = GeneratedWireCodec.asResponse(location, id: id)
-            let data = try GeneratedWireCodec.encodeMessage(.successResponse(response))
-            return .capture(base: base, .location(data))
-        case .tree(let tree, let registry, let count):
-            #if MOBILEUSE_PERFORMANCE
-            let started = DispatchTime.now().uptimeNanoseconds
-            #endif
-            let payload = try encodeTreeResponse(id: id, result: tree, nodeCount: count)
-            #if MOBILEUSE_PERFORMANCE
-            let duration = DispatchTime.now().uptimeNanoseconds - started
-            var usage = rusage()
-            precondition(getrusage(RUSAGE_SELF, &usage) == 0)
-            let record = "encode id=\(id) duration=\(duration) frameBytes=\(payload.count + 4) maxRSS=\(usage.ru_maxrss)\n"
-            FileHandle.standardOutput.write(Data(record.utf8))
-            #endif
-            guard payload.count <= ProtocolConstants.maxFrameBytes else {
-                throw CaptureError(.internal, "Snapshot exceeds the RPC frame size")
-            }
-            return .capture(base: base, .tree(payload, registry))
-        }
     }
 
     private static func encodedReply(_ response: RpcSuccessResponse) throws -> Reply {
