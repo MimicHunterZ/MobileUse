@@ -13,12 +13,12 @@ import {
 } from "./argv.ts";
 import { runScript } from "./code-mode/runner.ts";
 import { inputText } from "./commands/input.ts";
+import { pipeLogs } from "./commands/logs/pipe.ts";
 import { parseRun } from "./commands/run.ts";
 import { connectExistingDaemon } from "./daemon-client.ts";
 import { commands } from "./definitions/runtime.ts";
 import { beforeSendFailure, CommandSession, toProtocolError } from "./execute.ts";
 import { renderUsages } from "./help.ts";
-import { monitorLogPipe } from "./log-pipe.ts";
 import { type CliRunResult, jsonFailure, jsonSuccess, scriptSuccess } from "./output.ts";
 import { installSkill } from "./skill.ts";
 import { CLI_VERSION } from "./version.ts";
@@ -94,15 +94,15 @@ export async function runCli(
     }
 
     const session = new CommandSession(connection);
-    let pipeError: NodeJS.ErrnoException | undefined;
-    const stop = (error: NodeJS.ErrnoException) => {
-      pipeError ??= error;
-      session.close();
-    };
-    using pipe = args.path === "logs" ? monitorLogPipe(stop) : undefined;
     try {
-      const result = await session.execute(args, startedAt, undefined, pipe?.consume);
-      if (result.path === "logs") return { exitCode: 0, stdout: "" };
+      if (args.path === "logs") {
+        await pipeLogs(
+          (consume) => session.execute({ ...args, consume }, startedAt),
+          () => session.close(),
+        );
+        return { exitCode: 0, stdout: "" };
+      }
+      const result = await session.execute(args, startedAt);
       if (result.path === "tree") {
         if ("text" in result.data) return { exitCode: 0, stdout: result.data.text };
         if ("yaml" in result.data) return { exitCode: 0, stdout: result.data.yaml };
@@ -112,14 +112,7 @@ export async function runCli(
       }
       return success(result.data);
     } catch (err) {
-      if (pipeError?.code === "EPIPE") return { exitCode: 0, stdout: "" };
-      return jsonFailure(
-        commandName,
-        toProtocolError(pipeError ?? err),
-        startedAt,
-        pretty,
-        args.timeoutMs,
-      );
+      return jsonFailure(commandName, toProtocolError(err), startedAt, pretty, args.timeoutMs);
     } finally {
       session.close();
     }

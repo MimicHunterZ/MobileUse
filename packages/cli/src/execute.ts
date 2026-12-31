@@ -1,6 +1,5 @@
 import {
   DaemonMethod,
-  type DaemonMethodName,
   type DaemonParams,
   type EvalErrorData,
   type InputErrorData,
@@ -16,10 +15,11 @@ import {
   RpcRemoteError,
 } from "@mimichunterz/mobileuse-rpc";
 import type { CommandArgs } from "./argv.ts";
+import type { CallMethod } from "./call-daemon.ts";
 import { parseEval } from "./commands/eval.ts";
 import { parseFind } from "./commands/find.ts";
 import { parseInput } from "./commands/input.ts";
-import { type LogConsumer, parseLogs } from "./commands/logs.ts";
+import { type LogCommand, parseLogs } from "./commands/logs/command.ts";
 import { connectOrStartDaemon, type DaemonClient } from "./daemon-client.ts";
 import { inputActions } from "./definitions/runtime.ts";
 
@@ -97,8 +97,7 @@ export class CommandSession {
     signal?.throwIfAborted();
     this.connection ??= connectOrStartDaemon(this.options, this.closed.signal);
     try {
-      const client = signal ? await raceSignal(this.connection, signal) : await this.connection;
-      return client.call;
+      return signal ? await raceSignal(this.connection, signal) : await this.connection;
     } finally {
       this.assertOpen();
     }
@@ -113,8 +112,8 @@ export class CommandSession {
     }
     const expired = Promise.withResolvers<never>();
     using _timer = setTimeout(() => expired.reject(timeout), timeLeft());
-    const call = await Promise.race([this.connect(), expired.promise]);
-    return { call, remaining: timeLeft() };
+    const client = await Promise.race([this.connect(), expired.promise]);
+    return { ...client, remaining: timeLeft() };
   }
 
   close() {
@@ -122,18 +121,14 @@ export class CommandSession {
   }
 
   async execute(
-    args: CommandArgs<RemotePath>,
+    args: CommandArgs<Exclude<RemotePath, "logs">> | LogCommand,
     startedAt: number,
     onSent?: (receipt: InputErrorData | EvalErrorData) => void,
-    consume?: LogConsumer,
     signal?: AbortSignal,
   ) {
     const { path, timeoutMs } = args;
-    const request = async <M extends DaemonMethodName>(
-      method: M,
-      query: DaemonParams<NoInfer<M>>,
-    ) => {
-      const call = await this.connect(signal);
+    const request = async <M extends CallMethod>(method: M, query: DaemonParams<NoInfer<M>>) => {
+      const { call } = await this.connect(signal);
       signal?.throwIfAborted();
       try {
         return await call(method, query, { timeoutMs, ...(signal && { signal }) });
@@ -145,16 +140,9 @@ export class CommandSession {
     switch (path) {
       case "logs": {
         if (signal) throw new RpcProtocolError("INTERNAL", "AbortSignal is not supported for logs");
-        if (!consume) throw new RpcProtocolError("INTERNAL", "Missing log consumer");
         const params = parseLogs(args, startedAt);
-        const { call, remaining } = await this.connectBefore(params.deadlineMs, "Logs");
-        return {
-          path,
-          data: await call(DaemonMethod.LOGS, params, {
-            timeoutMs: remaining,
-            logs: { consume, deadlineMs: params.deadlineMs },
-          }),
-        };
+        const { logs, remaining } = await this.connectBefore(params.deadlineMs, "Logs");
+        return { path, data: await logs(params, remaining, args.consume) };
       }
       case "devices":
         return { path, data: await request(DaemonMethod.DEVICES_LIST, {}) };
@@ -198,7 +186,7 @@ export class CommandSession {
     try {
       if (path === "eval") {
         const query = await parseEval(args, startedAt);
-        const call = await this.connect();
+        const { call } = await this.connect();
         const data = await call(DaemonMethod.EVAL, query, {
           timeoutMs: receiptTimeout(query.deadlineMs, "Eval"),
           onSent: submitted,
