@@ -130,46 +130,36 @@ private class Capture(private val host: ViewGroup, private val ctx: SnapshotCont
     fun snapshot(root: SemanticsNode, traversal: TraversalContext): RawNode? {
         val trace = ctx.trace
         trace?.incrementCounter("composeHosts")
-        val unmatched = trace.measureOwnerMetric("composeInterop") {
-            val unmatched = mutableListOf<View>()
-            for (view in embeddedViews(host)) {
-                val layout = holderLayout(view)
-                if (layout == null) unmatched.add(view) else interop[layout] = view
-            }
-            unmatched
-        }
+        val unmatched = trace.measureOwnerMetric("composeInterop") { collectEmbeddedViews() }
         val candidates = mutableListOf<Entry>()
-        class Pending(val layout: LayoutInfo, val parent: Entry)
         val tree = trace.measureOwnerMetric("composeCollect") {
             val access = LayoutAccess.of(root.layoutInfo)
             val semantics = IdentityHashMap<LayoutInfo, SemanticsNode>()
-            val pending = ArrayDeque<Pending>()
+            val pending = ArrayDeque<Pair<LayoutInfo, Entry>>()
             val rootLayout = root.layoutInfo
             if (!rootLayout.isPlaced || rootLayout.isDeactivated) return@measureOwnerMetric null
             val top = entry(rootLayout, root, access.actions(rootLayout))
             fun enqueue(layout: LayoutInfo, node: SemanticsNode?, parent: Entry) {
                 node?.children?.forEach { semantics[it.layoutInfo] = it }
-                access.forEachReversed(layout) { child -> pending.addLast(Pending(child, parent)) }
+                access.forEachReversed(layout) { child -> pending.addLast(child to parent) }
             }
             enqueue(rootLayout, root, top)
             var nodeCount = 1
             while (pending.isNotEmpty()) {
                 if (!ctx.isActive()) return@measureOwnerMetric null
-                val next = pending.removeLast()
-                val layout = next.layout
-                val parent = next.parent
+                val (layout, parent) = pending.removeLast()
                 if (!layout.isPlaced || layout.isDeactivated) continue
                 val node = semantics.remove(layout)
                 val modifiers = access.actions(layout)
-                if (node == null && !modifiers.hasGesture && layout !in interop) {
-                    enqueue(layout, null, parent)
-                    continue
-                }
-                val current = entry(layout, node, modifiers)
-                parent.children.add(current)
-                if (unmatched.isNotEmpty() && node != null && layout !in interop) candidates.add(current)
-                nodeCount++
-                enqueue(layout, node, current)
+                val represented = node != null || modifiers.hasGesture || layout in interop
+                val owner = if (represented) {
+                    val current = entry(layout, node, modifiers)
+                    parent.children.add(current)
+                    if (unmatched.isNotEmpty() && node != null && layout !in interop) candidates.add(current)
+                    nodeCount++
+                    current
+                } else parent
+                enqueue(layout, node, owner)
             }
             trace?.incrementCounter("composeNodes", nodeCount)
             top
@@ -182,6 +172,19 @@ private class Capture(private val host: ViewGroup, private val ctx: SnapshotCont
             }
         }
         return trace.measureOwnerMetric("composeRender") { render(tree, traversal) }
+    }
+
+    private fun collectEmbeddedViews(): List<View> = buildList {
+        for (i in 0 until host.childCount) {
+            val container = host.getChildAt(i) as? ViewGroup ?: continue
+            for (j in 0 until container.childCount) {
+                val holder = container.getChildAt(j) as? ViewGroup ?: continue
+                if (holder.childCount != 1) continue
+                val view = holder.getChildAt(0)
+                val layout = holderLayout(holder)
+                if (layout == null) add(view) else interop[layout] = view
+            }
+        }
     }
 
     private fun semanticsCoordinates(layout: LayoutInfo, node: SemanticsNode?): LayoutCoordinates {
@@ -253,14 +256,14 @@ private class Capture(private val host: ViewGroup, private val ctx: SnapshotCont
         }
         children.reverse()
         val view = interop[entry.layout]
-        if (view != null) {
+        val fallback = if (entry.node?.isRoot == true) remaining else emptyList()
+        if (view != null || fallback.isNotEmpty()) {
             val native = next.copy(clipRect = clip, siblingBlockers = above)
-            val mount = entry.corners?.let { ViewGeometry.mountTransformed(view, it) } ?: view
-            native.snapshotChild(mount, native)?.let(children::add)
-        }
-        if (entry.node?.isRoot == true && remaining.isNotEmpty()) {
-            val native = next.copy(clipRect = clip, siblingBlockers = above)
-            for (child in remaining) native.snapshotChild(child, native)?.let(children::add)
+            if (view != null) {
+                val mount = entry.corners?.let { ViewGeometry.mountTransformed(view, it) } ?: view
+                native.snapshotChild(mount, native)?.let(children::add)
+            }
+            for (child in fallback) native.snapshotChild(child, native)?.let(children::add)
         }
         val touch = current.touchBounds(clip)
         traversal.publishBlockers(touch, entry.name, id, entry.intercepts, above)
@@ -301,38 +304,22 @@ private class Capture(private val host: ViewGroup, private val ctx: SnapshotCont
     }
 }
 
-private fun holderLayout(view: View): LayoutInfo? {
-    val holder = view.parent ?: return null
-    return try {
-        holder.javaClass.getMethod("getLayoutNode").invoke(holder) as? LayoutInfo
-    } catch (_: ReflectiveOperationException) {
-        null
-    }
-}
-
-private fun embeddedViews(host: ViewGroup): List<View> = buildList {
-    for (i in 0 until host.childCount) {
-        val container = host.getChildAt(i) as? ViewGroup ?: continue
-        for (j in 0 until container.childCount) {
-            val holder = container.getChildAt(j) as? ViewGroup ?: continue
-            if (holder.childCount == 1) add(holder.getChildAt(0))
-        }
-    }
+private fun holderLayout(holder: ViewGroup): LayoutInfo? = try {
+    holder.javaClass.getMethod("getLayoutNode").invoke(holder) as? LayoutInfo
+} catch (_: ReflectiveOperationException) {
+    null
 }
 
 internal fun matchViews(nodes: List<RectPx>, views: List<RectPx>): Map<Int, Int> {
-    val candidates = views.map { view ->
-        nodes.indices.filter { i ->
-            val node = nodes[i]
-            abs(view.left - node.left) <= 2 && abs(view.right - node.right) <= 2 &&
-                abs(view.top - node.top) <= 2 && abs(view.bottom - node.bottom) <= 2
-        }
-    }
-    val counts = candidates.flatten().groupingBy { it }.eachCount()
+    fun matches(view: RectPx, node: RectPx) =
+        abs(view.left - node.left) <= 2 && abs(view.right - node.right) <= 2 &&
+            abs(view.top - node.top) <= 2 && abs(view.bottom - node.bottom) <= 2
+
+    val soleView = nodes.map { node -> views.indices.singleOrNull { matches(views[it], node) } }
     return buildMap {
-        for ((i, matches) in candidates.withIndex()) {
-            val node = matches.singleOrNull() ?: continue
-            if (counts[node] == 1) put(i, node)
+        for ((i, view) in views.withIndex()) {
+            val node = nodes.indices.singleOrNull { matches(view, nodes[it]) } ?: continue
+            if (soleView[node] == i) put(i, node)
         }
     }
 }

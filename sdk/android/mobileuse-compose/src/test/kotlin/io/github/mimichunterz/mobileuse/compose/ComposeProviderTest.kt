@@ -24,6 +24,16 @@ class ComposeProviderTest {
     }
 
     @Test
+    fun ambiguousCandidatesStillExcludeEachOtherAtTheToleranceBoundary() {
+        fun box(x: Int) = RectPx(x, 0, x + 100, 40)
+        val nodes = listOf(box(0), box(4), box(12))
+        // The middle view could belong to either of the first two nodes.
+        val views = listOf(box(-2), box(2), box(6), box(14))
+        assertEquals(mapOf(3 to 2), matchViews(nodes, views))
+        assertEquals(mapOf(2 to 3), matchViews(views, nodes))
+    }
+
+    @Test
     fun readsExplicitActions() {
         val config = SemanticsConfiguration()
         config[SemanticsActions.OnClick] = AccessibilityAction(null) { true }
