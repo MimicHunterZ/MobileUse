@@ -138,6 +138,34 @@ class SnapshotContextTest {
     }
 
     @Test
+    fun firstReplyWinsForNullAndFailureWithoutPublishingFailedMerges() = runBlocking {
+        val ctx = SnapshotContext(NodeRegistry(), true) { true }
+        val decoded = mutableListOf<String?>()
+        ctx.deferReply<String?, String?>(
+            send = { reply ->
+                reply(Result.success(null))
+                reply(Result.failure(IllegalStateException("late")))
+            },
+            decode = { value, _ -> value },
+            merge = { decoded.add(it) },
+        )
+        ctx.drainPendingOn { it() }
+        assertEquals(listOf<String?>(null), decoded)
+
+        ctx.deferReply<String, String>(
+            send = { reply ->
+                reply(Result.failure(MobileUseException(ErrorCode.NOT_FOUND, "lost")))
+                reply(Result.success("late"))
+            },
+            decode = { _, _ -> error("Failed reply was decoded") },
+            merge = { error("Failed reply was merged") },
+        )
+        val failure = assertFailsWith<MobileUseException> { ctx.drainPendingOn { it() } }
+        assertEquals(ErrorCode.NOT_FOUND, failure.code)
+        assertFalse(ctx.hasPending)
+    }
+
+    @Test
     fun lateReplyAfterCancellationDoesNotTriggerDecodeOrMerge() = runBlocking {
         val registry = NodeRegistry()
         val active = AtomicBoolean(true)

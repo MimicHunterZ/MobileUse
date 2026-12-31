@@ -5,10 +5,12 @@ import io.github.mimichunterz.mobileuse.protocol.ExtValue
 import io.github.mimichunterz.mobileuse.protocol.HostExtensions
 import io.github.mimichunterz.mobileuse.protocol.HostExtensions.Builder
 import io.github.mimichunterz.mobileuse.protocol.RawNode
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.completeWith
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -27,7 +29,8 @@ class SnapshotContext(
         trace: PerformanceTrace? = null,
         isCallerActive: () -> Boolean,
     ) : this(registry, includeHidden, trace, NodeAdapterRunner(), isCallerActive)
-    private val pending = mutableListOf<suspend () -> () -> Unit>()
+
+    private var pending = mutableListOf<suspend () -> () -> Unit>()
 
     val hasPending: Boolean get() = pending.isNotEmpty()
 
@@ -44,8 +47,8 @@ class SnapshotContext(
         if (!isActive()) throw MobileUseException(ErrorCode.TIMEOUT, message)
     }
 
-    private suspend fun ensureCaptureActive() {
-        currentCoroutineContext().ensureActive()
+    private fun CoroutineContext.ensureCaptureActive() {
+        ensureActive()
         checkActive("Capture cancelled")
     }
 
@@ -66,22 +69,13 @@ class SnapshotContext(
         merge: (T) -> Unit,
     ) {
         val reply = CompletableDeferred<R>()
-        send { result ->
-            result.fold(
-                onSuccess = { reply.complete(it) },
-                onFailure = { reply.completeExceptionally(it) },
-            )
-        }
+        send { reply.completeWith(it) }
         defer(
             fetch = {
                 val raw = reply.await()
                 withContext(Dispatchers.Default) {
-                    val context = currentCoroutineContext()
-                    ensureCaptureActive()
-                    decode(raw) {
-                        context.ensureActive()
-                        checkActive("Capture cancelled")
-                    }
+                    coroutineContext.ensureCaptureActive()
+                    decode(raw) { coroutineContext.ensureCaptureActive() }
                 }
             },
             merge = merge,
@@ -103,9 +97,9 @@ class SnapshotContext(
         var maxIssuedId: Int? = null
         try {
             while (pending.isNotEmpty()) {
-                ensureCaptureActive()
-                val batch = pending.toList()
-                pending.clear()
+                currentCoroutineContext().ensureCaptureActive()
+                val batch = pending
+                pending = mutableListOf()
                 trace?.recordDeferredRound(batch.size)
                 val merges = fetchBatch(batch)
                 maxIssuedId = mergeBatch(merges, runOnMain, onLastMerge)
@@ -122,7 +116,7 @@ class SnapshotContext(
             coroutineScope {
                 batch.map { task ->
                     async {
-                        ensureCaptureActive()
+                        coroutineContext.ensureCaptureActive()
                         task()
                     }
                 }.awaitAll()
