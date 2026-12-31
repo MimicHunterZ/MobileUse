@@ -965,3 +965,46 @@ it("never publishes a late verification after a dormant peer disconnects", async
   expect(registry.listApps()).toEqual([]);
   expect(running).toHaveBeenCalledTimes(1);
 });
+
+it("stops a silent Android handshake and releases its forward before draining the backend", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const accepted = Promise.withResolvers<Socket>();
+  await listenRaw((socket) => accepted.resolve(socket));
+
+  const backend = androidBackend([
+    {
+      id: "A",
+      platform: "android",
+      state: "online",
+      transportId: "1",
+      model: "Pixel",
+      osVersion: "15",
+    },
+  ]);
+  const cleanup: string[] = [];
+  backend.listAppSockets = async () => [{ deviceId: "A", socketName: "mobileuse_42", pid: 42 }];
+  backend.openForward = async () => ({
+    host: "127.0.0.1",
+    port: IOS_SIMULATOR_PORT_START,
+    async close() {
+      await setImmediate();
+      cleanup.push("release");
+    },
+  });
+  backend.drainForwards = async () => {
+    cleanup.push("drain");
+  };
+  const link = new AppLink(backend, new Registry(), { daemonVersion: "test" });
+  await link.start();
+  const { signal } = new AbortController();
+  const scan = link.scanApps("A", signal);
+  const closed = once(await accepted.promise, "close");
+  await link.stop();
+  await closed;
+  await expect(scan).resolves.toEqual([]);
+  expect(cleanup).toEqual(["release", "drain"]);
+  await expect(link.scanApps("A", signal)).resolves.toEqual([]);
+});
