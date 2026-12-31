@@ -64,17 +64,17 @@ export type RpcMessageKind =
 export function classifyRpcMessage(message: RpcMessage): RpcMessageKind {
   if ("method" in message) {
     if ("id" in message) {
-      return { kind: "request", value: message as RpcRequest };
+      return { kind: "request", value: message };
     }
-    return { kind: "event", value: message as RpcEvent };
+    return { kind: "event", value: message };
   }
   if ("error" in message) {
-    return { kind: "errorResponse", value: message as RpcErrorResponse };
+    return { kind: "errorResponse", value: message };
   }
   if ("result" in message) {
-    return { kind: "successResponse", value: message as RpcSuccessResponse };
+    return { kind: "successResponse", value: message };
   }
-  return { kind: "cancel", value: message as RpcCancel };
+  return { kind: "cancel", value: message };
 }
 
 export function checkSchema<T extends TSchema>(schema: T, value: unknown): value is Static<T> {

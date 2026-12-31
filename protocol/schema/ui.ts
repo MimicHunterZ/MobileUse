@@ -1,11 +1,5 @@
-import { type Static, type TSchema, Type } from "@sinclair/typebox";
-import {
-  JsonObjectSchema,
-  type JsonValue,
-  type Rect,
-  RectSchema,
-  ScreenInfoSchema,
-} from "./common.ts";
+import { type Static, Type } from "@sinclair/typebox";
+import { JsonObjectSchema, RectSchema, ScreenInfoSchema } from "./common.ts";
 import { strictObject } from "./objects.ts";
 
 export const NodeActionKindValues = [
@@ -285,27 +279,6 @@ export const NodeMetadataSchema = Type.Object({
   actionParams: Type.Optional(ActionParamsSchema),
 });
 
-export type RawNode = Static<typeof NodeMetadataSchema> & {
-  id: number;
-  className: string;
-  simpleName: string;
-  role?: string;
-  text?: string;
-  label?: string;
-  hint?: string;
-  value?: string;
-  /** Developer-assigned stable id: Android resource entry name / Compose testTag / iOS accessibilityIdentifier. */
-  testId?: string;
-  bounds: Rect;
-  state: NodeState;
-  visibility?: NodeVisibility;
-  actions: NodeActionKind[];
-  origin: string;
-  source?: string;
-  ext?: Record<string, JsonValue>;
-  children?: RawNode[];
-};
-
 const nodeFields = {
   id: Type.Integer(),
   className: Type.String(),
@@ -315,6 +288,7 @@ const nodeFields = {
   label: Type.Optional(Type.String()),
   hint: Type.Optional(Type.String()),
   value: Type.Optional(Type.String()),
+  /** Developer-assigned stable id: Android resource entry name / Compose testTag / iOS accessibilityIdentifier. */
   testId: Type.Optional(Type.String()),
   bounds: RectSchema,
   state: NodeStateSchema,
@@ -323,7 +297,7 @@ const nodeFields = {
   origin: Type.String(),
 };
 
-export const RawNodeSchema: TSchema = Type.Recursive(
+export const RawNodeSchema = Type.Recursive(
   (Self) =>
     Type.Object(
       {
@@ -338,24 +312,16 @@ export const RawNodeSchema: TSchema = Type.Recursive(
   { $id: "RawNode", readOnly: false },
 );
 
-export type PageNode = {
-  id: number;
-  className: string;
-  simpleName: string;
-  /** Session id of the root View owned by this page (e.g. DecorView / Fragment.view / VC.view). */
-  rootId?: number;
-  isContainer?: boolean;
-  isPresented?: boolean;
-  children?: PageNode[];
-};
+export type RawNode = Static<typeof RawNodeSchema>;
 
-export const PageNodeSchema: TSchema = Type.Recursive(
+export const PageNodeSchema = Type.Recursive(
   (Self) =>
     Type.Object(
       {
         id: Type.Integer(),
         className: Type.String(),
         simpleName: Type.String(),
+        /** Session id of the root View owned by this page (e.g. DecorView / Fragment.view / VC.view). */
         rootId: Type.Optional(Type.Integer()),
         isContainer: Type.Optional(Type.Boolean()),
         isPresented: Type.Optional(Type.Boolean()),
@@ -365,6 +331,8 @@ export const PageNodeSchema: TSchema = Type.Recursive(
     ),
   { $id: "PageNode" },
 );
+
+export type PageNode = Static<typeof PageNodeSchema>;
 
 export const UiGetTreeParamsSchema = strictObject("UiGetTreeParams", {
   includeHidden: Type.Optional(Type.Boolean()),
@@ -382,13 +350,7 @@ export const UiGetTreeResultSchema = strictObject("UiGetTreeResult", {
   pages: Type.Optional(Type.Array(PageNodeSchema)),
   truncated: Type.Optional(Type.Boolean()),
 });
-export type UiGetTreeResult = {
-  screen: Static<typeof ScreenInfoSchema>;
-  roots: RawNode[];
-  maxLocalId?: number;
-  pages?: PageNode[];
-  truncated?: boolean;
-};
+export type UiGetTreeResult = Static<typeof UiGetTreeResultSchema>;
 
 const name = Type.String({ minLength: 1 });
 const line = Type.Integer({ minimum: 1 });

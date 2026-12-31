@@ -17,13 +17,7 @@ import {
 import { InputFillParamsSchema, InputTypeParamsSchema } from "./input.ts";
 import { LogsParamsSchema } from "./logs.ts";
 import { strict, strictObject } from "./objects.ts";
-import {
-  type PageNode,
-  PageNodeSchema,
-  type RawNode,
-  RawNodeSchema,
-  sharedLocationSchemas,
-} from "./ui.ts";
+import { PageNodeSchema, RawNodeSchema, sharedLocationSchemas } from "./ui.ts";
 
 /**
  * CLI ↔ `mobileuse-daemon` contract. Only TypeScript speaks it, so these schemas are not fed to codegen.
@@ -222,8 +216,8 @@ export const TreeGetJsonResultSchema = strictObject("TreeGetJsonResult", {
   snapshotId: Type.String(),
   snapshotPath: Type.String(),
   screen: ScreenInfoSchema,
-  pages: Type.Optional(Type.Array(PageNodeSchema as TUnsafe<PageNode>)),
-  tree: Type.Array(RawNodeSchema as TUnsafe<RawNode>),
+  pages: Type.Optional(Type.Array(PageNodeSchema)),
+  tree: Type.Array(RawNodeSchema),
   /** Keyed by ref (`"@12"`); only nodes with at least one non-zero counter appear. */
   counters: Type.Optional(Type.Record(Type.String(), TreeCountersSchema)),
   truncated: Type.Optional(Type.Boolean()),
