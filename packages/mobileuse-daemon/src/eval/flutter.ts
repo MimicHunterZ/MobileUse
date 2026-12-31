@@ -36,7 +36,6 @@ import {
   formatVmServiceWsUri,
   parseVmServiceUrl,
   probeVmServiceWsUri,
-  subscribeServiceRegistrations,
   type VmInstanceRef,
   type VmIsolate,
   VmRpcError,
@@ -80,7 +79,8 @@ function extensionError(details: string): RpcProtocolError {
 
 export function mapVmEvaluateError(err: unknown, stage: "prepare" | "run"): never {
   if (!(err instanceof VmRpcError)) throw err;
-  const details = (err.data as { details?: unknown } | undefined)?.details;
+  const { data } = err;
+  const details = data && typeof data === "object" && "details" in data ? data.details : undefined;
   if (stage === "run" && err.code === -32000) {
     throw extensionError(typeof details === "string" ? details : "");
   }
@@ -287,7 +287,7 @@ export async function executeFlutterEval(
 
     client = new VmServiceClient(endpoint.wsUri);
     await client.connect(sessionSignal);
-    const services = await subscribeServiceRegistrations(client, sessionSignal);
+    await client.listenForServices(sessionSignal);
 
     const isolate = await client.call<VmIsolate>(
       "getIsolate",
@@ -303,7 +303,7 @@ export async function executeFlutterEval(
       sessionSignal,
     );
 
-    if (!services.hasService("compileExpression")) {
+    if (!client.hasService("compileExpression")) {
       const rootLibUri = isolate.rootLib?.uri;
       if (!rootLibUri) {
         throw new RpcProtocolError("INTERNAL", "Target Flutter isolate has no root library");

@@ -186,10 +186,7 @@ export class VmServiceClient {
   private readonly incoming = new Set<Promise<void>>();
   public readonly closedSignal: AbortSignal = this.disconnected.signal;
   private compileHandler: ((params: VmCompileParams) => Promise<string>) | null = null;
-  private readonly streamListeners = new Map<
-    string,
-    Set<(event: Record<string, unknown>) => void>
-  >();
+  private services: Map<string, Set<string>> | undefined;
   private readonly pending = new Map<string, PromiseWithResolvers<unknown>>();
   private readonly wsUrl: string;
 
@@ -214,22 +211,33 @@ export class VmServiceClient {
     }
   }
 
-  public onStreamNotify(
-    streamId: string,
-    listener: (event: Record<string, unknown>) => void,
-  ): () => void {
-    let listeners = this.streamListeners.get(streamId);
-    if (!listeners) {
-      listeners = new Set();
-      this.streamListeners.set(streamId, listeners);
+  public async listenForServices(signal: AbortSignal): Promise<void> {
+    // Initial registrations can arrive before the streamListen response.
+    this.services = new Map();
+    try {
+      await this.call("streamListen", { streamId: "Service" }, signal);
+    } catch (err) {
+      if (err instanceof VmRpcError && err.code === 103) return; // Already subscribed.
+      this.services = undefined;
+      throw err;
     }
-    listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
-      if (listeners.size === 0) {
-        this.streamListeners.delete(streamId);
-      }
-    };
+  }
+
+  public hasService(service: string): boolean {
+    return this.services?.has(service) ?? false;
+  }
+
+  private updateService({ kind, service, method, alias }: Record<string, unknown>): void {
+    if (!this.services || typeof service !== "string" || !service) return;
+    const key = typeof method === "string" ? method : typeof alias === "string" ? alias : "";
+    const providers = this.services.get(service);
+    if (kind === "ServiceRegistered") {
+      if (providers) providers.add(key);
+      else this.services.set(service, new Set([key]));
+    } else if (kind === "ServiceUnregistered" && providers) {
+      providers.delete(key);
+      if (!providers.size) this.services.delete(service);
+    }
   }
 
   public async connect(signal: AbortSignal): Promise<void> {
@@ -291,7 +299,7 @@ export class VmServiceClient {
     const ws = this.ws;
     this.ws = null;
     this.compileHandler = null;
-    this.streamListeners.clear();
+    this.services = undefined;
     this.disconnected.abort(
       new RpcProtocolError("DISCONNECTED", "Dart VM Service connection closed"),
     );
@@ -329,8 +337,7 @@ export class VmServiceClient {
       if (id === undefined) {
         if (method !== "streamNotify" || !isVmObject(params)) return;
         const { streamId, event } = params;
-        if (typeof streamId !== "string" || !isVmObject(event)) return;
-        for (const listener of this.streamListeners.get(streamId) ?? []) listener(event);
+        if (streamId === "Service" && isVmObject(event)) this.updateService(event);
         return;
       }
       if (typeof id !== "string" && !(typeof id === "number" && Number.isSafeInteger(id))) return;
@@ -360,98 +367,40 @@ export class VmServiceClient {
     else entry.resolve(result);
   }
 
-  private sendJson(payload: Record<string, unknown>): void {
-    const ws = this.ws;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    ws.send(JSON.stringify(payload));
-  }
-
   private async handleIncoming(
     id: string | number,
     method: string,
     params: unknown,
   ): Promise<void> {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    if (method === "compileExpression" && this.compileHandler) {
-      const request = compileParams(params);
-      if (!request) {
-        this.sendJson({
-          jsonrpc: "2.0",
-          id,
-          error: { code: -32602, message: "Invalid compileExpression params" },
-        });
-        return;
-      }
-      try {
-        const kernelBytes = await this.compileHandler(request);
-        this.sendJson({
-          jsonrpc: "2.0",
-          id,
-          result: { type: "Success", kernelBytes },
-        });
-      } catch (err) {
-        const details = err instanceof Error ? err.message : String(err);
-        this.sendJson({
-          jsonrpc: "2.0",
-          id,
-          error: {
-            code: 113,
-            message: "Expression compilation error",
-            data: { details },
+    if (this.ws?.readyState !== WebSocket.OPEN) return;
+    const respond = (
+      body:
+        | { result: { type: "Success"; kernelBytes: string } }
+        | {
+            error: { code: number; message: string; data?: { details: string } };
           },
-        });
+    ) => {
+      if (this.ws?.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({ jsonrpc: "2.0", id, ...body }));
       }
+    };
+    if (method !== "compileExpression" || !this.compileHandler) {
+      respond({ error: { code: -32601, message: `Method not found: ${method}` } });
       return;
     }
-    this.sendJson({
-      jsonrpc: "2.0",
-      id,
-      error: { code: -32601, message: `Method not found: ${method}` },
-    });
-  }
-}
-
-export interface ServiceRegistrations {
-  hasService(service: string): boolean;
-}
-
-export async function subscribeServiceRegistrations(
-  client: VmServiceClient,
-  signal: AbortSignal,
-): Promise<ServiceRegistrations> {
-  const registered = new Map<string, Set<string>>();
-  const unsubscribe = client.onStreamNotify("Service", ({ kind, service, method, alias }) => {
-    if (typeof service !== "string" || !service) return;
-    const key = typeof method === "string" ? method : typeof alias === "string" ? alias : "";
-    if (kind === "ServiceRegistered") {
-      let providers = registered.get(service);
-      if (!providers) {
-        providers = new Set();
-        registered.set(service, providers);
-      }
-      providers.add(key);
-    } else if (kind === "ServiceUnregistered") {
-      const providers = registered.get(service);
-      if (!providers) return;
-      providers.delete(key);
-      if (providers.size === 0) {
-        registered.delete(service);
-      }
+    const request = compileParams(params);
+    if (!request) {
+      respond({ error: { code: -32602, message: "Invalid compileExpression params" } });
+      return;
     }
-  });
-
-  try {
-    await client.call("streamListen", { streamId: "Service" }, signal);
-  } catch (err) {
-    if (!(err instanceof VmRpcError && err.code === 103)) {
-      unsubscribe();
-      throw err;
+    try {
+      const kernelBytes = await this.compileHandler(request);
+      respond({ result: { type: "Success", kernelBytes } });
+    } catch (err) {
+      const details = err instanceof Error ? err.message : String(err);
+      respond({ error: { code: 113, message: "Expression compilation error", data: { details } } });
     }
   }
-
-  return {
-    hasService: (service: string) => (registered.get(service)?.size ?? 0) > 0,
-  };
 }
 
 export interface VmLibraryRef {
