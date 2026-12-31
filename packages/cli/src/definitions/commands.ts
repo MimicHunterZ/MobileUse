@@ -1,10 +1,9 @@
 import type { FindMatch, FindResult, LocateResult } from "@mimichunterz/mobileuse-protocol";
 import { environmentCommands } from "./environment.ts";
-import { type EvalProtocol, evalCommand } from "./eval.ts";
+import { evalCommand } from "./eval.ts";
 import { gestureCommands } from "./gestures.ts";
 import {
   deviceKey,
-  type InputProtocol,
   inputConditions,
   inputFormatOption,
   keyFields,
@@ -12,12 +11,12 @@ import {
   pressFields,
   textFields,
 } from "./input.ts";
-import { type LogsProtocol, logsCommand } from "./logs.ts";
+import { logsCommand } from "./logs.ts";
 import { targetOptions } from "./options.ts";
 import { runCommand } from "./run.ts";
 import { inputTarget, nodeRef } from "./targets.ts";
-import { captureConditions, type TreeProtocol, treeCommand } from "./tree.ts";
-import { type CommandSpec, choice } from "./types.ts";
+import { captureConditions, treeCommand } from "./tree.ts";
+import { type CommandProtocol, type CommandSpec, choice } from "./types.ts";
 
 const queryCommands = {
   find: {
@@ -96,9 +95,7 @@ const queryCommands = {
   },
 } as const satisfies Record<string, CommandSpec>;
 
-export function createCommands(
-  protocol: InputProtocol & TreeProtocol & EvalProtocol & LogsProtocol,
-) {
+export function createCommands(protocol: CommandProtocol) {
   const inputOptions = [...targetOptions, inputFormatOption(protocol)] as const;
   const edit = {
     options: inputOptions,

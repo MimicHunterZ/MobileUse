@@ -1,45 +1,32 @@
 import type { EvalResult } from "@mimichunterz/mobileuse-protocol";
 import { fileOption, targetOptions } from "./options.ts";
 import { nodeRef } from "./targets.ts";
-import { type CommandSpec, choice, type Option } from "./types.ts";
+import { type CommandProtocol, type CommandSpec, choice } from "./types.ts";
 
-export type EvalProtocol = Pick<
-  typeof import("@mimichunterz/mobileuse-protocol"),
-  "EvalRuntimes" | "EvalThreads"
->;
-
-function evalOptions(protocol: EvalProtocol) {
-  return {
-    runtime: {
-      name: "runtime",
-      kind: "value",
-      value: choice(protocol.EvalRuntimes, "native 执行 Kotlin 或 Swift，flutter 执行 Dart"),
-      description: "指定运行时",
-    },
-    thread: {
-      name: "thread",
-      kind: "value",
-      value: choice(protocol.EvalThreads, "原生访问 UI 选 main，耗时计算选 worker"),
-      description: "指定执行线程",
-    },
-  } as const satisfies Record<string, Option>;
-}
-
-export function evalCommand(protocol: EvalProtocol) {
-  const { runtime, thread } = evalOptions(protocol);
+export function evalCommand(protocol: CommandProtocol) {
   return {
     summary: "在已连接的应用中执行 Kotlin、Swift 或 Dart，检查或修改运行中的对象。",
     options: [
       ...targetOptions,
       fileOption,
-      runtime,
+      {
+        name: "runtime",
+        kind: "value",
+        value: choice(protocol.EvalRuntimes, "native 执行 Kotlin 或 Swift，flutter 执行 Dart"),
+        description: "指定运行时",
+      },
       {
         name: "library",
         kind: "value",
         value: { syntax: "<uri-or-suffix>", description: "完整库 URI 或唯一匹配的路径后缀" },
         description: "仅限 Dart，切换求值作用域",
       },
-      thread,
+      {
+        name: "thread",
+        kind: "value",
+        value: choice(protocol.EvalThreads, "原生访问 UI 选 main，耗时计算选 worker"),
+        description: "指定执行线程",
+      },
     ],
     usages: [
       {

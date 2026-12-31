@@ -1,16 +1,5 @@
-import type { DeviceKey, InputResult } from "@mimichunterz/mobileuse-protocol";
-import { choice, type Option } from "./types.ts";
-
-type MillisecondRange = { minimum?: number; maximum?: number };
-
-export type InputProtocol = Pick<
-  typeof import("@mimichunterz/mobileuse-protocol"),
-  "DEFAULT_INPUT_FORMAT" | "InputFormats" | "GestureDirections" | "GestureEndActions"
-> & {
-  DeviceKeySchema: { anyOf: readonly { const: DeviceKey }[] };
-  GestureDurationSchema: MillisecondRange;
-  GestureDelaySchema: MillisecondRange;
-};
+import type { InputResult } from "@mimichunterz/mobileuse-protocol";
+import { type CommandProtocol, choice, type MillisecondRange, type Option } from "./types.ts";
 
 export function millisecondsOption<const Name extends string>(
   name: Name,
@@ -37,19 +26,18 @@ export function millisecondsOption<const Name extends string>(
   } as const satisfies Option;
 }
 
-export function deviceKey(protocol: InputProtocol) {
+export function deviceKey(protocol: CommandProtocol) {
   const keys = protocol.DeviceKeySchema.anyOf.map((item) => item.const);
   const key = choice(keys, "单个大写键名");
   return { ...key, syntax: `<${key.syntax}>` };
 }
 
-export function inputFormatOption(protocol: InputProtocol) {
-  const formats = protocol.InputFormats;
+export function inputFormatOption(protocol: CommandProtocol) {
   return {
     name: "format",
     kind: "value",
     default: protocol.DEFAULT_INPUT_FORMAT,
-    value: choice(formats, "text 显示紧凑文本，json 返回完整回执"),
+    value: choice(protocol.InputFormats, "text 显示紧凑文本，json 返回完整回执"),
     description: "选择成功时的输出格式",
   } as const satisfies Option;
 }
@@ -59,35 +47,34 @@ export const inputConditions = [
   "仅用坐标且未限定应用时直接操作设备，无需 SDK 连接或快照。",
 ] as const;
 
+export type InputFields<Match = unknown> = Record<
+  keyof Extract<InputResult, Match>,
+  readonly [string, string]
+>;
+
 export const inputFields = {
   deviceId: ["必有", "目标设备标识"],
   via: ["必有", "输入方式"],
   delivery: ["必有", "输入已发送"],
   ui: ["绑定应用且支持采集时", "操作后的界面或采集错误，见入口的输入结果说明"],
-} as const satisfies Record<keyof InputResult, readonly [string, string]>;
+} as const satisfies InputFields;
 
 export const pressFields = {
   ...inputFields,
   point: ["必有", "实际落点的全屏物理像素坐标"],
   target: ["按引用操作时", "目标控件的节点引用"],
-} as const satisfies Record<
-  Exclude<keyof Extract<InputResult, { target: string }>, "end">,
-  readonly [string, string]
->;
+} as const satisfies Omit<InputFields<{ target: string }>, "end">;
 
 export const textFields = {
   ...inputFields,
   action: ["必有", "文本操作"],
   delivery: ["必有", "SDK 已处理编辑请求，应用仍可拒绝或改写文本"],
   ui: ["必有", inputFields.ui[1]],
-} as const satisfies Record<
-  keyof Extract<InputResult, { action: "type" | "fill" }>,
-  readonly [string, string]
->;
+} as const satisfies InputFields<{ action: "type" | "fill" }>;
 
 export const keyFields = {
   ...inputFields,
   key: ["必有", "请求的设备按键或编辑器动作"],
   delivery: ["必有", "设备按键已发出，或 SDK 已处理编辑器动作请求"],
   ui: ["action 必有，设备按键绑定应用且支持采集时", inputFields.ui[1]],
-} as const satisfies Record<keyof Extract<InputResult, { key: string }>, readonly [string, string]>;
+} as const satisfies InputFields<{ key: string }>;

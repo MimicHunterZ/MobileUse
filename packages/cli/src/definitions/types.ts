@@ -1,4 +1,25 @@
-import type { InputParams } from "@mimichunterz/mobileuse-protocol";
+import type { DeviceKey, InputParams, TreeFormat } from "@mimichunterz/mobileuse-protocol";
+
+// The manual reads the source schemas before build. Use their values here
+// because TypeBox symbols differ in source and bundled declarations.
+type Protocol = typeof import("@mimichunterz/mobileuse-protocol");
+export type MillisecondRange = Pick<Protocol["GestureDurationSchema"], "minimum" | "maximum">;
+export type CommandProtocol = Pick<
+  Protocol,
+  | "DEFAULT_INPUT_FORMAT"
+  | "DEFAULT_TREE_FORMAT"
+  | "InputFormats"
+  | "GestureDirections"
+  | "GestureEndActions"
+  | "EvalRuntimes"
+  | "EvalThreads"
+  | "LogLevels"
+> & {
+  DeviceKeySchema: { anyOf: readonly { const: DeviceKey }[] };
+  TreeFormatSchema: { anyOf: readonly { const: TreeFormat }[] };
+  GestureDurationSchema: MillisecondRange;
+  GestureDelaySchema: MillisecondRange;
+};
 
 export interface ValueType {
   syntax: string;
