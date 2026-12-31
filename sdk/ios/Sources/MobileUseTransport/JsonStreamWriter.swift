@@ -17,16 +17,18 @@ struct JsonStreamWriter {
         bytes.append(b)
     }
 
-    mutating func optional(_ prefix: StaticString, _ value: String?) {
-        guard let value else { return }
+    // Generated callers are at an object boundary. No complete JSON value ends with an opening brace.
+    mutating func key(_ prefix: StaticString) {
+        if bytes.last != 0x7B { byte(0x2C) }
         raw(prefix)
-        string(value)
     }
 
-    mutating func optional(_ prefix: StaticString, _ value: Bool?) {
+    mutating func optional<T>(
+        _ prefix: StaticString, _ value: T?, _ write: (T, inout Self) throws -> Void
+    ) throws {
         guard let value else { return }
-        raw(prefix)
-        bool(value)
+        key(prefix)
+        try write(value, &self)
     }
 
     mutating func array<T>(_ items: [T], _ write: (T, inout Self) throws -> Void) throws {

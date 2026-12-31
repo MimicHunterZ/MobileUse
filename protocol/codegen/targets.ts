@@ -3,11 +3,11 @@ import { emitDart } from "./emit-dart.ts";
 import { buildIR } from "./ir.ts";
 import { emitKotlinFlutterBridge } from "./kotlin/flutter.ts";
 import { emitKotlinProtocol } from "./kotlin/model.ts";
-import { emitKotlinTransport } from "./kotlin/transport.ts";
+import { emitKotlinTestPeer, emitKotlinTransport } from "./kotlin/transport.ts";
 import { buildGenerationPlan, type GenerationPlan, type ProtocolConstants } from "./plan.ts";
 import { emitSwiftFlutterBridge } from "./swift/flutter.ts";
 import { emitSwiftProtocol } from "./swift/model.ts";
-import { emitSwiftTransport } from "./swift/transport.ts";
+import { emitSwiftTestPeer, emitSwiftTransport } from "./swift/transport.ts";
 
 export const PROTOCOL_TARGETS = [
   {
@@ -19,6 +19,11 @@ export const PROTOCOL_TARGETS = [
     label: "Kotlin Transport",
     path: "sdk/android/mobileuse-transport/src/main/kotlin/io/github/mimichunterz/mobileuse/transport/GeneratedTransport.kt",
     generate: emitKotlinTransport,
+  },
+  {
+    label: "Kotlin test peer",
+    path: "sdk/android/mobileuse-transport/src/test/kotlin/io/github/mimichunterz/mobileuse/transport/GeneratedTestPeer.kt",
+    generate: emitKotlinTestPeer,
   },
   {
     label: "Kotlin Flutter Bridge",
@@ -34,6 +39,11 @@ export const PROTOCOL_TARGETS = [
     label: "Swift Transport",
     path: "sdk/ios/Sources/MobileUseTransport/GeneratedTransport.swift",
     generate: emitSwiftTransport,
+  },
+  {
+    label: "Swift test peer",
+    path: "sdk/ios/Tests/MobileUseTransportTests/GeneratedTestPeer.swift",
+    generate: emitSwiftTestPeer,
   },
   {
     label: "Swift Flutter Bridge",

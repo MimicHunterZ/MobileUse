@@ -40,46 +40,35 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 
-internal class SessionNodes(
-    val options: UiGetTreeParams?,
-    val previous: NodeBindings,
+// Capture the reader-thread view of the session, before a competing request can publish.
+internal class PreparedCall(
     private val session: SessionState,
+    private val previous: NodeBindings,
+    val objects: SessionObjects,
+    val options: UiGetTreeParams? = null,
 ) {
     val registry by lazy { NodeRegistry(previous) }
     val active: Boolean get() = options == null || session.pending === this
 
     fun invalidate() = session.discard(this)
 
-    fun beginFlutterEval(service: FlutterEvalService, isActive: () -> Boolean): Int =
-        session.beginFlutterEval(service, isActive)
-
     suspend fun publish() {
         val bindings = registry.bindings()
         currentCoroutineContext().ensureActive()
         session.publish(this, bindings)
     }
-}
 
-internal class PreparedCall(
-    val nodes: SessionNodes?,
-    val objects: SessionObjects?,
-) {
     suspend fun resolveFlutter(
         service: FlutterEvalService,
         params: FlutterEvalResolveRpcParams,
         callerActive: () -> Boolean,
     ): FlutterEvalResolveResult {
-        val sessionNodes = nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
-        val sessionId = sessionNodes.beginFlutterEval(service, callerActive)
+        val sessionId = session.beginFlutterEval(service, callerActive)
         return service.flutterResolve(
             FlutterEvalResolveParams(params.target, sessionId, params.pinTtlMs),
             callerActive,
-            sessionNodes.previous::evalHandle,
+            previous::evalHandle,
         )
-    }
-
-    companion object {
-        val EMPTY: PreparedCall = PreparedCall(null, null)
     }
 }
 
@@ -90,27 +79,27 @@ internal class SessionState {
     private var objects = SessionObjects()
 
     @Volatile
-    var pending: SessionNodes? = null
+    var pending: PreparedCall? = null
         private set
 
     @Synchronized
-    fun prepare(request: RpcRequest, perfCtx: PerformanceContext?): PreparedCall = when (request.method) {
-        ProtocolMethods.UI_GET_TREE -> beginCapture(request, perfCtx)?.let { PreparedCall(it, null) } ?: PreparedCall.EMPTY
+    fun prepare(request: RpcRequest, perfCtx: PerformanceContext?): PreparedCall? = when (request.method) {
+        ProtocolMethods.UI_GET_TREE -> beginCapture(request, perfCtx)
         ProtocolMethods.UI_LOCATE,
-        ProtocolMethods.RUNTIME_FLUTTER_RESOLVE -> PreparedCall(SessionNodes(null, bindings, this), null)
-        ProtocolMethods.RUNTIME_EVAL -> PreparedCall(SessionNodes(null, bindings, this), objects)
-        else -> PreparedCall.EMPTY
+        ProtocolMethods.RUNTIME_FLUTTER_RESOLVE,
+        ProtocolMethods.RUNTIME_EVAL -> PreparedCall(this, bindings, objects)
+        else -> null
     }
 
     @Synchronized
-    fun publish(capture: SessionNodes, next: NodeBindings) {
+    fun publish(capture: PreparedCall, next: NodeBindings) {
         if (pending !== capture) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")
         bindings = next
         pending = null
     }
 
     @Synchronized
-    fun discard(capture: SessionNodes) {
+    fun discard(capture: PreparedCall) {
         if (pending === capture) pending = null
     }
 
@@ -131,7 +120,7 @@ internal class SessionState {
         closing?.flutterClose(FlutterEvalCloseParams(sessionId))
     }
 
-    private fun beginCapture(request: RpcRequest, perfCtx: PerformanceContext?): SessionNodes? {
+    private fun beginCapture(request: RpcRequest, perfCtx: PerformanceContext?): PreparedCall? {
         if (request.timeoutMs?.let { it <= 0 } == true) return null
         val start = perfCtx?.let { System.nanoTime() }
         val options = try {
@@ -141,7 +130,7 @@ internal class SessionState {
         } finally {
             if (perfCtx != null && start != null) perfCtx.addDecodeNs(System.nanoTime() - start)
         }
-        return SessionNodes(options, bindings, this).also { pending = it }
+        return PreparedCall(this, bindings, objects, options).also { pending = it }
     }
 
     companion object {
@@ -176,7 +165,7 @@ internal class RpcSession(
         // Register synchronously on the reader thread so a following RpcCancel cannot race ahead of launch.
         inFlight[request.id] = job
         job.invokeOnCompletion { cause ->
-            if (cause != null && request.method == ProtocolMethods.UI_GET_TREE) prepared.nodes?.invalidate()
+            if (cause != null && prepared?.options != null) prepared.invalidate()
             inFlight.remove(request.id, job)
             if (cause is CancellationException) {
                 perfCtx?.emitRpc(PerfRpcStatus.CANCELLED, 0L)
@@ -209,49 +198,22 @@ internal class RpcRouter(
     private val flutterEvalService: FlutterEvalService? = null,
     private val inputService: InputService? = null,
 ) {
-    private val direct = SessionState()
+    val modules: List<ModuleDescriptor> = GeneratedDispatcher.descriptors(
+        evalService != null, flutterEvalService != null, inputService != null,
+    )
 
-    fun descriptors(): List<ModuleDescriptor> =
-        GeneratedDispatcher.descriptors(evalService != null, flutterEvalService != null, inputService != null)
-
-    suspend fun dispatch(request: RpcRequest): RpcResponse =
-        execute(
-            request = request,
-            prepared = direct.prepare(request, currentPerformanceContext()),
-            onError = { it },
-        ) { callerActive, perfCtx, prepared ->
-            GeneratedDispatcher.dispatch(request, prepared, callerActive, perfCtx, uiService, evalService, flutterEvalService, inputService)
-        }
-
-    suspend fun dispatchEncoded(request: RpcRequest): ByteArray =
-        dispatchEncoded(request, direct.prepare(request, currentPerformanceContext()))
-
-    internal suspend fun dispatchEncoded(request: RpcRequest, prepared: PreparedCall): ByteArray =
-        execute(
-            request = request,
-            prepared = prepared,
-            onError = GeneratedWireCodec::encodeMessage,
-        ) { callerActive, perfCtx, call ->
-            GeneratedDispatcher.dispatchEncoded(request, call, callerActive, perfCtx, uiService, evalService, flutterEvalService, inputService)
-        }
-
-    private suspend fun <T> execute(
-        request: RpcRequest,
-        prepared: PreparedCall,
-        onError: (RpcErrorResponse) -> T,
-        invoke: suspend (() -> Boolean, PerformanceContext?, PreparedCall) -> T,
-    ): T {
+    suspend fun dispatchEncoded(request: RpcRequest, prepared: PreparedCall?): ByteArray {
         val perfCtx = currentPerformanceContext()
-        val capture = prepared.nodes?.takeIf { request.method == ProtocolMethods.UI_GET_TREE }
-        fun reject(code: ErrorCode, message: String): T {
+        val capture = prepared?.takeIf { it.options != null }
+        fun reject(code: ErrorCode, message: String): ByteArray {
             capture?.invalidate()
             perfCtx?.markStatus(PerfRpcStatus.ERROR)
-            return onError(RpcErrorResponse(id = request.id, error = RpcError(code = code, message = message, data = null)))
+            return GeneratedWireCodec.encodeMessage(
+                RpcErrorResponse(request.id, RpcError(code, message, data = null)),
+            )
         }
 
-        val methodError = GeneratedDispatcher.validateMethod(
-            request.method, evalService != null, flutterEvalService != null, inputService != null,
-        )
+        val methodError = GeneratedDispatcher.validateMethod(request.method, modules)
         if (methodError != null) {
             return reject(ErrorCode.UNSUPPORTED, methodError)
         }
@@ -264,12 +226,14 @@ internal class RpcRouter(
         return try {
             val result = withTimeout(timeoutMs) {
                 val job = currentCoroutineContext()[Job]
-                val nodes = prepared.nodes
-                val callerActive: () -> Boolean = { job?.isActive != false && nodes?.active != false }
-                invoke(callerActive, perfCtx, prepared)
+                val callerActive: () -> Boolean = { job?.isActive != false && prepared?.active != false }
+                GeneratedDispatcher.dispatchEncoded(
+                    request, prepared, callerActive, perfCtx,
+                    uiService, evalService, flutterEvalService, inputService,
+                )
             }
             currentCoroutineContext().ensureActive()
-            if (result is ByteArray && result.size > ProtocolConstants.MAX_FRAME_BYTES) capture?.invalidate()
+            if (result.size > ProtocolConstants.MAX_FRAME_BYTES) capture?.invalidate()
             else capture?.publish()
             result
         } catch (t: Throwable) {
@@ -279,7 +243,7 @@ internal class RpcRouter(
             }
             val error = mapError(t)
             perfCtx?.markStatus(if (error.code == ErrorCode.TIMEOUT) PerfRpcStatus.TIMEOUT else PerfRpcStatus.ERROR)
-            onError(RpcErrorResponse(id = request.id, error = error))
+            GeneratedWireCodec.encodeMessage(RpcErrorResponse(request.id, error))
         }
     }
 
@@ -289,10 +253,6 @@ internal class RpcRouter(
         is TimeoutCancellationException -> RpcError(code = ErrorCode.TIMEOUT, message = "Request timed out", data = null)
         is CancellationException -> RpcError(code = ErrorCode.TIMEOUT, message = "Request cancelled", data = null)
         else -> RpcError(code = ErrorCode.INTERNAL, message = t.message ?: t::class.java.simpleName, data = null)
-    }
-
-    fun close() {
-        direct.clear()
     }
 
     companion object {

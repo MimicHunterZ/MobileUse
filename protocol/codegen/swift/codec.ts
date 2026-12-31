@@ -1,4 +1,11 @@
-import type { FieldType, ObjectPlan, PlanType, StreamPlan, StreamValue } from "../plan.ts";
+import type {
+  FieldType,
+  ObjectPlan,
+  PlanType,
+  StreamPlan,
+  StreamValue,
+  TransportPlan,
+} from "../plan.ts";
 import { emitSwiftTypeDecoder, WIRE_DECODER } from "./decode.ts";
 import {
   swiftIdent,
@@ -128,27 +135,26 @@ function emitWireStreamWrite(typeName: string, plan: StreamPlan): string[] {
     "",
     `    internal static func ${fnName}(${param}: ${typeName}, to writer: inout JsonStreamWriter) throws {`,
   ];
-  if (plan.opening !== "inline") lines.push("        writer.byte(0x7B)");
-  if (plan.opening === "trackFirst") lines.push("        var first = true");
-  for (const field of plan.fields) {
-    const { key, value, presence } = field;
-    const member = `value.${swiftIdent(field.name)}`;
-    if (presence === "optionalScalar") {
-      lines.push(`        writer.optional(${swiftRawStringLiteral(key)}, ${member})`);
-      continue;
-    }
-    const optional = presence === "guarded";
-    const indent = optional ? "            " : "        ";
-    if (optional) lines.push(`        if let fieldValue = ${member} {`);
-    if (field.checkFirst) lines.push(`${indent}if !first { writer.byte(0x2C) }`);
-    if (field.markWritten) lines.push(`${indent}first = false`);
+  if (!plan.inlineOpening) lines.push("        writer.byte(0x7B)");
+  for (const { name, key, value, write } of plan.fields) {
+    const member = `value.${swiftIdent(name)}`;
+    const prefix = swiftRawStringLiteral(key);
     if (value.kind === "literal") {
-      lines.push(`${indent}writer.raw(${swiftRawStringLiteral(value.json)})`);
-      continue;
+      lines.push(`        writer.${write}(${swiftRawStringLiteral(value.json)})`);
+    } else if (write !== "optional") {
+      lines.push(`        writer.${write}(${prefix})`);
+      lines.push(`        ${streamValue(value, member, "        ")}`);
+    } else if (value.kind === "object") {
+      lines.push(`        try writer.optional(${prefix}, ${member}, write${value.name})`);
+    } else {
+      const body = streamValue(value, "field", "            ");
+      const call = `try writer.optional(${prefix}, ${member})`;
+      if (value.kind === "array" || value.kind === "forest") {
+        lines.push(`        ${call} { field, writer in`, `            ${body}`, "        }");
+      } else {
+        lines.push(`        ${call} { field, writer in ${body} }`);
+      }
     }
-    lines.push(`${indent}writer.raw(${swiftRawStringLiteral(key)})`);
-    lines.push(indent + streamValue(value, optional ? "fieldValue" : member, indent));
-    if (optional) lines.push("        }");
   }
   if (!plan.headerOnly) lines.push("        writer.byte(0x7D)");
   lines.push("    }");
@@ -177,22 +183,34 @@ function emitWireEncoder(def: PlanType): string[] {
   return lines;
 }
 
-export function emitWireCodec(def: PlanType, streamable: boolean): string[] {
-  const lines = [...emitWireEncoder(def), "", ...emitSwiftTypeDecoder(def, WIRE_DECODER)];
-  if (def.kind === "discriminatedUnion" && streamable) {
-    lines.push(
-      "",
-      `    internal static func write${def.name}(_ value: ${def.name}, to writer: inout JsonStreamWriter) throws {`,
-      "        switch value {",
-    );
-    for (const v of def.variants) {
-      const caseName = toSwiftEnumCase(v.tagValue);
-      lines.push(
-        `        case .${caseName}(let member):`,
-        `            try write${v.memberName}(member, to: &writer)`,
-      );
+export function emitWireCodecs(
+  plan: TransportPlan,
+  streamable: ReadonlySet<string>,
+  target: "sdk" | "test",
+): string[] {
+  const lines: string[] = [];
+  for (const { def, encode, decode } of plan[target]) {
+    if (encode) {
+      lines.push("", ...emitWireEncoder(def));
     }
-    lines.push("        }", "    }");
+    if (decode) {
+      lines.push("", ...emitSwiftTypeDecoder(def, WIRE_DECODER));
+    }
+    if (encode && def.kind === "discriminatedUnion" && streamable.has(def.name)) {
+      lines.push(
+        "",
+        `    internal static func write${def.name}(_ value: ${def.name}, to writer: inout JsonStreamWriter) throws {`,
+        "        switch value {",
+      );
+      for (const v of def.variants) {
+        const caseName = toSwiftEnumCase(v.tagValue);
+        lines.push(
+          `        case .${caseName}(let member):`,
+          `            try write${v.memberName}(member, to: &writer)`,
+        );
+      }
+      lines.push("        }", "    }");
+    }
   }
   return lines;
 }

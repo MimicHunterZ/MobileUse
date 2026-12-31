@@ -20,6 +20,7 @@ import java.io.EOFException
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.StateFlow
 
 // Single-use abstract socket transport: once stopped, a new instance is created per start.
@@ -28,11 +29,10 @@ internal class LocalSocketTransport(
     private val foreground: StateFlow<Boolean>,
     private val performanceEnabled: () -> Boolean,
     private val helloSupplier: (Boolean) -> SessionHelloParams,
-) {
+) : TransportHandle {
     private val running = AtomicBoolean(false)
     private val serverRef = AtomicReference<LocalServerSocket?>()
     private val activeSession = AtomicReference<ActiveSession?>()
-    private var acceptThread: Thread? = null
 
     val socketName: String = "mobileuse_${Process.myPid()}"
 
@@ -48,14 +48,11 @@ internal class LocalSocketTransport(
         }
         serverRef.set(server)
 
-        acceptThread = Thread({ acceptLoop(server) }, "mobileuse-accept").apply {
-            isDaemon = true
-            start()
-        }
+        thread(name = "mobileuse-accept", isDaemon = true) { acceptLoop(server) }
         Log.i(TAG, "Listening on localabstract:$socketName")
     }
 
-    fun stop() {
+    override fun stop() {
         if (!running.compareAndSet(true, false)) return
         activeSession.getAndSet(null)?.close()
         try {
@@ -84,10 +81,7 @@ internal class LocalSocketTransport(
             // Preempt any existing half-open session
             val session = ActiveSession(client)
             activeSession.getAndSet(session)?.close()
-            Thread({ session.runLoop() }, "mobileuse-session").apply {
-                isDaemon = true
-                start()
-            }
+            thread(name = "mobileuse-session", isDaemon = true) { session.runLoop() }
         }
     }
 

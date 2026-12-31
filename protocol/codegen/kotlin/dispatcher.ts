@@ -16,23 +16,25 @@ function formatKotlinErrorData(data: RpcErrorDataPlan): string {
 
 function emitKotlinServiceCall(m: RpcMethodPlan<"android">, target: string): string[] {
   const result = `            val result: ${m.resultType} =`;
-  const nodes =
-    '            val nodes = prepared.nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")';
+  const requireSession =
+    '            if (prepared == null) throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")';
   switch (m.dispatchKind) {
     case "prepared":
-      return [`${result} prepared.${m.serviceHandler}(${target}, params, callerActive)`];
+      return [
+        requireSession,
+        `${result} prepared.${m.serviceHandler}(${target}, params, callerActive)`,
+      ];
     case "callerActive":
       return [`${result} ${target}.${m.serviceHandler}(params, callerActive)`];
     case "request":
       return [
-        nodes,
-        `${result} ${target}.${m.serviceHandler}(params, RequestContext(nodes.registry, callerActive, perfCtx))`,
+        requireSession,
+        `${result} ${target}.${m.serviceHandler}(params, RequestContext(prepared.registry, callerActive, perfCtx))`,
       ];
     case "eval":
       return [
-        nodes,
-        '            val objects = prepared.objects ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")',
-        `${result} ${target}.${m.serviceHandler}(params, EvalRequestContext(nodes.registry, objects, callerActive, perfCtx))`,
+        requireSession,
+        `${result} ${target}.${m.serviceHandler}(params, EvalRequestContext(prepared.registry, prepared.objects, callerActive, perfCtx))`,
       ];
   }
 }
@@ -43,11 +45,9 @@ export function emitKotlinDispatcher(
 ): string[] {
   const optionalServices = services.filter((s) => s.optional);
   const flagParams = optionalServices.map((svc) => `${svc.flagName}: Boolean`).join(", ");
-  const flagArgs = optionalServices.map((svc) => svc.flagName).join(", ");
   const serviceParams = services.map(
     (svc) => `        ${svc.serviceName}: ${svc.serviceType}${svc.optional ? "?" : ""},`,
   );
-  const serviceArgs = services.map((svc) => svc.serviceName).join(", ");
 
   const lines: string[] = [
     "internal object GeneratedDispatcher {",
@@ -79,14 +79,14 @@ export function emitKotlinDispatcher(
   lines.push(
     "    }",
     "",
-    `    internal fun validateMethod(method: String${flagParams ? `, ${flagParams}` : ""}): String? {`,
+    "    internal fun validateMethod(method: String, modules: List<ModuleDescriptor>): String? {",
     "        val dot = method.indexOf('.')",
     "        if (dot <= 0 || dot == method.lastIndex) {",
     "            return \"Invalid method name '$method': expected <module>.<method>\"",
     "        }",
     "        val moduleName = method.substring(0, dot)",
     "        val methodName = method.substring(dot + 1)",
-    `        val descriptor = descriptors(${flagArgs}).firstOrNull { it.name == moduleName }`,
+    "        val descriptor = modules.firstOrNull { it.name == moduleName }",
     "            ?: return \"Module '$moduleName' is not registered\"",
     "        if (methodName !in descriptor.methods) {",
     "            return \"Method '$method' is not declared by module '$moduleName'\"",
@@ -94,38 +94,22 @@ export function emitKotlinDispatcher(
     "        return null",
     "    }",
     "",
-  );
-
-  for (const mod of modules) {
-    for (const m of mod.methods) {
-      if (!m.streaming) continue;
-      lines.push(
-        `    private suspend fun execute${m.qualifiedName}(`,
-        "        prepared: PreparedCall,",
-        "        callerActive: () -> Boolean,",
-        "        perfCtx: PerformanceContext?,",
-        `        ${m.service.serviceName}: ${m.service.serviceType},`,
-        `    ): Pair<SessionNodes, ${m.resultType}> {`,
-        "        ensureRequestActive(callerActive)",
-        "        val capture = prepared.nodes",
-        `        val params = capture?.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)})`,
-        '        if (!capture.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")',
-        `        val result: ${m.resultType} = ${m.service.serviceName}.${m.serviceHandler}(params, RequestContext(capture.registry, callerActive, perfCtx))`,
-        "        return capture to result",
-        "    }",
-        "",
-      );
-    }
-  }
-
-  lines.push(
-    "    internal suspend fun dispatch(",
+    "    private inline fun <T> RpcRequest.decode(",
+    "        read: (Map<String, JsonValue>?) -> T,",
+    "        invalid: () -> RuntimeException,",
+    "    ): T = try {",
+    "        read(params)",
+    "    } catch (_: ProtocolDecodeException) {",
+    "        throw invalid()",
+    "    }",
+    "",
+    "    internal suspend fun dispatchEncoded(",
     "        request: RpcRequest,",
-    "        prepared: PreparedCall,",
+    "        prepared: PreparedCall?,",
     "        callerActive: () -> Boolean,",
     "        perfCtx: PerformanceContext?,",
     ...serviceParams,
-    "    ): RpcSuccessResponse = when (request.method) {",
+    "    ): ByteArray = when (request.method) {",
   );
 
   for (const mod of modules) {
@@ -133,8 +117,27 @@ export function emitKotlinDispatcher(
       lines.push(`        ProtocolMethods.${m.methodConst} -> {`);
       if (m.streaming) {
         lines.push(
-          `            val (_, result) = execute${m.qualifiedName}(prepared, callerActive, perfCtx, ${m.service.serviceName})`,
-          `            RpcSuccessResponse(request.id, GeneratedWireCodec.encode${m.resultType}(result))`,
+          "            ensureRequestActive(callerActive)",
+          `            val params = prepared?.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)})`,
+          '            if (!prepared.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")',
+          `            val result: ${m.resultType} = ${m.service.serviceName}.${m.serviceHandler}(params, RequestContext(prepared.registry, callerActive, perfCtx))`,
+          "            val estimated = prepared.registry.currentSize.toLong() * 280L",
+          "            val capacity = minOf(maxOf(65536L, estimated), ProtocolConstants.MAX_FRAME_BYTES.toLong()).toInt()",
+          "            val encodeStart = if (perfCtx != null) System.nanoTime() else 0L",
+          "            val bytes = GeneratedWireCodec.encodeRpcSuccessResponse(",
+          "                id = request.id,",
+          "                result = result,",
+          "                capacity = capacity,",
+          "                checkCancelled = { ensureRequestActive(callerActive) },",
+          "            )",
+          "            if (perfCtx != null) {",
+          "                perfCtx.recordEncode(",
+          "                    durationNs = System.nanoTime() - encodeStart,",
+          "                    frameBytes = bytes.size + 4,",
+          "                )",
+          "            }",
+          "            ensureRequestActive(callerActive)",
+          "            bytes",
         );
       } else {
         const errorDataArg = m.invalidArgsErrorData
@@ -147,13 +150,11 @@ export function emitKotlinDispatcher(
           );
         }
         lines.push(
-          "            val params = try {",
-          `                GeneratedWireCodec.decode${m.paramsType}(request.params)`,
-          "            } catch (_: ProtocolDecodeException) {",
-          `                throw ${invalidArgsException(m)}(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)}${errorDataArg})`,
+          `            val params = request.decode(GeneratedWireCodec::decode${m.paramsType}) {`,
+          `                ${invalidArgsException(m)}(ErrorCode.INVALID_ARGS, ${JSON.stringify(m.invalidArgsMessage)}${errorDataArg})`,
           "            }",
           ...emitKotlinServiceCall(m, target),
-          `            RpcSuccessResponse(request.id, GeneratedWireCodec.encode${m.resultType}(result))`,
+          "            GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))",
         );
       }
       lines.push("        }");
@@ -161,49 +162,6 @@ export function emitKotlinDispatcher(
   }
   lines.push(
     `        else -> throw MobileUseException(ErrorCode.UNSUPPORTED, "Unsupported method: \${request.method}")`,
-    "    }",
-    "",
-    "    internal suspend fun dispatchEncoded(",
-    "        request: RpcRequest,",
-    "        prepared: PreparedCall,",
-    "        callerActive: () -> Boolean,",
-    "        perfCtx: PerformanceContext?,",
-    ...serviceParams,
-    "    ): ByteArray {",
-  );
-
-  for (const mod of modules) {
-    for (const m of mod.methods) {
-      if (!m.streaming) continue;
-      lines.push(
-        `        if (request.method == ProtocolMethods.${m.methodConst}) {`,
-        `            val (capture, tree) = execute${m.qualifiedName}(prepared, callerActive, perfCtx, ${m.service.serviceName})`,
-        "            val estimated = capture.registry.currentSize.toLong() * 280L",
-        "            val capacity = minOf(maxOf(65536L, estimated), ProtocolConstants.MAX_FRAME_BYTES.toLong()).toInt()",
-        "            val encodeStart = if (perfCtx != null) System.nanoTime() else 0L",
-        "            val bytes = GeneratedWireCodec.encodeRpcSuccessResponse(",
-        "                id = request.id,",
-        "                result = tree,",
-        "                capacity = capacity,",
-        "                checkCancelled = { ensureRequestActive(callerActive) },",
-        "            )",
-        "            if (perfCtx != null) {",
-        "                perfCtx.recordEncode(",
-        "                    durationNs = System.nanoTime() - encodeStart,",
-        "                    frameBytes = bytes.size + 4,",
-        "                )",
-        "            }",
-        "            ensureRequestActive(callerActive)",
-        "            return bytes",
-        "        }",
-      );
-    }
-  }
-
-  lines.push(
-    "        return GeneratedWireCodec.encodeMessage(",
-    `            dispatch(request, prepared, callerActive, perfCtx, ${serviceArgs}),`,
-    "        )",
     "    }",
     "}",
   );

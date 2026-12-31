@@ -13,7 +13,6 @@ import {
   PROTOCOL_VERSION,
   SDK_MODULES,
   SDK_OUTBOUND_EVENTS,
-  SDK_RESPONSE_SCHEMAS,
   SdkMethod,
   SdkModule,
 } from "../schema/index.ts";
@@ -44,10 +43,6 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     iosSimulatorPortEnd: IOS_SIMULATOR_PORT_END,
     iosEvalWorkerThreadName: IOS_EVAL_WORKER_THREAD_NAME,
     methods: { ...SdkMethod, ...moduleConstants },
-    responses: SDK_RESPONSE_SCHEMAS.map((schema) => {
-      if (!schema.$id) throw new Error("Missing response type");
-      return schema.$id;
-    }),
     events: Object.entries(SDK_OUTBOUND_EVENTS).map(([method, schema]) => {
       if (!schema.$id || !(method in SdkMethod)) throw new Error(`Invalid event: ${method}`);
       return { method, params: schema.$id };

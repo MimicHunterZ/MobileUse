@@ -47,7 +47,6 @@ export interface ProtocolConstants {
   iosSimulatorPortEnd: number;
   iosEvalWorkerThreadName: string;
   methods: Record<string, string>;
-  responses: string[];
   events: { method: string; params: string }[];
   flutter: {
     channel: string;
@@ -77,13 +76,11 @@ export type StreamValue =
 
 export interface StreamPlan {
   headerOnly: boolean;
-  opening: "inline" | "separate" | "trackFirst";
+  inlineOpening: boolean;
   fields: {
     name: string;
-    presence: "required" | "guarded" | "optionalScalar";
+    write: "raw" | "key" | "optional";
     key: string;
-    checkFirst: boolean;
-    markWritten: boolean;
     value: StreamValue | { kind: "literal"; text: string; json: string };
   }[];
 }
@@ -172,18 +169,28 @@ export interface RpcModulePlan<P extends SdkPlatform> {
   serviceGroups: RpcModuleServiceGroup<P>[];
 }
 
+interface WireCodec {
+  def: PlanType;
+  encode: boolean;
+  decode: boolean;
+}
+
+export interface TransportPlan<P extends SdkPlatform = SdkPlatform> {
+  modules: RpcModulePlan<P>[];
+  services: RpcServicePlan<P>[];
+  responses: ReadonlySet<string>;
+  sdk: WireCodec[];
+  test: WireCodec[];
+}
+
 export interface GenerationPlan {
   types: PlanType[];
-  transportTypes: Record<SdkPlatform, PlanType[]>;
+  transport: { [P in SdkPlatform]: TransportPlan<P> };
   rpcEnvelopeTypes: ReadonlySet<string>;
   streamable: ReadonlySet<string>;
   rpcSuccessEnvelope: RpcSuccessEnvelopePlan | undefined;
   flutterPayload: FlutterPayloadPlan | undefined;
   flutterEval: FlutterEvalPlan | undefined;
-  rpcModules: RpcModulePlan<"android">[];
-  rpcServices: RpcServicePlan<"android">[];
-  iosRpcModules: RpcModulePlan<"ios">[];
-  iosRpcServices: RpcServicePlan<"ios">[];
   hostExtensions: boolean;
   evalData: EvalDataPlan | undefined;
 }
@@ -220,20 +227,18 @@ function planStream(name: string, fields: FieldPlan[], context: StreamContext): 
   const recursive = context.recursiveFieldByObject.get(name);
   const writable = fields.filter((f) => f.name !== recursive?.name);
   const firstRequired = writable.findIndex((field) => !field.optional);
-  const lastConditional = firstRequired < 0 ? writable.length - 1 : firstRequired;
   return {
     headerOnly: recursive !== undefined,
-    opening: firstRequired === 0 ? "inline" : lastConditional > 0 ? "trackFirst" : "separate",
+    inlineOpening: firstRequired === 0,
     fields: writable.map(({ name, type, optional, literalString }, index) => {
-      const prefix = index > lastConditional ? "," : firstRequired === 0 ? "{" : "";
+      // A required member after leading optionals needs a runtime separator decision.
+      const write = optional ? "optional" : index > 0 && index === firstRequired ? "key" : "raw";
+      const prefix = write === "raw" ? (index === 0 ? "{" : ",") : "";
       const key = `${prefix}"${name}":`;
-      const scalar = index > lastConditional && (type.kind === "string" || type.kind === "boolean");
       return {
         name,
-        presence: !optional ? "required" : scalar ? "optionalScalar" : "guarded",
+        write,
         key,
-        checkFirst: index > 0 && index <= lastConditional,
-        markWritten: index < lastConditional,
         value:
           literalString === undefined
             ? planValue(type, context)
@@ -380,7 +385,7 @@ function pascalCase(name: string): string {
 }
 
 function schemaId(schema: TSchema, label: string): string {
-  const id = (schema as { $id?: unknown }).$id;
+  const id = schema.$id;
   if (typeof id !== "string" || id.length === 0) {
     throw new Error(`Missing $id on ${label} schema`);
   }
@@ -558,32 +563,45 @@ export function buildGenerationPlan(
   }
   const flutterPayload = planFlutterPayload(context, types);
   const flutterEval = planFlutterEval(context, types, plannedByName);
-  const rpcModules = planPlatformRpcModules(context.byName, sdkModules, "android");
-  const rpcServices = collectPlatformServices(rpcModules);
-  const iosRpcModules = planPlatformRpcModules(context.byName, sdkModules, "ios");
-  const iosRpcServices = collectPlatformServices(iosRpcModules);
 
-  function transportTypes(modules: RpcModulePlan<SdkPlatform>[]) {
-    if (!sdkModules.length) return types;
-    const events = [
-      PingParamsSchema,
-      SessionRejectParamsSchema,
-      SessionWelcomeParamsSchema,
-      ...Object.values(SDK_OUTBOUND_EVENTS),
-    ];
-    const codecs = [
-      ...rpcEnvelopeTypes,
-      ...roots,
-      ...events.map((schema) => schemaId(schema, "Session event")),
-    ];
+  function transport<P extends SdkPlatform>(platform: P): TransportPlan<P> {
+    const modules = planPlatformRpcModules(context.byName, sdkModules, platform);
+    const services = collectPlatformServices(modules);
+    const responses = new Set<string>();
+    if (!sdkModules.length) {
+      const sdk = types.map((def) => ({ def, encode: true, decode: true }));
+      return { modules, services, responses, sdk, test: [] };
+    }
+
+    // Envelopes travel both ways. A payload may be shared between requests and replies.
+    const incoming = [PingParamsSchema, SessionRejectParamsSchema, SessionWelcomeParamsSchema];
+    const outgoing = Object.values(SDK_OUTBOUND_EVENTS);
+    const inbound = incoming.map((schema) => schemaId(schema, "Session event"));
+    const outbound = outgoing.map((schema) => schemaId(schema, "Session event"));
     for (const { methods } of modules) {
       for (const { paramsType, resultType, invalidArgsErrorData } of methods) {
-        codecs.push(paramsType, resultType);
-        if (invalidArgsErrorData) codecs.push(invalidArgsErrorData.typeName);
+        inbound.push(paramsType);
+        responses.add(resultType);
+        if (invalidArgsErrorData) outbound.push(invalidArgsErrorData.typeName);
       }
     }
-    const reachable = reachableTypes(context.byName, codecs, references);
-    return types.filter((type) => reachable.has(type.name));
+    const requests = reachableTypes(context.byName, [...rpcEnvelopeTypes, ...inbound], references);
+    const replies = reachableTypes(
+      context.byName,
+      [...rpcEnvelopeTypes, ...outbound, ...responses, ...roots],
+      references,
+    );
+    const sdk: WireCodec[] = [];
+    const test: WireCodec[] = [];
+    for (const def of types) {
+      const encode = replies.has(def.name);
+      const decode = requests.has(def.name);
+      if (!encode && !decode) continue;
+      sdk.push({ def, encode, decode });
+      // Tests act as the daemon. Only the missing direction belongs in their extension.
+      if (!encode || !decode) test.push({ def, encode: !encode, decode: !decode });
+    }
+    return { modules, services, responses, sdk, test };
   }
 
   const hostExtensions = types.some(
@@ -591,19 +609,12 @@ export function buildGenerationPlan(
       def.kind === "object" && def.fields.some((field) => field.type.kind === "hostExtensions"),
   );
   return {
-    transportTypes: {
-      android: transportTypes(rpcModules),
-      ios: transportTypes(iosRpcModules),
-    },
+    transport: { android: transport("android"), ios: transport("ios") },
     streamable: context.streamable,
     rpcEnvelopeTypes,
     rpcSuccessEnvelope: planRpcSuccessEnvelope(defs),
     flutterPayload,
     flutterEval,
-    rpcModules,
-    rpcServices,
-    iosRpcModules,
-    iosRpcServices,
     hostExtensions,
     evalData: planEvalData(plannedByName),
     types,

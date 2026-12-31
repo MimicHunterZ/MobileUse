@@ -15,12 +15,12 @@ import { emitDart } from "./emit-dart.ts";
 import { buildIR, type TypeDef } from "./ir.ts";
 import { emitKotlinFlutterBridge } from "./kotlin/flutter.ts";
 import { emitKotlinProtocol } from "./kotlin/model.ts";
-import { emitKotlinTransport } from "./kotlin/transport.ts";
+import { emitKotlinTestPeer, emitKotlinTransport } from "./kotlin/transport.ts";
 import { buildGenerationPlan, type RpcModuleInput } from "./plan.ts";
 import { buildStreamContext } from "./stream.ts";
 import { emitSwiftFlutterBridge } from "./swift/flutter.ts";
 import { emitSwiftProtocol } from "./swift/model.ts";
-import { emitSwiftTransport } from "./swift/transport.ts";
+import { emitSwiftTestPeer, emitSwiftTransport } from "./swift/transport.ts";
 
 const sample = Type.Object(
   {
@@ -38,7 +38,6 @@ const constants = {
   iosEvalWorkerThreadName: "eval-worker",
   methods: {},
   events: [],
-  responses: [],
   flutter: FlutterChannel,
 };
 
@@ -79,15 +78,13 @@ it("writes the first comma only if the nullable leading field was emitted", () =
   expect(kotlinProto).not.toContain("JsonStreamWriter");
 
   expect(kotlinTransport).toContain('obj.entries["label"]?.takeUnless { it is JsonNull }');
-  expect(kotlinTransport).toContain(String.raw`value.label?.let { fieldValue ->
-            first = false
-            writer.raw("\"label\":")
-            writer.string(fieldValue)
-        }
-        if (!first) writer.byte(0x2C)
-        writer.raw("\"kind\":")
+  expect(kotlinTransport).toContain(String.raw`writer.byte(0x7B)
+        writer.optional("\"label\":", value.label) { writer.string(it) }
+        writer.key("\"kind\":")
         writer.string("示例")
-        writer.raw(",\"count\":")`);
+        writer.raw(",\"count\":")
+        writer.int(value.count)
+        writer.byte(0x7D)`);
 
   expect(swiftProto).toContain("label: String? = nil");
   expect(swiftProto).not.toContain("Codable");
@@ -106,14 +103,12 @@ it("writes the first comma only if the nullable leading field was emitted", () =
         fields["kind"] = .string("示例")
         fields["count"] = .int(Int64(value.count))
         return .object(fields)`);
-  expect(swiftTransport).toContain(`if let fieldValue = value.label {
-            first = false
-            writer.raw(#""label":"#)
-            writer.string(fieldValue)
-        }
-        if !first { writer.byte(0x2C) }
-        writer.raw(#""kind":"示例""#)
-        writer.raw(#","count":"#)`);
+  expect(swiftTransport).toContain(`writer.byte(0x7B)
+        try writer.optional(#""label":"#, value.label) { field, writer in writer.string(field) }
+        writer.key(#""kind":"示例""#)
+        writer.raw(#","count":"#)
+        writer.int(value.count)
+        writer.byte(0x7D)`);
 });
 
 it("handles an object whose only field can be omitted without a separator flag", () => {
@@ -126,7 +121,7 @@ it("handles an object whose only field can be omitted without a separator flag",
     expect(source).not.toContain("var first");
     expect(source).not.toContain("writer.byte(0x2C)");
     expect(source).toMatch(
-      /writer\.byte\(0x7B\)[\s\S]*writer\.bool\((?:value|fieldValue)\)[\s\S]*writer\.byte\(0x7D\)/,
+      /writer\.byte\(0x7B\)\s+(?:try )?writer\.optional\([^\n]*, value\.flag\) \{ (?:field, writer in )?writer\.bool\((?:it|field)\) \}\s+writer\.byte\(0x7D\)/,
     );
   }
 });
@@ -214,8 +209,8 @@ it("splits Kotlin protocol DTOs, transport wire/dispatcher, and Flutter bridge c
   );
   expect(plan.flutterPayload?.types.map((t) => t.name)).toContain("FlutterElementTable");
   expect(plan.flutterPayload?.types.map((t) => t.name)).not.toContain("RpcRequest");
-  expect(plan.rpcModules.map((m) => m.name)).toEqual(["ui", "runtime", "input"]);
-  expect(plan.iosRpcModules.map((m) => m.name)).toEqual(["ui", "runtime", "input"]);
+  expect(plan.transport.android.modules.map((m) => m.name)).toEqual(["ui", "runtime", "input"]);
+  expect(plan.transport.ios.modules.map((m) => m.name)).toEqual(["ui", "runtime", "input"]);
 
   const kotlinProto = emitKotlinProtocol(plan, constants);
   expect(kotlinProto).toContain("package io.github.mimichunterz.mobileuse.protocol");
@@ -365,10 +360,20 @@ it("preserves Swift transport RPC envelope restrictions and Dart private channel
   expect(swiftProto).toContain(
     "public init(\n        value: EvalData,\n        handles: [String]\n    )",
   );
-  expect(swiftTransport).toContain("internal let params: [String: JsonValue]?");
-  expect(swiftTransport).toContain(
-    "internal init(\n        code: ErrorCode,\n        message: String,\n        data: [String: JsonValue]?\n    )",
-  );
+  // Stored lets with no defaults make even the optional fields required arguments.
+  for (const [name, fields] of Object.entries({
+    RpcError: ["code: ErrorCode", "message: String", "data: [String: JsonValue]?"],
+    RpcRequest: ["id: String", "method: String", "params: [String: JsonValue]?", "timeoutMs: Int?"],
+    RpcSuccessResponse: ["id: String", "result: JsonValue"],
+    RpcErrorResponse: ["id: String", "error: RpcError"],
+    RpcCancel: ["id: String"],
+    RpcEvent: ["method: String", "params: [String: JsonValue]?"],
+  })) {
+    const members = fields.map((field) => `    internal let ${field}`).join("\n");
+    expect(swiftTransport).toContain(
+      `internal struct ${name}: Equatable, Sendable {\n${members}\n}`,
+    );
+  }
 
   const dart = emitDart(buildGenerationPlan(buildIR(FLUTTER_CHANNEL_SCHEMAS), []), constants);
   expect(dart).toContain(`const _channel = OptionalMethodChannel('${FlutterChannel.channel}');`);
@@ -495,7 +500,16 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
     const generate = () => buildGenerationPlan(ir, ["UiGetTreeResult"], modules);
     const kotlin = emitKotlinTransport(generate(), constants);
     expect(kotlin).toContain("import io.github.mimichunterz.mobileuse.core.TreeReader");
-    expect(kotlin.match(/customReader: TreeReader,/g)).toHaveLength(3);
+    expect(kotlin.match(/customReader: TreeReader,/g)).toHaveLength(1);
+    expect(kotlin.match(/customReader\.getTree\(params, RequestContext\(/g)).toHaveLength(1);
+    expect(kotlin.match(/customReader\.locate\(params, RequestContext\(/g)).toHaveLength(1);
+    expect(kotlin).toContain("internal suspend fun dispatchEncoded(");
+    expect(kotlin).not.toContain("internal suspend fun dispatch(");
+    expect(kotlin).toContain("val bytes = GeneratedWireCodec.encodeRpcSuccessResponse(");
+    expect(kotlin).toContain("RpcSuccessResponse(id, encodeUiLocateResult(value))");
+    expect(kotlin).toMatch(
+      /val result: UiLocateResult = customReader\.locate\([^\n]+\n +GeneratedWireCodec\.encodeMessage\(GeneratedWireCodec\.asResponse\(result, request\.id\)\)/,
+    );
     for (const invalid of ["", "   "]) {
       service.serviceType = invalid;
       expect(generate).toThrow(/Android serviceType is required for ui/);
@@ -508,6 +522,17 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
   it("limits transport codecs to each platform and follows new RPC dependencies", () => {
     const ir = buildIR(PROTOCOL_SCHEMAS);
     const plan = buildGenerationPlan(ir, [], SDK_MODULES);
+    for (const { sdk, test } of Object.values(plan.transport)) {
+      const find = (list: typeof sdk, name: string) => list.find(({ def }) => def.name === name);
+      expect(find(sdk, "SessionWelcomeParams")).toMatchObject({ decode: true, encode: false });
+      expect(find(sdk, "SessionHelloParams")).toMatchObject({ decode: false, encode: true });
+      expect(find(sdk, "RpcMessage")).toMatchObject({ decode: true, encode: true });
+      for (const { def, encode, decode } of sdk) {
+        const peer = find(test, def.name);
+        if (encode && decode) expect(peer).toBeUndefined();
+        else expect(peer).toEqual({ def, encode: !encode, decode: !decode });
+      }
+    }
     const kotlin = emitKotlinTransport(plan, constants);
     const swift = emitSwiftTransport(plan, constants);
     for (const code of [kotlin, swift]) {
@@ -518,6 +543,24 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
       expect(code).toContain("decodeSessionWelcomeParams");
       expect(code).toContain("encodeSessionHelloParams");
     }
+    for (const code of [kotlin, swift]) {
+      expect(code).not.toContain("encodeSessionWelcomeParams");
+      expect(code).not.toContain("decodeSessionHelloParams");
+      expect(code).not.toContain("decodeRawNode");
+      expect(code).toContain("decodeRpcMessage");
+      expect(code).toContain("encodeRpcMessage");
+    }
+    for (const peer of [emitSwiftTestPeer(plan), emitKotlinTestPeer(plan)]) {
+      expect(peer).toContain("encodeSessionWelcomeParams");
+      expect(peer).toContain("decodeSessionHelloParams");
+      expect(peer).toContain("decodeRawNode");
+      expect(peer).not.toContain("encodeRpcMessage");
+      expect(peer).not.toContain("decodeRpcMessage");
+    }
+    expect(plan.transport.android.responses).not.toContain("IosEvalResolveResult");
+    expect(plan.transport.ios.responses).toContain("IosEvalResolveResult");
+    expect(kotlin.match(/fun asResponse\(value: InputEditResult,/g)).toHaveLength(1);
+    expect(swift.match(/func asResponse\(_ value: InputEditResult,/g)).toHaveLength(1);
     expect(swift).toContain("decodeIosEvalExecuteParams");
     expect(kotlin).not.toContain("decodeIosEvalExecuteParams");
     expect(kotlin).toContain("decodeAndroidEvalParams");
@@ -553,7 +596,12 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
     const android = emitKotlinTransport(extended, constants);
     expect(android).toContain("decodeFlutterEvalCloseParams");
     expect(android).toContain("encodeFlutterSourceTable");
-    expect(android).toContain("decodeFlutterSourceSite");
+    expect(android).not.toContain("decodeFlutterSourceSite");
+    const peer = emitKotlinTestPeer(extended);
+    expect(peer).toContain("decodeFlutterSourceSite");
+    expect(peer).toContain("decodeFlutterSourceTable");
+    expect(peer).not.toContain("encodeFlutterSourceTable");
+    expect(peer).not.toContain("decodeFlutterEvalCloseParams");
     expect(emitSwiftTransport(extended, constants)).not.toContain("encodeFlutterSourceTable");
   });
 
@@ -632,7 +680,7 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
     ]);
     const plan = buildGenerationPlan(ir, ["UiGetTreeResult", "EvalValue"], customModules);
 
-    const evalMethod = plan.rpcModules
+    const evalMethod = plan.transport.android.modules
       .find((m) => m.name === "runtime")
       ?.methods.find((m) => m.name === "eval");
     expect(evalMethod?.invalidArgsErrorData).toEqual({
@@ -640,8 +688,8 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
       fields: [{ name: "execution", enumType: "EvalExecution", wireValue: "not_started" }],
     });
 
-    const diagAndroid = plan.rpcModules.find((m) => m.name === "diag");
-    const diagIos = plan.iosRpcModules.find((m) => m.name === "diag");
+    const diagAndroid = plan.transport.android.modules.find((m) => m.name === "diag");
+    const diagIos = plan.transport.ios.modules.find((m) => m.name === "diag");
     expect(diagAndroid?.methods[0]).toMatchObject({
       name: "check",
       methodConst: "DIAG_CHECK",
@@ -666,8 +714,9 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
       "internal fun decodeCustomCheckParams(params: Map<String, JsonValue>?): CustomCheckParams =",
     );
     expect(kotlinTransport).toContain("val result: CustomCheckResult = service.check(");
-    expect(kotlinTransport).toContain(
-      "RpcSuccessResponse(request.id, GeneratedWireCodec.encodeCustomCheckResult(result))",
+    expect(kotlinTransport).toContain("RpcSuccessResponse(id, encodeCustomCheckResult(value))");
+    expect(kotlinTransport).toMatch(
+      /val result: CustomCheckResult = service\.check\([^\n]+\n +GeneratedWireCodec\.encodeMessage\(GeneratedWireCodec\.asResponse\(result, request\.id\)\)/,
     );
     expect(kotlinTransport).toContain(
       "hasEvalService: Boolean, hasFlutterEvalService: Boolean, hasInputService: Boolean, hasDiagService: Boolean",
@@ -680,6 +729,8 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
       "func handleDiagCheck(id: String, params: CustomCheckParams) throws -> GeneratedRpcOutcome<CustomCheckResult, Deferred>",
     );
     expect(swiftTransport).toContain("case ProtocolMethods.diagCheck:");
+    expect(swiftTransport).toContain("func asResponse(_ value: CustomCheckResult, id: String)");
+    expect(kotlinTransport).toContain("fun asResponse(value: CustomCheckResult, id: String)");
     expect(swiftTransport).toContain("GeneratedWireCodec.encodeCustomCheckResult(result)");
     expect(swiftTransport).toContain(
       "hasUiService: Bool, hasFlutterEvalService: Bool, hasInputService: Bool, hasDiagService: Bool",
@@ -723,7 +774,7 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
       "FlutterEvalResolveResult",
     ]);
     expect(
-      plan.rpcModules
+      plan.transport.android.modules
         .find((m) => m.name === "runtime")
         ?.serviceGroups.map((g) => ({
           serviceName: g.serviceName,
@@ -739,7 +790,10 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
       },
     ]);
     expect(kotlinTransport).toContain(
-      "GeneratedWireCodec.decodeFlutterEvalResolveRpcParams(request.params)",
+      "val params = request.decode(GeneratedWireCodec::decodeFlutterEvalResolveRpcParams)",
+    );
+    expect(kotlinTransport).toMatch(
+      /RpcRequest\.decode\([^)]*\(Map<String, JsonValue>\?\) -> T,[\s\S]*?read\(params\)\s+} catch \(_: ProtocolDecodeException\) {\s+throw invalid\(\)/,
     );
     expect(kotlinTransport).toContain("prepared.resolveFlutter(service, params, callerActive)");
     expect(kotlinTransport).toContain("service.flutterRelease(params, callerActive)");
@@ -863,7 +917,7 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
       { serviceName: "alphaService", optional: true, methods: ["a1", "a2"] },
       { serviceName: "betaService", optional: true, methods: ["b1", "b2"] },
     ];
-    for (const mod of [plan.rpcModules[0], plan.iosRpcModules[0]]) {
+    for (const mod of [plan.transport.android.modules[0], plan.transport.ios.modules[0]]) {
       expect(
         mod?.serviceGroups.map((g) => ({
           serviceName: g.serviceName,
@@ -972,10 +1026,16 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
       },
     ];
     const plan = buildGenerationPlan(buildIR([p, r]), [], modules);
-    expect(plan.rpcModules.find((m) => m.name === "mixed")?.alwaysPresent).toBe(true);
-    expect(plan.rpcModules.find((m) => m.name === "optional")?.alwaysPresent).toBe(false);
-    expect(plan.iosRpcModules.find((m) => m.name === "mixed")?.alwaysPresent).toBe(true);
-    expect(plan.iosRpcModules.find((m) => m.name === "optional")?.alwaysPresent).toBe(false);
+    expect(plan.transport.android.modules.find((m) => m.name === "mixed")?.alwaysPresent).toBe(
+      true,
+    );
+    expect(plan.transport.android.modules.find((m) => m.name === "optional")?.alwaysPresent).toBe(
+      false,
+    );
+    expect(plan.transport.ios.modules.find((m) => m.name === "mixed")?.alwaysPresent).toBe(true);
+    expect(plan.transport.ios.modules.find((m) => m.name === "optional")?.alwaysPresent).toBe(
+      false,
+    );
 
     const kotlinTransport = emitKotlinTransport(plan, constants);
     expect(kotlinTransport).not.toContain("mixedMethods.isNotEmpty()");

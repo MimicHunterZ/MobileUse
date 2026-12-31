@@ -25,16 +25,16 @@ internal class JsonStreamWriter internal constructor(
         buffer[size++] = b.toByte()
     }
 
-    internal fun optional(prefix: String, value: String?) {
-        if (value == null) return
+    // Generated callers are at an object boundary. No complete JSON value ends with an opening brace.
+    internal fun key(prefix: String) {
+        if (buffer[size - 1] != 0x7B.toByte()) byte(0x2C)
         raw(prefix)
-        string(value)
     }
 
-    internal fun optional(prefix: String, value: Boolean?) {
+    internal inline fun <T : Any> optional(prefix: String, value: T?, write: (T) -> Unit) {
         if (value == null) return
-        raw(prefix)
-        bool(value)
+        key(prefix)
+        write(value)
     }
 
     internal inline fun <T> array(items: List<T>, write: (T) -> Unit) {

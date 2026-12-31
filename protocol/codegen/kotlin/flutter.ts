@@ -101,7 +101,7 @@ function emitFlutterBridgeSource(
     "",
     ...kotlinTemplates.jsonParser.map((line) =>
       line
-        .replace("internal class JsonParser", "private class JsonParser")
+        .replace(/^internal /, "private ")
         .replace(/\bJson[A-Z]\w*/g, "Flutter$&")
         .replaceAll("ProtocolDecodeException", "FlutterDecodeException"),
     ),

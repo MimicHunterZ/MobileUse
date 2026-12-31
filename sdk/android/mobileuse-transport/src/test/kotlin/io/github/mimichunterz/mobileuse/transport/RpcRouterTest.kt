@@ -53,6 +53,30 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 class RpcRouterTest {
+    // Prepare in the calling coroutine so cancellation and competing captures are deterministic.
+    private class DirectSession(private val router: RpcRouter) {
+        private val state = SessionState()
+
+        fun descriptors() = router.modules
+
+        suspend fun dispatchEncoded(request: RpcRequest): ByteArray =
+            router.dispatchEncoded(request, state.prepare(request, null))
+
+        suspend fun dispatch(request: RpcRequest): RpcResponse {
+            val response = assertIs<RpcResponse>(GeneratedWireCodec.decodeMessage(dispatchEncoded(request)))
+            val id = when (response) {
+                is RpcSuccessResponse -> response.id
+                is RpcErrorResponse -> response.id
+            }
+            assertEquals(request.id, id)
+            return response
+        }
+
+        fun close() = state.clear()
+    }
+
+    private fun RpcRouter.directSession() = DirectSession(this)
+
     private class StubUiService(
         private val onLocate: suspend (UiLocateParams, RequestContext) -> UiLocateResult = { _, _ ->
             LocationUnavailable("ok")
@@ -118,7 +142,7 @@ class RpcRouterTest {
 
     @Test
     fun descriptorsAndDispatchRespectOptionalEvalService() = runBlocking {
-        val uiOnly = RpcRouter(StubUiService(), null)
+        val uiOnly = RpcRouter(StubUiService(), null).directSession()
         assertEquals(
             mapOf(ProtocolMethods.UI_MODULE to setOf(ProtocolMethods.UI_GET_TREE_METHOD, ProtocolMethods.UI_LOCATE_METHOD)),
             uiOnly.descriptors().associate { it.name to it.methods.toSet() },
@@ -134,7 +158,7 @@ class RpcRouterTest {
         )
         assertEquals(ErrorCode.UNSUPPORTED, noEval.error.code)
 
-        val withEval = RpcRouter(StubUiService(), StubEvalService())
+        val withEval = RpcRouter(StubUiService(), StubEvalService()).directSession()
         assertEquals(
             mapOf(
                 ProtocolMethods.UI_MODULE to setOf(ProtocolMethods.UI_GET_TREE_METHOD, ProtocolMethods.UI_LOCATE_METHOD),
@@ -181,7 +205,7 @@ class RpcRouterTest {
         )
         assertEquals(ErrorCode.UNSUPPORTED, noFlutterResolve.error.code)
 
-        val withFlutter = RpcRouter(StubUiService(), StubEvalService(), StubFlutterEvalService())
+        val withFlutter = RpcRouter(StubUiService(), StubEvalService(), StubFlutterEvalService()).directSession()
         assertEquals(
             mapOf(
                 ProtocolMethods.UI_MODULE to setOf(ProtocolMethods.UI_GET_TREE_METHOD, ProtocolMethods.UI_LOCATE_METHOD),
@@ -266,7 +290,6 @@ class RpcRouterTest {
         assertTrue(observedSessionIds[1] > observedSessionIds[0])
         firstSession.close()
         secondSession.close()
-        sessionRouter.close()
 
         uiOnly.close()
         withEval.close()
@@ -295,7 +318,7 @@ class RpcRouterTest {
                 throw InputEditException(ErrorCode.NOT_DELIVERED, "Rejected", InputEditErrorData(InputEditFailure.UNKNOWN))
             }
         }
-        val router = RpcRouter(StubUiService(), null, inputService = service)
+        val router = RpcRouter(StubUiService(), null, inputService = service).directSession()
         val descriptor = router.descriptors().single { it.name == ProtocolMethods.INPUT_MODULE }
         assertEquals(
             setOf(ProtocolMethods.INPUT_TYPE_METHOD, ProtocolMethods.INPUT_FILL_METHOD, ProtocolMethods.INPUT_PERFORM_EDITOR_ACTION_METHOD),
@@ -327,7 +350,7 @@ class RpcRouterTest {
     }
 
     @Test
-    fun directAndEncodedRefreshShareCaptureLifetime() = runBlocking {
+    fun concurrentRefreshesShareCaptureLifetime() = runBlocking {
         val entered = CompletableDeferred<Unit>()
         val resume = CompletableDeferred<Unit>()
         val router = RpcRouter(
@@ -347,7 +370,7 @@ class RpcRouterTest {
                 },
             ),
             null,
-        )
+        ).directSession()
 
         val method = ProtocolMethods.UI_GET_TREE
         assertIs<RpcSuccessResponse>(router.dispatch(decodeRequest("plain", method)))
@@ -360,6 +383,38 @@ class RpcRouterTest {
             resume.complete(Unit)
         }
         assertEquals(ErrorCode.TIMEOUT, assertIs<RpcErrorResponse>(first.await()).error.code)
+        router.close()
+    }
+
+    @Test
+    fun rejectedRefreshDoesNotSupersedePendingCapture() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val router = RpcRouter(
+            StubUiService(
+                onGetTree = { _, context ->
+                    entered.complete(Unit)
+                    resume.await()
+                    context.checkActive()
+                    UiGetTreeResult(ScreenInfo(100, 200, ScreenUnit.PX, 1.0, 0), roots = emptyList())
+                },
+            ),
+            null,
+        ).directSession()
+        val method = ProtocolMethods.UI_GET_TREE
+        val valid = async { router.dispatch(decodeRequest("valid", method)) }
+        entered.await()
+        try {
+            for (request in listOf(
+                decodeRequest("invalid", method, """{"targetIds":[-1]}"""),
+                decodeRequest("expired", method, timeoutMs = 0),
+            )) {
+                assertEquals(ErrorCode.INVALID_ARGS, assertIs<RpcErrorResponse>(router.dispatch(request)).error.code)
+            }
+        } finally {
+            resume.complete(Unit)
+        }
+        assertIs<RpcSuccessResponse>(valid.await())
         router.close()
     }
 
@@ -410,7 +465,7 @@ class RpcRouterTest {
                 },
             ),
             null,
-        )
+        ).directSession()
 
         val method = ProtocolMethods.UI_GET_TREE
         fun request(id: String, hidden: Boolean) =
@@ -456,7 +511,7 @@ class RpcRouterTest {
                 },
             ),
             null,
-        )
+        ).directSession()
 
         for (badTimeout in listOf(0, -100)) {
             val response = assertIs<RpcErrorResponse>(
@@ -483,7 +538,7 @@ class RpcRouterTest {
                 },
             ),
             null,
-        )
+        ).directSession()
 
         val response = assertIs<RpcErrorResponse>(
             router.dispatch(locateRequest(id = "slow", timeoutMs = 40)),
@@ -501,7 +556,7 @@ class RpcRouterTest {
                 },
             ),
             null,
-        )
+        ).directSession()
 
         val response = assertIs<RpcErrorResponse>(
             router.dispatch(locateRequest(id = "not-found")),
@@ -526,7 +581,7 @@ class RpcRouterTest {
                 },
             ),
             null,
-        )
+        ).directSession()
 
         var caughtCancellation = false
         val parentJob = launch(Dispatchers.Default) {

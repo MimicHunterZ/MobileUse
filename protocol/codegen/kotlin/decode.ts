@@ -7,6 +7,7 @@ interface KotlinDecodeTarget {
   errorType: string;
   visibility: "internal" | "private";
   indent: string;
+  receiver?: string;
   isTransport: boolean;
 }
 
@@ -97,17 +98,18 @@ export function emitKotlinFieldDecode(
 
 export function emitKotlinTypeDecoder(def: PlanType, target: KotlinDecodeTarget): string[] {
   const i = target.indent;
+  const signature = `${i}${target.visibility} fun ${target.receiver ?? ""}decode${def.name}(value: ${target.valueType}): ${def.name}`;
   switch (def.kind) {
     case "stringEnum":
       // Kotlin 1.8 lacks Enum.entries. Copy values once per decoder.
       return [
         `${i}private val all${def.name} = ${def.name}.values()`,
-        `${i}${target.visibility} fun decode${def.name}(value: ${target.valueType}): ${def.name} =`,
+        `${signature} =`,
         `${i}    value.asEnum("${def.name}", all${def.name}) { it.wireValue }`,
       ];
     case "discriminatedUnion":
       return [
-        `${i}${target.visibility} fun decode${def.name}(value: ${target.valueType}): ${def.name} {`,
+        `${signature} {`,
         `${i}    val obj = value.asObject("${def.name}")`,
         `${i}    return when (val tag = obj.require("${def.discriminator}", "${def.name}").asString("${def.name}.${def.discriminator}")) {`,
         ...def.variants.map((v) => `${i}        "${v.tagValue}" -> decode${v.memberName}(obj)`),
@@ -120,7 +122,7 @@ export function emitKotlinTypeDecoder(def: PlanType, target: KotlinDecodeTarget)
         throw new Error(`Unsupported shapeUnion in Flutter bridge: ${def.name}`);
       }
       return [
-        `${i}${target.visibility} fun decode${def.name}(value: ${target.valueType}): ${def.name} {`,
+        `${signature} {`,
         `${i}    val obj = value.asObject("${def.name}")`,
         `${i}    val keys = obj.entries.keys`,
         `${i}    return when {`,
@@ -141,9 +143,7 @@ export function emitKotlinTypeDecoder(def: PlanType, target: KotlinDecodeTarget)
         const keys = keyLiterals ? `setOf(${keyLiterals})` : "emptySet<String>()";
         lines.push(`${i}private val keys${def.name} = ${keys}`);
       }
-      lines.push(
-        `${i}${target.visibility} fun decode${def.name}(value: ${target.valueType}): ${def.name} {`,
-      );
+      lines.push(`${signature} {`);
       const read = def.strictKeys
         ? `strictObject(value, "${def.name}", keys${def.name})`
         : `value.asObject("${def.name}")`;

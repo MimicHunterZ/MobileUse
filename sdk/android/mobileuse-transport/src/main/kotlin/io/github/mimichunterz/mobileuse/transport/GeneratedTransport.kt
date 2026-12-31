@@ -187,21 +187,21 @@ internal class JsonParser(private val src: String) {
 private inline fun <reified T : JsonValue> JsonValue.expect(label: String, kind: String): T =
     this as? T ?: throw ProtocolDecodeException("Expected $kind for $label, got ${this::class.simpleName}")
 
-private fun JsonValue.asObject(label: String): JsonObject = expect(label, "object")
+internal fun JsonValue.asObject(label: String): JsonObject = expect(label, "object")
 
-private fun JsonValue.asArray(label: String): JsonArray = expect(label, "array")
+internal fun JsonValue.asArray(label: String): JsonArray = expect(label, "array")
 
-private fun JsonValue.asString(label: String): String = expect<JsonString>(label, "string").value
+internal fun JsonValue.asString(label: String): String = expect<JsonString>(label, "string").value
 
-private inline fun <T : Enum<T>> JsonValue.asEnum(label: String, entries: Array<T>, wireValue: (T) -> String): T {
+internal inline fun <T : Enum<T>> JsonValue.asEnum(label: String, entries: Array<T>, wireValue: (T) -> String): T {
     val raw = asString(label)
     return entries.firstOrNull { wireValue(it) == raw }
         ?: throw ProtocolDecodeException("Unknown $label: $raw")
 }
 
-private fun JsonValue.asBoolean(label: String): Boolean = expect<JsonBool>(label, "boolean").value
+internal fun JsonValue.asBoolean(label: String): Boolean = expect<JsonBool>(label, "boolean").value
 
-private fun JsonValue.asDouble(label: String): Double = expect<JsonNumber>(label, "number").toDouble()
+internal fun JsonValue.asDouble(label: String): Double = expect<JsonNumber>(label, "number").toDouble()
 
 private inline fun <T> JsonNumber.exact(label: String, bits: Int, convert: JsonNumber.() -> T): T =
     try {
@@ -210,13 +210,13 @@ private inline fun <T> JsonNumber.exact(label: String, bits: Int, convert: JsonN
         throw ProtocolDecodeException("Expected $bits-bit integer for $label, got $raw", e)
     }
 
-private fun JsonValue.asInt(label: String): Int =
+internal fun JsonValue.asInt(label: String): Int =
     expect<JsonNumber>(label, "integer").exact(label, 32) { toInt() }
 
-private fun JsonValue.asLong(label: String): Long =
+internal fun JsonValue.asLong(label: String): Long =
     expect<JsonNumber>(label, "int64").exact(label, 64) { toLong() }
 
-private fun strictObject(value: JsonValue, label: String, keys: Set<String>): JsonObject {
+internal fun strictObject(value: JsonValue, label: String, keys: Set<String>): JsonObject {
     val obj = value.asObject(label)
     if (!keys.containsAll(obj.entries.keys)) {
         throw ProtocolDecodeException("Unexpected field in $label")
@@ -224,7 +224,7 @@ private fun strictObject(value: JsonValue, label: String, keys: Set<String>): Js
     return obj
 }
 
-private fun requireLiteral(obj: JsonObject, owner: String, key: String, expected: String) {
+internal fun requireLiteral(obj: JsonObject, owner: String, key: String, expected: String) {
     val actual = obj.require(key, owner).asString("$owner.$key")
     if (actual != expected) {
         throw ProtocolDecodeException("Expected $owner.$key == '$expected', got '$actual'")
@@ -358,21 +358,11 @@ internal object GeneratedWireCodec {
 
     internal fun encodePlatform(value: Platform): JsonValue = JsonString(value.wireValue)
 
-    private val allPlatform = Platform.values()
-    internal fun decodePlatform(value: JsonValue): Platform =
-        value.asEnum("Platform", allPlatform) { it.wireValue }
-
     internal fun encodeScreenUnit(value: ScreenUnit): JsonValue = JsonString(value.wireValue)
 
-    private val allScreenUnit = ScreenUnit.values()
-    internal fun decodeScreenUnit(value: JsonValue): ScreenUnit =
-        value.asEnum("ScreenUnit", allScreenUnit) { it.wireValue }
-
-    internal fun encodePoint(value: Point): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodePoint(value: Point): JsonObject = jsonObject { map ->
         map["x"] = JsonNumber.of(value.x)
         map["y"] = JsonNumber.of(value.y)
-        return JsonObject(map)
     }
 
     internal fun writePoint(value: Point, writer: JsonStreamWriter) {
@@ -383,22 +373,11 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    private val keysPoint = setOf("x", "y")
-    internal fun decodePoint(value: JsonValue): Point {
-        val obj = strictObject(value, "Point", keysPoint)
-        return Point(
-            x = obj.require("x", "Point").asDouble("Point.x"),
-            y = obj.require("y", "Point").asDouble("Point.y")
-        )
-    }
-
-    internal fun encodeRect(value: Rect): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeRect(value: Rect): JsonObject = jsonObject { map ->
         map["x"] = JsonNumber.of(value.x)
         map["y"] = JsonNumber.of(value.y)
         map["width"] = JsonNumber.of(value.width)
         map["height"] = JsonNumber.of(value.height)
-        return JsonObject(map)
     }
 
     internal fun writeRect(value: Rect, writer: JsonStreamWriter) {
@@ -413,19 +392,7 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    private val keysRect = setOf("x", "y", "width", "height")
-    internal fun decodeRect(value: JsonValue): Rect {
-        val obj = strictObject(value, "Rect", keysRect)
-        return Rect(
-            x = obj.require("x", "Rect").asDouble("Rect.x"),
-            y = obj.require("y", "Rect").asDouble("Rect.y"),
-            width = obj.require("width", "Rect").asDouble("Rect.width"),
-            height = obj.require("height", "Rect").asDouble("Rect.height")
-        )
-    }
-
-    internal fun encodeScreenInfo(value: ScreenInfo): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeScreenInfo(value: ScreenInfo): JsonObject = jsonObject { map ->
         map["width"] = JsonNumber.of(value.width)
         map["height"] = JsonNumber.of(value.height)
         map["unit"] = encodeScreenUnit(value.unit)
@@ -433,7 +400,6 @@ internal object GeneratedWireCodec {
         map["rotation"] = JsonNumber.of(value.rotation)
         value.windowOrigin?.let { map["windowOrigin"] = encodePoint(it) }
         value.hasWindowFocus?.let { map["hasWindowFocus"] = JsonBool(it) }
-        return JsonObject(map)
     }
 
     internal fun writeScreenInfo(value: ScreenInfo, writer: JsonStreamWriter) {
@@ -447,34 +413,15 @@ internal object GeneratedWireCodec {
         writer.double(value.scale)
         writer.raw(",\"rotation\":")
         writer.int(value.rotation)
-        value.windowOrigin?.let { fieldValue ->
-            writer.raw(",\"windowOrigin\":")
-            writePoint(fieldValue, writer)
-        }
-        writer.optional(",\"hasWindowFocus\":", value.hasWindowFocus)
+        writer.optional("\"windowOrigin\":", value.windowOrigin) { writePoint(it, writer) }
+        writer.optional("\"hasWindowFocus\":", value.hasWindowFocus) { writer.bool(it) }
         writer.byte(0x7D)
     }
 
-    private val keysScreenInfo = setOf("width", "height", "unit", "scale", "rotation", "windowOrigin", "hasWindowFocus")
-    internal fun decodeScreenInfo(value: JsonValue): ScreenInfo {
-        val obj = strictObject(value, "ScreenInfo", keysScreenInfo)
-        return ScreenInfo(
-            width = obj.require("width", "ScreenInfo").asInt("ScreenInfo.width"),
-            height = obj.require("height", "ScreenInfo").asInt("ScreenInfo.height"),
-            unit = decodeScreenUnit(obj.require("unit", "ScreenInfo")),
-            scale = obj.require("scale", "ScreenInfo").asDouble("ScreenInfo.scale"),
-            rotation = obj.require("rotation", "ScreenInfo").asInt("ScreenInfo.rotation"),
-            windowOrigin = obj.entries["windowOrigin"]?.let { decodePoint(it) },
-            hasWindowFocus = obj.entries["hasWindowFocus"]?.let { it.asBoolean("ScreenInfo.hasWindowFocus") }
-        )
-    }
-
-    internal fun encodeRpcError(value: RpcError): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeRpcError(value: RpcError): JsonObject = jsonObject { map ->
         map["code"] = encodeErrorCode(value.code)
         map["message"] = JsonString(value.message)
         value.data?.let { map["data"] = JsonObject(it) }
-        return JsonObject(map)
     }
 
     private val keysRpcError = setOf("code", "message", "data")
@@ -487,13 +434,11 @@ internal object GeneratedWireCodec {
         )
     }
 
-    internal fun encodeRpcRequest(value: RpcRequest): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeRpcRequest(value: RpcRequest): JsonObject = jsonObject { map ->
         map["id"] = JsonString(value.id)
         map["method"] = JsonString(value.method)
         value.params?.let { map["params"] = JsonObject(it) }
         value.timeoutMs?.let { map["timeoutMs"] = JsonNumber.of(it) }
-        return JsonObject(map)
     }
 
     private val keysRpcRequest = setOf("id", "method", "params", "timeoutMs")
@@ -507,11 +452,9 @@ internal object GeneratedWireCodec {
         )
     }
 
-    internal fun encodeRpcSuccessResponse(value: RpcSuccessResponse): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeRpcSuccessResponse(value: RpcSuccessResponse): JsonObject = jsonObject { map ->
         map["id"] = JsonString(value.id)
         map["result"] = value.result
-        return JsonObject(map)
     }
 
     private val keysRpcSuccessResponse = setOf("id", "result")
@@ -523,11 +466,9 @@ internal object GeneratedWireCodec {
         )
     }
 
-    internal fun encodeRpcErrorResponse(value: RpcErrorResponse): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeRpcErrorResponse(value: RpcErrorResponse): JsonObject = jsonObject { map ->
         map["id"] = JsonString(value.id)
         map["error"] = encodeRpcError(value.error)
-        return JsonObject(map)
     }
 
     private val keysRpcErrorResponse = setOf("id", "error")
@@ -554,10 +495,8 @@ internal object GeneratedWireCodec {
         }
     }
 
-    internal fun encodeRpcCancel(value: RpcCancel): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeRpcCancel(value: RpcCancel): JsonObject = jsonObject { map ->
         map["id"] = JsonString(value.id)
-        return JsonObject(map)
     }
 
     private val keysRpcCancel = setOf("id")
@@ -568,11 +507,9 @@ internal object GeneratedWireCodec {
         )
     }
 
-    internal fun encodeRpcEvent(value: RpcEvent): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeRpcEvent(value: RpcEvent): JsonObject = jsonObject { map ->
         map["method"] = JsonString(value.method)
         value.params?.let { map["params"] = JsonObject(it) }
-        return JsonObject(map)
     }
 
     private val keysRpcEvent = setOf("method", "params")
@@ -605,94 +542,35 @@ internal object GeneratedWireCodec {
         }
     }
 
-    internal fun encodeSdkInfo(value: SdkInfo): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeSdkInfo(value: SdkInfo): JsonObject = jsonObject { map ->
         map["version"] = JsonString(value.version)
         map["platform"] = encodePlatform(value.platform)
-        return JsonObject(map)
     }
 
-    private val keysSdkInfo = setOf("version", "platform")
-    internal fun decodeSdkInfo(value: JsonValue): SdkInfo {
-        val obj = strictObject(value, "SdkInfo", keysSdkInfo)
-        return SdkInfo(
-            version = obj.require("version", "SdkInfo").asString("SdkInfo.version"),
-            platform = decodePlatform(obj.require("platform", "SdkInfo"))
-        )
-    }
-
-    internal fun encodeAppInfo(value: AppInfo): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeAppInfo(value: AppInfo): JsonObject = jsonObject { map ->
         map["id"] = JsonString(value.id)
         map["name"] = JsonString(value.name)
         map["version"] = JsonString(value.version)
         map["pid"] = JsonNumber.of(value.pid)
-        return JsonObject(map)
     }
 
-    private val keysAppInfo = setOf("id", "name", "version", "pid")
-    internal fun decodeAppInfo(value: JsonValue): AppInfo {
-        val obj = strictObject(value, "AppInfo", keysAppInfo)
-        return AppInfo(
-            id = obj.require("id", "AppInfo").asString("AppInfo.id"),
-            name = obj.require("name", "AppInfo").asString("AppInfo.name"),
-            version = obj.require("version", "AppInfo").asString("AppInfo.version"),
-            pid = obj.require("pid", "AppInfo").asInt("AppInfo.pid")
-        )
-    }
-
-    internal fun encodeDeviceInfo(value: DeviceInfo): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeDeviceInfo(value: DeviceInfo): JsonObject = jsonObject { map ->
         map["osVersion"] = JsonString(value.osVersion)
         map["model"] = JsonString(value.model)
         value.simulatorUdid?.let { map["simulatorUdid"] = JsonString(it) }
-        return JsonObject(map)
     }
 
-    private val keysDeviceInfo = setOf("osVersion", "model", "simulatorUdid")
-    internal fun decodeDeviceInfo(value: JsonValue): DeviceInfo {
-        val obj = strictObject(value, "DeviceInfo", keysDeviceInfo)
-        return DeviceInfo(
-            osVersion = obj.require("osVersion", "DeviceInfo").asString("DeviceInfo.osVersion"),
-            model = obj.require("model", "DeviceInfo").asString("DeviceInfo.model"),
-            simulatorUdid = obj.entries["simulatorUdid"]?.takeUnless { it is JsonNull }?.let { it.asString("DeviceInfo.simulatorUdid") }
-        )
-    }
-
-    internal fun encodeModuleDescriptor(value: ModuleDescriptor): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeModuleDescriptor(value: ModuleDescriptor): JsonObject = jsonObject { map ->
         map["name"] = JsonString(value.name)
         map["version"] = JsonNumber.of(value.version)
         map["methods"] = JsonArray(value.methods.map { item -> JsonString(item) })
-        return JsonObject(map)
     }
 
-    private val keysModuleDescriptor = setOf("name", "version", "methods")
-    internal fun decodeModuleDescriptor(value: JsonValue): ModuleDescriptor {
-        val obj = strictObject(value, "ModuleDescriptor", keysModuleDescriptor)
-        return ModuleDescriptor(
-            name = obj.require("name", "ModuleDescriptor").asString("ModuleDescriptor.name"),
-            version = obj.require("version", "ModuleDescriptor").asInt("ModuleDescriptor.version"),
-            methods = obj.require("methods", "ModuleDescriptor").asArray("ModuleDescriptor.methods").items.map { item -> item.asString("ModuleDescriptor.methods[]") }
-        )
-    }
-
-    internal fun encodeSessionForegroundParams(value: SessionForegroundParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeSessionForegroundParams(value: SessionForegroundParams): JsonObject = jsonObject { map ->
         map["foreground"] = JsonBool(value.foreground)
-        return JsonObject(map)
     }
 
-    private val keysSessionForegroundParams = setOf("foreground")
-    internal fun decodeSessionForegroundParams(value: JsonValue): SessionForegroundParams {
-        val obj = strictObject(value, "SessionForegroundParams", keysSessionForegroundParams)
-        return SessionForegroundParams(
-            foreground = obj.require("foreground", "SessionForegroundParams").asBoolean("SessionForegroundParams.foreground")
-        )
-    }
-
-    internal fun encodeSessionHelloParams(value: SessionHelloParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeSessionHelloParams(value: SessionHelloParams): JsonObject = jsonObject { map ->
         map["protocol"] = JsonNumber.of(value.protocol)
         map["sdk"] = encodeSdkInfo(value.sdk)
         map["app"] = encodeAppInfo(value.app)
@@ -700,45 +578,11 @@ internal object GeneratedWireCodec {
         map["screen"] = encodeScreenInfo(value.screen)
         map["modules"] = JsonArray(value.modules.map { item -> encodeModuleDescriptor(item) })
         map["foreground"] = JsonBool(value.foreground)
-        return JsonObject(map)
     }
 
-    private val keysSessionHelloParams = setOf("protocol", "sdk", "app", "device", "screen", "modules", "foreground")
-    internal fun decodeSessionHelloParams(value: JsonValue): SessionHelloParams {
-        val obj = strictObject(value, "SessionHelloParams", keysSessionHelloParams)
-        return SessionHelloParams(
-            protocol = obj.require("protocol", "SessionHelloParams").asInt("SessionHelloParams.protocol"),
-            sdk = decodeSdkInfo(obj.require("sdk", "SessionHelloParams")),
-            app = decodeAppInfo(obj.require("app", "SessionHelloParams")),
-            device = decodeDeviceInfo(obj.require("device", "SessionHelloParams")),
-            screen = decodeScreenInfo(obj.require("screen", "SessionHelloParams")),
-            modules = obj.require("modules", "SessionHelloParams").asArray("SessionHelloParams.modules").items.map { item -> decodeModuleDescriptor(item) },
-            foreground = obj.require("foreground", "SessionHelloParams").asBoolean("SessionHelloParams.foreground")
-        )
-    }
-
-    internal fun encodeSessionKeyboardParams(value: SessionKeyboardParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeSessionKeyboardParams(value: SessionKeyboardParams): JsonObject = jsonObject { map ->
         map["screen"] = encodeScreenInfo(value.screen)
         value.frame?.let { map["frame"] = encodeRect(it) }
-        return JsonObject(map)
-    }
-
-    private val keysSessionKeyboardParams = setOf("screen", "frame")
-    internal fun decodeSessionKeyboardParams(value: JsonValue): SessionKeyboardParams {
-        val obj = strictObject(value, "SessionKeyboardParams", keysSessionKeyboardParams)
-        return SessionKeyboardParams(
-            screen = decodeScreenInfo(obj.require("screen", "SessionKeyboardParams")),
-            frame = obj.entries["frame"]?.let { decodeRect(it) }
-        )
-    }
-
-    internal fun encodeSessionWelcomeParams(value: SessionWelcomeParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["protocol"] = JsonNumber.of(value.protocol)
-        map["daemonVersion"] = JsonString(value.daemonVersion)
-        map["sessionId"] = JsonString(value.sessionId)
-        return JsonObject(map)
     }
 
     private val keysSessionWelcomeParams = setOf("protocol", "daemonVersion", "sessionId")
@@ -751,14 +595,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    internal fun encodeSessionRejectParams(value: SessionRejectParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["code"] = encodeErrorCode(value.code)
-        map["message"] = JsonString(value.message)
-        value.expectedProtocol?.let { map["expectedProtocol"] = JsonNumber.of(it) }
-        return JsonObject(map)
-    }
-
     private val keysSessionRejectParams = setOf("code", "message", "expectedProtocol")
     internal fun decodeSessionRejectParams(value: JsonValue): SessionRejectParams {
         val obj = strictObject(value, "SessionRejectParams", keysSessionRejectParams)
@@ -769,12 +605,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    internal fun encodePingParams(value: PingParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["ts"] = JsonNumber.of(value.ts)
-        return JsonObject(map)
-    }
-
     private val keysPingParams = setOf("ts")
     internal fun decodePingParams(value: JsonValue): PingParams {
         val obj = strictObject(value, "PingParams", keysPingParams)
@@ -783,42 +613,19 @@ internal object GeneratedWireCodec {
         )
     }
 
-    internal fun encodePongParams(value: PongParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodePongParams(value: PongParams): JsonObject = jsonObject { map ->
         map["ts"] = JsonNumber.of(value.ts)
-        return JsonObject(map)
     }
-
-    private val keysPongParams = setOf("ts")
-    internal fun decodePongParams(value: JsonValue): PongParams {
-        val obj = strictObject(value, "PongParams", keysPongParams)
-        return PongParams(
-            ts = obj.require("ts", "PongParams").asLong("PongParams.ts")
-        )
-    }
-
-    internal fun encodeEvalThread(value: EvalThread): JsonValue = JsonString(value.wireValue)
 
     private val allEvalThread = EvalThread.values()
     internal fun decodeEvalThread(value: JsonValue): EvalThread =
         value.asEnum("EvalThread", allEvalThread) { it.wireValue }
-
-    internal fun encodeEvalUnbound(@Suppress("UNUSED_PARAMETER") value: EvalUnbound): JsonObject = JsonObject(mapOf(
-        "kind" to JsonString("unbound"),
-    ))
 
     private val keysEvalUnbound = setOf("kind")
     internal fun decodeEvalUnbound(value: JsonValue): EvalUnbound {
         val obj = strictObject(value, "EvalUnbound", keysEvalUnbound)
         requireLiteral(obj, "EvalUnbound", "kind", "unbound")
         return EvalUnbound
-    }
-
-    internal fun encodeEvalNode(value: EvalNode): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["kind"] = JsonString("node")
-        map["localId"] = JsonNumber.of(value.localId)
-        return JsonObject(map)
     }
 
     private val keysEvalNode = setOf("kind", "localId")
@@ -830,13 +637,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    internal fun encodeEvalObject(value: EvalObject): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["kind"] = JsonString("object")
-        map["handle"] = JsonString(value.handle)
-        return JsonObject(map)
-    }
-
     private val keysEvalObject = setOf("kind", "handle")
     internal fun decodeEvalObject(value: JsonValue): EvalObject {
         val obj = strictObject(value, "EvalObject", keysEvalObject)
@@ -844,12 +644,6 @@ internal object GeneratedWireCodec {
         return EvalObject(
             handle = obj.require("handle", "EvalObject").asString("EvalObject.handle")
         )
-    }
-
-    internal fun encodeEvalTarget(value: EvalTarget): JsonObject = when (value) {
-        is EvalUnbound -> encodeEvalUnbound(value)
-        is EvalNode -> encodeEvalNode(value)
-        is EvalObject -> encodeEvalObject(value)
     }
 
     internal fun decodeEvalTarget(value: JsonValue): EvalTarget {
@@ -862,14 +656,6 @@ internal object GeneratedWireCodec {
         }
     }
 
-    internal fun encodeAndroidEvalParams(value: AndroidEvalParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["dex"] = JsonArray(value.dex.map { item -> JsonString(item) })
-        map["target"] = encodeEvalTarget(value.target)
-        map["thread"] = encodeEvalThread(value.thread)
-        return JsonObject(map)
-    }
-
     private val keysAndroidEvalParams = setOf("dex", "target", "thread")
     internal fun decodeAndroidEvalParams(value: JsonValue): AndroidEvalParams {
         val obj = strictObject(value, "AndroidEvalParams", keysAndroidEvalParams)
@@ -878,13 +664,6 @@ internal object GeneratedWireCodec {
             target = decodeEvalTarget(obj.require("target", "AndroidEvalParams")),
             thread = decodeEvalThread(obj.require("thread", "AndroidEvalParams"))
         )
-    }
-
-    internal fun encodeFlutterEvalResolveRpcParams(value: FlutterEvalResolveRpcParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["target"] = encodeEvalTarget(value.target)
-        value.pinTtlMs?.let { map["pinTtlMs"] = JsonNumber.of(it) }
-        return JsonObject(map)
     }
 
     private val keysFlutterEvalResolveRpcParams = setOf("target", "pinTtlMs")
@@ -896,12 +675,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    internal fun encodeEvalReleaseParams(value: EvalReleaseParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["pinId"] = JsonString(value.pinId)
-        return JsonObject(map)
-    }
-
     private val keysEvalReleaseParams = setOf("pinId")
     internal fun decodeEvalReleaseParams(value: JsonValue): EvalReleaseParams {
         val obj = strictObject(value, "EvalReleaseParams", keysEvalReleaseParams)
@@ -910,43 +683,19 @@ internal object GeneratedWireCodec {
         )
     }
 
-    internal fun encodeEvalReleaseResult(value: EvalReleaseResult): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeEvalReleaseResult(value: EvalReleaseResult): JsonObject = jsonObject { map ->
         map["released"] = JsonBool(value.released)
-        return JsonObject(map)
     }
 
-    private val keysEvalReleaseResult = setOf("released")
-    internal fun decodeEvalReleaseResult(value: JsonValue): EvalReleaseResult {
-        val obj = strictObject(value, "EvalReleaseResult", keysEvalReleaseResult)
-        return EvalReleaseResult(
-            released = obj.require("released", "EvalReleaseResult").asBoolean("EvalReleaseResult.released")
-        )
-    }
-
-    internal fun encodeFlutterEvalResolveResult(value: FlutterEvalResolveResult): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeFlutterEvalResolveResult(value: FlutterEvalResolveResult): JsonObject = jsonObject { map ->
         map["vmServiceUri"] = JsonString(value.vmServiceUri)
         map["isolateId"] = JsonString(value.isolateId)
         map["pinId"] = JsonString(value.pinId)
-        return JsonObject(map)
     }
 
-    private val keysFlutterEvalResolveResult = setOf("vmServiceUri", "isolateId", "pinId")
-    internal fun decodeFlutterEvalResolveResult(value: JsonValue): FlutterEvalResolveResult {
-        val obj = strictObject(value, "FlutterEvalResolveResult", keysFlutterEvalResolveResult)
-        return FlutterEvalResolveResult(
-            vmServiceUri = obj.require("vmServiceUri", "FlutterEvalResolveResult").asString("FlutterEvalResolveResult.vmServiceUri"),
-            isolateId = obj.require("isolateId", "FlutterEvalResolveResult").asString("FlutterEvalResolveResult.isolateId"),
-            pinId = obj.require("pinId", "FlutterEvalResolveResult").asString("FlutterEvalResolveResult.pinId")
-        )
-    }
-
-    internal fun encodeEvalHandle(value: EvalHandle): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeEvalHandle(value: EvalHandle): JsonObject = jsonObject { map ->
         map["handle"] = JsonString(value.handle)
         map["type"] = JsonString(value.type)
-        return JsonObject(map)
     }
 
     internal fun writeEvalHandle(value: EvalHandle, writer: JsonStreamWriter) {
@@ -957,20 +706,9 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    private val keysEvalHandle = setOf("handle", "type")
-    internal fun decodeEvalHandle(value: JsonValue): EvalHandle {
-        val obj = strictObject(value, "EvalHandle", keysEvalHandle)
-        return EvalHandle(
-            handle = obj.require("handle", "EvalHandle").asString("EvalHandle.handle"),
-            type = obj.require("type", "EvalHandle").asString("EvalHandle.type")
-        )
-    }
-
-    internal fun encodeEvalValueSummary(value: EvalValueSummary): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeEvalValueSummary(value: EvalValueSummary): JsonObject = jsonObject { map ->
         map["type"] = JsonString(value.type)
         map["description"] = JsonString(value.description)
-        return JsonObject(map)
     }
 
     internal fun writeEvalValueSummary(value: EvalValueSummary, writer: JsonStreamWriter) {
@@ -981,20 +719,9 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    private val keysEvalValueSummary = setOf("type", "description")
-    internal fun decodeEvalValueSummary(value: JsonValue): EvalValueSummary {
-        val obj = strictObject(value, "EvalValueSummary", keysEvalValueSummary)
-        return EvalValueSummary(
-            type = obj.require("type", "EvalValueSummary").asString("EvalValueSummary.type"),
-            description = obj.require("description", "EvalValueSummary").asString("EvalValueSummary.description")
-        )
-    }
-
-    internal fun encodeEvalValue(value: EvalValue): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeEvalValue(value: EvalValue): JsonObject = jsonObject { map ->
         map["value"] = encodeEvalData(value.value)
         map["handles"] = JsonArray(value.handles.map { item -> JsonString(item) })
-        return JsonObject(map)
     }
 
     internal fun writeEvalValue(value: EvalValue, writer: JsonStreamWriter) {
@@ -1005,39 +732,10 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    private val keysEvalValue = setOf("value", "handles")
-    internal fun decodeEvalValue(value: JsonValue): EvalValue {
-        val obj = strictObject(value, "EvalValue", keysEvalValue)
-        return EvalValue(
-            value = decodeEvalData(obj.require("value", "EvalValue")),
-            handles = obj.require("handles", "EvalValue").asArray("EvalValue.handles").items.map { item -> item.asString("EvalValue.handles[]") }
-        )
-    }
-
     internal fun encodeEvalExecution(value: EvalExecution): JsonValue = JsonString(value.wireValue)
 
-    private val allEvalExecution = EvalExecution.values()
-    internal fun decodeEvalExecution(value: JsonValue): EvalExecution =
-        value.asEnum("EvalExecution", allEvalExecution) { it.wireValue }
-
-    internal fun encodeEvalErrorData(value: EvalErrorData): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeEvalErrorData(value: EvalErrorData): JsonObject = jsonObject { map ->
         map["execution"] = encodeEvalExecution(value.execution)
-        return JsonObject(map)
-    }
-
-    private val keysEvalErrorData = setOf("execution")
-    internal fun decodeEvalErrorData(value: JsonValue): EvalErrorData {
-        val obj = strictObject(value, "EvalErrorData", keysEvalErrorData)
-        return EvalErrorData(
-            execution = decodeEvalExecution(obj.require("execution", "EvalErrorData"))
-        )
-    }
-
-    internal fun encodeInputTypeParams(value: InputTypeParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["text"] = JsonString(value.text)
-        return JsonObject(map)
     }
 
     private val keysInputTypeParams = setOf("text")
@@ -1048,12 +746,6 @@ internal object GeneratedWireCodec {
         )
     }
 
-    internal fun encodeInputFillParams(value: InputFillParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["text"] = JsonString(value.text)
-        return JsonObject(map)
-    }
-
     private val keysInputFillParams = setOf("text")
     internal fun decodeInputFillParams(value: JsonValue): InputFillParams {
         val obj = strictObject(value, "InputFillParams", keysInputFillParams)
@@ -1061,9 +753,6 @@ internal object GeneratedWireCodec {
             text = obj.require("text", "InputFillParams").asString("InputFillParams.text")
         )
     }
-
-    internal fun encodeInputPerformEditorActionParams(@Suppress("UNUSED_PARAMETER") value: InputPerformEditorActionParams): JsonObject = JsonObject(mapOf(
-    ))
 
     private val keysInputPerformEditorActionParams = emptySet<String>()
     internal fun decodeInputPerformEditorActionParams(value: JsonValue): InputPerformEditorActionParams {
@@ -1075,105 +764,35 @@ internal object GeneratedWireCodec {
         "delivery" to JsonString("sent"),
     ))
 
-    private val keysInputEditResult = setOf("delivery")
-    internal fun decodeInputEditResult(value: JsonValue): InputEditResult {
-        val obj = strictObject(value, "InputEditResult", keysInputEditResult)
-        requireLiteral(obj, "InputEditResult", "delivery", "sent")
-        return InputEditResult
-    }
-
     internal fun encodeInputEditFailure(value: InputEditFailure): JsonValue = JsonString(value.wireValue)
 
-    private val allInputEditFailure = InputEditFailure.values()
-    internal fun decodeInputEditFailure(value: JsonValue): InputEditFailure =
-        value.asEnum("InputEditFailure", allInputEditFailure) { it.wireValue }
-
-    internal fun encodeInputEditErrorData(value: InputEditErrorData): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeInputEditErrorData(value: InputEditErrorData): JsonObject = jsonObject { map ->
         map["delivery"] = encodeInputEditFailure(value.delivery)
-        return JsonObject(map)
     }
 
-    private val keysInputEditErrorData = setOf("delivery")
-    internal fun decodeInputEditErrorData(value: JsonValue): InputEditErrorData {
-        val obj = strictObject(value, "InputEditErrorData", keysInputEditErrorData)
-        return InputEditErrorData(
-            delivery = decodeInputEditFailure(obj.require("delivery", "InputEditErrorData"))
-        )
-    }
-
-    internal fun encodeComposeCallSite(value: ComposeCallSite): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeComposeCallSite(value: ComposeCallSite): JsonObject = jsonObject { map ->
         map["file"] = JsonString(value.file)
         map["packageHash"] = JsonNumber.of(value.packageHash)
         map["line"] = JsonNumber.of(value.line)
         map["offset"] = JsonNumber.of(value.offset)
         map["length"] = JsonNumber.of(value.length)
         map["call"] = JsonString(value.call)
-        return JsonObject(map)
     }
 
-    private val keysComposeCallSite = setOf("file", "packageHash", "line", "offset", "length", "call")
-    internal fun decodeComposeCallSite(value: JsonValue): ComposeCallSite {
-        val obj = strictObject(value, "ComposeCallSite", keysComposeCallSite)
-        return ComposeCallSite(
-            file = obj.require("file", "ComposeCallSite").asString("ComposeCallSite.file"),
-            packageHash = obj.require("packageHash", "ComposeCallSite").asInt("ComposeCallSite.packageHash"),
-            line = obj.require("line", "ComposeCallSite").asInt("ComposeCallSite.line"),
-            offset = obj.require("offset", "ComposeCallSite").asInt("ComposeCallSite.offset"),
-            length = obj.require("length", "ComposeCallSite").asInt("ComposeCallSite.length"),
-            call = obj.require("call", "ComposeCallSite").asString("ComposeCallSite.call")
-        )
-    }
-
-    internal fun encodeFlutterCallSite(value: FlutterCallSite): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeFlutterCallSite(value: FlutterCallSite): JsonObject = jsonObject { map ->
         map["file"] = JsonString(value.file)
         map["line"] = JsonNumber.of(value.line)
         map["column"] = JsonNumber.of(value.column)
         map["call"] = JsonString(value.call)
         map["local"] = JsonBool(value.local)
         map["depth"] = JsonNumber.of(value.depth)
-        return JsonObject(map)
     }
 
-    private val keysFlutterCallSite = setOf("file", "line", "column", "call", "local", "depth")
-    internal fun decodeFlutterCallSite(value: JsonValue): FlutterCallSite {
-        val obj = strictObject(value, "FlutterCallSite", keysFlutterCallSite)
-        return FlutterCallSite(
-            file = obj.require("file", "FlutterCallSite").asString("FlutterCallSite.file"),
-            line = obj.require("line", "FlutterCallSite").asInt("FlutterCallSite.line"),
-            column = obj.require("column", "FlutterCallSite").asInt("FlutterCallSite.column"),
-            call = obj.require("call", "FlutterCallSite").asString("FlutterCallSite.call"),
-            local = obj.require("local", "FlutterCallSite").asBoolean("FlutterCallSite.local"),
-            depth = obj.require("depth", "FlutterCallSite").asInt("FlutterCallSite.depth")
-        )
-    }
-
-    internal fun encodeSwiftUICallSite(value: SwiftUICallSite): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeSwiftUICallSite(value: SwiftUICallSite): JsonObject = jsonObject { map ->
         map["file"] = JsonString(value.file)
         map["line"] = JsonNumber.of(value.line)
         map["column"] = JsonNumber.of(value.column)
         map["call"] = JsonString(value.call)
-        return JsonObject(map)
-    }
-
-    private val keysSwiftUICallSite = setOf("file", "line", "column", "call")
-    internal fun decodeSwiftUICallSite(value: JsonValue): SwiftUICallSite {
-        val obj = strictObject(value, "SwiftUICallSite", keysSwiftUICallSite)
-        return SwiftUICallSite(
-            file = obj.require("file", "SwiftUICallSite").asString("SwiftUICallSite.file"),
-            line = obj.require("line", "SwiftUICallSite").asInt("SwiftUICallSite.line"),
-            column = obj.require("column", "SwiftUICallSite").asInt("SwiftUICallSite.column"),
-            call = obj.require("call", "SwiftUICallSite").asString("SwiftUICallSite.call")
-        )
-    }
-
-    internal fun encodeUiLocateParams(value: UiLocateParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        map["localId"] = JsonNumber.of(value.localId)
-        return JsonObject(map)
     }
 
     private val keysUiLocateParams = setOf("localId")
@@ -1186,52 +805,21 @@ internal object GeneratedWireCodec {
 
     internal fun encodeXmlSourceOrigin(value: XmlSourceOrigin): JsonValue = JsonString(value.wireValue)
 
-    private val allXmlSourceOrigin = XmlSourceOrigin.values()
-    internal fun decodeXmlSourceOrigin(value: JsonValue): XmlSourceOrigin =
-        value.asEnum("XmlSourceOrigin", allXmlSourceOrigin) { it.wireValue }
-
-    internal fun encodeComposeLocation(value: ComposeLocation): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeComposeLocation(value: ComposeLocation): JsonObject = jsonObject { map ->
         map["kind"] = JsonString("compose")
         map["resolution"] = JsonString("live")
         map["calls"] = JsonArray(value.calls.map { item -> encodeComposeCallSite(item) })
-        return JsonObject(map)
     }
 
-    private val keysComposeLocation = setOf("kind", "resolution", "calls")
-    internal fun decodeComposeLocation(value: JsonValue): ComposeLocation {
-        val obj = strictObject(value, "ComposeLocation", keysComposeLocation)
-        requireLiteral(obj, "ComposeLocation", "kind", "compose")
-        requireLiteral(obj, "ComposeLocation", "resolution", "live")
-        return ComposeLocation(
-            calls = obj.require("calls", "ComposeLocation").asArray("ComposeLocation.calls").items.map { item -> decodeComposeCallSite(item) }
-        )
-    }
-
-    internal fun encodeXmlLocation(value: XmlLocation): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeXmlLocation(value: XmlLocation): JsonObject = jsonObject { map ->
         map["kind"] = JsonString("xml")
         map["resolution"] = JsonString("live")
         map["resource"] = JsonString(value.resource)
         value.apkPath?.let { map["apkPath"] = JsonString(it) }
         value.candidateLine?.let { map["candidateLine"] = JsonNumber.of(it) }
-        return JsonObject(map)
     }
 
-    private val keysXmlLocation = setOf("kind", "resolution", "resource", "apkPath", "candidateLine")
-    internal fun decodeXmlLocation(value: JsonValue): XmlLocation {
-        val obj = strictObject(value, "XmlLocation", keysXmlLocation)
-        requireLiteral(obj, "XmlLocation", "kind", "xml")
-        requireLiteral(obj, "XmlLocation", "resolution", "live")
-        return XmlLocation(
-            resource = obj.require("resource", "XmlLocation").asString("XmlLocation.resource"),
-            apkPath = obj.entries["apkPath"]?.let { it.asString("XmlLocation.apkPath") },
-            candidateLine = obj.entries["candidateLine"]?.let { it.asInt("XmlLocation.candidateLine") }
-        )
-    }
-
-    internal fun encodeXmlSourceLocation(value: XmlSourceLocation): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeXmlSourceLocation(value: XmlSourceLocation): JsonObject = jsonObject { map ->
         map["kind"] = JsonString("xmlSource")
         map["resolution"] = JsonString("live")
         map["resource"] = JsonString(value.resource)
@@ -1239,113 +827,37 @@ internal object GeneratedWireCodec {
         map["owner"] = JsonString(value.owner)
         map["sourcePath"] = JsonString(value.sourcePath)
         map["line"] = JsonNumber.of(value.line)
-        return JsonObject(map)
     }
 
-    private val keysXmlSourceLocation = setOf("kind", "resolution", "resource", "origin", "owner", "sourcePath", "line")
-    internal fun decodeXmlSourceLocation(value: JsonValue): XmlSourceLocation {
-        val obj = strictObject(value, "XmlSourceLocation", keysXmlSourceLocation)
-        requireLiteral(obj, "XmlSourceLocation", "kind", "xmlSource")
-        requireLiteral(obj, "XmlSourceLocation", "resolution", "live")
-        return XmlSourceLocation(
-            resource = obj.require("resource", "XmlSourceLocation").asString("XmlSourceLocation.resource"),
-            origin = decodeXmlSourceOrigin(obj.require("origin", "XmlSourceLocation")),
-            owner = obj.require("owner", "XmlSourceLocation").asString("XmlSourceLocation.owner"),
-            sourcePath = obj.require("sourcePath", "XmlSourceLocation").asString("XmlSourceLocation.sourcePath"),
-            line = obj.require("line", "XmlSourceLocation").asInt("XmlSourceLocation.line")
-        )
-    }
-
-    internal fun encodeSwiftUILocation(value: SwiftUILocation): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeSwiftUILocation(value: SwiftUILocation): JsonObject = jsonObject { map ->
         map["kind"] = JsonString("swiftUI")
         map["resolution"] = JsonString("snapshot")
         map["calls"] = JsonArray(value.calls.map { item -> encodeSwiftUICallSite(item) })
-        return JsonObject(map)
     }
 
-    private val keysSwiftUILocation = setOf("kind", "resolution", "calls")
-    internal fun decodeSwiftUILocation(value: JsonValue): SwiftUILocation {
-        val obj = strictObject(value, "SwiftUILocation", keysSwiftUILocation)
-        requireLiteral(obj, "SwiftUILocation", "kind", "swiftUI")
-        requireLiteral(obj, "SwiftUILocation", "resolution", "snapshot")
-        return SwiftUILocation(
-            calls = obj.require("calls", "SwiftUILocation").asArray("SwiftUILocation.calls").items.map { item -> decodeSwiftUICallSite(item) }
-        )
-    }
-
-    internal fun encodeFlutterLocation(value: FlutterLocation): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeFlutterLocation(value: FlutterLocation): JsonObject = jsonObject { map ->
         map["kind"] = JsonString("flutter")
         map["resolution"] = JsonString("snapshot")
         map["calls"] = JsonArray(value.calls.map { item -> encodeFlutterCallSite(item) })
-        return JsonObject(map)
     }
 
-    private val keysFlutterLocation = setOf("kind", "resolution", "calls")
-    internal fun decodeFlutterLocation(value: JsonValue): FlutterLocation {
-        val obj = strictObject(value, "FlutterLocation", keysFlutterLocation)
-        requireLiteral(obj, "FlutterLocation", "kind", "flutter")
-        requireLiteral(obj, "FlutterLocation", "resolution", "snapshot")
-        return FlutterLocation(
-            calls = obj.require("calls", "FlutterLocation").asArray("FlutterLocation.calls").items.map { item -> decodeFlutterCallSite(item) }
-        )
-    }
-
-    internal fun encodeInterfaceBuilderLocation(value: InterfaceBuilderLocation): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeInterfaceBuilderLocation(value: InterfaceBuilderLocation): JsonObject = jsonObject { map ->
         map["kind"] = JsonString("interfaceBuilder")
         map["resolution"] = JsonString("live")
         map["sourcePath"] = JsonString(value.sourcePath)
         map["line"] = JsonNumber.of(value.line)
         map["objectId"] = JsonString(value.objectId)
-        return JsonObject(map)
     }
 
-    private val keysInterfaceBuilderLocation = setOf("kind", "resolution", "sourcePath", "line", "objectId")
-    internal fun decodeInterfaceBuilderLocation(value: JsonValue): InterfaceBuilderLocation {
-        val obj = strictObject(value, "InterfaceBuilderLocation", keysInterfaceBuilderLocation)
-        requireLiteral(obj, "InterfaceBuilderLocation", "kind", "interfaceBuilder")
-        requireLiteral(obj, "InterfaceBuilderLocation", "resolution", "live")
-        return InterfaceBuilderLocation(
-            sourcePath = obj.require("sourcePath", "InterfaceBuilderLocation").asString("InterfaceBuilderLocation.sourcePath"),
-            line = obj.require("line", "InterfaceBuilderLocation").asInt("InterfaceBuilderLocation.line"),
-            objectId = obj.require("objectId", "InterfaceBuilderLocation").asString("InterfaceBuilderLocation.objectId")
-        )
-    }
-
-    internal fun encodeLocationUnavailable(value: LocationUnavailable): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeLocationUnavailable(value: LocationUnavailable): JsonObject = jsonObject { map ->
         map["kind"] = JsonString("unavailable")
         map["reason"] = JsonString(value.reason)
-        return JsonObject(map)
     }
 
-    private val keysLocationUnavailable = setOf("kind", "reason")
-    internal fun decodeLocationUnavailable(value: JsonValue): LocationUnavailable {
-        val obj = strictObject(value, "LocationUnavailable", keysLocationUnavailable)
-        requireLiteral(obj, "LocationUnavailable", "kind", "unavailable")
-        return LocationUnavailable(
-            reason = obj.require("reason", "LocationUnavailable").asString("LocationUnavailable.reason")
-        )
-    }
-
-    internal fun encodeUIKitCreationStack(value: UIKitCreationStack): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeUIKitCreationStack(value: UIKitCreationStack): JsonObject = jsonObject { map ->
         map["kind"] = JsonString("uiKitStack")
         map["resolution"] = JsonString("live")
         map["addresses"] = JsonArray(value.addresses.map { item -> JsonString(item) })
-        return JsonObject(map)
-    }
-
-    private val keysUIKitCreationStack = setOf("kind", "resolution", "addresses")
-    internal fun decodeUIKitCreationStack(value: JsonValue): UIKitCreationStack {
-        val obj = strictObject(value, "UIKitCreationStack", keysUIKitCreationStack)
-        requireLiteral(obj, "UIKitCreationStack", "kind", "uiKitStack")
-        requireLiteral(obj, "UIKitCreationStack", "resolution", "live")
-        return UIKitCreationStack(
-            addresses = obj.require("addresses", "UIKitCreationStack").asArray("UIKitCreationStack.addresses").items.map { item -> item.asString("UIKitCreationStack.addresses[]") }
-        )
     }
 
     internal fun encodeUiLocateResult(value: UiLocateResult): JsonObject = when (value) {
@@ -1359,233 +871,90 @@ internal object GeneratedWireCodec {
         is UIKitCreationStack -> encodeUIKitCreationStack(value)
     }
 
-    internal fun decodeUiLocateResult(value: JsonValue): UiLocateResult {
-        val obj = value.asObject("UiLocateResult")
-        return when (val tag = obj.require("kind", "UiLocateResult").asString("UiLocateResult.kind")) {
-            "compose" -> decodeComposeLocation(obj)
-            "xml" -> decodeXmlLocation(obj)
-            "xmlSource" -> decodeXmlSourceLocation(obj)
-            "swiftUI" -> decodeSwiftUILocation(obj)
-            "flutter" -> decodeFlutterLocation(obj)
-            "interfaceBuilder" -> decodeInterfaceBuilderLocation(obj)
-            "unavailable" -> decodeLocationUnavailable(obj)
-            "uiKitStack" -> decodeUIKitCreationStack(obj)
-            else -> throw ProtocolDecodeException("Unknown UiLocateResult.kind: $tag")
-        }
-    }
-
     internal fun encodeNodeActionKind(value: NodeActionKind): JsonValue = JsonString(value.wireValue)
-
-    private val allNodeActionKind = NodeActionKind.values()
-    internal fun decodeNodeActionKind(value: JsonValue): NodeActionKind =
-        value.asEnum("NodeActionKind", allNodeActionKind) { it.wireValue }
 
     internal fun encodeOffscreenDirection(value: OffscreenDirection): JsonValue = JsonString(value.wireValue)
 
-    private val allOffscreenDirection = OffscreenDirection.values()
-    internal fun decodeOffscreenDirection(value: JsonValue): OffscreenDirection =
-        value.asEnum("OffscreenDirection", allOffscreenDirection) { it.wireValue }
-
     internal fun encodeSwipeDirection(value: SwipeDirection): JsonValue = JsonString(value.wireValue)
-
-    private val allSwipeDirection = SwipeDirection.values()
-    internal fun decodeSwipeDirection(value: JsonValue): SwipeDirection =
-        value.asEnum("SwipeDirection", allSwipeDirection) { it.wireValue }
 
     internal fun encodeDragAxis(value: DragAxis): JsonValue = JsonString(value.wireValue)
 
-    private val allDragAxis = DragAxis.values()
-    internal fun decodeDragAxis(value: JsonValue): DragAxis =
-        value.asEnum("DragAxis", allDragAxis) { it.wireValue }
-
-    internal fun encodeLongClickActionParams(value: LongClickActionParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeLongClickActionParams(value: LongClickActionParams): JsonObject = jsonObject { map ->
         value.minimumDurationMs?.let { map["minimumDurationMs"] = JsonNumber.of(it) }
-        return JsonObject(map)
     }
 
     internal fun writeLongClickActionParams(value: LongClickActionParams, writer: JsonStreamWriter) {
         writer.byte(0x7B)
-        value.minimumDurationMs?.let { fieldValue ->
-            writer.raw("\"minimumDurationMs\":")
-            writer.double(fieldValue)
-        }
+        writer.optional("\"minimumDurationMs\":", value.minimumDurationMs) { writer.double(it) }
         writer.byte(0x7D)
     }
 
-    private val keysLongClickActionParams = setOf("minimumDurationMs")
-    internal fun decodeLongClickActionParams(value: JsonValue): LongClickActionParams {
-        val obj = strictObject(value, "LongClickActionParams", keysLongClickActionParams)
-        return LongClickActionParams(
-            minimumDurationMs = obj.entries["minimumDurationMs"]?.let { it.asDouble("LongClickActionParams.minimumDurationMs") }
-        )
-    }
-
-    internal fun encodeDragActionParams(value: DragActionParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeDragActionParams(value: DragActionParams): JsonObject = jsonObject { map ->
         value.axis?.let { map["axis"] = encodeDragAxis(it) }
         value.minimumDistance?.let { map["minimumDistance"] = JsonNumber.of(it) }
-        return JsonObject(map)
     }
 
     internal fun writeDragActionParams(value: DragActionParams, writer: JsonStreamWriter) {
         writer.byte(0x7B)
-        var first = true
-        value.axis?.let { fieldValue ->
-            first = false
-            writer.raw("\"axis\":")
-            writer.string(fieldValue.wireValue)
-        }
-        value.minimumDistance?.let { fieldValue ->
-            if (!first) writer.byte(0x2C)
-            writer.raw("\"minimumDistance\":")
-            writer.double(fieldValue)
-        }
+        writer.optional("\"axis\":", value.axis) { writer.string(it.wireValue) }
+        writer.optional("\"minimumDistance\":", value.minimumDistance) { writer.double(it) }
         writer.byte(0x7D)
     }
 
-    private val keysDragActionParams = setOf("axis", "minimumDistance")
-    internal fun decodeDragActionParams(value: JsonValue): DragActionParams {
-        val obj = strictObject(value, "DragActionParams", keysDragActionParams)
-        return DragActionParams(
-            axis = obj.entries["axis"]?.let { decodeDragAxis(it) },
-            minimumDistance = obj.entries["minimumDistance"]?.let { it.asDouble("DragActionParams.minimumDistance") }
-        )
-    }
-
-    internal fun encodeLongPressDragActionParams(value: LongPressDragActionParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeLongPressDragActionParams(value: LongPressDragActionParams): JsonObject = jsonObject { map ->
         value.minimumDurationMs?.let { map["minimumDurationMs"] = JsonNumber.of(it) }
         value.minimumDistance?.let { map["minimumDistance"] = JsonNumber.of(it) }
-        return JsonObject(map)
     }
 
     internal fun writeLongPressDragActionParams(value: LongPressDragActionParams, writer: JsonStreamWriter) {
         writer.byte(0x7B)
-        var first = true
-        value.minimumDurationMs?.let { fieldValue ->
-            first = false
-            writer.raw("\"minimumDurationMs\":")
-            writer.double(fieldValue)
-        }
-        value.minimumDistance?.let { fieldValue ->
-            if (!first) writer.byte(0x2C)
-            writer.raw("\"minimumDistance\":")
-            writer.double(fieldValue)
-        }
+        writer.optional("\"minimumDurationMs\":", value.minimumDurationMs) { writer.double(it) }
+        writer.optional("\"minimumDistance\":", value.minimumDistance) { writer.double(it) }
         writer.byte(0x7D)
     }
 
-    private val keysLongPressDragActionParams = setOf("minimumDurationMs", "minimumDistance")
-    internal fun decodeLongPressDragActionParams(value: JsonValue): LongPressDragActionParams {
-        val obj = strictObject(value, "LongPressDragActionParams", keysLongPressDragActionParams)
-        return LongPressDragActionParams(
-            minimumDurationMs = obj.entries["minimumDurationMs"]?.let { it.asDouble("LongPressDragActionParams.minimumDurationMs") },
-            minimumDistance = obj.entries["minimumDistance"]?.let { it.asDouble("LongPressDragActionParams.minimumDistance") }
-        )
-    }
-
-    internal fun encodeSwipeActionParams(value: SwipeActionParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeSwipeActionParams(value: SwipeActionParams): JsonObject = jsonObject { map ->
         value.direction?.let { map["direction"] = encodeSwipeDirection(it) }
-        return JsonObject(map)
     }
 
     internal fun writeSwipeActionParams(value: SwipeActionParams, writer: JsonStreamWriter) {
         writer.byte(0x7B)
-        value.direction?.let { fieldValue ->
-            writer.raw("\"direction\":")
-            writer.string(fieldValue.wireValue)
-        }
+        writer.optional("\"direction\":", value.direction) { writer.string(it.wireValue) }
         writer.byte(0x7D)
     }
 
-    private val keysSwipeActionParams = setOf("direction")
-    internal fun decodeSwipeActionParams(value: JsonValue): SwipeActionParams {
-        val obj = strictObject(value, "SwipeActionParams", keysSwipeActionParams)
-        return SwipeActionParams(
-            direction = obj.entries["direction"]?.let { decodeSwipeDirection(it) }
-        )
-    }
-
-    internal fun encodeActionParams(value: ActionParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeActionParams(value: ActionParams): JsonObject = jsonObject { map ->
         value.longClick?.let { map["longClick"] = encodeLongClickActionParams(it) }
         value.drag?.let { map["drag"] = encodeDragActionParams(it) }
         value.longPressDrag?.let { map["longPressDrag"] = encodeLongPressDragActionParams(it) }
         value.swipe?.let { map["swipe"] = encodeSwipeActionParams(it) }
-        return JsonObject(map)
     }
 
     internal fun writeActionParams(value: ActionParams, writer: JsonStreamWriter) {
         writer.byte(0x7B)
-        var first = true
-        value.longClick?.let { fieldValue ->
-            first = false
-            writer.raw("\"longClick\":")
-            writeLongClickActionParams(fieldValue, writer)
-        }
-        value.drag?.let { fieldValue ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"drag\":")
-            writeDragActionParams(fieldValue, writer)
-        }
-        value.longPressDrag?.let { fieldValue ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"longPressDrag\":")
-            writeLongPressDragActionParams(fieldValue, writer)
-        }
-        value.swipe?.let { fieldValue ->
-            if (!first) writer.byte(0x2C)
-            writer.raw("\"swipe\":")
-            writeSwipeActionParams(fieldValue, writer)
-        }
+        writer.optional("\"longClick\":", value.longClick) { writeLongClickActionParams(it, writer) }
+        writer.optional("\"drag\":", value.drag) { writeDragActionParams(it, writer) }
+        writer.optional("\"longPressDrag\":", value.longPressDrag) { writeLongPressDragActionParams(it, writer) }
+        writer.optional("\"swipe\":", value.swipe) { writeSwipeActionParams(it, writer) }
         writer.byte(0x7D)
     }
 
-    private val keysActionParams = setOf("longClick", "drag", "longPressDrag", "swipe")
-    internal fun decodeActionParams(value: JsonValue): ActionParams {
-        val obj = strictObject(value, "ActionParams", keysActionParams)
-        return ActionParams(
-            longClick = obj.entries["longClick"]?.let { decodeLongClickActionParams(it) },
-            drag = obj.entries["drag"]?.let { decodeDragActionParams(it) },
-            longPressDrag = obj.entries["longPressDrag"]?.let { decodeLongPressDragActionParams(it) },
-            swipe = obj.entries["swipe"]?.let { decodeSwipeActionParams(it) }
-        )
-    }
-
-    internal fun encodeNodeState(value: NodeState): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeNodeState(value: NodeState): JsonObject = jsonObject { map ->
         map["enabled"] = JsonBool(value.enabled)
         value.checked?.let { map["checked"] = JsonBool(it) }
         value.selected?.let { map["selected"] = JsonBool(it) }
         value.focused?.let { map["focused"] = JsonBool(it) }
         value.scrollable?.let { map["scrollable"] = JsonBool(it) }
-        return JsonObject(map)
     }
 
     internal fun writeNodeState(value: NodeState, writer: JsonStreamWriter) {
         writer.raw("{\"enabled\":")
         writer.bool(value.enabled)
-        writer.optional(",\"checked\":", value.checked)
-        writer.optional(",\"selected\":", value.selected)
-        writer.optional(",\"focused\":", value.focused)
-        writer.optional(",\"scrollable\":", value.scrollable)
+        writer.optional("\"checked\":", value.checked) { writer.bool(it) }
+        writer.optional("\"selected\":", value.selected) { writer.bool(it) }
+        writer.optional("\"focused\":", value.focused) { writer.bool(it) }
+        writer.optional("\"scrollable\":", value.scrollable) { writer.bool(it) }
         writer.byte(0x7D)
-    }
-
-    private val keysNodeState = setOf("enabled", "checked", "selected", "focused", "scrollable")
-    internal fun decodeNodeState(value: JsonValue): NodeState {
-        val obj = strictObject(value, "NodeState", keysNodeState)
-        return NodeState(
-            enabled = obj.require("enabled", "NodeState").asBoolean("NodeState.enabled"),
-            checked = obj.entries["checked"]?.let { it.asBoolean("NodeState.checked") },
-            selected = obj.entries["selected"]?.let { it.asBoolean("NodeState.selected") },
-            focused = obj.entries["focused"]?.let { it.asBoolean("NodeState.focused") },
-            scrollable = obj.entries["scrollable"]?.let { it.asBoolean("NodeState.scrollable") }
-        )
     }
 
     internal fun encodeNodeVisibilityHidden(@Suppress("UNUSED_PARAMETER") value: NodeVisibilityHidden): JsonObject = JsonObject(mapOf(
@@ -1597,45 +966,22 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    private val keysNodeVisibilityHidden = setOf("kind")
-    internal fun decodeNodeVisibilityHidden(value: JsonValue): NodeVisibilityHidden {
-        val obj = strictObject(value, "NodeVisibilityHidden", keysNodeVisibilityHidden)
-        requireLiteral(obj, "NodeVisibilityHidden", "kind", "hidden")
-        return NodeVisibilityHidden
-    }
-
-    internal fun encodeNodeVisibilityOffscreen(value: NodeVisibilityOffscreen): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeNodeVisibilityOffscreen(value: NodeVisibilityOffscreen): JsonObject = jsonObject { map ->
         map["kind"] = JsonString("offscreen")
         value.direction?.let { map["direction"] = encodeOffscreenDirection(it) }
-        return JsonObject(map)
     }
 
     internal fun writeNodeVisibilityOffscreen(value: NodeVisibilityOffscreen, writer: JsonStreamWriter) {
         writer.raw("{\"kind\":\"offscreen\"")
-        value.direction?.let { fieldValue ->
-            writer.raw(",\"direction\":")
-            writer.string(fieldValue.wireValue)
-        }
+        writer.optional("\"direction\":", value.direction) { writer.string(it.wireValue) }
         writer.byte(0x7D)
     }
 
-    private val keysNodeVisibilityOffscreen = setOf("kind", "direction")
-    internal fun decodeNodeVisibilityOffscreen(value: JsonValue): NodeVisibilityOffscreen {
-        val obj = strictObject(value, "NodeVisibilityOffscreen", keysNodeVisibilityOffscreen)
-        requireLiteral(obj, "NodeVisibilityOffscreen", "kind", "offscreen")
-        return NodeVisibilityOffscreen(
-            direction = obj.entries["direction"]?.let { decodeOffscreenDirection(it) }
-        )
-    }
-
-    internal fun encodeNodeVisibilityBlocked(value: NodeVisibilityBlocked): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeNodeVisibilityBlocked(value: NodeVisibilityBlocked): JsonObject = jsonObject { map ->
         map["kind"] = JsonString("blocked")
         map["byId"] = JsonNumber.of(value.byId)
         map["byName"] = JsonString(value.byName)
         value.inferred?.let { map["inferred"] = JsonBool(it) }
-        return JsonObject(map)
     }
 
     internal fun writeNodeVisibilityBlocked(value: NodeVisibilityBlocked, writer: JsonStreamWriter) {
@@ -1644,35 +990,14 @@ internal object GeneratedWireCodec {
         writer.int(value.byId)
         writer.raw(",\"byName\":")
         writer.string(value.byName)
-        writer.optional(",\"inferred\":", value.inferred)
+        writer.optional("\"inferred\":", value.inferred) { writer.bool(it) }
         writer.byte(0x7D)
-    }
-
-    private val keysNodeVisibilityBlocked = setOf("kind", "byId", "byName", "inferred")
-    internal fun decodeNodeVisibilityBlocked(value: JsonValue): NodeVisibilityBlocked {
-        val obj = strictObject(value, "NodeVisibilityBlocked", keysNodeVisibilityBlocked)
-        requireLiteral(obj, "NodeVisibilityBlocked", "kind", "blocked")
-        return NodeVisibilityBlocked(
-            byId = obj.require("byId", "NodeVisibilityBlocked").asInt("NodeVisibilityBlocked.byId"),
-            byName = obj.require("byName", "NodeVisibilityBlocked").asString("NodeVisibilityBlocked.byName"),
-            inferred = obj.entries["inferred"]?.let { it.asBoolean("NodeVisibilityBlocked.inferred") }
-        )
     }
 
     internal fun encodeNodeVisibility(value: NodeVisibility): JsonObject = when (value) {
         is NodeVisibilityHidden -> encodeNodeVisibilityHidden(value)
         is NodeVisibilityOffscreen -> encodeNodeVisibilityOffscreen(value)
         is NodeVisibilityBlocked -> encodeNodeVisibilityBlocked(value)
-    }
-
-    internal fun decodeNodeVisibility(value: JsonValue): NodeVisibility {
-        val obj = value.asObject("NodeVisibility")
-        return when (val tag = obj.require("kind", "NodeVisibility").asString("NodeVisibility.kind")) {
-            "hidden" -> decodeNodeVisibilityHidden(obj)
-            "offscreen" -> decodeNodeVisibilityOffscreen(obj)
-            "blocked" -> decodeNodeVisibilityBlocked(obj)
-            else -> throw ProtocolDecodeException("Unknown NodeVisibility.kind: $tag")
-        }
     }
 
     internal fun writeNodeVisibility(value: NodeVisibility, writer: JsonStreamWriter) {
@@ -1683,11 +1008,9 @@ internal object GeneratedWireCodec {
         }
     }
 
-    internal fun encodeHitPathM(value: HitPathM): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeHitPathM(value: HitPathM): JsonObject = jsonObject { map ->
         map["verb"] = JsonString("M")
         map["coords"] = JsonArray(value.coords.map { item -> JsonNumber.of(item) })
-        return JsonObject(map)
     }
 
     internal fun writeHitPathM(value: HitPathM, writer: JsonStreamWriter) {
@@ -1697,19 +1020,9 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun decodeHitPathM(value: JsonValue): HitPathM {
-        val obj = value.asObject("HitPathM")
-        requireLiteral(obj, "HitPathM", "verb", "M")
-        return HitPathM(
-            coords = obj.require("coords", "HitPathM").asArray("HitPathM.coords").items.map { item -> item.asDouble("HitPathM.coords[]") }
-        )
-    }
-
-    internal fun encodeHitPathL(value: HitPathL): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeHitPathL(value: HitPathL): JsonObject = jsonObject { map ->
         map["verb"] = JsonString("L")
         map["coords"] = JsonArray(value.coords.map { item -> JsonNumber.of(item) })
-        return JsonObject(map)
     }
 
     internal fun writeHitPathL(value: HitPathL, writer: JsonStreamWriter) {
@@ -1719,19 +1032,9 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun decodeHitPathL(value: JsonValue): HitPathL {
-        val obj = value.asObject("HitPathL")
-        requireLiteral(obj, "HitPathL", "verb", "L")
-        return HitPathL(
-            coords = obj.require("coords", "HitPathL").asArray("HitPathL.coords").items.map { item -> item.asDouble("HitPathL.coords[]") }
-        )
-    }
-
-    internal fun encodeHitPathQ(value: HitPathQ): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeHitPathQ(value: HitPathQ): JsonObject = jsonObject { map ->
         map["verb"] = JsonString("Q")
         map["coords"] = JsonArray(value.coords.map { item -> JsonNumber.of(item) })
-        return JsonObject(map)
     }
 
     internal fun writeHitPathQ(value: HitPathQ, writer: JsonStreamWriter) {
@@ -1741,19 +1044,9 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun decodeHitPathQ(value: JsonValue): HitPathQ {
-        val obj = value.asObject("HitPathQ")
-        requireLiteral(obj, "HitPathQ", "verb", "Q")
-        return HitPathQ(
-            coords = obj.require("coords", "HitPathQ").asArray("HitPathQ.coords").items.map { item -> item.asDouble("HitPathQ.coords[]") }
-        )
-    }
-
-    internal fun encodeHitPathC(value: HitPathC): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeHitPathC(value: HitPathC): JsonObject = jsonObject { map ->
         map["verb"] = JsonString("C")
         map["coords"] = JsonArray(value.coords.map { item -> JsonNumber.of(item) })
-        return JsonObject(map)
     }
 
     internal fun writeHitPathC(value: HitPathC, writer: JsonStreamWriter) {
@@ -1763,19 +1056,9 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun decodeHitPathC(value: JsonValue): HitPathC {
-        val obj = value.asObject("HitPathC")
-        requireLiteral(obj, "HitPathC", "verb", "C")
-        return HitPathC(
-            coords = obj.require("coords", "HitPathC").asArray("HitPathC.coords").items.map { item -> item.asDouble("HitPathC.coords[]") }
-        )
-    }
-
-    internal fun encodeHitPathZ(value: HitPathZ): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeHitPathZ(value: HitPathZ): JsonObject = jsonObject { map ->
         map["verb"] = JsonString("Z")
         map["coords"] = JsonArray(value.coords.map { item -> JsonNumber.of(item) })
-        return JsonObject(map)
     }
 
     internal fun writeHitPathZ(value: HitPathZ, writer: JsonStreamWriter) {
@@ -1785,32 +1068,12 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun decodeHitPathZ(value: JsonValue): HitPathZ {
-        val obj = value.asObject("HitPathZ")
-        requireLiteral(obj, "HitPathZ", "verb", "Z")
-        return HitPathZ(
-            coords = obj.require("coords", "HitPathZ").asArray("HitPathZ.coords").items.map { item -> item.asDouble("HitPathZ.coords[]") }
-        )
-    }
-
     internal fun encodeHitPathElement(value: HitPathElement): JsonObject = when (value) {
         is HitPathM -> encodeHitPathM(value)
         is HitPathL -> encodeHitPathL(value)
         is HitPathQ -> encodeHitPathQ(value)
         is HitPathC -> encodeHitPathC(value)
         is HitPathZ -> encodeHitPathZ(value)
-    }
-
-    internal fun decodeHitPathElement(value: JsonValue): HitPathElement {
-        val obj = value.asObject("HitPathElement")
-        return when (val tag = obj.require("verb", "HitPathElement").asString("HitPathElement.verb")) {
-            "M" -> decodeHitPathM(obj)
-            "L" -> decodeHitPathL(obj)
-            "Q" -> decodeHitPathQ(obj)
-            "C" -> decodeHitPathC(obj)
-            "Z" -> decodeHitPathZ(obj)
-            else -> throw ProtocolDecodeException("Unknown HitPathElement.verb: $tag")
-        }
     }
 
     internal fun writeHitPathElement(value: HitPathElement, writer: JsonStreamWriter) {
@@ -1823,12 +1086,10 @@ internal object GeneratedWireCodec {
         }
     }
 
-    internal fun encodeHitPath(value: HitPath): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeHitPath(value: HitPath): JsonObject = jsonObject { map ->
         map["clip"] = encodeRect(value.clip)
         map["evenOdd"] = JsonBool(value.evenOdd)
         map["elements"] = JsonArray(value.elements.map { item -> encodeHitPathElement(item) })
-        return JsonObject(map)
     }
 
     internal fun writeHitPath(value: HitPath, writer: JsonStreamWriter) {
@@ -1841,60 +1102,25 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun decodeHitPath(value: JsonValue): HitPath {
-        val obj = value.asObject("HitPath")
-        return HitPath(
-            clip = decodeRect(obj.require("clip", "HitPath")),
-            evenOdd = obj.require("evenOdd", "HitPath").asBoolean("HitPath.evenOdd"),
-            elements = obj.require("elements", "HitPath").asArray("HitPath.elements").items.map { item -> decodeHitPathElement(item) }
-        )
-    }
-
-    internal fun encodeTouchGeometry(value: TouchGeometry): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeTouchGeometry(value: TouchGeometry): JsonObject = jsonObject { map ->
         value.clip?.let { map["clip"] = encodeRect(it) }
         value.blockerIds?.let { map["blockerIds"] = JsonArray(it.map { item -> JsonNumber.of(item) }) }
         value.clipsChildren?.let { map["clipsChildren"] = JsonBool(it) }
-        return JsonObject(map)
     }
 
     internal fun writeTouchGeometry(value: TouchGeometry, writer: JsonStreamWriter) {
         writer.byte(0x7B)
-        var first = true
-        value.clip?.let { fieldValue ->
-            first = false
-            writer.raw("\"clip\":")
-            writeRect(fieldValue, writer)
+        writer.optional("\"clip\":", value.clip) { writeRect(it, writer) }
+        writer.optional("\"blockerIds\":", value.blockerIds) { field ->
+            writer.array(field) { writer.int(it) }
         }
-        value.blockerIds?.let { fieldValue ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"blockerIds\":")
-            writer.array(fieldValue) { writer.int(it) }
-        }
-        value.clipsChildren?.let { fieldValue ->
-            if (!first) writer.byte(0x2C)
-            writer.raw("\"clipsChildren\":")
-            writer.bool(fieldValue)
-        }
+        writer.optional("\"clipsChildren\":", value.clipsChildren) { writer.bool(it) }
         writer.byte(0x7D)
     }
 
-    private val keysTouchGeometry = setOf("clip", "blockerIds", "clipsChildren")
-    internal fun decodeTouchGeometry(value: JsonValue): TouchGeometry {
-        val obj = strictObject(value, "TouchGeometry", keysTouchGeometry)
-        return TouchGeometry(
-            clip = obj.entries["clip"]?.let { decodeRect(it) },
-            blockerIds = obj.entries["blockerIds"]?.let { it.asArray("TouchGeometry.blockerIds").items.map { item -> item.asInt("TouchGeometry.blockerIds[]") } },
-            clipsChildren = obj.entries["clipsChildren"]?.let { it.asBoolean("TouchGeometry.clipsChildren") }
-        )
-    }
-
-    internal fun encodeTouchWindow(value: TouchWindow): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeTouchWindow(value: TouchWindow): JsonObject = jsonObject { map ->
         map["displayId"] = JsonNumber.of(value.displayId)
         map["touchable"] = JsonBool(value.touchable)
-        return JsonObject(map)
     }
 
     internal fun writeTouchWindow(value: TouchWindow, writer: JsonStreamWriter) {
@@ -1905,65 +1131,23 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    private val keysTouchWindow = setOf("displayId", "touchable")
-    internal fun decodeTouchWindow(value: JsonValue): TouchWindow {
-        val obj = strictObject(value, "TouchWindow", keysTouchWindow)
-        return TouchWindow(
-            displayId = obj.require("displayId", "TouchWindow").asInt("TouchWindow.displayId"),
-            touchable = obj.require("touchable", "TouchWindow").asBoolean("TouchWindow.touchable")
-        )
-    }
-
-    internal fun encodeFlutterNodeInfo(value: FlutterNodeInfo): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeFlutterNodeInfo(value: FlutterNodeInfo): JsonObject = jsonObject { map ->
         value.local?.let { map["local"] = JsonBool(it) }
         value.platformViewId?.let { map["platformViewId"] = JsonNumber.of(it) }
         value.noBox?.let { map["noBox"] = JsonBool(it) }
         value.clipRect?.let { map["clipRect"] = encodeRect(it) }
-        return JsonObject(map)
     }
 
     internal fun writeFlutterNodeInfo(value: FlutterNodeInfo, writer: JsonStreamWriter) {
         writer.byte(0x7B)
-        var first = true
-        value.local?.let { fieldValue ->
-            first = false
-            writer.raw("\"local\":")
-            writer.bool(fieldValue)
-        }
-        value.platformViewId?.let { fieldValue ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"platformViewId\":")
-            writer.long(fieldValue)
-        }
-        value.noBox?.let { fieldValue ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"noBox\":")
-            writer.bool(fieldValue)
-        }
-        value.clipRect?.let { fieldValue ->
-            if (!first) writer.byte(0x2C)
-            writer.raw("\"clipRect\":")
-            writeRect(fieldValue, writer)
-        }
+        writer.optional("\"local\":", value.local) { writer.bool(it) }
+        writer.optional("\"platformViewId\":", value.platformViewId) { writer.long(it) }
+        writer.optional("\"noBox\":", value.noBox) { writer.bool(it) }
+        writer.optional("\"clipRect\":", value.clipRect) { writeRect(it, writer) }
         writer.byte(0x7D)
     }
 
-    private val keysFlutterNodeInfo = setOf("local", "platformViewId", "noBox", "clipRect")
-    internal fun decodeFlutterNodeInfo(value: JsonValue): FlutterNodeInfo {
-        val obj = strictObject(value, "FlutterNodeInfo", keysFlutterNodeInfo)
-        return FlutterNodeInfo(
-            local = obj.entries["local"]?.let { it.asBoolean("FlutterNodeInfo.local") },
-            platformViewId = obj.entries["platformViewId"]?.let { it.asLong("FlutterNodeInfo.platformViewId") },
-            noBox = obj.entries["noBox"]?.let { it.asBoolean("FlutterNodeInfo.noBox") },
-            clipRect = obj.entries["clipRect"]?.let { decodeRect(it) }
-        )
-    }
-
-    internal fun encodeIosNodeInfo(value: IosNodeInfo): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeIosNodeInfo(value: IosNodeInfo): JsonObject = jsonObject { map ->
         value.windowLevel?.let { map["windowLevel"] = JsonNumber.of(it) }
         value.sceneId?.let { map["sceneId"] = JsonString(it) }
         value.geometry?.let { map["geometry"] = JsonString(it) }
@@ -1977,116 +1161,29 @@ internal object GeneratedWireCodec {
         value.paintOrder?.let { map["paintOrder"] = JsonString(it) }
         value.allowsHitTesting?.let { map["allowsHitTesting"] = JsonBool(it) }
         value.placeholder?.let { map["placeholder"] = JsonBool(it) }
-        return JsonObject(map)
     }
 
     internal fun writeIosNodeInfo(value: IosNodeInfo, writer: JsonStreamWriter) {
         writer.byte(0x7B)
-        var first = true
-        value.windowLevel?.let { fieldValue ->
-            first = false
-            writer.raw("\"windowLevel\":")
-            writer.double(fieldValue)
-        }
-        value.sceneId?.let { fieldValue ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"sceneId\":")
-            writer.string(fieldValue)
-        }
-        value.geometry?.let { fieldValue ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"geometry\":")
-            writer.string(fieldValue)
-        }
-        value.enabledSource?.let { fieldValue ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"enabledSource\":")
-            writer.string(fieldValue)
-        }
-        value.actionSource?.let { fieldValue ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"actionSource\":")
-            writer.string(fieldValue)
-        }
-        value.textSource?.let { fieldValue ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"textSource\":")
-            writer.string(fieldValue)
-        }
-        value.mountCandidates?.let { fieldValue ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"mountCandidates\":")
-            writer.int(fieldValue)
-        }
-        value.mountSource?.let { fieldValue ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"mountSource\":")
-            writer.string(fieldValue)
-        }
-        value.stackIndex?.let { fieldValue ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"stackIndex\":")
-            writer.int(fieldValue)
-        }
-        value.zIndex?.let { fieldValue ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"zIndex\":")
-            writer.double(fieldValue)
-        }
-        value.paintOrder?.let { fieldValue ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"paintOrder\":")
-            writer.string(fieldValue)
-        }
-        value.allowsHitTesting?.let { fieldValue ->
-            if (!first) writer.byte(0x2C)
-            first = false
-            writer.raw("\"allowsHitTesting\":")
-            writer.bool(fieldValue)
-        }
-        value.placeholder?.let { fieldValue ->
-            if (!first) writer.byte(0x2C)
-            writer.raw("\"placeholder\":")
-            writer.bool(fieldValue)
-        }
+        writer.optional("\"windowLevel\":", value.windowLevel) { writer.double(it) }
+        writer.optional("\"sceneId\":", value.sceneId) { writer.string(it) }
+        writer.optional("\"geometry\":", value.geometry) { writer.string(it) }
+        writer.optional("\"enabledSource\":", value.enabledSource) { writer.string(it) }
+        writer.optional("\"actionSource\":", value.actionSource) { writer.string(it) }
+        writer.optional("\"textSource\":", value.textSource) { writer.string(it) }
+        writer.optional("\"mountCandidates\":", value.mountCandidates) { writer.int(it) }
+        writer.optional("\"mountSource\":", value.mountSource) { writer.string(it) }
+        writer.optional("\"stackIndex\":", value.stackIndex) { writer.int(it) }
+        writer.optional("\"zIndex\":", value.zIndex) { writer.double(it) }
+        writer.optional("\"paintOrder\":", value.paintOrder) { writer.string(it) }
+        writer.optional("\"allowsHitTesting\":", value.allowsHitTesting) { writer.bool(it) }
+        writer.optional("\"placeholder\":", value.placeholder) { writer.bool(it) }
         writer.byte(0x7D)
     }
 
-    private val keysIosNodeInfo = setOf("windowLevel", "sceneId", "geometry", "enabledSource", "actionSource", "textSource", "mountCandidates", "mountSource", "stackIndex", "zIndex", "paintOrder", "allowsHitTesting", "placeholder")
-    internal fun decodeIosNodeInfo(value: JsonValue): IosNodeInfo {
-        val obj = strictObject(value, "IosNodeInfo", keysIosNodeInfo)
-        return IosNodeInfo(
-            windowLevel = obj.entries["windowLevel"]?.let { it.asDouble("IosNodeInfo.windowLevel") },
-            sceneId = obj.entries["sceneId"]?.let { it.asString("IosNodeInfo.sceneId") },
-            geometry = obj.entries["geometry"]?.let { it.asString("IosNodeInfo.geometry") },
-            enabledSource = obj.entries["enabledSource"]?.let { it.asString("IosNodeInfo.enabledSource") },
-            actionSource = obj.entries["actionSource"]?.let { it.asString("IosNodeInfo.actionSource") },
-            textSource = obj.entries["textSource"]?.let { it.asString("IosNodeInfo.textSource") },
-            mountCandidates = obj.entries["mountCandidates"]?.let { it.asInt("IosNodeInfo.mountCandidates") },
-            mountSource = obj.entries["mountSource"]?.let { it.asString("IosNodeInfo.mountSource") },
-            stackIndex = obj.entries["stackIndex"]?.let { it.asInt("IosNodeInfo.stackIndex") },
-            zIndex = obj.entries["zIndex"]?.let { it.asDouble("IosNodeInfo.zIndex") },
-            paintOrder = obj.entries["paintOrder"]?.let { it.asString("IosNodeInfo.paintOrder") },
-            allowsHitTesting = obj.entries["allowsHitTesting"]?.let { it.asBoolean("IosNodeInfo.allowsHitTesting") },
-            placeholder = obj.entries["placeholder"]?.let { it.asBoolean("IosNodeInfo.placeholder") }
-        )
-    }
-
-    internal fun encodeGestureTap(value: GestureTap): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeGestureTap(value: GestureTap): JsonObject = jsonObject { map ->
         map["kind"] = JsonString("tap")
         map["count"] = JsonNumber.of(value.count)
-        return JsonObject(map)
     }
 
     internal fun writeGestureTap(value: GestureTap, writer: JsonStreamWriter) {
@@ -2096,20 +1193,10 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun decodeGestureTap(value: JsonValue): GestureTap {
-        val obj = value.asObject("GestureTap")
-        requireLiteral(obj, "GestureTap", "kind", "tap")
-        return GestureTap(
-            count = obj.require("count", "GestureTap").asInt("GestureTap.count")
-        )
-    }
-
-    internal fun encodeGestureLongPress(value: GestureLongPress): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeGestureLongPress(value: GestureLongPress): JsonObject = jsonObject { map ->
         map["kind"] = JsonString("longPress")
         map["seconds"] = JsonNumber.of(value.seconds)
         map["maximumDistance"] = JsonNumber.of(value.maximumDistance)
-        return JsonObject(map)
     }
 
     internal fun writeGestureLongPress(value: GestureLongPress, writer: JsonStreamWriter) {
@@ -2121,20 +1208,9 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun decodeGestureLongPress(value: JsonValue): GestureLongPress {
-        val obj = value.asObject("GestureLongPress")
-        requireLiteral(obj, "GestureLongPress", "kind", "longPress")
-        return GestureLongPress(
-            seconds = obj.require("seconds", "GestureLongPress").asDouble("GestureLongPress.seconds"),
-            maximumDistance = obj.require("maximumDistance", "GestureLongPress").asDouble("GestureLongPress.maximumDistance")
-        )
-    }
-
-    internal fun encodeGestureDrag(value: GestureDrag): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeGestureDrag(value: GestureDrag): JsonObject = jsonObject { map ->
         map["kind"] = JsonString("drag")
         map["minimumDistance"] = JsonNumber.of(value.minimumDistance)
-        return JsonObject(map)
     }
 
     internal fun writeGestureDrag(value: GestureDrag, writer: JsonStreamWriter) {
@@ -2144,19 +1220,9 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun decodeGestureDrag(value: JsonValue): GestureDrag {
-        val obj = value.asObject("GestureDrag")
-        requireLiteral(obj, "GestureDrag", "kind", "drag")
-        return GestureDrag(
-            minimumDistance = obj.require("minimumDistance", "GestureDrag").asDouble("GestureDrag.minimumDistance")
-        )
-    }
-
-    internal fun encodeGestureExclusive(value: GestureExclusive): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeGestureExclusive(value: GestureExclusive): JsonObject = jsonObject { map ->
         map["kind"] = JsonString("exclusive")
         map["children"] = JsonArray(value.children.map { item -> encodeGestureTree(item) })
-        return JsonObject(map)
     }
 
     internal fun writeGestureExclusive(value: GestureExclusive, writer: JsonStreamWriter) {
@@ -2166,19 +1232,9 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun decodeGestureExclusive(value: JsonValue): GestureExclusive {
-        val obj = value.asObject("GestureExclusive")
-        requireLiteral(obj, "GestureExclusive", "kind", "exclusive")
-        return GestureExclusive(
-            children = obj.require("children", "GestureExclusive").asArray("GestureExclusive.children").items.map { item -> decodeGestureTree(item) }
-        )
-    }
-
-    internal fun encodeGestureSequence(value: GestureSequence): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeGestureSequence(value: GestureSequence): JsonObject = jsonObject { map ->
         map["kind"] = JsonString("sequence")
         map["children"] = JsonArray(value.children.map { item -> encodeGestureTree(item) })
-        return JsonObject(map)
     }
 
     internal fun writeGestureSequence(value: GestureSequence, writer: JsonStreamWriter) {
@@ -2188,19 +1244,9 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun decodeGestureSequence(value: JsonValue): GestureSequence {
-        val obj = value.asObject("GestureSequence")
-        requireLiteral(obj, "GestureSequence", "kind", "sequence")
-        return GestureSequence(
-            children = obj.require("children", "GestureSequence").asArray("GestureSequence.children").items.map { item -> decodeGestureTree(item) }
-        )
-    }
-
-    internal fun encodeGestureSimultaneous(value: GestureSimultaneous): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeGestureSimultaneous(value: GestureSimultaneous): JsonObject = jsonObject { map ->
         map["kind"] = JsonString("simultaneous")
         map["children"] = JsonArray(value.children.map { item -> encodeGestureTree(item) })
-        return JsonObject(map)
     }
 
     internal fun writeGestureSimultaneous(value: GestureSimultaneous, writer: JsonStreamWriter) {
@@ -2210,19 +1256,9 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun decodeGestureSimultaneous(value: JsonValue): GestureSimultaneous {
-        val obj = value.asObject("GestureSimultaneous")
-        requireLiteral(obj, "GestureSimultaneous", "kind", "simultaneous")
-        return GestureSimultaneous(
-            children = obj.require("children", "GestureSimultaneous").asArray("GestureSimultaneous.children").items.map { item -> decodeGestureTree(item) }
-        )
-    }
-
-    internal fun encodeGesturePinch(value: GesturePinch): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeGesturePinch(value: GesturePinch): JsonObject = jsonObject { map ->
         map["kind"] = JsonString("pinch")
         map["minimumScaleDelta"] = JsonNumber.of(value.minimumScaleDelta)
-        return JsonObject(map)
     }
 
     internal fun writeGesturePinch(value: GesturePinch, writer: JsonStreamWriter) {
@@ -2232,19 +1268,9 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun decodeGesturePinch(value: JsonValue): GesturePinch {
-        val obj = value.asObject("GesturePinch")
-        requireLiteral(obj, "GesturePinch", "kind", "pinch")
-        return GesturePinch(
-            minimumScaleDelta = obj.require("minimumScaleDelta", "GesturePinch").asDouble("GesturePinch.minimumScaleDelta")
-        )
-    }
-
-    internal fun encodeGestureRotate(value: GestureRotate): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeGestureRotate(value: GestureRotate): JsonObject = jsonObject { map ->
         map["kind"] = JsonString("rotate")
         map["minimumAngleDelta"] = JsonNumber.of(value.minimumAngleDelta)
-        return JsonObject(map)
     }
 
     internal fun writeGestureRotate(value: GestureRotate, writer: JsonStreamWriter) {
@@ -2252,14 +1278,6 @@ internal object GeneratedWireCodec {
         writer.raw(",\"minimumAngleDelta\":")
         writer.double(value.minimumAngleDelta)
         writer.byte(0x7D)
-    }
-
-    internal fun decodeGestureRotate(value: JsonValue): GestureRotate {
-        val obj = value.asObject("GestureRotate")
-        requireLiteral(obj, "GestureRotate", "kind", "rotate")
-        return GestureRotate(
-            minimumAngleDelta = obj.require("minimumAngleDelta", "GestureRotate").asDouble("GestureRotate.minimumAngleDelta")
-        )
     }
 
     internal fun encodeGesturePhysicalButtonPress(@Suppress("UNUSED_PARAMETER") value: GesturePhysicalButtonPress): JsonObject = JsonObject(mapOf(
@@ -2271,12 +1289,6 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun decodeGesturePhysicalButtonPress(value: JsonValue): GesturePhysicalButtonPress {
-        val obj = value.asObject("GesturePhysicalButtonPress")
-        requireLiteral(obj, "GesturePhysicalButtonPress", "kind", "physicalButtonPress")
-        return GesturePhysicalButtonPress
-    }
-
     internal fun encodeGestureUnknown(@Suppress("UNUSED_PARAMETER") value: GestureUnknown): JsonObject = JsonObject(mapOf(
         "kind" to JsonString("unknown"),
     ))
@@ -2284,12 +1296,6 @@ internal object GeneratedWireCodec {
     internal fun writeGestureUnknown(@Suppress("UNUSED_PARAMETER") value: GestureUnknown, writer: JsonStreamWriter) {
         writer.raw("{\"kind\":\"unknown\"")
         writer.byte(0x7D)
-    }
-
-    internal fun decodeGestureUnknown(value: JsonValue): GestureUnknown {
-        val obj = value.asObject("GestureUnknown")
-        requireLiteral(obj, "GestureUnknown", "kind", "unknown")
-        return GestureUnknown
     }
 
     internal fun encodeGestureTree(value: GestureTree): JsonObject = when (value) {
@@ -2303,23 +1309,6 @@ internal object GeneratedWireCodec {
         is GestureRotate -> encodeGestureRotate(value)
         is GesturePhysicalButtonPress -> encodeGesturePhysicalButtonPress(value)
         is GestureUnknown -> encodeGestureUnknown(value)
-    }
-
-    internal fun decodeGestureTree(value: JsonValue): GestureTree {
-        val obj = value.asObject("GestureTree")
-        return when (val tag = obj.require("kind", "GestureTree").asString("GestureTree.kind")) {
-            "tap" -> decodeGestureTap(obj)
-            "longPress" -> decodeGestureLongPress(obj)
-            "drag" -> decodeGestureDrag(obj)
-            "exclusive" -> decodeGestureExclusive(obj)
-            "sequence" -> decodeGestureSequence(obj)
-            "simultaneous" -> decodeGestureSimultaneous(obj)
-            "pinch" -> decodeGesturePinch(obj)
-            "rotate" -> decodeGestureRotate(obj)
-            "physicalButtonPress" -> decodeGesturePhysicalButtonPress(obj)
-            "unknown" -> decodeGestureUnknown(obj)
-            else -> throw ProtocolDecodeException("Unknown GestureTree.kind: $tag")
-        }
     }
 
     internal fun writeGestureTree(value: GestureTree, writer: JsonStreamWriter) {
@@ -2339,59 +1328,31 @@ internal object GeneratedWireCodec {
 
     internal fun encodeGesturePriority(value: GesturePriority): JsonValue = JsonString(value.wireValue)
 
-    private val allGesturePriority = GesturePriority.values()
-    internal fun decodeGesturePriority(value: JsonValue): GesturePriority =
-        value.asEnum("GesturePriority", allGesturePriority) { it.wireValue }
-
-    internal fun encodeGestureBinding(value: GestureBinding): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeGestureBinding(value: GestureBinding): JsonObject = jsonObject { map ->
         map["priority"] = encodeGesturePriority(value.priority)
         value.mask?.let { map["mask"] = JsonNumber.of(it) }
         map["tree"] = encodeGestureTree(value.tree)
-        return JsonObject(map)
     }
 
     internal fun writeGestureBinding(value: GestureBinding, writer: JsonStreamWriter) {
         writer.raw("{\"priority\":")
         writer.string(value.priority.wireValue)
-        value.mask?.let { fieldValue ->
-            writer.raw(",\"mask\":")
-            writer.long(fieldValue)
-        }
+        writer.optional("\"mask\":", value.mask) { writer.long(it) }
         writer.raw(",\"tree\":")
         writeGestureTree(value.tree, writer)
         writer.byte(0x7D)
     }
 
-    internal fun decodeGestureBinding(value: JsonValue): GestureBinding {
-        val obj = value.asObject("GestureBinding")
-        return GestureBinding(
-            priority = decodeGesturePriority(obj.require("priority", "GestureBinding")),
-            mask = obj.entries["mask"]?.let { it.asLong("GestureBinding.mask") },
-            tree = decodeGestureTree(obj.require("tree", "GestureBinding"))
-        )
-    }
-
     internal fun encodeOcclusionCoverage(value: OcclusionCoverage): JsonValue = JsonString(value.wireValue)
-
-    private val allOcclusionCoverage = OcclusionCoverage.values()
-    internal fun decodeOcclusionCoverage(value: JsonValue): OcclusionCoverage =
-        value.asEnum("OcclusionCoverage", allOcclusionCoverage) { it.wireValue }
 
     internal fun encodeOcclusionSource(value: OcclusionSource): JsonValue = JsonString(value.wireValue)
 
-    private val allOcclusionSource = OcclusionSource.values()
-    internal fun decodeOcclusionSource(value: JsonValue): OcclusionSource =
-        value.asEnum("OcclusionSource", allOcclusionSource) { it.wireValue }
-
-    internal fun encodeOcclusionBlocker(value: OcclusionBlocker): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeOcclusionBlocker(value: OcclusionBlocker): JsonObject = jsonObject { map ->
         map["byId"] = JsonNumber.of(value.byId)
         map["byName"] = JsonString(value.byName)
         value.cells?.let { map["cells"] = JsonArray(it.map { item -> encodeRect(item) }) }
         map["source"] = encodeOcclusionSource(value.source)
         map["inferred"] = JsonBool(value.inferred)
-        return JsonObject(map)
     }
 
     internal fun writeOcclusionBlocker(value: OcclusionBlocker, writer: JsonStreamWriter) {
@@ -2399,9 +1360,8 @@ internal object GeneratedWireCodec {
         writer.int(value.byId)
         writer.raw(",\"byName\":")
         writer.string(value.byName)
-        value.cells?.let { fieldValue ->
-            writer.raw(",\"cells\":")
-            writer.array(fieldValue) { writeRect(it, writer) }
+        writer.optional("\"cells\":", value.cells) { field ->
+            writer.array(field) { writeRect(it, writer) }
         }
         writer.raw(",\"source\":")
         writer.string(value.source.wireValue)
@@ -2410,24 +1370,11 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun decodeOcclusionBlocker(value: JsonValue): OcclusionBlocker {
-        val obj = value.asObject("OcclusionBlocker")
-        return OcclusionBlocker(
-            byId = obj.require("byId", "OcclusionBlocker").asInt("OcclusionBlocker.byId"),
-            byName = obj.require("byName", "OcclusionBlocker").asString("OcclusionBlocker.byName"),
-            cells = obj.entries["cells"]?.let { it.asArray("OcclusionBlocker.cells").items.map { item -> decodeRect(item) } },
-            source = decodeOcclusionSource(obj.require("source", "OcclusionBlocker")),
-            inferred = obj.require("inferred", "OcclusionBlocker").asBoolean("OcclusionBlocker.inferred")
-        )
-    }
-
-    internal fun encodeOcclusionEvidence(value: OcclusionEvidence): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeOcclusionEvidence(value: OcclusionEvidence): JsonObject = jsonObject { map ->
         map["coverage"] = encodeOcclusionCoverage(value.coverage)
         map["tested"] = encodeRect(value.tested)
         map["remaining"] = JsonArray(value.remaining.map { item -> encodeRect(item) })
         map["blockers"] = JsonArray(value.blockers.map { item -> encodeOcclusionBlocker(item) })
-        return JsonObject(map)
     }
 
     internal fun writeOcclusionEvidence(value: OcclusionEvidence, writer: JsonStreamWriter) {
@@ -2442,18 +1389,7 @@ internal object GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal fun decodeOcclusionEvidence(value: JsonValue): OcclusionEvidence {
-        val obj = value.asObject("OcclusionEvidence")
-        return OcclusionEvidence(
-            coverage = decodeOcclusionCoverage(obj.require("coverage", "OcclusionEvidence")),
-            tested = decodeRect(obj.require("tested", "OcclusionEvidence")),
-            remaining = obj.require("remaining", "OcclusionEvidence").asArray("OcclusionEvidence.remaining").items.map { item -> decodeRect(item) },
-            blockers = obj.require("blockers", "OcclusionEvidence").asArray("OcclusionEvidence.blockers").items.map { item -> decodeOcclusionBlocker(item) }
-        )
-    }
-
-    internal fun encodeRawNode(value: RawNode): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeRawNode(value: RawNode): JsonObject = jsonObject { map ->
         map["id"] = JsonNumber.of(value.id)
         map["className"] = JsonString(value.className)
         map["simpleName"] = JsonString(value.simpleName)
@@ -2479,7 +1415,6 @@ internal object GeneratedWireCodec {
         value.actionParams?.let { map["actionParams"] = encodeActionParams(it) }
         value.ext?.let { map["ext"] = encodeHostExtensions(it) }
         value.children?.let { map["children"] = JsonArray(it.map { item -> encodeRawNode(item) }) }
-        return JsonObject(map)
     }
 
     internal fun writeRawNodeHeader(value: RawNode, writer: JsonStreamWriter) {
@@ -2489,97 +1424,34 @@ internal object GeneratedWireCodec {
         writer.string(value.className)
         writer.raw(",\"simpleName\":")
         writer.string(value.simpleName)
-        writer.optional(",\"role\":", value.role)
-        writer.optional(",\"text\":", value.text)
-        writer.optional(",\"label\":", value.label)
-        writer.optional(",\"hint\":", value.hint)
-        writer.optional(",\"value\":", value.value)
-        writer.optional(",\"testId\":", value.testId)
+        writer.optional("\"role\":", value.role) { writer.string(it) }
+        writer.optional("\"text\":", value.text) { writer.string(it) }
+        writer.optional("\"label\":", value.label) { writer.string(it) }
+        writer.optional("\"hint\":", value.hint) { writer.string(it) }
+        writer.optional("\"value\":", value.value) { writer.string(it) }
+        writer.optional("\"testId\":", value.testId) { writer.string(it) }
         writer.raw(",\"bounds\":")
         writeRect(value.bounds, writer)
         writer.raw(",\"state\":")
         writeNodeState(value.state, writer)
-        value.visibility?.let { fieldValue ->
-            writer.raw(",\"visibility\":")
-            writeNodeVisibility(fieldValue, writer)
-        }
+        writer.optional("\"visibility\":", value.visibility) { writeNodeVisibility(it, writer) }
         writer.raw(",\"actions\":")
         writer.array(value.actions) { writer.string(it.wireValue) }
         writer.raw(",\"origin\":")
         writer.string(value.origin)
-        writer.optional(",\"source\":", value.source)
-        value.ios?.let { fieldValue ->
-            writer.raw(",\"ios\":")
-            writeIosNodeInfo(fieldValue, writer)
-        }
-        value.flutter?.let { fieldValue ->
-            writer.raw(",\"flutter\":")
-            writeFlutterNodeInfo(fieldValue, writer)
-        }
-        value.touch?.let { fieldValue ->
-            writer.raw(",\"touch\":")
-            writeTouchGeometry(fieldValue, writer)
-        }
-        value.window?.let { fieldValue ->
-            writer.raw(",\"window\":")
-            writeTouchWindow(fieldValue, writer)
-        }
-        value.occlusion?.let { fieldValue ->
-            writer.raw(",\"occlusion\":")
-            writeOcclusionEvidence(fieldValue, writer)
-        }
-        value.hitPath?.let { fieldValue ->
-            writer.raw(",\"hitPath\":")
-            writeHitPath(fieldValue, writer)
-        }
-        value.gesture?.let { fieldValue ->
-            writer.raw(",\"gesture\":")
-            writeGestureBinding(fieldValue, writer)
-        }
-        value.actionParams?.let { fieldValue ->
-            writer.raw(",\"actionParams\":")
-            writeActionParams(fieldValue, writer)
-        }
-        value.ext?.let { fieldValue ->
-            writer.raw(",\"ext\":")
-            writeHostExtensions(fieldValue, writer)
-        }
+        writer.optional("\"source\":", value.source) { writer.string(it) }
+        writer.optional("\"ios\":", value.ios) { writeIosNodeInfo(it, writer) }
+        writer.optional("\"flutter\":", value.flutter) { writeFlutterNodeInfo(it, writer) }
+        writer.optional("\"touch\":", value.touch) { writeTouchGeometry(it, writer) }
+        writer.optional("\"window\":", value.window) { writeTouchWindow(it, writer) }
+        writer.optional("\"occlusion\":", value.occlusion) { writeOcclusionEvidence(it, writer) }
+        writer.optional("\"hitPath\":", value.hitPath) { writeHitPath(it, writer) }
+        writer.optional("\"gesture\":", value.gesture) { writeGestureBinding(it, writer) }
+        writer.optional("\"actionParams\":", value.actionParams) { writeActionParams(it, writer) }
+        writer.optional("\"ext\":", value.ext) { writeHostExtensions(it, writer) }
     }
 
-    private val keysRawNode = setOf("id", "className", "simpleName", "role", "text", "label", "hint", "value", "testId", "bounds", "state", "visibility", "actions", "origin", "source", "ios", "flutter", "touch", "window", "occlusion", "hitPath", "gesture", "actionParams", "ext", "children")
-    internal fun decodeRawNode(value: JsonValue): RawNode {
-        val obj = strictObject(value, "RawNode", keysRawNode)
-        return RawNode(
-            id = obj.require("id", "RawNode").asInt("RawNode.id"),
-            className = obj.require("className", "RawNode").asString("RawNode.className"),
-            simpleName = obj.require("simpleName", "RawNode").asString("RawNode.simpleName"),
-            role = obj.entries["role"]?.let { it.asString("RawNode.role") },
-            text = obj.entries["text"]?.let { it.asString("RawNode.text") },
-            label = obj.entries["label"]?.let { it.asString("RawNode.label") },
-            hint = obj.entries["hint"]?.let { it.asString("RawNode.hint") },
-            value = obj.entries["value"]?.let { it.asString("RawNode.value") },
-            testId = obj.entries["testId"]?.let { it.asString("RawNode.testId") },
-            bounds = decodeRect(obj.require("bounds", "RawNode")),
-            state = decodeNodeState(obj.require("state", "RawNode")),
-            visibility = obj.entries["visibility"]?.let { decodeNodeVisibility(it) },
-            actions = obj.require("actions", "RawNode").asArray("RawNode.actions").items.map { item -> decodeNodeActionKind(item) },
-            origin = obj.require("origin", "RawNode").asString("RawNode.origin"),
-            source = obj.entries["source"]?.let { it.asString("RawNode.source") },
-            ios = obj.entries["ios"]?.let { decodeIosNodeInfo(it) },
-            flutter = obj.entries["flutter"]?.let { decodeFlutterNodeInfo(it) },
-            touch = obj.entries["touch"]?.let { decodeTouchGeometry(it) },
-            window = obj.entries["window"]?.let { decodeTouchWindow(it) },
-            occlusion = obj.entries["occlusion"]?.let { decodeOcclusionEvidence(it) },
-            hitPath = obj.entries["hitPath"]?.let { decodeHitPath(it) },
-            gesture = obj.entries["gesture"]?.let { decodeGestureBinding(it) },
-            actionParams = obj.entries["actionParams"]?.let { decodeActionParams(it) },
-            ext = obj.entries["ext"]?.let { decodeHostExtensions(it) },
-            children = obj.entries["children"]?.let { it.asArray("RawNode.children").items.map { item -> decodeRawNode(item) } }
-        )
-    }
-
-    internal fun encodePageNode(value: PageNode): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodePageNode(value: PageNode): JsonObject = jsonObject { map ->
         map["id"] = JsonNumber.of(value.id)
         map["className"] = JsonString(value.className)
         map["simpleName"] = JsonString(value.simpleName)
@@ -2587,7 +1459,6 @@ internal object GeneratedWireCodec {
         value.isContainer?.let { map["isContainer"] = JsonBool(it) }
         value.isPresented?.let { map["isPresented"] = JsonBool(it) }
         value.children?.let { map["children"] = JsonArray(it.map { item -> encodePageNode(item) }) }
-        return JsonObject(map)
     }
 
     internal fun writePageNodeHeader(value: PageNode, writer: JsonStreamWriter) {
@@ -2597,34 +1468,9 @@ internal object GeneratedWireCodec {
         writer.string(value.className)
         writer.raw(",\"simpleName\":")
         writer.string(value.simpleName)
-        value.rootId?.let { fieldValue ->
-            writer.raw(",\"rootId\":")
-            writer.int(fieldValue)
-        }
-        writer.optional(",\"isContainer\":", value.isContainer)
-        writer.optional(",\"isPresented\":", value.isPresented)
-    }
-
-    private val keysPageNode = setOf("id", "className", "simpleName", "rootId", "isContainer", "isPresented", "children")
-    internal fun decodePageNode(value: JsonValue): PageNode {
-        val obj = strictObject(value, "PageNode", keysPageNode)
-        return PageNode(
-            id = obj.require("id", "PageNode").asInt("PageNode.id"),
-            className = obj.require("className", "PageNode").asString("PageNode.className"),
-            simpleName = obj.require("simpleName", "PageNode").asString("PageNode.simpleName"),
-            rootId = obj.entries["rootId"]?.let { it.asInt("PageNode.rootId") },
-            isContainer = obj.entries["isContainer"]?.let { it.asBoolean("PageNode.isContainer") },
-            isPresented = obj.entries["isPresented"]?.let { it.asBoolean("PageNode.isPresented") },
-            children = obj.entries["children"]?.let { it.asArray("PageNode.children").items.map { item -> decodePageNode(item) } }
-        )
-    }
-
-    internal fun encodeUiGetTreeParams(value: UiGetTreeParams): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
-        value.includeHidden?.let { map["includeHidden"] = JsonBool(it) }
-        value.afterInput?.let { map["afterInput"] = JsonBool(it) }
-        value.targetIds?.let { map["targetIds"] = JsonArray(it.map { item -> JsonNumber.of(item) }) }
-        return JsonObject(map)
+        writer.optional("\"rootId\":", value.rootId) { writer.int(it) }
+        writer.optional("\"isContainer\":", value.isContainer) { writer.bool(it) }
+        writer.optional("\"isPresented\":", value.isPresented) { writer.bool(it) }
     }
 
     private val keysUiGetTreeParams = setOf("includeHidden", "afterInput", "targetIds")
@@ -2637,43 +1483,25 @@ internal object GeneratedWireCodec {
         )
     }
 
-    internal fun encodeUiGetTreeResult(value: UiGetTreeResult): JsonObject {
-        val map = LinkedHashMap<String, JsonValue>()
+    internal fun encodeUiGetTreeResult(value: UiGetTreeResult): JsonObject = jsonObject { map ->
         map["screen"] = encodeScreenInfo(value.screen)
         value.maxLocalId?.let { map["maxLocalId"] = JsonNumber.of(it) }
         map["roots"] = JsonArray(value.roots.map { item -> encodeRawNode(item) })
         value.pages?.let { map["pages"] = JsonArray(it.map { item -> encodePageNode(item) }) }
         value.truncated?.let { map["truncated"] = JsonBool(it) }
-        return JsonObject(map)
     }
 
     internal fun writeUiGetTreeResult(value: UiGetTreeResult, writer: JsonStreamWriter) {
         writer.raw("{\"screen\":")
         writeScreenInfo(value.screen, writer)
-        value.maxLocalId?.let { fieldValue ->
-            writer.raw(",\"maxLocalId\":")
-            writer.int(fieldValue)
-        }
+        writer.optional("\"maxLocalId\":", value.maxLocalId) { writer.int(it) }
         writer.raw(",\"roots\":")
         writer.writeForest(value.roots, { it.children }, ",\"children\":[", ::writeRawNodeHeader)
-        value.pages?.let { fieldValue ->
-            writer.raw(",\"pages\":")
-            writer.writeForest(fieldValue, { it.children }, ",\"children\":[", ::writePageNodeHeader)
+        writer.optional("\"pages\":", value.pages) { field ->
+            writer.writeForest(field, { it.children }, ",\"children\":[", ::writePageNodeHeader)
         }
-        writer.optional(",\"truncated\":", value.truncated)
+        writer.optional("\"truncated\":", value.truncated) { writer.bool(it) }
         writer.byte(0x7D)
-    }
-
-    private val keysUiGetTreeResult = setOf("screen", "maxLocalId", "roots", "pages", "truncated")
-    internal fun decodeUiGetTreeResult(value: JsonValue): UiGetTreeResult {
-        val obj = strictObject(value, "UiGetTreeResult", keysUiGetTreeResult)
-        return UiGetTreeResult(
-            screen = decodeScreenInfo(obj.require("screen", "UiGetTreeResult")),
-            maxLocalId = obj.entries["maxLocalId"]?.let { it.asInt("UiGetTreeResult.maxLocalId") },
-            roots = obj.require("roots", "UiGetTreeResult").asArray("UiGetTreeResult.roots").items.map { item -> decodeRawNode(item) },
-            pages = obj.entries["pages"]?.let { it.asArray("UiGetTreeResult.pages").items.map { item -> decodePageNode(item) } },
-            truncated = obj.entries["truncated"]?.let { it.asBoolean("UiGetTreeResult.truncated") }
-        )
     }
 
     internal fun decodeMessage(bytes: ByteArray): RpcMessage =
@@ -2744,11 +1572,11 @@ internal object GeneratedWireCodec {
     internal fun asResponse(value: EvalValue, id: String): RpcSuccessResponse =
         RpcSuccessResponse(id, encodeEvalValue(value))
 
-    internal fun asResponse(value: EvalReleaseResult, id: String): RpcSuccessResponse =
-        RpcSuccessResponse(id, encodeEvalReleaseResult(value))
-
     internal fun asResponse(value: FlutterEvalResolveResult, id: String): RpcSuccessResponse =
         RpcSuccessResponse(id, encodeFlutterEvalResolveResult(value))
+
+    internal fun asResponse(value: EvalReleaseResult, id: String): RpcSuccessResponse =
+        RpcSuccessResponse(id, encodeEvalReleaseResult(value))
 
     internal fun asResponse(value: InputEditResult, id: String): RpcSuccessResponse =
         RpcSuccessResponse(id, encodeInputEditResult(value))
@@ -2813,14 +1641,14 @@ internal object GeneratedDispatcher {
         }
     }
 
-    internal fun validateMethod(method: String, hasEvalService: Boolean, hasFlutterEvalService: Boolean, hasInputService: Boolean): String? {
+    internal fun validateMethod(method: String, modules: List<ModuleDescriptor>): String? {
         val dot = method.indexOf('.')
         if (dot <= 0 || dot == method.lastIndex) {
             return "Invalid method name '$method': expected <module>.<method>"
         }
         val moduleName = method.substring(0, dot)
         val methodName = method.substring(dot + 1)
-        val descriptor = descriptors(hasEvalService, hasFlutterEvalService, hasInputService).firstOrNull { it.name == moduleName }
+        val descriptor = modules.firstOrNull { it.name == moduleName }
             ?: return "Module '$moduleName' is not registered"
         if (methodName !in descriptor.methods) {
             return "Method '$method' is not declared by module '$moduleName'"
@@ -2828,127 +1656,36 @@ internal object GeneratedDispatcher {
         return null
     }
 
-    private suspend fun executeUiGetTree(
-        prepared: PreparedCall,
-        callerActive: () -> Boolean,
-        perfCtx: PerformanceContext?,
-        uiService: UiService,
-    ): Pair<SessionNodes, UiGetTreeResult> {
-        ensureRequestActive(callerActive)
-        val capture = prepared.nodes
-        val params = capture?.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid tree request")
-        if (!capture.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")
-        val result: UiGetTreeResult = uiService.getTree(params, RequestContext(capture.registry, callerActive, perfCtx))
-        return capture to result
-    }
-
-    internal suspend fun dispatch(
-        request: RpcRequest,
-        prepared: PreparedCall,
-        callerActive: () -> Boolean,
-        perfCtx: PerformanceContext?,
-        uiService: UiService,
-        evalService: EvalService?,
-        flutterEvalService: FlutterEvalService?,
-        inputService: InputService?,
-    ): RpcSuccessResponse = when (request.method) {
-        ProtocolMethods.UI_GET_TREE -> {
-            val (_, result) = executeUiGetTree(prepared, callerActive, perfCtx, uiService)
-            RpcSuccessResponse(request.id, GeneratedWireCodec.encodeUiGetTreeResult(result))
-        }
-        ProtocolMethods.UI_LOCATE -> {
-            val params = try {
-                GeneratedWireCodec.decodeUiLocateParams(request.params)
-            } catch (_: ProtocolDecodeException) {
-                throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid locate request")
-            }
-            val nodes = prepared.nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
-            val result: UiLocateResult = uiService.locate(params, RequestContext(nodes.registry, callerActive, perfCtx))
-            RpcSuccessResponse(request.id, GeneratedWireCodec.encodeUiLocateResult(result))
-        }
-        ProtocolMethods.RUNTIME_EVAL -> {
-            val service = evalService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'runtime' is not registered")
-            val params = try {
-                GeneratedWireCodec.decodeAndroidEvalParams(request.params)
-            } catch (_: ProtocolDecodeException) {
-                throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid eval request", EvalErrorData(execution = EvalExecution.NOT_STARTED))
-            }
-            val nodes = prepared.nodes ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
-            val objects = prepared.objects ?: throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
-            val result: EvalValue = service.evaluate(params, EvalRequestContext(nodes.registry, objects, callerActive, perfCtx))
-            RpcSuccessResponse(request.id, GeneratedWireCodec.encodeEvalValue(result))
-        }
-        ProtocolMethods.RUNTIME_FLUTTER_RESOLVE -> {
-            val service = flutterEvalService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'runtime' is not registered")
-            val params = try {
-                GeneratedWireCodec.decodeFlutterEvalResolveRpcParams(request.params)
-            } catch (_: ProtocolDecodeException) {
-                throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid Flutter eval resolve request")
-            }
-            val result: FlutterEvalResolveResult = prepared.resolveFlutter(service, params, callerActive)
-            RpcSuccessResponse(request.id, GeneratedWireCodec.encodeFlutterEvalResolveResult(result))
-        }
-        ProtocolMethods.RUNTIME_FLUTTER_RELEASE -> {
-            val service = flutterEvalService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'runtime' is not registered")
-            val params = try {
-                GeneratedWireCodec.decodeEvalReleaseParams(request.params)
-            } catch (_: ProtocolDecodeException) {
-                throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid Flutter eval release request")
-            }
-            val result: EvalReleaseResult = service.flutterRelease(params, callerActive)
-            RpcSuccessResponse(request.id, GeneratedWireCodec.encodeEvalReleaseResult(result))
-        }
-        ProtocolMethods.INPUT_TYPE -> {
-            val service = inputService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'input' is not registered")
-            val params = try {
-                GeneratedWireCodec.decodeInputTypeParams(request.params)
-            } catch (_: ProtocolDecodeException) {
-                throw InputEditException(ErrorCode.INVALID_ARGS, "Invalid editor request", InputEditErrorData(delivery = InputEditFailure.NOT_SENT))
-            }
-            val result: InputEditResult = service.type(params, callerActive)
-            RpcSuccessResponse(request.id, GeneratedWireCodec.encodeInputEditResult(result))
-        }
-        ProtocolMethods.INPUT_FILL -> {
-            val service = inputService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'input' is not registered")
-            val params = try {
-                GeneratedWireCodec.decodeInputFillParams(request.params)
-            } catch (_: ProtocolDecodeException) {
-                throw InputEditException(ErrorCode.INVALID_ARGS, "Invalid editor request", InputEditErrorData(delivery = InputEditFailure.NOT_SENT))
-            }
-            val result: InputEditResult = service.fill(params, callerActive)
-            RpcSuccessResponse(request.id, GeneratedWireCodec.encodeInputEditResult(result))
-        }
-        ProtocolMethods.INPUT_PERFORM_EDITOR_ACTION -> {
-            val service = inputService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'input' is not registered")
-            val params = try {
-                GeneratedWireCodec.decodeInputPerformEditorActionParams(request.params)
-            } catch (_: ProtocolDecodeException) {
-                throw InputEditException(ErrorCode.INVALID_ARGS, "Invalid editor request", InputEditErrorData(delivery = InputEditFailure.NOT_SENT))
-            }
-            val result: InputEditResult = service.performEditorAction(params, callerActive)
-            RpcSuccessResponse(request.id, GeneratedWireCodec.encodeInputEditResult(result))
-        }
-        else -> throw MobileUseException(ErrorCode.UNSUPPORTED, "Unsupported method: ${request.method}")
+    private inline fun <T> RpcRequest.decode(
+        read: (Map<String, JsonValue>?) -> T,
+        invalid: () -> RuntimeException,
+    ): T = try {
+        read(params)
+    } catch (_: ProtocolDecodeException) {
+        throw invalid()
     }
 
     internal suspend fun dispatchEncoded(
         request: RpcRequest,
-        prepared: PreparedCall,
+        prepared: PreparedCall?,
         callerActive: () -> Boolean,
         perfCtx: PerformanceContext?,
         uiService: UiService,
         evalService: EvalService?,
         flutterEvalService: FlutterEvalService?,
         inputService: InputService?,
-    ): ByteArray {
-        if (request.method == ProtocolMethods.UI_GET_TREE) {
-            val (capture, tree) = executeUiGetTree(prepared, callerActive, perfCtx, uiService)
-            val estimated = capture.registry.currentSize.toLong() * 280L
+    ): ByteArray = when (request.method) {
+        ProtocolMethods.UI_GET_TREE -> {
+            ensureRequestActive(callerActive)
+            val params = prepared?.options ?: throw MobileUseException(ErrorCode.INVALID_ARGS, "Invalid tree request")
+            if (!prepared.active) throw MobileUseException(ErrorCode.TIMEOUT, "Capture superseded")
+            val result: UiGetTreeResult = uiService.getTree(params, RequestContext(prepared.registry, callerActive, perfCtx))
+            val estimated = prepared.registry.currentSize.toLong() * 280L
             val capacity = minOf(maxOf(65536L, estimated), ProtocolConstants.MAX_FRAME_BYTES.toLong()).toInt()
             val encodeStart = if (perfCtx != null) System.nanoTime() else 0L
             val bytes = GeneratedWireCodec.encodeRpcSuccessResponse(
                 id = request.id,
-                result = tree,
+                result = result,
                 capacity = capacity,
                 checkCancelled = { ensureRequestActive(callerActive) },
             )
@@ -2959,10 +1696,66 @@ internal object GeneratedDispatcher {
                 )
             }
             ensureRequestActive(callerActive)
-            return bytes
+            bytes
         }
-        return GeneratedWireCodec.encodeMessage(
-            dispatch(request, prepared, callerActive, perfCtx, uiService, evalService, flutterEvalService, inputService),
-        )
+        ProtocolMethods.UI_LOCATE -> {
+            val params = request.decode(GeneratedWireCodec::decodeUiLocateParams) {
+                MobileUseException(ErrorCode.INVALID_ARGS, "Invalid locate request")
+            }
+            if (prepared == null) throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
+            val result: UiLocateResult = uiService.locate(params, RequestContext(prepared.registry, callerActive, perfCtx))
+            GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))
+        }
+        ProtocolMethods.RUNTIME_EVAL -> {
+            val service = evalService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'runtime' is not registered")
+            val params = request.decode(GeneratedWireCodec::decodeAndroidEvalParams) {
+                MobileUseException(ErrorCode.INVALID_ARGS, "Invalid eval request", EvalErrorData(execution = EvalExecution.NOT_STARTED))
+            }
+            if (prepared == null) throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
+            val result: EvalValue = service.evaluate(params, EvalRequestContext(prepared.registry, prepared.objects, callerActive, perfCtx))
+            GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))
+        }
+        ProtocolMethods.RUNTIME_FLUTTER_RESOLVE -> {
+            val service = flutterEvalService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'runtime' is not registered")
+            val params = request.decode(GeneratedWireCodec::decodeFlutterEvalResolveRpcParams) {
+                MobileUseException(ErrorCode.INVALID_ARGS, "Invalid Flutter eval resolve request")
+            }
+            if (prepared == null) throw MobileUseException(ErrorCode.STALE_REF, "Node session expired")
+            val result: FlutterEvalResolveResult = prepared.resolveFlutter(service, params, callerActive)
+            GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))
+        }
+        ProtocolMethods.RUNTIME_FLUTTER_RELEASE -> {
+            val service = flutterEvalService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'runtime' is not registered")
+            val params = request.decode(GeneratedWireCodec::decodeEvalReleaseParams) {
+                MobileUseException(ErrorCode.INVALID_ARGS, "Invalid Flutter eval release request")
+            }
+            val result: EvalReleaseResult = service.flutterRelease(params, callerActive)
+            GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))
+        }
+        ProtocolMethods.INPUT_TYPE -> {
+            val service = inputService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'input' is not registered")
+            val params = request.decode(GeneratedWireCodec::decodeInputTypeParams) {
+                InputEditException(ErrorCode.INVALID_ARGS, "Invalid editor request", InputEditErrorData(delivery = InputEditFailure.NOT_SENT))
+            }
+            val result: InputEditResult = service.type(params, callerActive)
+            GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))
+        }
+        ProtocolMethods.INPUT_FILL -> {
+            val service = inputService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'input' is not registered")
+            val params = request.decode(GeneratedWireCodec::decodeInputFillParams) {
+                InputEditException(ErrorCode.INVALID_ARGS, "Invalid editor request", InputEditErrorData(delivery = InputEditFailure.NOT_SENT))
+            }
+            val result: InputEditResult = service.fill(params, callerActive)
+            GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))
+        }
+        ProtocolMethods.INPUT_PERFORM_EDITOR_ACTION -> {
+            val service = inputService ?: throw MobileUseException(ErrorCode.UNSUPPORTED, "Module 'input' is not registered")
+            val params = request.decode(GeneratedWireCodec::decodeInputPerformEditorActionParams) {
+                InputEditException(ErrorCode.INVALID_ARGS, "Invalid editor request", InputEditErrorData(delivery = InputEditFailure.NOT_SENT))
+            }
+            val result: InputEditResult = service.performEditorAction(params, callerActive)
+            GeneratedWireCodec.encodeMessage(GeneratedWireCodec.asResponse(result, request.id))
+        }
+        else -> throw MobileUseException(ErrorCode.UNSUPPORTED, "Unsupported method: ${request.method}")
     }
 }

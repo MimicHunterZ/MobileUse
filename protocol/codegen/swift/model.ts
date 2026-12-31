@@ -90,32 +90,29 @@ export function emitSwiftModelDef(def: PlanType, vis: "public" | "internal"): st
       const { nonLiteralFields, literalFields } = def;
       const lines = [`${vis} struct ${def.name}: Equatable, Sendable {`];
       for (const lf of literalFields) {
-        lines.push(`    ${vis} let ${swiftIdent(lf.name)}: String`);
+        lines.push(
+          `    ${vis} let ${swiftIdent(lf.name)}: String = ${JSON.stringify(lf.literalString)}`,
+        );
       }
       for (const f of nonLiteralFields) {
         lines.push(
-          `    ${vis} ${def.mutable && f.literalString === undefined ? "var" : "let"} ${swiftIdent(f.name)}: ${swiftType(f.type, f.optional)}`,
+          `    ${vis} ${def.mutable ? "var" : "let"} ${swiftIdent(f.name)}: ${swiftType(f.type, f.optional)}`,
         );
       }
+      // Swift synthesizes the exact internal memberwise initializer for RPC envelopes.
+      if (vis === "internal") return [...lines, "}"];
       if (nonLiteralFields.length === 0) {
-        lines.push("", `    ${vis} init() {`);
-        for (const lf of literalFields) {
-          lines.push(`        self.${swiftIdent(lf.name)} = "${lf.literalString}"`);
-        }
-        lines.push("    }");
+        lines.push("", `    ${vis} init() {}`);
       } else {
         lines.push("", `    ${vis} init(`);
         nonLiteralFields.forEach((f, idx) => {
-          const defaultVal = vis === "public" && f.optional ? " = nil" : "";
+          const defaultVal = f.optional ? " = nil" : "";
           const comma = idx === nonLiteralFields.length - 1 ? "" : ",";
           lines.push(
             `        ${swiftIdent(f.name)}: ${swiftType(f.type, f.optional)}${defaultVal}${comma}`,
           );
         });
         lines.push("    ) {");
-        for (const lf of literalFields) {
-          lines.push(`        self.${swiftIdent(lf.name)} = "${lf.literalString}"`);
-        }
         for (const f of nonLiteralFields) {
           lines.push(`        self.${swiftIdent(f.name)} = ${swiftIdent(f.name)}`);
         }
@@ -124,19 +121,14 @@ export function emitSwiftModelDef(def: PlanType, vis: "public" | "internal"): st
       lines.push("}");
       return lines;
     }
-    case "discriminatedUnion": {
-      const lines = [`${vis} enum ${def.name}: Equatable, Sendable {`];
-      for (const v of def.variants) {
-        const caseName = toSwiftEnumCase(v.tagValue);
-        lines.push(`    case ${caseName}(${v.memberName})`);
-      }
-      lines.push("}");
-      return lines;
-    }
+    case "discriminatedUnion":
     case "shapeUnion": {
       const lines = [`${vis} enum ${def.name}: Equatable, Sendable {`];
       for (const v of def.variants) {
-        const caseName = toSwiftCaseFromMember(def.name, v.memberName);
+        const caseName =
+          "tagValue" in v
+            ? toSwiftEnumCase(v.tagValue)
+            : toSwiftCaseFromMember(def.name, v.memberName);
         lines.push(`    case ${caseName}(${v.memberName})`);
       }
       lines.push("}");

@@ -7,6 +7,7 @@ import io.github.mimichunterz.mobileuse.protocol.ExtValue
 import io.github.mimichunterz.mobileuse.protocol.HitPath
 import io.github.mimichunterz.mobileuse.protocol.HitPathM
 import io.github.mimichunterz.mobileuse.protocol.HostExtensions
+import io.github.mimichunterz.mobileuse.protocol.IosNodeInfo
 import io.github.mimichunterz.mobileuse.protocol.NodeActionKind
 import io.github.mimichunterz.mobileuse.protocol.NodeState
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityBlocked
@@ -19,6 +20,7 @@ import io.github.mimichunterz.mobileuse.protocol.RawNode
 import io.github.mimichunterz.mobileuse.protocol.Rect
 import io.github.mimichunterz.mobileuse.protocol.ScreenInfo
 import io.github.mimichunterz.mobileuse.protocol.ScreenUnit
+import io.github.mimichunterz.mobileuse.protocol.SwipeActionParams
 import io.github.mimichunterz.mobileuse.protocol.TouchGeometry
 import io.github.mimichunterz.mobileuse.protocol.UiGetTreeResult
 import java.nio.charset.StandardCharsets
@@ -29,6 +31,42 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class JsonStreamWriterTest {
+    @Test
+    fun `required literal after an omitted or present first member`() {
+        for (label in listOf(null, "a{")) {
+            val writer = JsonStreamWriter(1, null)
+            writer.byte(0x7B)
+            writer.optional("\"label\":", label) { writer.string(it) }
+            writer.key("\"kind\":")
+            writer.string("示例")
+            writer.raw(",\"count\":")
+            writer.int(0)
+            writer.byte(0x7D)
+            val expected = if (label == null) """{"kind":"示例","count":0}""" else """{"label":"a{","kind":"示例","count":0}"""
+            assertEquals(expected, writer.toByteArray().decodeToString())
+        }
+    }
+
+    @Test
+    fun `sparse object separators follow emitted values including empty nested objects`() {
+        for (mask in 0..7) {
+            val info = IosNodeInfo(
+                sceneId = "{".takeIf { mask and 1 != 0 },
+                stackIndex = 0.takeIf { mask and 2 != 0 },
+                placeholder = false.takeIf { mask and 4 != 0 },
+            )
+            val writer = JsonStreamWriter(1, null)
+            GeneratedWireCodec.writeIosNodeInfo(info, writer)
+            val text = writer.toByteArray().decodeToString()
+            assertEquals(JsonCodec.stringify(GeneratedWireCodec.encodeIosNodeInfo(info)), text)
+            assertEquals(info, GeneratedWireCodec.decodeIosNodeInfo(JsonCodec.parse(text)))
+        }
+        val params = ActionParams(drag = DragActionParams(), swipe = SwipeActionParams())
+        val writer = JsonStreamWriter(1, null)
+        GeneratedWireCodec.writeActionParams(params, writer)
+        assertEquals("""{"drag":{},"swipe":{}}""", writer.toByteArray().decodeToString())
+    }
+
     @Test
     fun `stream fields and RPC messages keep their own lone surrogate encoding`() {
         val objectValue = JsonObject(mapOf("\uD800🚀" to JsonArray(listOf(JsonString("é\uDC00")))))
