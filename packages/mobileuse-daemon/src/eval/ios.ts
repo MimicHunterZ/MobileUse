@@ -9,15 +9,11 @@ import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import { type ConnectedApp, requireForeground } from "../session/registry.ts";
 import {
   checkedEvalValue,
-  checkPreSendAbort,
   createEvalSession,
   type EvalControl,
   type EvalSession,
-  remainingEvalMs,
   requestNativeEval,
   resolvePinnedTarget,
-  sessionClosedError,
-  throwIfEvalSessionClosed,
 } from "./control.ts";
 import {
   DapFailureError,
@@ -109,14 +105,14 @@ export function selectTargetFrame(frames: DapStackFrame[], thread: EvalThread): 
   );
 }
 
-function mapAttachFailure(err: unknown, bound: boolean): never {
+function mapAttachFailure(err: unknown, session: EvalSession): never {
   if (err instanceof RpcProtocolError) throw err;
   const message = err instanceof Error ? err.message : String(err);
   if (/already being debugged|attach failed.*busy|resource busy/i.test(message)) {
     throw new RpcProtocolError("DEVICE_BUSY", message);
   }
   if (/no such process|unable to find process|invalid pid/i.test(message)) {
-    throw sessionClosedError(bound, message);
+    throw session.closedError(message);
   }
   throw new RpcProtocolError("INTERNAL", `Failed to attach debugger: ${message}`);
 }
@@ -211,7 +207,7 @@ async function attachDebugger(
   client: LldbDapClient,
   onAttachRequested: () => void,
 ): Promise<void> {
-  const { app, bound, control, sessionSignal } = ctx;
+  const { app, sessionSignal } = ctx;
   try {
     await client.request(
       "initialize",
@@ -245,8 +241,8 @@ async function attachDebugger(
     await attachPromise;
     await Promise.all([configDonePromise, stoppedWait]);
   } catch (err) {
-    checkPreSendAbort(app, control.signal, bound, "Session closed before evaluation started");
-    mapAttachFailure(err, bound);
+    ctx.checkPreparing();
+    mapAttachFailure(err, ctx);
   }
 }
 
@@ -255,7 +251,7 @@ async function selectThreadAndFrame(
   client: LldbDapClient,
   thread: EvalThread,
 ): Promise<DapStackFrame> {
-  const { app, bound, control, sessionSignal } = ctx;
+  const { sessionSignal } = ctx;
   try {
     const { threads } = await client.request("threads", {}, sessionSignal);
     if (!Array.isArray(threads) || !threads.every(isDapEntry))
@@ -280,7 +276,7 @@ async function selectThreadAndFrame(
       throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid stack frame from lldb-dap");
     return selectTargetFrame(stackFrames, thread);
   } catch (err) {
-    checkPreSendAbort(app, control.signal, bound, "Session closed before evaluation started");
+    ctx.checkPreparing();
     throw err;
   }
 }
@@ -290,8 +286,8 @@ async function evaluateAndReadResult(
   client: LldbDapClient,
   frameId: number,
 ): Promise<EvalValue | undefined> {
-  const { app, sessionSignal, snippet, options } = ctx;
-  const { signal, onSent } = ctx.control;
+  const { sessionSignal, snippet, options } = ctx;
+  const { onSent } = ctx.control;
 
   async function evaluate(asyncReturnType: AsyncReturnType | undefined) {
     const expression = formatSwiftSnippet(snippet, options, asyncReturnType);
@@ -310,9 +306,9 @@ async function evaluateAndReadResult(
       const mayHaveRun = requested && asyncReturnType === undefined;
       if (mayHaveRun) {
         onSent();
-        throwIfEvalSessionClosed(app, signal, "Session closed during evaluation");
+        ctx.checkExecuting();
       } else {
-        checkPreSendAbort(app, signal, ctx.bound, "Session closed before evaluation started");
+        ctx.checkPreparing();
       }
       mapEvaluateFailure(err, mayHaveRun);
     }
@@ -320,10 +316,10 @@ async function evaluateAndReadResult(
 
   const summary = await evaluate(undefined);
   if (summary === "ASYNC_VOID" || summary === "ASYNC_VALUE") {
-    remainingEvalMs(ctx.control);
+    ctx.remaining();
     const registered = await evaluate(summary === "ASYNC_VOID" ? "Void" : "Any?");
     if (registered === "STALE") {
-      throw sessionClosedError(ctx.bound, "Evaluation pin is no longer available");
+      throw ctx.closedError("Evaluation pin is no longer available");
     }
     if (registered !== "ASYNC") {
       throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid Swift registration result");
@@ -337,7 +333,7 @@ async function evaluateAndReadResult(
   try {
     rawBytes = await readAllMemory(client, descriptor.address, descriptor.byteCount, sessionSignal);
   } catch (err) {
-    throwIfEvalSessionClosed(app, signal, "Session closed while reading eval result");
+    ctx.checkExecuting("Session closed while reading eval result");
     throw err;
   }
 
@@ -363,7 +359,6 @@ async function evaluateWithDebugger(
   host: IosDebuggerHost,
   lldbDap: string,
 ): Promise<EvalValue | undefined> {
-  const { app, bound, control } = ctx;
   const restoreHeartbeat = host.suspendHeartbeat();
   let client: LldbDapClient | undefined;
   let attachRequested = false;
@@ -373,8 +368,8 @@ async function evaluateWithDebugger(
       attachRequested = true;
     });
     const frame = await selectThreadAndFrame(ctx, client, ctx.options.thread);
-    remainingEvalMs(control);
-    checkPreSendAbort(app, control.signal, bound, "Session closed before evaluation started");
+    ctx.remaining();
+    ctx.checkPreparing();
     return await evaluateAndReadResult(ctx, client, frame.id);
   } finally {
     await client?.detachAndClose(attachRequested);
@@ -389,25 +384,21 @@ export async function executeIosEval(
   control: EvalControl,
   host: IosDebuggerHost,
 ): Promise<EvalValue> {
-  const { signal, isCurrentApp } = control;
   const session = createEvalSession(app, target, control);
-  const { bound, sessionSignal } = session;
   let lldbDap: string;
   try {
-    lldbDap = await resolveLldbDap(host.lldbDapPath, sessionSignal);
-  } catch (err) {
-    checkPreSendAbort(app, signal, bound, "Session closed while resolving debugger");
-    throw err;
+    lldbDap = await resolveLldbDap(host.lldbDapPath, session.sessionSignal);
+  } finally {
+    session.checkPreparing("Session closed while resolving debugger");
   }
-  checkPreSendAbort(app, signal, bound, "Session closed while resolving debugger");
 
   // Parse once upfront so syntax errors fail before touching the target process.
   const parsedSnippet = parseSwiftSnippet(params.code);
   const resolved = await resolvePinnedTarget("ios", session);
 
   try {
-    if (!isCurrentApp() || app.connection.isClosed) {
-      throw sessionClosedError(bound, "App changed before debugger attach");
+    if (!control.isCurrentApp() || app.connection.isClosed) {
+      throw session.closedError("App changed before debugger attach");
     }
     requireForeground(app);
 

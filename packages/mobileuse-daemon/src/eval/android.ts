@@ -6,12 +6,7 @@ import {
 } from "@mimichunterz/mobileuse-protocol";
 import { RpcRemoteError } from "@mimichunterz/mobileuse-rpc";
 import type { ConnectedApp } from "../session/registry.ts";
-import {
-  checkPreSendAbort,
-  createEvalSession,
-  type EvalControl,
-  requestNativeEval,
-} from "./control.ts";
+import { createEvalSession, type EvalControl, requestNativeEval } from "./control.ts";
 import { compileKotlin, rewriteEvalFailure } from "./kotlin.ts";
 
 export async function executeAndroidEval(
@@ -28,7 +23,7 @@ export async function executeAndroidEval(
     home,
     params.file,
   ).catch((error: unknown) => {
-    checkPreSendAbort(app, control.signal, session.bound, "Session closed during compilation");
+    session.checkPreparing("Session closed during compilation");
     throw error;
   });
   try {

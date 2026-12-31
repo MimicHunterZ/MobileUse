@@ -27,67 +27,52 @@ export interface EvalControl {
   onSent: () => void;
 }
 
-export function sessionClosedError(bound: boolean, message: string): RpcProtocolError {
-  return new RpcProtocolError(bound ? "STALE_REF" : "DISCONNECTED", message);
-}
+export type EvalSession = ReturnType<typeof createEvalSession>;
 
-export function throwIfEvalSessionClosed(
-  app: ConnectedApp,
-  signal: AbortSignal,
-  message: string,
-): void {
-  signal.throwIfAborted();
-  if (app.connection.isClosed) {
-    throw new RpcProtocolError("DISCONNECTED", message);
+export function createEvalSession(app: ConnectedApp, target: EvalTarget, control: EvalControl) {
+  const bound = target.kind !== "unbound";
+  function closedError(message: string) {
+    return new RpcProtocolError(bound ? "STALE_REF" : "DISCONNECTED", message);
   }
-}
 
-export function checkPreSendAbort(
-  app: ConnectedApp,
-  signal: AbortSignal,
-  bound: boolean,
-  message: string,
-): void {
-  signal.throwIfAborted();
-  if (app.connection.isClosed) {
-    throw sessionClosedError(bound, message);
+  // Once the snippet may have run, a lost connection cannot prove a stale target.
+  function checkConnection(stage: "preparing" | "executing", message: string) {
+    control.signal.throwIfAborted();
+    if (!app.connection.isClosed) return;
+    throw stage === "preparing"
+      ? closedError(message)
+      : new RpcProtocolError("DISCONNECTED", message);
   }
-}
 
-export interface EvalSession {
-  app: ConnectedApp;
-  target: EvalTarget;
-  bound: boolean;
-  control: EvalControl;
-  sessionSignal: AbortSignal;
-}
+  function checkPreparing(message = "Session closed before evaluation started") {
+    checkConnection("preparing", message);
+  }
 
-export function createEvalSession(
-  app: ConnectedApp,
-  target: EvalTarget,
-  control: EvalControl,
-): EvalSession {
+  function remaining() {
+    const ms = control.deadline - Date.now();
+    if (ms <= 0) throw control.timeoutError;
+    return ms;
+  }
+
   return {
     app,
     target,
+    bound,
     control,
-    bound: target.kind !== "unbound",
     sessionSignal: AbortSignal.any([control.signal, app.connection.closedSignal]),
+    closedError,
+    checkPreparing,
+    remaining,
+    checkExecuting(message = "Session closed during evaluation") {
+      checkConnection("executing", message);
+    },
+    checkStart() {
+      checkPreparing();
+      if (!control.isCurrentApp()) throw closedError("App changed before evaluation started");
+      if (app.hello.sdk.platform === "ios") requireForeground(app);
+      return remaining();
+    },
   };
-}
-
-export function remainingEvalMs(control: EvalControl): number {
-  const remaining = control.deadline - Date.now();
-  if (remaining <= 0) throw control.timeoutError;
-  return remaining;
-}
-
-export function checkEvalStart({ app, bound, control }: EvalSession): number {
-  checkPreSendAbort(app, control.signal, bound, "Session closed before evaluation started");
-  if (!control.isCurrentApp())
-    throw sessionClosedError(bound, "App changed before evaluation started");
-  if (app.hello.sdk.platform === "ios") requireForeground(app);
-  return remainingEvalMs(control);
 }
 
 type NativeEvalRequest =
@@ -99,7 +84,7 @@ export async function requestNativeEval(
   request: NativeEvalRequest,
 ): Promise<EvalValue> {
   const { app, control, sessionSignal } = session;
-  const timeoutMs = checkEvalStart(session);
+  const timeoutMs = session.checkStart();
   let value: unknown;
   try {
     value = await app.connection.request(request.method, request.params, {
@@ -108,7 +93,7 @@ export async function requestNativeEval(
       onSent: control.onSent,
     });
   } catch (err) {
-    throwIfEvalSessionClosed(app, control.signal, "Session closed during evaluation");
+    session.checkExecuting();
     throw err;
   }
   return checkedEvalValue(value);
@@ -159,13 +144,11 @@ export function resolvePinnedTarget(
   runtime: "ios",
   ctx: EvalSession,
 ): Promise<Pinned<IosEvalResolveResult>>;
-export async function resolvePinnedTarget(
-  runtime: PinProtocol,
-  { app, target, control, sessionSignal, bound }: EvalSession,
-) {
+export async function resolvePinnedTarget(runtime: PinProtocol, session: EvalSession) {
+  const { app, target, control, sessionSignal, bound } = session;
   const { method, release, params, guard } = pinProtocols[runtime];
   const closeOnLostPin = runtime === "ios" || bound;
-  const remaining = remainingEvalMs(control);
+  const remaining = session.remaining();
 
   let raw: unknown;
   try {
@@ -181,7 +164,7 @@ export async function resolvePinnedTarget(
     }
     control.signal.throwIfAborted();
     if (wasClosed) {
-      throw sessionClosedError(bound, `Session closed during ${method}`);
+      throw session.closedError(`Session closed during ${method}`);
     }
     throw err;
   }
