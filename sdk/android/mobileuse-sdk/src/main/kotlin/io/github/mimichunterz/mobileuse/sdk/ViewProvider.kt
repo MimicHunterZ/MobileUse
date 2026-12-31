@@ -245,9 +245,7 @@ internal class ViewProvider(
             view.height > 0 &&
             (view.isClickable || view.isLongClickable || view.isContextClickable ||
                 TouchListenerLookup.hasListener(view) || customTouch.getOrPut(view.javaClass) {
-                    listOf("dispatchTouchEvent", "onTouchEvent").any {
-                        view.javaClass.getMethod(it, MotionEvent::class.java).declaringClass.classLoader !== View::class.java.classLoader
-                    }
+                    hasCustomTouchHandling(view.javaClass)
                 })
     }
 
@@ -335,6 +333,22 @@ internal class ViewProvider(
             val indices = Array(zValues.size) { it }
             indices.sortWith(compareBy<Int>({ zValues[it] }, { it }))
             return IntArray(indices.size) { indices[it] }
+        }
+
+        // AndroidX layouts packaged in the app ClassLoader override onTouchEvent only to forward
+        // to child Behaviors (e.g. CoordinatorLayout used as a full-screen Snackbar host). Excluding
+        // by declaringClass keeps custom subclasses that override touch methods intact, while
+        // avoiding blanket exemptions for DrawerLayout or scrollable containers that consume input.
+        private val nonBlockingTouchContainers = setOf(
+            "androidx.coordinatorlayout.widget.CoordinatorLayout",
+        )
+
+        internal fun hasCustomTouchHandling(
+            viewClass: Class<*>,
+            isFrameworkClass: (Class<*>) -> Boolean = { it.classLoader === View::class.java.classLoader },
+        ): Boolean = listOf("dispatchTouchEvent", "onTouchEvent").any { methodName ->
+            val declaringClass = viewClass.getMethod(methodName, MotionEvent::class.java).declaringClass
+            !isFrameworkClass(declaringClass) && declaringClass.name !in nonBlockingTouchContainers
         }
     }
 }

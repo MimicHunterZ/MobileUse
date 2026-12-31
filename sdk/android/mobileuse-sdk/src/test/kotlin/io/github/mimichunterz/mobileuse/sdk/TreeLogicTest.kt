@@ -1,5 +1,10 @@
 package io.github.mimichunterz.mobileuse.sdk
 
+import android.content.Context
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import androidx.coordinatorlayout.widget.CoordinatorLayout
 import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.NodeAdapter
 import io.github.mimichunterz.mobileuse.core.NodeAdapterRunner
@@ -16,7 +21,9 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class TreeLogicTest {
     @Test
@@ -138,5 +145,30 @@ class TreeLogicTest {
         assertNull(
             A11ySupport.resolveFallbackValue(null, null, null, null),
         )
+    }
+
+    @Test
+    fun customTouchHandlingExcludesCoordinatorLayoutDispatchWithoutHidingSubclassesOrCustomViews() {
+        class PlainCoordinatorSubclass(context: Context) : CoordinatorLayout(context)
+        class TouchInterceptingCoordinator(context: Context) : CoordinatorLayout(context) {
+            override fun onTouchEvent(ev: MotionEvent): Boolean = true
+        }
+        class DispatchInterceptingCoordinator(context: Context) : CoordinatorLayout(context) {
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean = true
+        }
+        class CustomTouchBlocker(context: Context) : ViewGroup(context) {
+            override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) = Unit
+            override fun onTouchEvent(event: MotionEvent): Boolean = true
+        }
+
+        // Simulate Android runtime where android.* framework classes live in BootClassLoader
+        // while AndroidX and app classes live in the app ClassLoader.
+        val isAndroidFramework: (Class<*>) -> Boolean = { it.name.startsWith("android.") }
+        assertFalse(ViewProvider.hasCustomTouchHandling(CoordinatorLayout::class.java, isAndroidFramework))
+        assertFalse(ViewProvider.hasCustomTouchHandling(PlainCoordinatorSubclass::class.java, isAndroidFramework))
+        assertTrue(ViewProvider.hasCustomTouchHandling(TouchInterceptingCoordinator::class.java, isAndroidFramework))
+        assertTrue(ViewProvider.hasCustomTouchHandling(DispatchInterceptingCoordinator::class.java, isAndroidFramework))
+        assertTrue(ViewProvider.hasCustomTouchHandling(CustomTouchBlocker::class.java, isAndroidFramework))
+        assertFalse(ViewProvider.hasCustomTouchHandling(View::class.java, isAndroidFramework))
     }
 }

@@ -131,7 +131,7 @@ iOS 无障碍节点的 `ios.geometry=unavailable` 表示没有有效屏幕矩形
 | `offscreen` | 布局矩形与有效裁剪区无交集。优先相对最近滚动区域判断方向，其次用有效裁剪区或屏幕 |
 | `blocked` | 上层模态窗口遮挡，或可交互节点、原生文本及 Compose 文本叶节点的裁剪后中心落入局部遮挡者范围。`byId` 和 `byName` 标识遮挡者 |
 
-上层窗口可触摸、可聚焦且未设置 `FLAG_NOT_TOUCH_MODAL` 时按模态处理。非模态可触摸窗口只提供区域遮挡。View 按触摸分发顺序从上到下采集：父容器启用自定义子视图绘制顺序时，先取 `getChildDrawingOrder` 的结果再按 Z 值稳定排序，否则按 Z 值和原顺序排序；反射读取失败时回退到后者，不影响发送点击。节点按原子节点顺序输出。View 与 Compose 共用局部遮挡判断。上层容器自身能拦截触摸时使用其裁剪后的矩形，否则向下层兄弟传递其后代的遮挡矩形。这样可以保留嵌套按钮的引用，同时避免将空白容器整个视为遮挡物。该推断不计算任意形状的剩余可点击区域。可点击、可长按、可上下文点击、有触摸监听器或由应用类重写 `dispatchTouchEvent`、`onTouchEvent` 的透明 View 仍可能拦截触摸，仅有焦点能力不会触发该判断。Compose 中只声明 `pointerInput` 的布局同样按拦截者处理。
+上层窗口可触摸、可聚焦且未设置 `FLAG_NOT_TOUCH_MODAL` 时按模态处理。非模态可触摸窗口只提供区域遮挡。View 按触摸分发顺序从上到下采集：父容器启用自定义子视图绘制顺序时，先取 `getChildDrawingOrder` 的结果再按 Z 值稳定排序，否则按 Z 值和原顺序排序；反射读取失败时回退到后者，不影响发送点击。节点按原子节点顺序输出。View 与 Compose 共用局部遮挡判断。上层容器自身能拦截触摸时使用其裁剪后的矩形，否则向下层兄弟传递其后代的遮挡矩形。这样可以保留嵌套按钮的引用，同时避免将空白容器整个视为遮挡物。该推断不计算任意形状的剩余可点击区域。可点击、可长按、可上下文点击、有触摸监听器或由应用类重写 `dispatchTouchEvent`、`onTouchEvent` 的透明 View 仍可能拦截触摸，仅有焦点能力不会触发该判断；`androidx.coordinatorlayout.widget.CoordinatorLayout` 自身仅用于向子 View 的 `Behavior` 分发触摸，不单凭其 `onTouchEvent` 覆写视为整层遮挡（其自身交互监听、覆写触摸方法的子类及子 View 仍正常参与遮挡）。Compose 中只声明 `pointerInput` 的布局同样按拦截者处理。
 
 Android 的静态推断标记 `inferred: true`。自定义 `onInterceptTouchEvent` 可能与实际命中不同。
 
