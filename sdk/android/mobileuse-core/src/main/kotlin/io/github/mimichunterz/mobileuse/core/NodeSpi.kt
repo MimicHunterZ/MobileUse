@@ -197,55 +197,40 @@ class NodeMetadataBuilder {
     var hint: String? = null
     var value: String? = null
     var testId: String? = null
-    private var extBuilder: HostExtensions.Builder? = null
+    private var extBuilder: Builder? = null
 
-    private fun ext(): HostExtensions.Builder =
-        extBuilder ?: HostExtensions.Builder().also { extBuilder = it }
-
-    fun putExt(key: String, value: ExtValue): NodeMetadataBuilder {
-        ext().put(key, value)
+    private inline fun updateExtensions(write: Builder.() -> Unit): NodeMetadataBuilder {
+        val builder = extBuilder ?: Builder().also { extBuilder = it }
+        builder.write()
         return this
     }
 
-    fun putExt(key: String, value: String): NodeMetadataBuilder {
-        ext().put(key, value)
-        return this
-    }
+    fun putExt(key: String, value: ExtValue): NodeMetadataBuilder =
+        updateExtensions { put(key, value) }
 
-    fun putExt(key: String, value: Boolean): NodeMetadataBuilder {
-        ext().put(key, value)
-        return this
-    }
+    fun putExt(key: String, value: String): NodeMetadataBuilder =
+        updateExtensions { put(key, value) }
 
-    fun putExt(key: String, value: Int): NodeMetadataBuilder {
-        ext().put(key, value)
-        return this
-    }
+    fun putExt(key: String, value: Boolean): NodeMetadataBuilder =
+        updateExtensions { put(key, value) }
 
-    fun putExt(key: String, value: Long): NodeMetadataBuilder {
-        ext().put(key, value)
-        return this
-    }
+    fun putExt(key: String, value: Int): NodeMetadataBuilder =
+        updateExtensions { put(key, value) }
 
-    fun putExt(key: String, value: Double): NodeMetadataBuilder {
-        ext().put(key, value)
-        return this
-    }
+    fun putExt(key: String, value: Long): NodeMetadataBuilder =
+        updateExtensions { put(key, value) }
 
-    fun putExtNull(key: String): NodeMetadataBuilder {
-        ext().putNull(key)
-        return this
-    }
+    fun putExt(key: String, value: Double): NodeMetadataBuilder =
+        updateExtensions { put(key, value) }
 
-    fun putExtArray(key: String, items: List<ExtValue>): NodeMetadataBuilder {
-        ext().putArray(key, items)
-        return this
-    }
+    fun putExtNull(key: String): NodeMetadataBuilder =
+        updateExtensions { putNull(key) }
 
-    fun putExtObject(key: String, block: Builder.() -> Unit): NodeMetadataBuilder {
-        ext().putObject(key, block)
-        return this
-    }
+    fun putExtArray(key: String, items: List<ExtValue>): NodeMetadataBuilder =
+        updateExtensions { putArray(key, items) }
+
+    fun putExtObject(key: String, block: Builder.() -> Unit): NodeMetadataBuilder =
+        updateExtensions { putObject(key, block) }
 
     fun buildExtensions(): HostExtensions? = extBuilder?.buildOrNull()
 }
