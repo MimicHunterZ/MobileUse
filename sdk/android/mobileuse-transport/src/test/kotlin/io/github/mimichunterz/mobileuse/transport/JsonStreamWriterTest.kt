@@ -32,6 +32,50 @@ import kotlin.test.assertTrue
 
 class JsonStreamWriterTest {
     @Test
+    fun `signed decimals stay intact across buffer growth`() {
+        val powers = generateSequence(1L) { if (it <= Long.MAX_VALUE / 10) it * 10 else null }
+        val values = buildList {
+            add(Long.MIN_VALUE)
+            for (power in powers) {
+                for (value in power - 1..power + 1) {
+                    add(-value)
+                    add(value)
+                }
+            }
+            add(Long.MAX_VALUE)
+        }
+        val writer = JsonStreamWriter(1, null)
+        writer.array(values, writer::long)
+        assertEquals(values.joinToString(",", "[", "]"), writer.toByteArray().decodeToString())
+    }
+
+    @Test
+    fun `cancellation checks precede each sibling and each array close`() {
+        val tree = UiGetTreeResult(
+            screen = ScreenInfo(width = 100, height = 100, unit = ScreenUnit.PX, scale = 1.0, rotation = 0),
+            roots = emptyList(),
+            pages = listOf(
+                PageNode(
+                    id = 1,
+                    className = "A",
+                    simpleName = "A",
+                    children = listOf(
+                        PageNode(id = 2, className = "B", simpleName = "B", children = emptyList()),
+                    ),
+                ),
+                PageNode(id = 3, className = "C", simpleName = "C"),
+            ),
+        )
+        val visits = mutableListOf<Char>()
+        lateinit var writer: JsonStreamWriter
+        writer = JsonStreamWriter(1) { visits.add(writer.toByteArray().last().toInt().toChar()) }
+        GeneratedWireCodec.writeUiGetTreeResult(tree, writer)
+        assertEquals(listOf('[', '[', '[', '[', '}', '}', '}'), visits)
+        val result = JsonCodec.parse(writer.toByteArray().decodeToString())
+        assertEquals(tree, GeneratedWireCodec.decodeUiGetTreeResult(result))
+    }
+
+    @Test
     fun `required literal after an omitted or present first member`() {
         for (label in listOf(null, "a{")) {
             val writer = JsonStreamWriter(1, null)

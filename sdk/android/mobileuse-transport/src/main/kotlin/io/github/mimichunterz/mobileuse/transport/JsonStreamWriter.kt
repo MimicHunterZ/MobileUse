@@ -1,12 +1,13 @@
 package io.github.mimichunterz.mobileuse.transport
 
+import kotlin.math.abs
+
 internal class JsonStreamWriter internal constructor(
     initialCapacity: Int,
     private val checkCancelled: (() -> Unit)?,
 ) {
     private var buffer = ByteArray(maxOf(64, initialCapacity))
     private var size = 0
-    private val numberScratch = ByteArray(20)
 
     internal fun toByteArray(): ByteArray = buffer.copyOf(size)
 
@@ -72,28 +73,15 @@ internal class JsonStreamWriter internal constructor(
     }
 
     internal fun long(value: Long) {
-        if (value == 0L) {
-            byte(0x30)
-            return
-        }
-        if (value == Long.MIN_VALUE) {
-            raw("-9223372036854775808")
-            return
-        }
-        var n = value
-        if (n < 0L) {
-            byte(0x2D)
-            n = -n
-        }
-        var idx = 20
-        while (n > 0L) {
-            numberScratch[--idx] = (0x30 + (n % 10L).toInt()).toByte()
-            n /= 10L
-        }
-        val count = 20 - idx
-        ensureCapacity(count)
-        System.arraycopy(numberScratch, idx, buffer, size, count)
-        size += count
+        if (value < 0L) byte('-'.code)
+        val start = size
+        var remaining = value
+        do {
+            // Only the remainder needs a magnitude, so Long.MIN_VALUE is safe.
+            byte('0'.code + abs((remaining % 10).toInt()))
+            remaining /= 10
+        } while (remaining != 0L)
+        buffer.reverse(start, size)
     }
 
     internal fun double(value: Double) {
@@ -180,38 +168,30 @@ internal class JsonStreamWriter internal constructor(
 
     internal fun jsonObject(entries: Map<String, JsonValue>) = jsonValue(JsonObject(entries))
 
-    // Iterative traversal avoids exhausting the call stack on deeply nested UI trees.
+    // The generated children prefix already includes the opening bracket of each nested list.
     internal fun <Node> writeForest(
         nodes: List<Node>,
         children: (Node) -> List<Node>?,
         childrenPrefix: String,
         writeHeader: (Node, JsonStreamWriter) -> Unit,
     ) {
-        val stack = ArrayList<Pair<List<Node>, Int>>(32)
-        stack.add(nodes to 0)
         byte(0x5B)
-        while (stack.isNotEmpty()) {
-            checkCancelled?.invoke()
-            val topIdx = stack.lastIndex
-            val (siblings, index) = stack[topIdx]
-            if (index >= siblings.size) {
-                stack.removeAt(topIdx)
-                byte(0x5D)
-                if (stack.isNotEmpty()) byte(0x7D)
-                continue
-            }
-            if (index > 0) byte(0x2C)
-            stack[topIdx] = siblings to (index + 1)
-            val node = siblings[index]
-            writeHeader(node, this)
-            val nested = children(node)
-            if (nested != null) {
-                raw(childrenPrefix)
-                stack.add(nested to 0)
-            } else {
+        DeepRecursiveFunction<List<Node>, Unit> { siblings ->
+            for (index in siblings.indices) {
+                checkCancelled?.invoke()
+                if (index > 0) byte(0x2C)
+                val node = siblings[index]
+                writeHeader(node, this@JsonStreamWriter)
+                val nested = children(node)
+                if (nested != null) {
+                    raw(childrenPrefix)
+                    callRecursive(nested)
+                }
                 byte(0x7D)
             }
-        }
+            checkCancelled?.invoke()
+            byte(0x5D)
+        }(nodes)
     }
 
     private fun ensureCapacity(extra: Int) {
