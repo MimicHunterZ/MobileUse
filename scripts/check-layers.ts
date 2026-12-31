@@ -75,6 +75,34 @@ function checkInputTransport(file: string, target: string, where: string): strin
 }
 
 function checkInternalImport(file: string, target: string, where: string): string[] {
+  if (file === "packages/cli/src/call-daemon.ts") {
+    return [
+      `${where}: generic daemon calls cannot import ${target}. Bind command clients in daemon-client.ts.`,
+    ];
+  }
+  const discovery = "packages/mobileuse-daemon/src/discovery/";
+  if (file === `${discovery}simulator-processes.ts`) {
+    return [
+      `${where}: keep simulator process parsing independent of ${target}. Pass the listing as text.`,
+    ];
+  }
+  if (file === `${discovery}device-directory.ts` && !target.startsWith(discovery)) {
+    return [
+      `${where}: device discovery cannot import ${target}. Notify consumers when devices change.`,
+    ];
+  }
+  const logs = "packages/mobileuse-daemon/src/logs/";
+  if (
+    file.startsWith(logs) &&
+    !target.startsWith(logs) &&
+    !/^packages\/mobileuse-daemon\/src\/(?:lock-manager|request|discovery\/(?:device|device-directory|simulator-processes))(?:\.[jt]s)?$/.test(
+      target,
+    )
+  ) {
+    return [
+      `${where}: device logs cannot import ${target}. Use the shared lock, device directory and pure process parser.`,
+    ];
+  }
   const tree = "packages/mobileuse-daemon/src/tree/";
   if (file.startsWith(tree) && !target.startsWith(tree)) {
     return [

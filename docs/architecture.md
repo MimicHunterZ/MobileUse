@@ -33,14 +33,21 @@ flowchart TB
 | 如何选择当前输入框和触发搜索 | [编辑操作](architecture/ui-input.md#编辑操作) | [type](../.agents/skills/mobileuse/references/type.md) · [fill](../.agents/skills/mobileuse/references/fill.md) · [key action](../.agents/skills/mobileuse/references/key.md#触发编辑器动作) |
 | 如何复核源码位置、绑定对象和选择运行时 | [源码定位与代码求值](architecture/runtime.md) | [locate](../.agents/skills/mobileuse/references/locate.md) · [eval](../.agents/skills/mobileuse/references/eval.md) |
 
+### 工具与公共调用
+
+[CLI 连接](../packages/cli/src/daemon-client.ts)在握手时为每条连接安装一次反向请求分发。[普通调用](../packages/cli/src/call-daemon.ts)按方法校验响应。[日志客户端](../packages/cli/src/commands/logs/client.ts)在发出请求后立即用原请求 ID 登记消费者、截止时间和尚未拼接完成的日志正文，最终响应或错误到达时只移除对应订阅。每次反向投递用自己的 RPC ID 确认。CLI 写完 JSONL 或等脚本回调结束才确认完整记录。等待确认时，同一设备队列仍能执行输入。
+
+[守护进程](../packages/mobileuse-daemon/src/server.ts)校验参数，按方法表把参数和[请求上下文](../packages/mobileuse-daemon/src/request.ts)交给对应工具。[日志入口](../packages/mobileuse-daemon/src/logs/handler.ts)从设备锁取得设备 ID，查询设备表后绑定回传函数。[查询](../packages/mobileuse-daemon/src/logs/query.ts)负责平台选择、筛选与取消，[传输](../packages/mobileuse-daemon/src/logs/delivery.ts)负责分帧和确认。应用标识和 PID 用于日志筛选，启动目标由单个应用标识指定。两条路径都无需 SDK 会话。
+
 ## 2. 状态归属
 
 | 作用域 | 维护者 | 生命周期 |
 |---|---|---|
 | 一次 CLI 调用 | [CLI 客户端](../packages/cli/src/daemon-client.ts) 与 [RPC 连接](../packages/rpc/src/connection.ts) | 每次 RPC 请求使用独立 UUID。超时后取消等待，迟到响应不会匹配下一次请求 |
+| 守护进程中的设备列表 | [DeviceDirectory](../packages/mobileuse-daemon/src/discovery/device-directory.ts) | 保存已发布的设备列表，供设备管理、日志和输入共用 |
 | 一台设备 | [LockManager](../packages/mobileuse-daemon/src/lock-manager.ts) | 锁决定命令能否开始，设备队列串行执行。换锁后队列继续存在 |
-| 一台设备上的一个应用 | [Registry](../packages/mobileuse-daemon/src/session/registry.ts) 与 [SnapshotStore](../packages/mobileuse-daemon/src/snapshot/snapshot-store.ts) | 同一应用的多个进程共享对外编号进度和快照目录。`mobileuse-daemon` 重启后重置内存计数，旧文件仍可离线查看 |
-| 一个应用进程的一次 SDK 连接 | [AppLink](../packages/mobileuse-daemon/src/session/app-link.ts)、SDK 注册表和 `mobileuse-daemon` | 会话持有能力声明、引用映射、对象句柄和差异基线。断连时释放，重连后重新建立 |
+| 一台设备上的一个应用 | [SnapshotStores](../packages/mobileuse-daemon/src/snapshot/snapshot-stores.ts) 与 [SnapshotStore](../packages/mobileuse-daemon/src/snapshot/snapshot-store.ts) | 同一应用的多个进程共享对外编号进度和快照目录。`mobileuse-daemon` 重启后重置内存计数，旧文件仍可离线查看 |
+| 一个应用进程的一次 SDK 连接 | [AppLink](../packages/mobileuse-daemon/src/session/app-link.ts) 与 [Registry](../packages/mobileuse-daemon/src/session/registry.ts) | 注册握手通过的连接，维护能力声明与前台状态。快照模块按连接隔离引用和差异基线，求值模块按连接记录句柄归属。断连后旧绑定失效 |
 | 一次采集 | [SDK 采集内核](architecture/ui-snapshot.md#2-采集内核) | 原生窗口与框架子树在应用内合并。不同框架可能在不同帧采样，合并完成后冻结记录 |
 
 ### 协议与扩展边界
@@ -59,6 +66,10 @@ CLI 和应用分别与 `mobileuse-daemon` 建立连接。两条链路共用 [RPC
 |---|---|---|
 | Android | [AdbBackend](../packages/mobileuse-daemon/src/discovery/adb-backend.ts) 按 `adb track-devices -l` 的完整列表更新。缺少有效 `transport_id` 的记录不登记，也不沿用旧连接 | 按需从 `/proc/net/unix` 找到 `localabstract:mobileuse_<pid>`，转发至本地 Unix 套接字。`mobileuse-daemon` 核对平台和 PID，SDK 只接受 shell 或 root 对端 |
 | iOS 模拟器 | [SimctlBackend](../packages/mobileuse-daemon/src/discovery/simctl-backend.ts) 按 UDID 登记已启动的模拟器 | [SimulatorServer](../sdk/ios/Sources/MobileUseTransport/SimulatorServer.swift) 监听本机回环端口。同机模拟器共享地址，`AppLink` 按端点去重，再按握手中的 UDID、应用标识和 PID 与模拟器进程列表核对 |
+
+[守护进程](../packages/mobileuse-daemon/src/server.ts)分别管理 [DeviceDiscovery](../packages/mobileuse-daemon/src/discovery/device-directory.ts) 和 `AppLink`。`DeviceDiscovery` 监听 Android 设备，共享模拟器刷新任务，将两端结果合并后发布到 `DeviceDirectory`。停止 `AppLink` 只取消会话侧的等待，其他调用仍可取得刷新结果。单独用设备后端创建 `AppLink` 时，它负责启停自己创建的 `DeviceDiscovery`，复用 `Registry` 时也会重新建立监听和刷新任务。
+
+设备表发布后，`Registry` 注销已消失的模拟器上的应用，关闭对应连接并清理其快照绑定。刷新设备列表本身不扫描应用。
 
 指定已登记的模拟器查询应用时，`AppLink` 复用设备记录，仍扫描共享端口并验证新连接。目标没有应用连接、发现新模拟器或查询全部设备时，重新执行 `simctl list`。
 
