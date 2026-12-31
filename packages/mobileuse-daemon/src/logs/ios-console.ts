@@ -5,7 +5,7 @@ import { Readable } from "node:stream";
 import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
-import { parseRunningApps } from "../discovery/simctl-backend.ts";
+import { parseRunningApps } from "../discovery/simulator-processes.ts";
 import { lineBatches, output } from "./platform.ts";
 import type { LogQuery } from "./query.ts";
 

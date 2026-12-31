@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 import { SimulatorInput } from "../input/simulator-input.ts";
 import type { IosDevice } from "./device.ts";
 import { SharedTasks } from "./shared-task.ts";
+import { parseRunningApps, type RunningApps } from "./simulator-processes.ts";
 
 const execFileAsync = promisify(execFile);
 const XCRUN_TOOL_UNAVAILABLE = 72;
@@ -57,17 +58,6 @@ export function parseSimulators(json: string): IosDevice[] {
     }
   }
   return result;
-}
-
-type RunningApps = ReadonlyMap<number, string>;
-
-export function parseRunningApps(listing: string): RunningApps {
-  const apps = new Map<number, string>();
-  for (const line of listing.split(/\r?\n/)) {
-    const match = /^\s*(\d+)\s+\S+\s+UIKitApplication:([^\s[]+)\[/.exec(line);
-    if (match?.[2]) apps.set(Number(match[1]), match[2]);
-  }
-  return apps;
 }
 
 export class SimctlBackend {

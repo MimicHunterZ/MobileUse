@@ -1,29 +1,14 @@
 import {
-  checkSchema,
-  LOGS_DELIVER,
-  type LogDelivery,
   type LogDeliveryResult,
-  LogDeliveryResultSchema,
   LogLevels,
   type LogPayload,
   type LogRecord,
   type LogsParams,
-  MAX_FRAME_BYTES,
 } from "@mimichunterz/mobileuse-protocol";
-import {
-  FrameTooLargeError,
-  MAX_RPC_TIMEOUT_MS,
-  type RpcConnection,
-  RpcProtocolError,
-} from "@mimichunterz/mobileuse-rpc";
+import { MAX_RPC_TIMEOUT_MS, RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { DiscoveredDevice } from "../discovery/device.ts";
 import { androidLogs } from "./android.ts";
 import { iosLogs } from "./ios.ts";
-
-export interface LogPeer {
-  connection: RpcConnection;
-  requestId: string;
-}
 
 export interface LogQuery {
   signal: AbortSignal;
@@ -55,45 +40,12 @@ function matchesWithoutApp(p: LogsParams, row: LogRecord, since: number | undefi
   );
 }
 
-export async function sendLogPacket(
-  peer: LogPeer,
-  payload: LogDelivery["payload"],
-  signal: AbortSignal,
-): Promise<LogDeliveryResult> {
-  signal.throwIfAborted();
-  let request: ReturnType<RpcConnection["startRequest"]>;
-  try {
-    request = peer.connection.startRequest(
-      LOGS_DELIVER,
-      { requestId: peer.requestId, payload },
-      { signal, timeoutMs: 0 },
-    );
-  } catch (error) {
-    // RPC rejects an oversized frame before writing it. Never retry a sent request.
-    if (
-      !(error instanceof FrameTooLargeError) ||
-      !("records" in payload) ||
-      payload.records.length < 2
-    )
-      throw error;
-    const { records } = payload;
-    const mid = Math.floor(records.length / 2);
-    if (!(await sendLogPacket(peer, { records: records.slice(0, mid) }, signal))) return false;
-    return sendLogPacket(peer, { records: records.slice(mid) }, signal);
-  }
-  const ack = await request.response;
-  signal.throwIfAborted();
-  if (!checkSchema(LogDeliveryResultSchema, ack))
-    throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid log acknowledgement");
-  return ack;
-}
-
 export async function readLogs(
   device: DiscoveredDevice,
   params: LogsParams,
   request: AbortSignal,
   unlocked: AbortSignal,
-  peer: LogPeer,
+  deliver: (payload: LogPayload, signal: AbortSignal) => Promise<LogDeliveryResult>,
 ) {
   if (params.launch && (!params.follow || params.app?.length !== 1))
     throw new RpcProtocolError("INVALID_ARGS", "--launch requires --follow and a single app");
@@ -109,24 +61,10 @@ export async function readLogs(
   const timer = setTimeout(() => end.abort(timeout), remaining);
   const done = new Error("Log consumer finished");
   let pending = Promise.resolve();
-  async function packet(payload: LogDelivery["payload"]) {
-    if (!(await sendLogPacket(peer, payload, signal))) end.abort(done);
-    signal.throwIfAborted();
-  }
-  function deliver(payload: LogPayload) {
-    // A single console line can exceed a frame. Allow six bytes per escaped code unit plus metadata.
-    const block = Math.floor(MAX_FRAME_BYTES / 8);
+  function publish(payload: LogPayload) {
     pending = pending.then(async () => {
-      if ("ready" in payload || payload.records.every((row) => row.message.length <= block))
-        return packet(payload);
-      for (const record of payload.records) {
-        let message = record.message;
-        while (message.length > block) {
-          await packet({ messagePart: message.slice(0, block) });
-          message = message.slice(block);
-        }
-        await packet({ records: [{ ...record, message }] });
-      }
+      if (!(await deliver(payload, signal))) end.abort(done);
+      signal.throwIfAborted();
     });
     return pending;
   }
@@ -139,14 +77,14 @@ export async function readLogs(
       if (Date.now() >= params.deadlineMs) throw timeout;
     },
     abort: (error) => end.abort(error),
-    ready: () => deliver({ ready: true }),
+    ready: () => publish({ ready: true }),
     matchesWithoutApp: (row, since) => matchesWithoutApp(params, row, since),
     async send(batch, since) {
       signal.throwIfAborted();
       const records = batch.filter(
         (row) => includes(params.app, row.app) && matchesWithoutApp(params, row, since),
       );
-      if (records.length) await deliver({ records });
+      if (records.length) await publish({ records });
     },
   };
   try {

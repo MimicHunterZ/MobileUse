@@ -37,8 +37,9 @@ import { bindDeviceInput } from "./input/input-dispatch.ts";
 import { InputRouter } from "./input/input-router.ts";
 import { LiveResolver } from "./input/live-resolver.ts";
 import { LockManager } from "./lock-manager.ts";
-import { type LogPeer, readLogs } from "./logs/query.ts";
+import { handleLogs } from "./logs/handler.ts";
 import { ensureMobileUseHome, type MobileUsePaths, resolveMobileUsePaths } from "./paths.ts";
+import type { RequestContext } from "./request.ts";
 import { AppLink } from "./session/app-link.ts";
 import { Registry, rejectIncompatibleApps } from "./session/registry.ts";
 import { SnapshotQuery } from "./snapshot/snapshot-query.ts";
@@ -50,10 +51,7 @@ const FRONTEND_IDLE_TTL_MS = 120_000;
 type DaemonHandlers = {
   [M in DaemonMethodName]: (
     params: DaemonParams<M>,
-    timeoutMs: number,
-    signal: AbortSignal,
-    reply: RpcReplyOptions,
-    peer: LogPeer,
+    context: RequestContext,
   ) => Promise<DaemonResult<M>>;
 };
 
@@ -234,13 +232,13 @@ export class MobileUseDaemonServer {
             : undefined,
       );
     }
-    return this.handlers[method](
-      checked.value,
-      req.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS,
+    return this.handlers[method](checked.value, {
+      requestId: req.id,
+      timeoutMs: req.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS,
       signal,
       reply,
-      { connection, requestId: req.id },
-    );
+      connection,
+    });
   }
 
   private async track<T>(task: Promise<T>) {
@@ -264,7 +262,7 @@ export class MobileUseDaemonServer {
       return { protocol: PROTOCOL_VERSION, daemonVersion: MOBILEUSE_DAEMON_VERSION };
     },
 
-    [DaemonMethod.DAEMON_STATUS]: async (_params, _timeoutMs, signal) => {
+    [DaemonMethod.DAEMON_STATUS]: async (_params, { signal }) => {
       await this.discovery.refreshDevices(undefined, signal);
       return {
         running: true,
@@ -288,7 +286,7 @@ export class MobileUseDaemonServer {
       return { stopping: true };
     },
 
-    [DaemonMethod.DEVICES_LIST]: async (_params, _timeoutMs, signal) => {
+    [DaemonMethod.DEVICES_LIST]: async (_params, { signal }) => {
       await this.discovery.refreshDevices(undefined, signal);
       const devices = this.devices.listDevices().map((d) => ({
         id: d.id,
@@ -301,14 +299,14 @@ export class MobileUseDaemonServer {
       return { devices };
     },
 
-    [DaemonMethod.APPS_LIST]: async (params, _timeoutMs, signal) => {
+    [DaemonMethod.APPS_LIST]: async (params, { signal }) => {
       const protocolMismatches = await this.appLink.scanApps(params.device, signal);
       const apps = this.registry.listApps(params.device);
       if (!apps.length) rejectIncompatibleApps(protocolMismatches);
       return protocolMismatches.length ? { apps, protocolMismatches } : { apps };
     },
 
-    [DaemonMethod.LOCK_ACQUIRE]: async (params, _timeoutMs, signal) => {
+    [DaemonMethod.LOCK_ACQUIRE]: async (params, { signal }) => {
       await this.discovery.refreshDevices(params.device, signal);
       signal.throwIfAborted();
       const dev = this.devices.resolveSingleDevice(params.device);
@@ -319,7 +317,7 @@ export class MobileUseDaemonServer {
       });
     },
 
-    [DaemonMethod.LOCK_RELEASE]: async (params, _timeoutMs, signal) => {
+    [DaemonMethod.LOCK_RELEASE]: async (params, { signal }) => {
       const force = params.force === true;
       let deviceId = params.device;
       if (force && !deviceId) {
@@ -338,15 +336,13 @@ export class MobileUseDaemonServer {
       return { locks: this.locks.list() };
     },
 
-    [DaemonMethod.LOGS]: async (params, _timeout, signal, _reply, peer) => {
-      const { deviceId, unlocked } = this.locks.authorize(params.lock, params.device);
-      const device = this.devices.resolveSingleDevice(deviceId);
-      return this.track(readLogs(device, params, signal, unlocked, peer));
-    },
+    [DaemonMethod.LOGS]: (params, context) =>
+      this.track(handleLogs(this.locks, this.devices, params, context)),
+
     [DaemonMethod.TREE_GET]: (params, timeoutMs, signal, reply) =>
       this.snapshotQuery.tree(params, timeoutMs, signal, reply),
 
-    [DaemonMethod.INPUT]: async (params, timeoutMs, signal, reply) => {
+    [DaemonMethod.INPUT]: async (params, { timeoutMs, signal, reply }) => {
       try {
         return await this.input(params, timeoutMs, signal, reply);
       } catch (error) {
@@ -367,7 +363,7 @@ export class MobileUseDaemonServer {
       }
     },
 
-    [DaemonMethod.EVAL]: async (params, timeoutMs, signal) => {
+    [DaemonMethod.EVAL]: async (params, { timeoutMs, signal }) => {
       const evaluation = executeEval(
         this.locks,
         this.registry,
