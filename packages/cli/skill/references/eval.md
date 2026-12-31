@@ -33,43 +33,49 @@ mobileuse eval --runtime native -- '-1 - 2'
 mobileuse eval @12 '(self as android.widget.TextView).text.toString()'
 ```
 
-高版本标准库 API 编译失败时改用基线支持的写法。设备缺少平台 API 时可能已执行部分代码，先检查副作用再选替代实现。业务类或第三方类型需通过反射访问。以下 `query.kt` 以示例应用的 `CaseScenarioActivity` 为例，按实际应用替换类名、方法和参数。
+高版本标准库 API 编译失败时改用基线支持的写法。设备缺少平台 API 时可能已执行部分代码，先检查副作用再选替代实现。访问业务类或 AndroidX 类型需通过反射，片段内置了以下函数风格辅助方法（位于 `EvalScope` 接收者上，与用户 `import` 别名隔离）：
+
+| 函数                                                                       | 用途与关键行为                                                                                                                                                                       |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `clazz(name)`                                                              | 通过 `app.classLoader` 加载应用或 AndroidX 类                                                                                                                                        |
+| `prop(target, path)`                                                       | 按 `.` 分段读取属性（如 `"viewModel.uiState.value.items"`），优先零参 getter（含 `isXxx` 与 Kotlin `internal` 成员），再回退父类/私有字段；中间段为 `null` 时报错指明前缀            |
+| `setProp(target, path, value)`                                             | 按 `.` 定位宿主对象后写入末段属性，优先匹配单参 setter，无同名 setter 时回退字段写入；存在同名 setter 但参数类型不匹配时报错列出候选签名，不静默绕过                                 |
+| `call(target, name, *args)`<br>`call(target, method, *args)`               | 调用实例方法（含父类、接口与非公开成员），自动处理基本类型装箱并解包 `InvocationTargetException`；可在普通局部函数内调用。参数不匹配或重载歧义时列出候选签名，可用显式 `Method` 消歧 |
+| `callStatic(className \| type, name, *args)`                               | 仅匹配并调用静态方法                                                                                                                                                                 |
+| `callSuspend(target, name, *args)`<br>`callSuspend(target, method, *args)` | 挂起调用 Kotlin `suspend` 方法（自动匹配末尾 `Continuation` 参数，调用时只传业务参数）；静态/顶层方法 `target` 传 `null`                                                             |
+| `inspect(target, depth = 1)`                                               | 返回类名与非静态声明字段摘要（停在 `Object` 与常见大型 Android 框架基类前），**不调用**任意业务对象的 `toString()`                                                                   |
+| `methods(target, filter = "")`                                             | 列出对象或类上的去重方法签名，按关键字过滤，便于核对重载参数                                                                                                                         |
+| `onMain { ... }` / `onWorker { ... }`                                      | 挂起切换至主线程或短生命周期后台线程执行同步块并原样回传结果或异常；已在目标线程时直接执行                                                                                           |
+
+以下 `query.kt` 以示例应用的 `CaseScenarioActivity` 为例，按实际应用替换类名、方法和参数。
 
 ```kotlin
-import android.content.Context
 import android.content.Intent
 
-val type = app.classLoader.loadClass("io.github.mimichunterz.mobileuse.demo.debug.CaseScenarioActivity")
-val companion = type.getField("Companion").get(null)!!
-val method = companion.javaClass.getMethod("intent", Context::class.java, String::class.java)
+val companion = clazz("io.github.mimichunterz.mobileuse.demo.debug.CaseScenarioActivity").getField("Companion").get(null)!!
 val ids = listOf("state/counter", "scroll/lazy", "scroll/list")
 ids.filter { it.startsWith("scroll/") }.associateWith { id ->
-    (method.invoke(companion, app, id) as Intent).getStringExtra("scene")
+    (call(companion, "intent", app, id) as Intent).getStringExtra("scene")
 }
 ```
 
-执行 `mobileuse eval --file query.kt`，核对 `data.value` 中的两个滚动场景。若已有带 `label` 字段的业务对象句柄，可直接读取该字段。
+执行 `mobileuse eval --file query.kt`，核对 `data.value` 中的两个滚动场景。若已有带 `label` 字段的业务对象句柄，可直接用 `prop` 读取或用 `inspect` 探查字段：
 
 ```sh
-mobileuse eval "$handle" 'val tag = requireNotNull(self)
-tag.javaClass.getDeclaredField("label").apply { isAccessible = true }.get(tag)'
+mobileuse eval "$handle" 'prop(requireNotNull(self), "label")'
+mobileuse eval "$handle" 'inspect(self)'
 ```
 
-片段支持 `suspend` 调用。对宿主的无参公开挂起方法，使用 `callSuspend(receiver, "methodName")`。有参数或重载时传入反射取得的 `Method`。查找方法时在参数类型末尾写上 `Continuation`，调用时只传业务参数。静态方法的接收者传 `null`。
+片段支持 `suspend` 调用。例如在 Android Demo 的 `structure/native` 场景中，用 `mobileuse tree --full --format json` 取得 `CaseScenarioActivity` 的页面引用，先用 `callSuspend` 读取用户名，再按方法名传参改名，最后用 `mobileuse find --id input_user` 核对界面。
 
-例如在 Android Demo 的 `structure/native` 场景中，用 `mobileuse tree --full --format json` 取得 `CaseScenarioActivity` 的页面引用。先用 `mobileuse eval @12 'callSuspend(requireNotNull(self), "userName")'` 读取用户名。若要验证改名，将以下片段保存为 `rename.kt`，执行 `mobileuse eval @12 --file rename.kt`，再用 `mobileuse find --id input_user` 核对界面。
-
-```kotlin
-import kotlin.coroutines.Continuation
-
-val page = requireNotNull(self)
-val rename = page.javaClass.getMethod(
-    "renameUser", String::class.java, Long::class.javaPrimitiveType, Continuation::class.java
-)
-callSuspend(page, rename, "bob", 200L)
+```sh
+mobileuse eval @12 'callSuspend(requireNotNull(self), "userName")'
+mobileuse eval @12 'callSuspend(requireNotNull(self), "renameUser", "bob", 200L)'
 ```
 
-单次回调可以用标准库的 `suspendCoroutine` 等待。直接返回 Java `Future` 或 Kotlin `Deferred` 会得到对象句柄。避免在主线程调用阻塞式 `get()`。
+当同名重载存在歧义（例如传入 `null` 或同实现多接口）时，先用 `methods(target, "methodName")` 核对签名，再取具体 `java.lang.reflect.Method`（挂起方法参数末尾加 `Continuation::class.java`）传给 `call` 或 `callSuspend` 消歧。
+
+单次片段内需要同时访问主线程 UI 与阻塞式后台接口（如 Room 数据库）时，可用 `onMain` 与 `onWorker` 切换线程，无需拆成两次 `eval`。单次回调仍可用标准库的 `suspendCoroutine` 等待。直接返回 Java `Future` 或 Kotlin `Deferred` 会得到对象句柄。避免在主线程调用阻塞式 `get()`。
 
 ### iOS 模拟器原生
 

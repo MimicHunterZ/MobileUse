@@ -1,8 +1,15 @@
 import { EventEmitter } from "node:events";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
-import { expect, it, vi } from "vitest";
-import { compileKotlin } from "./kotlin.ts";
+import { describe, expect, it, vi } from "vitest";
+import {
+  compileKotlin,
+  hasNonPlatformClasspathError,
+  mapSnippetLine,
+  rewriteCompileDiagnostics,
+  rewriteEvalFailure,
+  wrapSnippet,
+} from "./kotlin.ts";
 
 const spawn = vi.hoisted(() => vi.fn());
 vi.mock("node:child_process", () => ({ spawn }));
@@ -32,10 +39,11 @@ function javaExit(status: number, message = "") {
   return child;
 }
 
-it("keeps imports and aliases in the snippet file and orders the resulting DEX files", async () => {
+it("keeps imports and aliases in the snippet file, injects EvalScope helpers, and orders DEX files", async () => {
   let dir = "";
   let snippet = "";
   let helpers = "";
+  let helperPath = "";
   const imports = `/* header /* nested */ */
 import /* platform */ android.os.Looper /* alias */ as Loop
 import android.os.Build as String; import kotlin.coroutines.*
@@ -65,6 +73,7 @@ import android.os.Build as String; import kotlin.coroutines.*
       const helper = args.at(-1);
       if (!source || !helper) throw new Error("Missing compiler source");
       dir = dirname(source);
+      helperPath = helper;
       snippet = readFileSync(source, "utf8");
       helpers = readFileSync(helper, "utf8");
       return javaExit(0);
@@ -88,14 +97,31 @@ import android.os.Build as String; import kotlin.coroutines.*
       writeFileSync(join(dir, "classes.dex"), "first");
       return javaExit(0);
     });
-  const blobs = await compileKotlin(imports + body, new AbortController().signal);
+  const compiled = await compileKotlin(imports + body, new AbortController().signal);
+  expect(helperPath.endsWith("EvalHelpers.kt")).toBe(true);
   expect(snippet).toContain(
     `${imports}\nfun create(app: android.app.Application, self: kotlin.Any?)`,
   );
-  expect(snippet).toContain(`val result = kotlin.run {\n${body}`);
-  expect(helpers).toContain("suspend fun callSuspend");
+  expect(snippet).toContain("val scope = EvalScope(app, self)");
+  expect(snippet).toContain(
+    `val result: kotlin.Any? = kotlin.with<EvalScope, kotlin.Any?>(scope) {\n${body}`,
+  );
+  expect(helpers).toContain("internal class EvalScope");
+  expect(helpers).toContain("fun prop(");
+  expect(helpers).toContain("fun setProp(");
+  expect(helpers).toContain("fun call(");
+  expect(helpers).toContain("fun callStatic(");
+  expect(helpers).toContain("suspend fun callSuspend(");
+  expect(helpers).toContain("fun inspect(");
+  expect(helpers).toContain("fun methods(");
+  expect(helpers).toContain("suspend fun <T> onMain(");
+  expect(helpers).toContain("suspend fun <T> onWorker(");
   expect(helpers).not.toContain("android.os.Build");
-  expect(blobs.map((blob) => Buffer.from(blob, "base64").toString())).toEqual(["first", "second"]);
+  expect(compiled.dex.map((blob) => Buffer.from(blob, "base64").toString())).toEqual([
+    "first",
+    "second",
+  ]);
+  expect(compiled.lineMap.bodyUserStart).toBe(4);
   expect(existsSync(dir)).toBe(false);
 });
 
@@ -132,48 +158,71 @@ it("waits for compiler close after abort, removes late output, and never runs D8
 });
 
 it.each([
-  ["UnsupportedClassVersionError: unsupported bytecode", "JDK 17+"],
-  ["The operation couldn’t be completed. Unable to locate a Java Runtime.", "JDK 17+"],
-  ["WARN: Error while reading zip file: sdk/android.jar", "ANDROID_HOME"],
+  ["UnsupportedClassVersionError: unsupported bytecode", "JDK 17+", undefined],
+  ["The operation couldn’t be completed. Unable to locate a Java Runtime.", "JDK 17+", undefined],
+  ["WARN: Error while reading zip file: sdk/android.jar", "ANDROID_HOME", undefined],
   [
     "exception: java.io.FileNotFoundException: /Java Runtime/android.jar (Permission denied)",
     "ANDROID_HOME",
+    undefined,
   ],
-  ["exception: org.jetbrains.kotlin.util.FileAnalysisException", "ANDROID_HOME"],
+  ["exception: org.jetbrains.kotlin.util.FileAnalysisException", "ANDROID_HOME", undefined],
   [
     "Snippet.kt:3:29: error: unresolved reference 'Application'.\nfun create(app: android.app.Application, self: kotlin.Any?): suspend () -> kotlin.Any? {",
     "ANDROID_HOME",
+    "Snippet.kt:3:29: error: unresolved reference 'Application'.",
   ],
   [
-    "Snippet.kt:6:1: error: unresolved reference 'noSuchMethod'.\nnoSuchMethod(\"Java Runtime\")",
+    "Snippet.kt:7:1: error: unresolved reference 'noSuchMethod'.\nnoSuchMethod(\"Java Runtime\")",
     "",
-  ],
-  ["Snippet.kt:6:1: error: unresolved reference 'UnsupportedClassVersionError'.", ""],
-  ['Snippet.kt:6:1: error: unresolved reference.\nbad("Unable to locate a Java Runtime")', ""],
-  ['/tmp/Snippet.kt:6:1: error: unresolved reference.\nbad("Snippet.kt:3:17: error:")', ""],
-  [
-    '/tmp/Kotlin cache/Snippet.kt:6:1: error: unresolved reference.\nbad("see Snippet.kt:3:17: error:")',
-    "",
+    "Snippet.kt:1:1: error: unresolved reference 'noSuchMethod'.\nnoSuchMethod(\"Java Runtime\")",
   ],
   [
-    'C:\\Kotlin cache\\Snippet.kt:6:1: error: unresolved reference.\r\nbad("/tmp/Snippet.kt:3:17: error:")',
+    "Snippet.kt:7:1: error: unresolved reference 'UnsupportedClassVersionError'.",
     "",
+    "Snippet.kt:1:1: error: unresolved reference 'UnsupportedClassVersionError'.",
   ],
-  ["../Kotlin cache/Snippet.kt:6:1: error: unresolved reference.", ""],
   [
-    'Snippet.kt:6:1: error: unresolved reference.\nbad("fun create(app: android.app.Application, self: kotlin.Any?): suspend () -> kotlin.Any? {")',
+    'Snippet.kt:7:1: error: unresolved reference.\nbad("Unable to locate a Java Runtime")',
     "",
+    'Snippet.kt:1:1: error: unresolved reference.\nbad("Unable to locate a Java Runtime")',
+  ],
+  [
+    '/tmp/Snippet.kt:7:1: error: unresolved reference.\nbad("Snippet.kt:3:17: error:")',
+    "",
+    'Snippet.kt:1:1: error: unresolved reference.\nbad("Snippet.kt:3:17: error:")',
+  ],
+  [
+    '/tmp/Kotlin cache/Snippet.kt:7:1: error: unresolved reference.\nbad("see Snippet.kt:3:17: error:")',
+    "",
+    'Snippet.kt:1:1: error: unresolved reference.\nbad("see Snippet.kt:3:17: error:")',
+  ],
+  [
+    'C:\\Kotlin cache\\Snippet.kt:7:1: error: unresolved reference.\r\nbad("/tmp/Snippet.kt:3:17: error:")',
+    "",
+    'Snippet.kt:1:1: error: unresolved reference.\r\nbad("/tmp/Snippet.kt:3:17: error:")',
+  ],
+  [
+    "../Kotlin cache/Snippet.kt:7:1: error: unresolved reference.",
+    "",
+    "Snippet.kt:1:1: error: unresolved reference.",
+  ],
+  [
+    'Snippet.kt:7:1: error: unresolved reference.\nbad("fun create(app: android.app.Application, self: kotlin.Any?): suspend () -> kotlin.Any? {")',
+    "",
+    'Snippet.kt:1:1: error: unresolved reference.\nbad("fun create(app: android.app.Application, self: kotlin.Any?): suspend () -> kotlin.Any? {")',
   ],
 ])(
-  "preserves compiler diagnostics and only adds relevant remedies: %s",
-  async (message, remedy) => {
+  "rewrites user diagnostic lines without touching quoted literals and only adds relevant remedies: %s",
+  async (message, remedy, expected) => {
     spawn.mockClear().mockImplementationOnce(() => javaExit(1, message));
     const result = compileKotlin("42", new AbortController().signal);
+    const expectedText = expected ?? message;
     await expect(result).rejects.toMatchObject({
       code: "COMPILE_ERROR",
-      message: remedy ? expect.stringContaining(remedy) : message,
+      message: remedy ? expect.stringContaining(remedy) : expectedText,
     });
-    await expect(result).rejects.toThrow(message);
+    await expect(result).rejects.toThrow(expectedText);
     expect(spawn).toHaveBeenCalledTimes(1);
   },
 );
@@ -185,7 +234,45 @@ it("checks the platform on a factory error after imports even without a source e
   const result = compileKotlin("import android.os.Build\r\n42", new AbortController().signal);
   await expect(result).rejects.toMatchObject({
     code: "COMPILE_ERROR",
-    message: `Check ANDROID_HOME.\n${message}`,
+    message:
+      "Check ANDROID_HOME.\nSnippet.kt:1:8: error: unresolved import.\r\nSnippet.kt:4:17: error: unresolved reference 'android'.",
+  });
+});
+
+it("adds platform classpath hint for non-platform imports and androidx references with file labels", async () => {
+  const code = "import androidx.recyclerview.widget.RecyclerView\n\nval x = 1\nx";
+  const rawError =
+    "/tmp/mobileuse-eval-1/Snippet.kt:2:17: error: unresolved reference 'recyclerview'.\nimport androidx.recyclerview.widget.RecyclerView";
+  spawn.mockClear().mockImplementationOnce(() => javaExit(1, rawError));
+
+  const err = await compileKotlin(
+    code,
+    new AbortController().signal,
+    undefined,
+    "/dir/probe.kt",
+  ).catch((e: unknown) => e);
+  expect(err).toMatchObject({
+    code: "COMPILE_ERROR",
+    message: expect.stringContaining(
+      "Android eval compiles against android.jar and Kotlin stdlib 2.0 only; access app/AndroidX classes via clazz()/prop()/call().",
+    ),
+  });
+  expect((err as Error).message).toContain(
+    "probe.kt:1:17: error: unresolved reference 'recyclerview'.",
+  );
+});
+
+it("does not trigger platform classpath hint for ordinary unresolved symbols or quoted androidx text", async () => {
+  const code =
+    'import android.os.Build\n\nnoSuchMethod("androidx.recyclerview.widget.RecyclerView")';
+  const { lineMap } = wrapSnippet(code);
+  const rawError = `Snippet.kt:${lineMap.bodyRawStart}:1: error: unresolved reference 'noSuchMethod'.\nnoSuchMethod("androidx.recyclerview.widget.RecyclerView")`;
+  spawn.mockClear().mockImplementationOnce(() => javaExit(1, rawError));
+
+  await expect(compileKotlin(code, new AbortController().signal)).rejects.toMatchObject({
+    code: "COMPILE_ERROR",
+    message:
+      "Snippet.kt:3:1: error: unresolved reference 'noSuchMethod'.\nnoSuchMethod(\"androidx.recyclerview.widget.RecyclerView\")",
   });
 });
 
@@ -202,4 +289,79 @@ it.each([
     message: `${hint}\n${message}`,
   });
   expect(spawn).toHaveBeenCalledTimes(2);
+});
+
+describe("LineMap and diagnostic rewriting", () => {
+  it("maps lines accurately with no imports", () => {
+    const { lineMap } = wrapSnippet("val a = 1\nval b = 2");
+    expect(mapSnippetLine(1, lineMap)).toEqual({ kind: "internal", line: 1 });
+    expect(mapSnippetLine(lineMap.factoryStart, lineMap)).toEqual({
+      kind: "factory",
+      line: lineMap.factoryStart,
+    });
+    expect(mapSnippetLine(lineMap.bodyRawStart, lineMap)).toEqual({ kind: "user", line: 1 });
+    expect(mapSnippetLine(lineMap.bodyRawStart + 1, lineMap)).toEqual({ kind: "user", line: 2 });
+  });
+
+  it("maps lines accurately with multiline comments, CRLF imports, and --file basename", () => {
+    const code = [
+      "/* comment",
+      "   continued */",
+      "import android.os.Build",
+      "",
+      "val x = 1",
+      "val y = bad()",
+    ].join("\r\n");
+    const { lineMap } = wrapSnippet(code, "/workspace/scripts/debug_state.kt");
+    expect(lineMap.label).toBe("debug_state.kt");
+    // Line 3 in user source is raw line 4 (package is line 1)
+    expect(mapSnippetLine(4, lineMap)).toEqual({ kind: "user", line: 3 });
+    // Line 5 in user source ("val x = 1") is bodyRawStart
+    expect(mapSnippetLine(lineMap.bodyRawStart, lineMap)).toEqual({ kind: "user", line: 5 });
+    expect(mapSnippetLine(lineMap.bodyRawStart + 1, lineMap)).toEqual({ kind: "user", line: 6 });
+
+    const rewritten = rewriteCompileDiagnostics(
+      `/tmp/x/Snippet.kt:${lineMap.bodyRawStart + 1}:9: error: unresolved reference 'bad'.\nval y = bad("Snippet.kt:99:1: error:")`,
+      lineMap,
+    );
+    expect(rewritten).toBe(
+      `debug_state.kt:6:9: error: unresolved reference 'bad'.\nval y = bad("Snippet.kt:99:1: error:")`,
+    );
+
+    const runtimeRewritten = rewriteEvalFailure(
+      `java.lang.IllegalStateException: fail\n  at com.app.Repo.load(Repo.kt:12)\n  at Snippet.kt:${lineMap.bodyRawStart + 1}\n  at Snippet.kt:${lineMap.factoryStart + 2}\n  at Snippet.kt:1`,
+      lineMap,
+    );
+    expect(runtimeRewritten).toBe(
+      "java.lang.IllegalStateException: fail\n  at com.app.Repo.load(Repo.kt:12)\n  at debug_state.kt:6",
+    );
+  });
+
+  it("detects non-platform imports and androidx body references without false positives", () => {
+    const appImport = wrapSnippet("import com.example.Repo\n\nval r = 1").lineMap;
+    expect(
+      hasNonPlatformClasspathError(
+        "Snippet.kt:2:8: error: unresolved reference 'example'.",
+        appImport,
+      ),
+    ).toBe(true);
+
+    const androidImport = wrapSnippet("import android.os.NoSuch\n\nval r = 1").lineMap;
+    expect(
+      hasNonPlatformClasspathError(
+        "Snippet.kt:2:19: error: unresolved reference 'NoSuch'.",
+        androidImport,
+      ),
+    ).toBe(false);
+
+    const androidxBody = wrapSnippet(
+      "import android.os.Build\n\nval r = androidx.recyclerview.widget.RecyclerView::class.java",
+    ).lineMap;
+    expect(
+      hasNonPlatformClasspathError(
+        `Snippet.kt:${androidxBody.bodyRawStart}:18: error: unresolved reference 'recyclerview'.`,
+        androidxBody,
+      ),
+    ).toBe(true);
+  });
 });

@@ -24,6 +24,7 @@ import io.github.mimichunterz.mobileuse.protocol.EvalValue
 import java.io.File
 import java.lang.reflect.InvocationTargetException
 import java.nio.ByteBuffer
+import java.util.IdentityHashMap
 import java.util.UUID
 
 internal class EvalModule(
@@ -95,7 +96,11 @@ internal class EvalModule(
             checkCoroutine()
             val code = if (started) ErrorCode.EVAL_FAILED else (cause as? MobileUseException)?.code ?: ErrorCode.INTERNAL
             val execution = if (started) EvalExecution.FAILED else EvalExecution.NOT_STARTED
-            val message = if (cause is MobileUseException && !started) cause.message else cause.toString()
+            val message = when {
+                started -> formatEvalFailure(cause)
+                cause is MobileUseException -> cause.message
+                else -> cause.toString()
+            }
             throw MobileUseException(code, message, EvalErrorData(execution))
         }
     }
@@ -146,4 +151,76 @@ internal class EvalModule(
             runCatching { cacheDir(application).deleteRecursively() }
         }
     }
+}
+
+private const val MAX_EVAL_FAILURE_FRAMES = 4
+private const val SNIPPET_CLASS_NAME = "io.github.mimichunterz.mobileuse.eval.SnippetKt"
+
+internal fun formatEvalFailure(cause: Throwable): String {
+    val visited = IdentityHashMap<Throwable, Boolean>()
+    val chain = ArrayList<Throwable>()
+    var root: Throwable = cause
+    while (root is InvocationTargetException) {
+        if (visited.put(root, true) != null) break
+        chain.add(root)
+        val target = root.targetException ?: break
+        root = target
+    }
+
+    val header = root.message?.takeIf { it.isNotEmpty() }?.let { "${root.javaClass.name}: $it" }
+        ?: root.javaClass.name
+
+    val frames = ArrayList<StackTraceElement>(MAX_EVAL_FAILURE_FRAMES + 1)
+    for (frame in root.stackTrace) {
+        if (isInternalEvalFrame(frame)) continue
+        frames.add(frame)
+        if (frames.size >= MAX_EVAL_FAILURE_FRAMES) break
+    }
+
+    if (frames.none(::isSnippetFrame)) {
+        val snippetFrame = findFirstSnippetFrame(root)
+            ?: chain.firstNotNullOfOrNull(::findFirstSnippetFrame)
+        if (snippetFrame != null) {
+            frames.add(snippetFrame)
+        }
+    }
+
+    if (frames.isEmpty()) return header
+    return buildString {
+        append(header)
+        for (frame in frames) {
+            append("\n  ")
+            append(formatEvalFrame(frame))
+        }
+    }
+}
+
+private fun isInternalEvalFrame(frame: StackTraceElement): Boolean {
+    val cls = frame.className
+    return cls.startsWith("java.lang.reflect.") ||
+        cls.startsWith("jdk.internal.reflect.") ||
+        cls.startsWith("sun.reflect.") ||
+        cls == "io.github.mimichunterz.mobileuse.sdk.EvalModule" ||
+        cls.startsWith("io.github.mimichunterz.mobileuse.sdk.EvalModule$") ||
+        cls == "io.github.mimichunterz.mobileuse.sdk.EvalModuleKt" ||
+        cls == "io.github.mimichunterz.mobileuse.eval.EvalScope" ||
+        cls.startsWith("io.github.mimichunterz.mobileuse.eval.EvalScope$") ||
+        cls == "io.github.mimichunterz.mobileuse.eval.EvalHelpersKt" ||
+        cls.startsWith("io.github.mimichunterz.mobileuse.eval.EvalHelpersKt$")
+}
+
+private fun isSnippetFrame(frame: StackTraceElement): Boolean {
+    val cls = frame.className
+    return cls == SNIPPET_CLASS_NAME || cls.startsWith("$SNIPPET_CLASS_NAME$")
+}
+
+private fun findFirstSnippetFrame(throwable: Throwable): StackTraceElement? =
+    throwable.stackTrace.firstOrNull(::isSnippetFrame)
+
+private fun formatEvalFrame(frame: StackTraceElement): String {
+    val fileName = frame.fileName
+    if (isSnippetFrame(frame) && fileName != null && frame.lineNumber > 0) {
+        return "at $fileName:${frame.lineNumber}"
+    }
+    return "at $frame"
 }
