@@ -181,6 +181,7 @@ export interface TransportPlan<P extends SdkPlatform = SdkPlatform> {
   responses: ReadonlySet<string>;
   sdk: WireCodec[];
   test: WireCodec[];
+  valueTrees: Record<"sdk" | "test", ValueTreeCodec[]>;
 }
 
 export interface GenerationPlan {
@@ -193,6 +194,12 @@ export interface GenerationPlan {
   flutterEval: FlutterEvalPlan | undefined;
   hostExtensions: boolean;
   evalData: EvalDataPlan | undefined;
+}
+
+export interface ValueTreeCodec {
+  typeName: "ExtValue" | "EvalData";
+  operation: "decode" | "encode" | "write";
+  variants: [tag: string, type: string][];
 }
 
 const RPC_ENVELOPE_ROOTS = ["RpcMessage", "RpcResponse", "RpcError"] as const;
@@ -564,13 +571,51 @@ export function buildGenerationPlan(
   const flutterPayload = planFlutterPayload(context, types);
   const flutterEval = planFlutterEval(context, types, plannedByName);
 
+  const hostExtensions = types.some(
+    (def) =>
+      def.kind === "object" && def.fields.some((field) => field.type.kind === "hostExtensions"),
+  );
+  const evalData = planEvalData(plannedByName);
+
+  // Dynamic fields follow their enclosing codec, including ordinary readers
+  // or writers used by another RPC.
+  function valueTrees(codecs: readonly WireCodec[], target: "sdk" | "test"): ValueTreeCodec[] {
+    const result: ValueTreeCodec[] = [];
+    for (const { def, encode, decode } of codecs) {
+      if (def.kind !== "object") continue;
+      const variants: ValueTreeCodec["variants"] = [];
+      let typeName: ValueTreeCodec["typeName"];
+      if (hostExtensions && def.name === "RawNode") {
+        typeName = "ExtValue";
+      } else if (def.name === evalData?.ownerType) {
+        typeName = "EvalData";
+        if (evalData.handleType) variants.push(["Handle", evalData.handleType]);
+        if (evalData.summaryType) variants.push(["Summary", evalData.summaryType]);
+      } else continue;
+      if (decode) result.push({ typeName, operation: "decode", variants });
+      if (encode) result.push({ typeName, operation: "encode", variants });
+      if (target === "sdk" && def.stream) result.push({ typeName, operation: "write", variants });
+    }
+    return result;
+  }
+
   function transport<P extends SdkPlatform>(platform: P): TransportPlan<P> {
     const modules = planPlatformRpcModules(context.byName, sdkModules, platform);
     const services = collectPlatformServices(modules);
     const responses = new Set<string>();
+    function finish(sdk: WireCodec[], test: WireCodec[]): TransportPlan<P> {
+      return {
+        modules,
+        services,
+        responses,
+        sdk,
+        test,
+        valueTrees: { sdk: valueTrees(sdk, "sdk"), test: valueTrees(test, "test") },
+      };
+    }
     if (!sdkModules.length) {
       const sdk = types.map((def) => ({ def, encode: true, decode: true }));
-      return { modules, services, responses, sdk, test: [] };
+      return finish(sdk, []);
     }
 
     // Envelopes travel both ways. A payload may be shared between requests and replies.
@@ -606,13 +651,9 @@ export function buildGenerationPlan(
       const peerEncode = !encode && peerEncoders.has(def.name);
       if (peerEncode || !decode) test.push({ def, encode: peerEncode, decode: !decode });
     }
-    return { modules, services, responses, sdk, test };
+    return finish(sdk, test);
   }
 
-  const hostExtensions = types.some(
-    (def) =>
-      def.kind === "object" && def.fields.some((field) => field.type.kind === "hostExtensions"),
-  );
   return {
     transport: { android: transport("android"), ios: transport("ios") },
     streamable: context.streamable,
@@ -621,7 +662,7 @@ export function buildGenerationPlan(
     flutterPayload,
     flutterEval,
     hostExtensions,
-    evalData: planEvalData(plannedByName),
+    evalData,
     types,
   };
 }

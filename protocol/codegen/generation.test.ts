@@ -563,6 +563,49 @@ describe("schema-driven RPC module planning and dispatcher emission", () => {
     }
   });
 
+  it("gives dynamic fields only the directions used by their owning payload", () => {
+    const ir = buildIR(PROTOCOL_SCHEMAS);
+    const roots = ["UiGetTreeResult", "EvalValue"];
+    const plan = buildGenerationPlan(ir, roots, SDK_MODULES);
+    for (const sdk of [emitKotlinTransport(plan, constants), emitSwiftTransport(plan, constants)]) {
+      expect(sdk).toContain("writeHostExtensions(");
+      expect(sdk).toContain("writeExtValue(");
+      expect(sdk).toContain("writeEvalData(");
+      expect(sdk).toContain("encodeEvalData(");
+      expect(sdk).not.toContain("decodeEvalData(");
+      for (const name of ["ExtValue", "HostExtensions"]) {
+        expect(sdk).not.toContain(`encode${name}(`);
+        expect(sdk).not.toContain(`decode${name}(`);
+      }
+    }
+    for (const peer of [emitKotlinTestPeer(plan), emitSwiftTestPeer(plan)]) {
+      expect(peer).toContain("decodeEvalData(");
+      expect(peer).not.toContain("encodeEvalData(");
+      expect(peer).toContain("decodeExtValue(");
+      expect(peer).toContain("encodeExtValue(");
+      expect(peer).not.toContain("writeExtValue(");
+    }
+
+    // An ordinary request and response that use the same fields need both directions in the SDK.
+    const ui = SDK_MODULES.find((mod) => mod.key === "UI");
+    const tree = ui?.methods.find((method) => method.streaming);
+    expect.assert(ui && tree);
+    const copy = { ...tree, key: "COPY", name: "copy", params: tree.result, streaming: false };
+    const shared = buildGenerationPlan(ir, roots, [{ ...ui, methods: [...ui.methods, copy] }]);
+    for (const sdk of [
+      emitKotlinTransport(shared, constants),
+      emitSwiftTransport(shared, constants),
+    ]) {
+      expect(sdk).toContain("decodeExtValue(");
+      expect(sdk).toContain("encodeExtValue(");
+      expect(sdk).toContain("writeExtValue(");
+    }
+    for (const peer of [emitKotlinTestPeer(shared), emitSwiftTestPeer(shared)]) {
+      expect(peer).not.toContain("decodeExtValue(");
+      expect(peer).not.toContain("encodeExtValue(");
+    }
+  });
+
   it("limits transport codecs to each platform and follows new RPC dependencies", () => {
     const ir = buildIR(PROTOCOL_SCHEMAS);
     const plan = buildGenerationPlan(ir, [], SDK_MODULES);

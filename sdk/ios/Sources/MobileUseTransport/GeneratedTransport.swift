@@ -221,114 +221,6 @@ internal enum GeneratedWireCodec {
         return try decode(raw)
     }
 
-    internal static func decodeExtValue(_ root: JsonValue) throws -> ExtValue {
-        try JsonTree.map(root) { current in
-            switch current {
-            case .null:
-                return .scalar(.null)
-            case .bool(let value):
-                return .scalar(.bool(value))
-            case .int(let value):
-                return .scalar(.int(value))
-            case .double(let value):
-                guard value.isFinite else {
-                    throw ProtocolDecodeError("Non-finite ExtValue.double")
-                }
-                return .scalar(.double(value))
-            case .string(let value):
-                return .scalar(.string(value))
-            case .array(let items):
-                return .children(items) { .array(Array($0)) }
-            case .object(let fields):
-                return .object(fields, as: ExtValue.object)
-            }
-        }
-    }
-
-    internal static func encodeExtValue(_ root: ExtValue) -> JsonValue {
-        JsonTree.map(root) { current in
-            switch current {
-            case .null:
-                return .scalar(.null)
-            case .bool(let value):
-                return .scalar(.bool(value))
-            case .int(let value):
-                return .scalar(.int(value))
-            case .double(let value):
-                return .scalar(.double(value))
-            case .string(let value):
-                return .scalar(.string(value))
-            case .array(let items):
-                return .children(items) { .array(Array($0)) }
-            case .object(let fields):
-                return .object(fields, as: JsonValue.object)
-            }
-        }
-    }
-
-    internal static func writeExtValue(_ root: ExtValue, to writer: inout JsonStreamWriter) throws {
-        try writer.writeTree(root) { current, writer in
-            switch current {
-            case .null:
-                writer.raw("null")
-            case .bool(let value):
-                writer.bool(value)
-            case .int(let value):
-                writer.int64(value)
-            case .double(let value):
-                try writer.double(value)
-            case .string(let value):
-                writer.string(value)
-            case .array(let items):
-                return .array(items)
-            case .object(let fields):
-                return .object(fields)
-            }
-            return nil
-        }
-    }
-
-    internal static func decodeHostExtensions(_ value: JsonValue) throws -> HostExtensions {
-        let obj = try asObject(value, "HostExtensions")
-        let builder = HostExtensions.Builder()
-        for (key, entry) in obj {
-            builder.put(key, try decodeExtValue(entry))
-        }
-        return builder.build()
-    }
-
-    internal static func encodeHostExtensions(_ value: HostExtensions) -> JsonValue {
-        .object(value.entries.mapValues(encodeExtValue))
-    }
-
-    internal static func writeHostExtensions(_ value: HostExtensions, to writer: inout JsonStreamWriter) throws {
-        try writeExtValue(.object(value.entries), to: &writer)
-    }
-
-    internal static func decodeEvalData(_ root: JsonValue) throws -> EvalData {
-        try JsonTree.map(root) { current in
-            switch current {
-            case .null:
-                return .scalar(.null)
-            case .bool(let value):
-                return .scalar(.bool(value))
-            case .int(let value):
-                return .scalar(.int(value))
-            case .double(let value):
-                guard value.isFinite else {
-                    throw ProtocolDecodeError("Non-finite EvalData.double")
-                }
-                return .scalar(.double(value))
-            case .string(let value):
-                return .scalar(.string(value))
-            case .array(let items):
-                return .children(items) { .array(Array($0)) }
-            case .object(let fields):
-                return .object(fields, as: EvalData.object)
-            }
-        }
-    }
-
     internal static func encodeEvalData(_ root: EvalData) -> JsonValue {
         JsonTree.map(root) { current in
             switch current {
@@ -378,6 +270,32 @@ internal enum GeneratedWireCodec {
             }
             return nil
         }
+    }
+
+    internal static func writeExtValue(_ root: ExtValue, to writer: inout JsonStreamWriter) throws {
+        try writer.writeTree(root) { current, writer in
+            switch current {
+            case .null:
+                writer.raw("null")
+            case .bool(let value):
+                writer.bool(value)
+            case .int(let value):
+                writer.int64(value)
+            case .double(let value):
+                try writer.double(value)
+            case .string(let value):
+                writer.string(value)
+            case .array(let items):
+                return .array(items)
+            case .object(let fields):
+                return .object(fields)
+            }
+            return nil
+        }
+    }
+
+    internal static func writeHostExtensions(_ value: HostExtensions, to writer: inout JsonStreamWriter) throws {
+        try writeExtValue(.object(value.entries), to: &writer)
     }
 
     internal static func encodeErrorCode(_ value: ErrorCode) -> JsonValue { .string(value.rawValue) }

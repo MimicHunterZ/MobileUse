@@ -1,10 +1,10 @@
 import type {
   FieldType,
+  GenerationPlan,
   ObjectPlan,
   PlanType,
   StreamPlan,
   StreamValue,
-  TransportPlan,
 } from "../plan.ts";
 import { emitSwiftTypeDecoder, WIRE_DECODER } from "./decode.ts";
 import {
@@ -13,6 +13,7 @@ import {
   toSwiftCaseFromMember,
   toSwiftEnumCase,
 } from "./types.ts";
+import { emitValueTreeCodec } from "./value-tree.ts";
 
 function wireEncodeExpr(expr: string, type: FieldType, depth = 0): string {
   switch (type.kind) {
@@ -179,20 +180,19 @@ function emitWireEncoder(def: PlanType): string[] {
   return lines;
 }
 
-export function emitWireCodecs(
-  plan: TransportPlan,
-  streamable: ReadonlySet<string>,
-  target: "sdk" | "test",
-): string[] {
+export function emitWireCodecs(plan: GenerationPlan, target: "sdk" | "test"): string[] {
   const lines: string[] = [];
-  for (const { def, encode, decode } of plan[target]) {
+  for (const codec of plan.transport.ios.valueTrees[target]) {
+    lines.push("", ...emitValueTreeCodec(codec));
+  }
+  for (const { def, encode, decode } of plan.transport.ios[target]) {
     if (encode) {
       lines.push("", ...emitWireEncoder(def));
     }
     if (decode) {
       lines.push("", ...emitSwiftTypeDecoder(def, WIRE_DECODER));
     }
-    if (target === "test" || !streamable.has(def.name)) continue;
+    if (target === "test" || !plan.streamable.has(def.name)) continue;
     if (def.kind === "object" && def.stream) {
       lines.push(...emitWireStreamWrite(def.name, def.stream));
     }

@@ -1,11 +1,11 @@
 import type {
-  EvalDataPlan,
   FieldType,
+  GenerationPlan,
   ObjectPlan,
   PlanType,
   StreamPlan,
   StreamValue,
-  TransportPlan,
+  ValueTreeCodec,
 } from "../plan.ts";
 import { emitKotlinTypeDecoder, TRANSPORT_DECODE_TARGET } from "./decode.ts";
 import { kotlinIdent, kotlinStringLiteral } from "./types.ts";
@@ -42,110 +42,103 @@ function wireEncodeExpr(expr: string, type: FieldType): string {
   }
 }
 
-function emitKotlinValueTreeCodec(
-  typeName: string,
-  extraEncodeArms: readonly string[],
-  extraWriteArms: readonly string[],
-  streamable: boolean,
+function emitValueTreeCodec(
+  { typeName, operation, variants }: ValueTreeCodec,
+  receiver: string,
 ): string[] {
-  const lines: string[] = [
-    `    internal fun decode${typeName}(value: JsonValue): ${typeName} = DeepRecursiveFunction<JsonValue, ${typeName}> { node ->`,
-    "        when (node) {",
-    `            JsonNull -> ${typeName}.Null`,
-    `            is JsonBool -> ${typeName}.Bool(node.value)`,
-    "            is JsonNumber -> {",
-    "                if (!node.raw.contains('.') && !node.raw.contains('e') && !node.raw.contains('E')) {",
-    "                    try {",
-    `                        ${typeName}.Int(node.toLong())`,
-    "                    } catch (_: ArithmeticException) {",
-    `                        ${typeName}.Double(node.toDouble())`,
-    "                    }",
-    "                } else {",
-    `                    ${typeName}.Double(node.toDouble())`,
-    "                }",
-    "            }",
-    `            is JsonString -> ${typeName}.String(node.value)`,
-    `            is JsonArray -> ${typeName}.Array(node.items.map { callRecursive(it) })`,
-    `            is JsonObject -> ${typeName}.Object(node.entries.mapValues { (_, v) -> callRecursive(v) })`,
-    "        }",
-    "    }(value)",
-    "",
-    `    internal fun encode${typeName}(value: ${typeName}): JsonValue = DeepRecursiveFunction<${typeName}, JsonValue> { node ->`,
-    "        when (node) {",
-    `            ${typeName}.Null -> JsonNull`,
-    `            is ${typeName}.Bool -> JsonBool(node.value)`,
-    `            is ${typeName}.Int -> JsonNumber.of(node.value)`,
-    `            is ${typeName}.Double -> JsonNumber.of(node.value)`,
-    `            is ${typeName}.String -> JsonString(node.value)`,
-    `            is ${typeName}.Array -> JsonArray(node.items.map { callRecursive(it) })`,
-    `            is ${typeName}.Object -> JsonObject(node.entries.mapValues { (_, v) -> callRecursive(v) })`,
-    ...extraEncodeArms,
-    "        }",
-    "    }(value)",
-  ];
-  if (streamable) {
-    lines.push(
-      "",
-      `    internal fun write${typeName}(value: ${typeName}, writer: JsonStreamWriter) {`,
-      `        DeepRecursiveFunction<${typeName}, Unit> { node ->`,
-      "            when (node) {",
-      `                ${typeName}.Null -> writer.raw("null")`,
-      `                is ${typeName}.Bool -> writer.bool(node.value)`,
-      `                is ${typeName}.Int -> writer.long(node.value)`,
-      `                is ${typeName}.Double -> writer.double(node.value)`,
-      `                is ${typeName}.String -> writer.string(node.value)`,
-      `                is ${typeName}.Array -> writer.array(node.items) { callRecursive(it) }`,
-      `                is ${typeName}.Object -> writer.jsonObject(node.entries, escapeUnpaired = false) {`,
-      "                    callRecursive(it)",
-      "                }",
-      ...extraWriteArms,
-      "            }",
-      "        }(value)",
-      "    }",
-    );
+  const lines: string[] = [];
+  switch (operation) {
+    case "decode":
+      lines.push(
+        `    internal fun ${receiver}decode${typeName}(value: JsonValue): ${typeName} = DeepRecursiveFunction<JsonValue, ${typeName}> { node ->`,
+        "        when (node) {",
+        `            JsonNull -> ${typeName}.Null`,
+        `            is JsonBool -> ${typeName}.Bool(node.value)`,
+        "            is JsonNumber -> {",
+        "                if (!node.raw.contains('.') && !node.raw.contains('e') && !node.raw.contains('E')) {",
+        "                    try {",
+        `                        ${typeName}.Int(node.toLong())`,
+        "                    } catch (_: ArithmeticException) {",
+        `                        ${typeName}.Double(node.toDouble())`,
+        "                    }",
+        "                } else {",
+        `                    ${typeName}.Double(node.toDouble())`,
+        "                }",
+        "            }",
+        `            is JsonString -> ${typeName}.String(node.value)`,
+        `            is JsonArray -> ${typeName}.Array(node.items.map { callRecursive(it) })`,
+        `            is JsonObject -> ${typeName}.Object(node.entries.mapValues { (_, v) -> callRecursive(v) })`,
+        "        }",
+        "    }(value)",
+      );
+      if (typeName === "ExtValue")
+        lines.push(
+          "",
+          `    internal fun ${receiver}decodeHostExtensions(value: JsonValue): HostExtensions {`,
+          '        val obj = value.asObject("HostExtensions")',
+          "        return HostExtensions.build {",
+          "            for ((k, v) in obj.entries) {",
+          "                put(k, decodeExtValue(v))",
+          "            }",
+          "        }",
+          "    }",
+        );
+      break;
+    case "encode":
+      lines.push(
+        `    internal fun ${receiver}encode${typeName}(value: ${typeName}): JsonValue = DeepRecursiveFunction<${typeName}, JsonValue> { node ->`,
+        "        when (node) {",
+        `            ${typeName}.Null -> JsonNull`,
+        `            is ${typeName}.Bool -> JsonBool(node.value)`,
+        `            is ${typeName}.Int -> JsonNumber.of(node.value)`,
+        `            is ${typeName}.Double -> JsonNumber.of(node.value)`,
+        `            is ${typeName}.String -> JsonString(node.value)`,
+        `            is ${typeName}.Array -> JsonArray(node.items.map { callRecursive(it) })`,
+        `            is ${typeName}.Object -> JsonObject(node.entries.mapValues { (_, v) -> callRecursive(v) })`,
+        ...variants.map(
+          ([tag, name]) => `            is EvalData.${tag} -> encode${name}(node.value)`,
+        ),
+        "        }",
+        "    }(value)",
+      );
+      if (typeName === "ExtValue")
+        lines.push(
+          "",
+          `    internal fun ${receiver}encodeHostExtensions(value: HostExtensions): JsonObject =`,
+          "        JsonObject(value.entries.mapValues { (_, v) -> encodeExtValue(v) })",
+        );
+      break;
+    case "write":
+      lines.push(
+        `    internal fun write${typeName}(value: ${typeName}, writer: JsonStreamWriter) {`,
+        `        DeepRecursiveFunction<${typeName}, Unit> { node ->`,
+        "            when (node) {",
+        `                ${typeName}.Null -> writer.raw("null")`,
+        `                is ${typeName}.Bool -> writer.bool(node.value)`,
+        `                is ${typeName}.Int -> writer.long(node.value)`,
+        `                is ${typeName}.Double -> writer.double(node.value)`,
+        `                is ${typeName}.String -> writer.string(node.value)`,
+        `                is ${typeName}.Array -> writer.array(node.items) { callRecursive(it) }`,
+        `                is ${typeName}.Object -> writer.jsonObject(node.entries, escapeUnpaired = false) {`,
+        "                    callRecursive(it)",
+        "                }",
+        ...variants.map(
+          ([tag, name]) => `                is EvalData.${tag} -> write${name}(node.value, writer)`,
+        ),
+        "            }",
+        "        }(value)",
+        "    }",
+      );
+      if (typeName === "ExtValue")
+        lines.push(
+          "",
+          "    internal fun writeHostExtensions(value: HostExtensions, writer: JsonStreamWriter) {",
+          "        writer.jsonObject(value.entries, escapeUnpaired = false) { writeExtValue(it, writer) }",
+          "    }",
+        );
+      break;
   }
   return lines;
-}
-
-export function emitTransportHostExtensionsCodec(streamable: boolean): string[] {
-  const lines = emitKotlinValueTreeCodec("ExtValue", [], [], streamable);
-  lines.push(
-    "",
-    "    internal fun decodeHostExtensions(value: JsonValue): HostExtensions {",
-    '        val obj = value.asObject("HostExtensions")',
-    "        return HostExtensions.build {",
-    "            for ((k, v) in obj.entries) {",
-    "                put(k, decodeExtValue(v))",
-    "            }",
-    "        }",
-    "    }",
-    "",
-    "    internal fun encodeHostExtensions(value: HostExtensions): JsonObject =",
-    "        JsonObject(value.entries.mapValues { (_, v) -> encodeExtValue(v) })",
-  );
-  if (streamable) {
-    lines.push(
-      "",
-      "    internal fun writeHostExtensions(value: HostExtensions, writer: JsonStreamWriter) {",
-      "        writer.jsonObject(value.entries, escapeUnpaired = false) { writeExtValue(it, writer) }",
-      "    }",
-    );
-  }
-  return lines;
-}
-
-export function emitTransportEvalDataCodec(plan: EvalDataPlan, streamable: boolean): string[] {
-  const extraEncodeArms: string[] = [];
-  const extraWriteArms: string[] = [];
-  for (const [tag, name] of [
-    ["Handle", plan.handleType],
-    ["Summary", plan.summaryType],
-  ] as const) {
-    if (!name) continue;
-    extraEncodeArms.push(`            is EvalData.${tag} -> encode${name}(node.value)`);
-    extraWriteArms.push(`                is EvalData.${tag} -> write${name}(node.value, writer)`);
-  }
-  return emitKotlinValueTreeCodec("EvalData", extraEncodeArms, extraWriteArms, streamable);
 }
 
 function emitObjectEncoder(def: ObjectPlan, signature: string): string[] {
@@ -255,21 +248,20 @@ function emitWireEncoder(def: PlanType, receiver: string): string[] {
   ];
 }
 
-export function emitWireCodecs(
-  plan: TransportPlan,
-  streamable: ReadonlySet<string>,
-  target: "sdk" | "test",
-): string[] {
+export function emitWireCodecs(plan: GenerationPlan, target: "sdk" | "test"): string[] {
   const receiver = target === "test" ? "GeneratedWireCodec." : "";
   const lines: string[] = [];
-  for (const { def, encode, decode } of plan[target]) {
+  for (const codec of plan.transport.android.valueTrees[target]) {
+    lines.push(...emitValueTreeCodec(codec, receiver), "");
+  }
+  for (const { def, encode, decode } of plan.transport.android[target]) {
     if (encode) {
       lines.push(...emitWireEncoder(def, receiver), "");
     }
     if (decode) {
       lines.push(...emitKotlinTypeDecoder(def, { ...TRANSPORT_DECODE_TARGET, receiver }), "");
     }
-    if (target === "test" || !streamable.has(def.name)) continue;
+    if (target === "test" || !plan.streamable.has(def.name)) continue;
     if (def.kind === "object" && def.stream) {
       lines.push(...emitStreamFn(def.name, def.stream), "");
     }

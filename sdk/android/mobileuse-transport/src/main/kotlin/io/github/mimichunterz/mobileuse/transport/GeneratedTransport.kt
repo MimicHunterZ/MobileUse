@@ -232,92 +232,6 @@ internal fun requireLiteral(obj: JsonObject, owner: String, key: String, expecte
 }
 
 internal object GeneratedWireCodec {
-    internal fun decodeExtValue(value: JsonValue): ExtValue = DeepRecursiveFunction<JsonValue, ExtValue> { node ->
-        when (node) {
-            JsonNull -> ExtValue.Null
-            is JsonBool -> ExtValue.Bool(node.value)
-            is JsonNumber -> {
-                if (!node.raw.contains('.') && !node.raw.contains('e') && !node.raw.contains('E')) {
-                    try {
-                        ExtValue.Int(node.toLong())
-                    } catch (_: ArithmeticException) {
-                        ExtValue.Double(node.toDouble())
-                    }
-                } else {
-                    ExtValue.Double(node.toDouble())
-                }
-            }
-            is JsonString -> ExtValue.String(node.value)
-            is JsonArray -> ExtValue.Array(node.items.map { callRecursive(it) })
-            is JsonObject -> ExtValue.Object(node.entries.mapValues { (_, v) -> callRecursive(v) })
-        }
-    }(value)
-
-    internal fun encodeExtValue(value: ExtValue): JsonValue = DeepRecursiveFunction<ExtValue, JsonValue> { node ->
-        when (node) {
-            ExtValue.Null -> JsonNull
-            is ExtValue.Bool -> JsonBool(node.value)
-            is ExtValue.Int -> JsonNumber.of(node.value)
-            is ExtValue.Double -> JsonNumber.of(node.value)
-            is ExtValue.String -> JsonString(node.value)
-            is ExtValue.Array -> JsonArray(node.items.map { callRecursive(it) })
-            is ExtValue.Object -> JsonObject(node.entries.mapValues { (_, v) -> callRecursive(v) })
-        }
-    }(value)
-
-    internal fun writeExtValue(value: ExtValue, writer: JsonStreamWriter) {
-        DeepRecursiveFunction<ExtValue, Unit> { node ->
-            when (node) {
-                ExtValue.Null -> writer.raw("null")
-                is ExtValue.Bool -> writer.bool(node.value)
-                is ExtValue.Int -> writer.long(node.value)
-                is ExtValue.Double -> writer.double(node.value)
-                is ExtValue.String -> writer.string(node.value)
-                is ExtValue.Array -> writer.array(node.items) { callRecursive(it) }
-                is ExtValue.Object -> writer.jsonObject(node.entries, escapeUnpaired = false) {
-                    callRecursive(it)
-                }
-            }
-        }(value)
-    }
-
-    internal fun decodeHostExtensions(value: JsonValue): HostExtensions {
-        val obj = value.asObject("HostExtensions")
-        return HostExtensions.build {
-            for ((k, v) in obj.entries) {
-                put(k, decodeExtValue(v))
-            }
-        }
-    }
-
-    internal fun encodeHostExtensions(value: HostExtensions): JsonObject =
-        JsonObject(value.entries.mapValues { (_, v) -> encodeExtValue(v) })
-
-    internal fun writeHostExtensions(value: HostExtensions, writer: JsonStreamWriter) {
-        writer.jsonObject(value.entries, escapeUnpaired = false) { writeExtValue(it, writer) }
-    }
-
-    internal fun decodeEvalData(value: JsonValue): EvalData = DeepRecursiveFunction<JsonValue, EvalData> { node ->
-        when (node) {
-            JsonNull -> EvalData.Null
-            is JsonBool -> EvalData.Bool(node.value)
-            is JsonNumber -> {
-                if (!node.raw.contains('.') && !node.raw.contains('e') && !node.raw.contains('E')) {
-                    try {
-                        EvalData.Int(node.toLong())
-                    } catch (_: ArithmeticException) {
-                        EvalData.Double(node.toDouble())
-                    }
-                } else {
-                    EvalData.Double(node.toDouble())
-                }
-            }
-            is JsonString -> EvalData.String(node.value)
-            is JsonArray -> EvalData.Array(node.items.map { callRecursive(it) })
-            is JsonObject -> EvalData.Object(node.entries.mapValues { (_, v) -> callRecursive(v) })
-        }
-    }(value)
-
     internal fun encodeEvalData(value: EvalData): JsonValue = DeepRecursiveFunction<EvalData, JsonValue> { node ->
         when (node) {
             EvalData.Null -> JsonNull
@@ -348,6 +262,26 @@ internal object GeneratedWireCodec {
                 is EvalData.Summary -> writeEvalValueSummary(node.value, writer)
             }
         }(value)
+    }
+
+    internal fun writeExtValue(value: ExtValue, writer: JsonStreamWriter) {
+        DeepRecursiveFunction<ExtValue, Unit> { node ->
+            when (node) {
+                ExtValue.Null -> writer.raw("null")
+                is ExtValue.Bool -> writer.bool(node.value)
+                is ExtValue.Int -> writer.long(node.value)
+                is ExtValue.Double -> writer.double(node.value)
+                is ExtValue.String -> writer.string(node.value)
+                is ExtValue.Array -> writer.array(node.items) { callRecursive(it) }
+                is ExtValue.Object -> writer.jsonObject(node.entries, escapeUnpaired = false) {
+                    callRecursive(it)
+                }
+            }
+        }(value)
+    }
+
+    internal fun writeHostExtensions(value: HostExtensions, writer: JsonStreamWriter) {
+        writer.jsonObject(value.entries, escapeUnpaired = false) { writeExtValue(it, writer) }
     }
 
     internal fun encodeErrorCode(value: ErrorCode): JsonValue = JsonString(value.wireValue)
