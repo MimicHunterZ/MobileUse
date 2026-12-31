@@ -29,10 +29,10 @@ function bodyStart(code: string): number {
   return offset;
 }
 
-const LINE_BREAK = /\r\n?|\n/g;
+const LINE_BREAK = /\r\n?|\n/;
 
 function countLineBreaks(text: string): number {
-  return text.match(LINE_BREAK)?.length ?? 0;
+  return text.split(LINE_BREAK).length - 1;
 }
 
 export interface LineMap {
@@ -59,9 +59,9 @@ export interface CompiledKotlin {
 
 const FACTORY_LINES = [
   "fun create(app: android.app.Application, self: kotlin.Any?): suspend () -> kotlin.Any? {",
-  "    val scope = EvalScope(app, self)",
+  `    val scope = ${snippetPackage}.EvalScope(app, self)`,
   "    suspend fun execute(): kotlin.Any? {",
-  "        val result: kotlin.Any? = kotlin.with<EvalScope, kotlin.Any?>(scope) {",
+  "        val result = kotlin.with(scope) {",
 ] as const;
 
 function snippetLabel(file?: string): string {
@@ -80,7 +80,7 @@ export function wrapSnippet(code: string, file?: string): { snippet: string; lin
   const importLineBreaks = countLineBreaks(importsPart);
   const importRawStart = 2;
   const importRawEnd = first > 0 ? 2 + importLineBreaks : 1;
-  const factoryStart = header.split(/\r\n?|\n/).length;
+  const factoryStart = header.split(LINE_BREAK).length;
   const factoryEnd = factoryStart + FACTORY_LINES.length - 1;
   const bodyRawStart = factoryEnd + 1;
   const bodyRawEnd = bodyRawStart + countLineBreaks(bodyPart);
@@ -103,7 +103,7 @@ ${bodyPart}
       bodyRawStart,
       bodyRawEnd,
       bodyUserStart,
-      userLines: code.split(/\r\n?|\n/),
+      userLines: code.split(LINE_BREAK),
     },
   };
 }
@@ -115,7 +115,7 @@ export function mapSnippetLine(rawLine: number, lineMap: LineMap): MappedLine {
   if (rawLine >= lineMap.factoryStart && rawLine <= lineMap.factoryEnd) {
     return { kind: "factory", line: rawLine };
   }
-  if (rawLine >= lineMap.bodyRawStart) {
+  if (rawLine >= lineMap.bodyRawStart && rawLine <= lineMap.bodyRawEnd) {
     return { kind: "user", line: lineMap.bodyUserStart + (rawLine - lineMap.bodyRawStart) };
   }
   return { kind: "internal", line: rawLine };
@@ -136,7 +136,9 @@ const nonPlatformHint =
 const javaStartupError =
   /UnsupportedClassVersionError:|Unable to locate a Java Runtime|Could not create the Java Virtual Machine/;
 // K2 echoes user code, including quoted strings that look like diagnostic paths.
-const snippetError = /^(?:[^"\r\n]*[\\/])?Snippet\.kt:(\d+):(\d+): error:(.*)$/gm;
+const SNIPPET_ERROR_PATTERN = String.raw`^(?:[^"\r\n]*[\\/])?Snippet\.kt:(\d+):(\d+): error:(.*)$`;
+const snippetError = new RegExp(SNIPPET_ERROR_PATTERN, "gm");
+const snippetErrorLine = new RegExp(SNIPPET_ERROR_PATTERN);
 const snippetDiagnosticPrefix = /^(?:[^"\r\n]*[\\/])?Snippet\.kt:(\d+):(\d+):/gm;
 const runtimeSnippetFrame = /\bSnippet\.kt:(\d+)\b/g;
 
@@ -156,14 +158,12 @@ export function rewriteCompileDiagnostics(reason: string, lineMap: LineMap): str
 const runtimeSnippetFrameLine = /^\s*at Snippet\.kt:(\d+)\s*$/;
 
 export function rewriteEvalFailure(message: string, lineMap: LineMap): string {
-  const lines = message.split(/\r\n?|\n/);
+  const lines = message.split(LINE_BREAK);
   const output: string[] = [];
   for (const line of lines) {
     const frameMatch = runtimeSnippetFrameLine.exec(line);
     if (frameMatch) {
-      const rawLine = Number(frameMatch[1]);
-      if (rawLine > lineMap.bodyRawEnd) continue;
-      const mapped = mapSnippetLine(rawLine, lineMap);
+      const mapped = mapSnippetLine(Number(frameMatch[1]), lineMap);
       if (mapped.kind !== "user") continue;
       const rewritten = `  at ${lineMap.label}:${mapped.line}`;
       if (output.at(-1) !== rewritten) output.push(rewritten);
@@ -185,10 +185,9 @@ function stripQuotedLiterals(sourceLine: string): string {
 }
 
 export function hasNonPlatformClasspathError(reason: string, lineMap: LineMap): boolean {
-  const lines = reason.split(/\r\n?|\n/);
-  const lineError = /^(?:[^"\r\n]*[\\/])?Snippet\.kt:(\d+):(\d+): error:(.*)$/;
+  const lines = reason.split(LINE_BREAK);
   for (let i = 0; i < lines.length; i++) {
-    const match = lineError.exec(lines[i] ?? "");
+    const match = snippetErrorLine.exec(lines[i] ?? "");
     if (!match) continue;
     const rawLine = Number(match[1]);
     const detail = match[3] ?? "";
@@ -198,7 +197,7 @@ export function hasNonPlatformClasspathError(reason: string, lineMap: LineMap): 
 
     const userLine = lineMap.userLines[mapped.line - 1] ?? "";
     const echoLine = lines[i + 1] ?? "";
-    const nextIsDiagnostic = lineError.test(echoLine);
+    const nextIsDiagnostic = snippetErrorLine.test(echoLine);
     const echo = nextIsDiagnostic ? "" : echoLine;
 
     if (rawLine >= lineMap.importRawStart && rawLine <= lineMap.importRawEnd) {
@@ -222,7 +221,14 @@ async function compilerHint(stage: CompileStage, reason: string, signal: AbortSi
   const errors = stage.tool === "kotlin" ? [...reason.matchAll(snippetError)] : [];
   if (!errors.length && javaStartupError.test(reason)) return checkJava;
   if (stage.tool === "d8") return "Check Android SDK Build Tools (D8).";
-  if (!errors.length || errors.some(([, line]) => Number(line) === stage.lineMap.factoryStart)) {
+  const hasFactoryStart = errors.some(([, line]) => Number(line) === stage.lineMap.factoryStart);
+  const hasUserError = errors.some(
+    ([, line]) => mapSnippetLine(Number(line), stage.lineMap).kind === "user",
+  );
+  const hasAnyFactoryError = errors.some(
+    ([, line]) => mapSnippetLine(Number(line), stage.lineMap).kind === "factory",
+  );
+  if (!errors.length || hasFactoryStart || (hasAnyFactoryError && !hasUserError)) {
     return androidPlatformIssue(stage.android, signal);
   }
   if (hasNonPlatformClasspathError(reason, stage.lineMap)) return nonPlatformHint;

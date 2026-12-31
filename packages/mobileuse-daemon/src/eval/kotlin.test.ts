@@ -102,10 +102,10 @@ import android.os.Build as String; import kotlin.coroutines.*
   expect(snippet).toContain(
     `${imports}\nfun create(app: android.app.Application, self: kotlin.Any?)`,
   );
-  expect(snippet).toContain("val scope = EvalScope(app, self)");
   expect(snippet).toContain(
-    `val result: kotlin.Any? = kotlin.with<EvalScope, kotlin.Any?>(scope) {\n${body}`,
+    "val scope = io.github.mimichunterz.mobileuse.eval.EvalScope(app, self)",
   );
+  expect(snippet).toContain(`val result = kotlin.with(scope) {\n${body}`);
   expect(helpers).toContain("internal class EvalScope");
   expect(helpers).toContain("fun prop(");
   expect(helpers).toContain("fun setProp(");
@@ -251,15 +251,55 @@ it("adds platform classpath hint for non-platform imports and androidx reference
     undefined,
     "/dir/probe.kt",
   ).catch((e: unknown) => e);
+  expect(err).toBeInstanceOf(Error);
+  if (!(err instanceof Error)) throw new Error("Expected COMPILE_ERROR");
   expect(err).toMatchObject({
     code: "COMPILE_ERROR",
     message: expect.stringContaining(
       "Android eval compiles against android.jar and Kotlin stdlib 2.0 only; access app/AndroidX classes via clazz()/prop()/call().",
     ),
   });
-  expect((err as Error).message).toContain(
-    "probe.kt:1:17: error: unresolved reference 'recyclerview'.",
+  expect(err.message).toContain("probe.kt:1:17: error: unresolved reference 'recyclerview'.");
+});
+
+it("triggers ANDROID_HOME when only a non-start factory line fails, but not when cascaded from a user error", async () => {
+  const code =
+    "import android.os.Build\n\nval rv = androidx.recyclerview.widget.RecyclerView::class.java\nrv";
+  const { lineMap } = wrapSnippet(code, "/dir/probe.kt");
+
+  // Factory-only failure (no user errors): should check ANDROID_HOME.
+  spawn
+    .mockClear()
+    .mockImplementationOnce(() =>
+      javaExit(1, `Snippet.kt:${lineMap.factoryEnd}:22: error: unresolved reference 'with'.`),
+    );
+  await expect(
+    compileKotlin(code, new AbortController().signal, undefined, "/dir/probe.kt"),
+  ).rejects.toMatchObject({
+    code: "COMPILE_ERROR",
+    message: expect.stringContaining("Check ANDROID_HOME."),
+  });
+
+  // User error accompanied by cascaded kotlin.with inference error on factoryEnd: should NOT blame ANDROID_HOME.
+  const cascaded = [
+    `Snippet.kt:${lineMap.factoryEnd}:29: error: not enough information to infer type argument for 'R'.`,
+    `Snippet.kt:${lineMap.bodyRawStart}:19: error: unresolved reference 'recyclerview'.`,
+    "val rv = androidx.recyclerview.widget.RecyclerView::class.java",
+  ].join("\n");
+  spawn.mockClear().mockImplementationOnce(() => javaExit(1, cascaded));
+  const err = await compileKotlin(
+    code,
+    new AbortController().signal,
+    undefined,
+    "/dir/probe.kt",
+  ).catch((e: unknown) => e);
+  expect(err).toBeInstanceOf(Error);
+  if (!(err instanceof Error)) throw new Error("Expected COMPILE_ERROR");
+  expect(err.message).toContain(
+    "Android eval compiles against android.jar and Kotlin stdlib 2.0 only",
   );
+  expect(err.message).toContain("probe.kt:3:19: error: unresolved reference 'recyclerview'.");
+  expect(err.message).not.toContain("Check ANDROID_HOME.");
 });
 
 it("does not trigger platform classpath hint for ordinary unresolved symbols or quoted androidx text", async () => {
@@ -301,6 +341,16 @@ describe("LineMap and diagnostic rewriting", () => {
     });
     expect(mapSnippetLine(lineMap.bodyRawStart, lineMap)).toEqual({ kind: "user", line: 1 });
     expect(mapSnippetLine(lineMap.bodyRawStart + 1, lineMap)).toEqual({ kind: "user", line: 2 });
+    expect(mapSnippetLine(lineMap.bodyRawEnd + 1, lineMap)).toEqual({
+      kind: "internal",
+      line: lineMap.bodyRawEnd + 1,
+    });
+    expect(
+      rewriteCompileDiagnostics(
+        `Snippet.kt:${lineMap.bodyRawEnd + 1}:9: error: expecting '}'.`,
+        lineMap,
+      ),
+    ).toBe(`Snippet.kt:${lineMap.bodyRawEnd + 1}:9: error: expecting '}'.`);
   });
 
   it("maps lines accurately with multiline comments, CRLF imports, and --file basename", () => {

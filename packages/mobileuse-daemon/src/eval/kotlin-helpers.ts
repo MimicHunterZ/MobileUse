@@ -24,36 +24,18 @@ internal class EvalScope(
 
     fun prop(target: Any, path: String): Any? {
         val segments = splitPath(path)
-        var current: Any? = target
-        for (index in segments.indices) {
-            val owner = current ?: run {
-                val prefix = segments.subList(0, index).joinToString(".")
-                throw NullPointerException("Property '$prefix' is null while resolving '$path'")
-            }
-            current = readSegment(owner, segments[index])
-        }
-        return current
+        val owner = walkPath(target, segments, segments.size - 1, path)
+        return readSegment(owner, segments.last())
     }
 
     fun setProp(target: Any, path: String, value: Any?) {
         val segments = splitPath(path)
-        var current: Any? = target
-        for (index in 0 until segments.size - 1) {
-            val owner = current ?: run {
-                val prefix = segments.subList(0, index).joinToString(".")
-                throw NullPointerException("Property '$prefix' is null while resolving '$path'")
-            }
-            current = readSegment(owner, segments[index])
-        }
-        val owner = current ?: run {
-            val prefix = segments.subList(0, segments.size - 1).joinToString(".")
-            throw NullPointerException("Property '$prefix' is null while resolving '$path'")
-        }
+        val owner = walkPath(target, segments, segments.size - 1, path)
         writeSegment(owner, segments.last(), value)
     }
 
     fun call(target: Any, name: String, vararg args: Any?): Any? {
-        val method = resolveMethod(target.javaClass, name, args, staticOnly = false, suspendOnly = false)
+        val method = resolveMethod(target.javaClass, name, args, CallKind.INSTANCE)
         return invokeMethod(target, method, args)
     }
 
@@ -64,12 +46,12 @@ internal class EvalScope(
         callStatic(clazz(className), name, *args)
 
     fun callStatic(type: Class<*>, name: String, vararg args: Any?): Any? {
-        val method = resolveMethod(type, name, args, staticOnly = true, suspendOnly = false)
+        val method = resolveMethod(type, name, args, CallKind.STATIC)
         return invokeMethod(null, method, args)
     }
 
     suspend fun callSuspend(target: Any, name: String, vararg args: Any?): Any? {
-        val method = resolveMethod(target.javaClass, name, args, staticOnly = false, suspendOnly = true)
+        val method = resolveMethod(target.javaClass, name, args, CallKind.SUSPEND)
         return callSuspend(target, method, *args)
     }
 
@@ -96,7 +78,7 @@ internal class EvalScope(
     fun methods(target: Any, filter: String = ""): List<String> {
         val type = if (target is Class<*>) target else target.javaClass
         val all = LinkedHashMap<MethodKey, Method>()
-        collectHierarchyMethods(type, staticOnly = false, includeStatic = true, into = all)
+        collectHierarchyMethods(type, MethodScope.ALL, all)
         return all.values
             .filter { method ->
                 (type == Any::class.java || method.declaringClass != Any::class.java) &&
@@ -140,6 +122,18 @@ private data class MethodKey(
     val params: List<Class<*>>,
 )
 
+private enum class MethodScope {
+    INSTANCE,
+    STATIC,
+    ALL,
+}
+
+private enum class CallKind(val label: String) {
+    INSTANCE("method"),
+    STATIC("static method"),
+    SUSPEND("suspend method"),
+}
+
 private val INSPECT_STOP_CLASSES = setOf(
     "java.lang.Object",
     "android.view.View",
@@ -182,9 +176,26 @@ private fun isInternalVariant(methodName: String, baseName: String): Boolean {
     return methodName.indexOf('$', baseName.length + 1) < 0
 }
 
+private fun walkPath(
+    target: Any,
+    segments: List<String>,
+    steps: Int,
+    fullPath: String,
+): Any {
+    var current: Any = target
+    for (index in 0 until steps) {
+        val next = readSegment(current, segments[index])
+        current = next ?: run {
+            val prefix = segments.subList(0, index + 1).joinToString(".")
+            throw NullPointerException("Property '$prefix' is null while resolving '$fullPath'")
+        }
+    }
+    return current
+}
+
 private fun readSegment(target: Any, segment: String): Any? {
     val type = target.javaClass
-    val zeroArgMethods = collectInstanceMethods(type).filter { it.parameterTypes.isEmpty() }
+    val zeroArgMethods = collectMethods(type, MethodScope.INSTANCE).filter { it.parameterTypes.isEmpty() }
     val cap = capitalizeSegment(segment)
     val exactNames = if (isBooleanIsName(segment)) {
         listOf("get$cap", segment)
@@ -193,10 +204,8 @@ private fun readSegment(target: Any, segment: String): Any? {
     }
 
     for (name in exactNames) {
-        val publicMatch = zeroArgMethods.firstOrNull { it.name == name && Modifier.isPublic(it.modifiers) }
-        if (publicMatch != null) return invokeMethod(target, publicMatch, emptyArray())
-        val nonPublicMatch = zeroArgMethods.firstOrNull { it.name == name }
-        if (nonPublicMatch != null) return invokeMethod(target, nonPublicMatch, emptyArray())
+        val match = zeroArgMethods.firstOrNull { it.name == name }
+        if (match != null) return invokeMethod(target, match, emptyArray())
     }
 
     val internalBases = linkedSetOf("get$cap", "is$cap", segment)
@@ -238,7 +247,7 @@ private fun writeSegment(target: Any, leaf: String, value: Any?) {
         listOf("set$cap")
     }
 
-    val oneArgMethods = collectInstanceMethods(type).filter { it.parameterTypes.size == 1 }
+    val oneArgMethods = collectMethods(type, MethodScope.INSTANCE).filter { it.parameterTypes.size == 1 }
     val exactSetters = oneArgMethods.filter { it.name in exactNames }
     val setters = if (exactSetters.isNotEmpty()) {
         exactSetters
@@ -289,22 +298,15 @@ private fun findInstanceField(type: Class<*>, name: String): Field? {
     return null
 }
 
-private fun collectInstanceMethods(type: Class<*>): List<Method> {
+private fun collectMethods(type: Class<*>, scope: MethodScope): List<Method> {
     val map = LinkedHashMap<MethodKey, Method>()
-    collectHierarchyMethods(type, staticOnly = false, includeStatic = false, into = map)
-    return map.values.toList()
-}
-
-private fun collectStaticMethods(type: Class<*>): List<Method> {
-    val map = LinkedHashMap<MethodKey, Method>()
-    collectHierarchyMethods(type, staticOnly = true, includeStatic = true, into = map)
+    collectHierarchyMethods(type, scope, map)
     return map.values.toList()
 }
 
 private fun collectHierarchyMethods(
     type: Class<*>,
-    staticOnly: Boolean,
-    includeStatic: Boolean,
+    scope: MethodScope,
     into: LinkedHashMap<MethodKey, Method>,
 ) {
     val visitedInterfaces = HashSet<Class<*>>()
@@ -312,8 +314,12 @@ private fun collectHierarchyMethods(
         for (method in owner.declaredMethods) {
             if (method.isBridge || method.isSynthetic) continue
             val isStatic = Modifier.isStatic(method.modifiers)
-            if (staticOnly && !isStatic) continue
-            if (!includeStatic && isStatic) continue
+            val matchesScope = when (scope) {
+                MethodScope.INSTANCE -> !isStatic
+                MethodScope.STATIC -> isStatic
+                MethodScope.ALL -> true
+            }
+            if (!matchesScope) continue
             val key = MethodKey(isStatic, method.name, method.parameterTypes.toList())
             if (!into.containsKey(key)) {
                 into[key] = method
@@ -339,10 +345,10 @@ private fun resolveMethod(
     type: Class<*>,
     name: String,
     args: Array<out Any?>,
-    staticOnly: Boolean,
-    suspendOnly: Boolean,
+    kind: CallKind,
 ): Method {
-    val pool = if (staticOnly) collectStaticMethods(type) else collectInstanceMethods(type)
+    val scope = if (kind == CallKind.STATIC) MethodScope.STATIC else MethodScope.INSTANCE
+    val pool = collectMethods(type, scope)
     val exact = pool.filter { it.name == name }
     val named = if (exact.isNotEmpty()) {
         exact
@@ -350,24 +356,15 @@ private fun resolveMethod(
         pool.filter { isInternalVariant(it.name, name) }
     }
     if (named.isEmpty()) {
-        val kind = when {
-            staticOnly -> "static method"
-            suspendOnly -> "suspend method"
-            else -> "method"
-        }
-        throw NoSuchMethodException("No $kind named '$name' on \${type.name}")
+        throw NoSuchMethodException("No \${kind.label} named '$name' on \${type.name}")
     }
-    val candidates = if (suspendOnly) {
+    val isSuspend = kind == CallKind.SUSPEND
+    val candidates = if (isSuspend) {
         named.filter {
             it.returnType == Any::class.java && it.parameterTypes.lastOrNull() == Continuation::class.java
         }
     } else {
         named
-    }
-    val kindLabel = when {
-        staticOnly -> "static method"
-        suspendOnly -> "suspend method"
-        else -> "method"
     }
     return selectBestOverload(
         type = type,
@@ -375,8 +372,8 @@ private fun resolveMethod(
         candidates = candidates,
         allNamed = named,
         args = args,
-        dropLastParam = suspendOnly,
-        kindLabel = kindLabel,
+        dropLastParam = isSuspend,
+        kindLabel = kind.label,
     )
 }
 
@@ -437,24 +434,23 @@ private fun selectBestOverload(
     )
 }
 
+private fun scoreArgument(param: Class<*>, arg: Any?): Int {
+    if (arg == null) return if (param.isPrimitive) 0 else 1
+    val argClass = arg.javaClass
+    return when {
+        param == argClass -> 3
+        param.isPrimitive && primitiveToWrapper(param) == argClass -> 2
+        !param.isPrimitive && param.isAssignableFrom(argClass) -> 1
+        else -> 0
+    }
+}
+
 private fun scoreArguments(params: List<Class<*>>, args: Array<out Any?>): IntArray? {
     if (params.size != args.size) return null
     val scores = IntArray(params.size)
     for (i in params.indices) {
-        val param = params[i]
-        val arg = args[i]
-        if (arg == null) {
-            if (param.isPrimitive) return null
-            scores[i] = 1
-            continue
-        }
-        val argClass = arg.javaClass
-        val score = when {
-            param == argClass -> 3
-            param.isPrimitive && primitiveToWrapper(param) == argClass -> 2
-            !param.isPrimitive && param.isAssignableFrom(argClass) -> 1
-            else -> return null
-        }
+        val score = scoreArgument(params[i], args[i])
+        if (score == 0) return null
         scores[i] = score
     }
     return scores
@@ -476,13 +472,8 @@ private fun compareParamMatch(
     return 0
 }
 
-private fun isValueCompatibleWithType(param: Class<*>, value: Any?): Boolean {
-    if (value == null) return !param.isPrimitive
-    val valueClass = value.javaClass
-    return param == valueClass ||
-        (param.isPrimitive && primitiveToWrapper(param) == valueClass) ||
-        (!param.isPrimitive && param.isAssignableFrom(valueClass))
-}
+private fun isValueCompatibleWithType(param: Class<*>, value: Any?): Boolean =
+    scoreArgument(param, value) > 0
 
 private fun primitiveToWrapper(type: Class<*>): Class<*>? = when (type) {
     java.lang.Boolean.TYPE -> java.lang.Boolean::class.java

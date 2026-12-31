@@ -49,34 +49,49 @@ listOf(cls.name, len, parsed, summary["type"], sigs.size, worker, main, String.V
     const compiled = await compileKotlin(snippet, new AbortController().signal);
     expect(compiled.dex.length).toBeGreaterThan(0);
 
+    // Regression: statement-ending snippets (assignment, branchless if, loop, bare return) and EvalScope alias
+    for (const stmtSnippet of [
+      "import android.os.Build as EvalScope\nvar x = 0\nx = EvalScope.VERSION.SDK_INT",
+      "var flag = true\nif (flag) { flag = false }",
+      "var sum = 0\nfor (i in 1..3) { sum += i }",
+      'if (app.packageName.isNotEmpty()) return "early"\n"late"',
+    ]) {
+      const ok = await compileKotlin(stmtSnippet, new AbortController().signal);
+      expect(ok.dex.length).toBeGreaterThan(0);
+    }
+
     const androidxErr = await compileKotlin(
       "import android.os.Build\n\nval x = androidx.recyclerview.widget.RecyclerView::class.java\nx",
       new AbortController().signal,
       undefined,
       "/tmp/check.kt",
     ).catch((e: unknown) => e);
+    expect(androidxErr).toBeInstanceOf(Error);
+    if (!(androidxErr instanceof Error)) throw new Error("Expected COMPILE_ERROR");
     expect(androidxErr).toMatchObject({
       code: "COMPILE_ERROR",
       message: expect.stringContaining(
         "Android eval compiles against android.jar and Kotlin stdlib 2.0 only",
       ),
     });
-    expect((androidxErr as Error).message).toContain("check.kt:3:");
+    expect(androidxErr.message).toContain("check.kt:3:");
 
     const plainErr = await compileKotlin(
       'import android.os.Build\n\nnoSuchMethod("Snippet.kt:3:17: error:")',
       new AbortController().signal,
     ).catch((e: unknown) => e);
+    expect(plainErr).toBeInstanceOf(Error);
+    if (!(plainErr instanceof Error)) throw new Error("Expected COMPILE_ERROR");
     expect(plainErr).toMatchObject({
       code: "COMPILE_ERROR",
       message: expect.stringContaining(
         "Snippet.kt:3:1: error: unresolved reference 'noSuchMethod'.",
       ),
     });
-    expect((plainErr as Error).message).toContain('noSuchMethod("Snippet.kt:3:17: error:")');
-    expect((plainErr as Error).message).not.toContain("android.jar");
+    expect(plainErr.message).toContain('noSuchMethod("Snippet.kt:3:17: error:")');
+    expect(plainErr.message).not.toContain("android.jar");
   },
-  30_000,
+  60_000,
 );
 
 it.skipIf(!toolchain)(
