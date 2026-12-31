@@ -807,6 +807,7 @@ it("waitFor stops on timeout (inheriting run --timeout or explicit) and does not
   let captures = 0;
   const { paths } = await listen((_, req) => {
     if (req.method === DaemonMethod.CLI_HELLO) return hello;
+    if (req.method === DaemonMethod.LOCK_LIST) return { locks: [] };
     if (req.method === DaemonMethod.TREE_GET) {
       captures++;
       return makeTreeResult([makeNode(1, { simpleName: "View" })], captures);
@@ -864,27 +865,55 @@ it("waitFor stops on timeout (inheriting run --timeout or explicit) and does not
     [
       "run",
       `
+        // Finish the handshake before testing a deadline inside the callback.
+        await mobileuse.locks()
         const codes = []
+        const settled = []
         for (const shouldThrow of [false, true]) {
+          let timedOut = false
           try {
             await mobileuse.waitFor(async () => {
               await new Promise(r => setTimeout(r, 140))
+              settled.push({ shouldThrow, timedOut })
               if (shouldThrow) throw new Error("late rejection")
               return true
             }, { timeout: "50ms", interval: "20ms" })
           } catch (error) {
+            timedOut = error.code === "TIMEOUT"
             codes.push(error.code)
           }
         }
         await new Promise(r => setTimeout(r, 200))
-        return { codes }
+        return { codes, settled }
       `,
     ],
     { paths, env: {} },
   );
   expect(lateRes.exitCode, lateRes.stdout).toBe(0);
-  expect(JSON.parse(lateRes.stdout).data).toEqual({ codes: ["TIMEOUT", "TIMEOUT"] });
+  expect(JSON.parse(lateRes.stdout).data).toEqual({
+    codes: ["TIMEOUT", "TIMEOUT"],
+    settled: [
+      { shouldThrow: false, timedOut: true },
+      { shouldThrow: true, timedOut: true },
+    ],
+  });
   expect(captures).toBe(2);
+});
+
+it("waitFor includes an unfinished handshake in its deadline without sending a late tree request", async () => {
+  const gate = Promise.withResolvers<typeof hello>();
+  const { paths, requests } = await listen(() => gate.promise);
+  const result = await runCli(["run", 'await mobileuse.waitFor(() => true, { timeout: "50ms" })'], {
+    paths,
+    env: {},
+  }).finally(() => gate.resolve(hello));
+  expect(result.exitCode, result.stdout).toBe(7);
+  expect(JSON.parse(result.stdout).error).toMatchObject({
+    code: "TIMEOUT",
+    message: "waitFor timed out after 50ms",
+    data: { commands: [{ command: "tree", status: "failed", code: "TIMEOUT" }] },
+  });
+  expect(requests.map((request) => request.method)).toEqual([DaemonMethod.CLI_HELLO]);
 });
 
 it("waitFor cancels in-flight captures and stops immediately when AbortSignal aborts", async () => {
