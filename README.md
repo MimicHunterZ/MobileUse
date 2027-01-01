@@ -116,7 +116,7 @@ mobileuse locate @12
 mobileuse eval @12 'prop(self!!, "viewModel.uiState.value")'
 mobileuse eval @12 'callSuspend(self!!, "refreshOrders")'
 
-# iOS 
+# iOS 模拟器
 mobileuse eval --thread main 'CartStore.shared.items.map(\.sku)'
 mobileuse eval --thread main 'await SessionManager.shared.refreshToken()'
 
@@ -125,7 +125,7 @@ mobileuse eval @12 'state._selectedSeats'
 mobileuse eval --library auth_store.dart 'await AuthStore.instance.currentUser()'
 ```
 
-绑定控件引用或对象句柄，可以直接检查具体运行时实例。复杂代码片段可使用 `--file` 传入。目标语言由运行时参数或应用所提供的能力决定。
+示例中的类名和字段名按实际应用替换。绑定控件引用或对象句柄，可以直接检查具体运行时实例。复杂代码片段可使用 `--file` 传入。目标语言由运行时参数或应用所提供的能力决定。
 
 求值片段可以[等待异步结果](.agents/skills/mobileuse/references/eval.md#等待异步结果)。在 Android 上，Agent 还能通过 [`inspect`、`prop` 和 `callSuspend`](.agents/skills/mobileuse/references/eval.md#android-原生) 查看对象结构、读取嵌套属性和调用 Kotlin 挂起函数。
 
@@ -195,12 +195,12 @@ unset MOBILEUSE_LOCK
 
 ## 📱 平台支持
 
-| 框架 | 支持范围 | 接入方式 | 
-| --- | --- | --- | 
+| 框架 | 支持范围 | 接入方式 |
+| --- | --- | --- |
 | **Android View** | Android API 24+ | Maven Debug 依赖 |
 | **Jetpack Compose** | Android API 24+ | Debug Compose 扩展 |
-| **UIKit** | iOS 15+ 模拟器 | SwiftPM 或 Git CocoaPods | 
-| **SwiftUI** | iOS 16+ 模拟器 | SwiftPM 或 Git CocoaPods | 
+| **UIKit** | iOS 15+ 模拟器 | SwiftPM 或 Git CocoaPods |
+| **SwiftUI** | iOS 16+ 模拟器 | SwiftPM 或 Git CocoaPods |
 | **Flutter** | Flutter 3.35+、Dart 3.9+、Android API 24+ / iOS 16+ 模拟器 | 固定到已发布标签的 Git 开发依赖 |
 
 Android 和 Flutter Android 的 Kotlin 工程要求 Kotlin 2.0.0+。纯 Java 宿主无需引入 Kotlin 插件。
@@ -215,5 +215,6 @@ MobileUse 仍处于早期版本，请保持 CLI、SDK 和 Skill 的版本一致�
 
 [Apache License 2.0](LICENSE)。
 
-# FriendLink
+## FriendLink
+
 [Linux.do](https://linux.do)

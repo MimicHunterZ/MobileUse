@@ -128,7 +128,7 @@ mobileuse eval @12 'state._selectedSeats'
 mobileuse eval --library auth_store.dart 'await AuthStore.instance.currentUser()'
 ```
 
-Use a control reference or an object handle to evaluate against a specific runtime instance. More complex snippets can be supplied with `--file`. The target language is selected through the runtime or the app's capabilities.
+Replace the example class and field names with symbols from your app. Use a control reference or an object handle to evaluate against a specific runtime instance. More complex snippets can be supplied with `--file`. The target language is selected through the runtime or the app's capabilities.
 
 Snippets can [await asynchronous results](.agents/skills/mobileuse/references/eval.md#等待异步结果). On Android, [`inspect`, `prop` and `callSuspend`](.agents/skills/mobileuse/references/eval.md#android-原生) let agents explore objects, read nested properties and call Kotlin suspend functions.
 
