@@ -18,7 +18,7 @@
 
 ```kotlin
 dependencies {
-    debugImplementation("io.github.mimichunterz:mobileuse-sdk:0.1.2")
+    debugImplementation("io.github.mimichunterz:mobileuse-sdk:0.2.0")
 }
 ```
 
@@ -28,7 +28,7 @@ dependencies {
 
 ```kotlin
 dependencies {
-    debugImplementation("io.github.mimichunterz:mobileuse-compose:0.1.2")
+    debugImplementation("io.github.mimichunterz:mobileuse-compose:0.2.0")
     debugImplementation("androidx.compose.ui:ui-tooling-data:1.7.8")
 }
 
@@ -67,7 +67,7 @@ android {
 XML 精确行号为选配功能，不影响基础采集。需要原始文件和行号时，保留 Debug SDK 依赖，在 `settings.gradle.kts` 的 `pluginManagement.repositories` 中加入 `mavenCentral()`。在应用模块已有的 `plugins` 块中添加以下声明。
 
 ```kotlin
-id("io.github.mimichunterz.mobileuse.xml-locate") version "0.1.2"
+id("io.github.mimichunterz.mobileuse.xml-locate") version "0.2.0"
 ```
 
 重新构建并安装 Debug 变体，验证 XML 源码位置。
