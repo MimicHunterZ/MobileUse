@@ -16,8 +16,6 @@
 
 https://github.com/user-attachments/assets/e65c52c9-e88f-4eb1-b71c-e4e397e42df1
 
-*模拟选座场景的动画演示，Token 数量仅作示意。*
-
 </div>
 
 MobileUse 让 Coding Agent 可以直接访问自己开发的移动应用的运行态。Debug SDK 提供真实组件树与运行时对象，`mobileuse` CLI 和配套 Agent Skill 为 Android、iOS 和 Flutter 提供统一的使用方式。
@@ -32,7 +30,7 @@ Agent 不必仅凭截图猜测控件来自哪里，也不必为了每次检查�
 | 📍 | **Source Location · 源码定位** | 从界面节点追踪到创建调用、资源声明或创建栈。 |
 | ⚡ | **Runtime Evaluation · 运行态求值** | 在运行中的 Debug 应用内执行 Kotlin、Swift 或 Dart，查询对象、读取或修改业务状态。 |
 | 🎯 | **UI Interaction · UI 操作** | 按引用或坐标操作控件，发送按键，编辑输入框，并观察界面变化。 |
-| 📋 | **[Device Logs · 设备日志](.agents/skills/mobileuse/references/logs.md)** | 无需 SDK，查询系统保留的日志、监听新增记录，或在启动应用时采集输出。 |
+| 📋 | **Device Logs · 设备日志** | 无需 SDK，查询系统保留的日志、监听新增记录，或在启动应用时采集输出。 |
 | ⌘ | **Code Mode · 代码模式** | 用 TypeScript 编排多个命令，在本地搜索冻结快照，仅返回所需数据。 |
 
 SDK 支持 Android View 与 Compose、UIKit 与 SwiftUI，以及 Flutter 和原生框架的混排组件树。
@@ -49,7 +47,7 @@ mobileuse skill install
 mobileuse --version
 ```
 
-npm 包内包含 CLI、守护进程及同版本的 Agent Skill。守护进程按需启动，无需另行配置 MCP Server。
+npm 包内包含 CLI、守护进程及同版本的 Agent Skill。
 
 ### 接入应用
 
@@ -70,7 +68,7 @@ Flutter: https://github.com/MimicHunterZ/MobileUse/blob/main/sdk/flutter/README.
 
 沿用项目约定并保留现有改动，仅在 Debug 构建接入同版本 SDK。使用已有测试设备或模拟器，实际构建运行应用，
 验证 MobileUse 能读取真实界面，并确认生产构建不包含调试实现。
-释放本次设备锁，报告实际验收结果及未验证项。
+释放本次设备锁，报告实际验收结果。
 ```
 
 ## 🖥️ 使用 MobileUse
@@ -115,13 +113,16 @@ mobileuse locate @12
 
 ```bash
 # Android
-mobileuse eval --runtime native 'app.packageName'
+mobileuse eval @12 'prop(self!!, "viewModel.uiState.value")'
+mobileuse eval @12 'callSuspend(self!!, "refreshOrders")'
 
-# iOS 模拟器
-mobileuse eval --runtime native 'Bundle.main.bundleIdentifier'
+# iOS 
+mobileuse eval --thread main 'CartStore.shared.items.map(\.sku)'
+mobileuse eval --thread main 'await SessionManager.shared.refreshToken()'
 
 # Flutter
-mobileuse eval --runtime flutter '1 + 2'
+mobileuse eval @12 'state._selectedSeats'
+mobileuse eval --library auth_store.dart 'await AuthStore.instance.currentUser()'
 ```
 
 绑定控件引用或对象句柄，可以直接检查具体运行时实例。复杂代码片段可使用 `--file` 传入。目标语言由运行时参数或应用所提供的能力决定。
@@ -185,8 +186,6 @@ TS
 
 Code Mode 支持本地模块、已安装的 npm 包、控制流、异步操作和结构化返回值。通过一个脚本组合 UI 查询、交互和应用内代码执行。
 
-例如，多个商品都有「加入购物车」按钮时，脚本可以在同一份快照中[按商品名找到对应行和按钮](.agents/skills/mobileuse/references/run.md#一次采集多次本地查询)，点击后通过 [`waitFor`](.agents/skills/mobileuse/references/run.md#等待条件waitfor) 等待购物车数量更新。
-
 完成操作后，释放本次任务申请的锁：
 
 ```bash
@@ -196,13 +195,13 @@ unset MOBILEUSE_LOCK
 
 ## 📱 平台支持
 
-| 框架 | 支持范围 | 接入方式 | 源码定位 |
-| --- | --- | --- | --- |
-| **Android View** | Android 7.0 / API 24+ | Maven Debug 依赖 | XML / 资源证据 |
-| **Jetpack Compose** | Android API 24+ | Debug Compose 扩展 | Composable 调用位置 |
-| **UIKit** | iOS 15+ 模拟器 | SwiftPM 或 Git CocoaPods | 创建栈、Storyboard/XIB |
-| **SwiftUI** | iOS 16+ 模拟器 | SwiftPM 或 Git CocoaPods | Debug 源码标记 |
-| **Flutter** | Flutter 3.35+、Dart 3.9+、Android API 24+ / iOS 16+ 模拟器 | 固定到已发布标签的 Git 开发依赖 | Widget 创建位置 |
+| 框架 | 支持范围 | 接入方式 | 
+| --- | --- | --- | 
+| **Android View** | Android API 24+ | Maven Debug 依赖 |
+| **Jetpack Compose** | Android API 24+ | Debug Compose 扩展 |
+| **UIKit** | iOS 15+ 模拟器 | SwiftPM 或 Git CocoaPods | 
+| **SwiftUI** | iOS 16+ 模拟器 | SwiftPM 或 Git CocoaPods | 
+| **Flutter** | Flutter 3.35+、Dart 3.9+、Android API 24+ / iOS 16+ 模拟器 | 固定到已发布标签的 Git 开发依赖 |
 
 Android 和 Flutter Android 的 Kotlin 工程要求 Kotlin 2.0.0+。纯 Java 宿主无需引入 Kotlin 插件。
 
@@ -210,8 +209,11 @@ Android 通过 ADB 支持真机和模拟器。iOS 调试与输入范围限于模
 
 **仅用于 Debug。** 按文档接入后，生产构建不包含调试实现及其初始化副作用。
 
-源码定位以实际证据为准，并非所有节点都能获得精确位置。框架调试信息与选配源码标记决定可达到的精度。Flutter 暂未通过 pub.dev 分发。MobileUse 仍处于 0.x 早期版本，请保持 CLI、SDK 和 Skill 的版本一致。
+MobileUse 仍处于早期版本，请保持 CLI、SDK 和 Skill 的版本一致。
 
 ## License
 
 [Apache License 2.0](LICENSE)。
+
+# FriendLink
+[Linux.do](https://linux.do)
