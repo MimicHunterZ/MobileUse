@@ -20,7 +20,7 @@ const schema = "protocol/schema/common.ts";
 const podspec = "sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter.podspec";
 const guides = [
   "README.md",
-  "README.zh-CN.md",
+  "README.en.md",
   "sdk/android/README.md",
   "sdk/ios/README.md",
   "sdk/flutter/README.md",
@@ -107,7 +107,7 @@ test("sync updates every install example and preserves unrelated versions", () =
 
 test("detects a stale prompt and rejects missing or duplicate examples before writing", () => {
   const cwd = workspace();
-  const path = resolve(cwd, "README.zh-CN.md");
+  const path = resolve(cwd, "README.en.md");
   const read = (name: string) => readFileSync(resolve(cwd, name), "utf8");
   const version = read("VERSION");
   const original = read(path);
@@ -116,13 +116,13 @@ test("detects a stale prompt and rejects missing or duplicate examples before wr
   writeFileSync(path, stale);
   const line = original.slice(0, original.indexOf(prompt)).split("\n").length;
   expect(releaseVersions(cwd, "--check")).toEqual([
-    `README.zh-CN.md:${line}: 9.8.7 -> ${version.trim()}`,
+    `README.en.md:${line}: 9.8.7 -> ${version.trim()}`,
   ]);
   expect(read(path)).toBe(stale);
   const pkg = read("package.json");
   for (const replacement of ["", `${prompt}\n${prompt}`]) {
     writeFileSync(path, original.replace(prompt, replacement));
-    expect(() => releaseVersions(cwd, "--sync", "31.2.3")).toThrow("README.zh-CN.md");
+    expect(() => releaseVersions(cwd, "--sync", "31.2.3")).toThrow("README.en.md");
     expect(read("VERSION")).toBe(version);
     expect(read("package.json")).toBe(pkg);
   }

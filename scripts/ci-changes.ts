@@ -14,7 +14,7 @@ const all = [
 type Check = (typeof all)[number];
 
 function isDocumentation(path: string) {
-  return /^((AGENTS|GLOSSARY|README|README\.zh-CN)\.md|docs\/.+\.md|sdk\/(android|ios|flutter)\/README\.md)$/.test(
+  return /^((AGENTS|GLOSSARY|README|README\.en)\.md|docs\/.+\.md|sdk\/(android|ios|flutter)\/README\.md)$/.test(
     path,
   );
 }

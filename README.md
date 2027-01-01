@@ -2,9 +2,9 @@
 
 # MobileUse
 
-**Runtime debugging for mobile apps, built for coding agents.**
+**为 Coding Agent 打造的移动应用运行态调试工具。**
 
-Inspect the interface. Find the source. Evaluate live state. Verify the result.
+观察界面 · 定位源码 · 检查状态 · 验证结果
 
 [![CLI on npm](https://img.shields.io/badge/npm-v0.2.0-CB3837?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@mimichunterz/mobileuse)
 ![Android API 24+](https://img.shields.io/badge/Android-API%2024%2B-34A853?style=flat-square&logo=android&logoColor=white)
@@ -12,36 +12,36 @@ Inspect the interface. Find the source. Evaluate live state. Verify the result.
 ![Flutter 3.35+](https://img.shields.io/badge/Flutter-3.35%2B-027DFD?style=flat-square&logo=flutter&logoColor=white)
 [![Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-64748B?style=flat-square)](LICENSE)
 
-**English** · [简体中文](README.zh-CN.md)
+[English](README.en.md) · **简体中文**
 
-https://github.com/user-attachments/assets/f4de9216-7df7-4af6-a786-2f8470c4cbc5
+https://github.com/user-attachments/assets/e65c52c9-e88f-4eb1-b71c-e4e397e42df1
 
-*This animation uses a simulated booking flow and illustrative token counts.*
+*模拟选座场景的动画演示，Token 数量仅作示意。*
 
 </div>
 
-MobileUse gives coding agents access to the runtime of the mobile apps they develop. A debug SDK exposes the live component hierarchy and runtime objects; the `mobileuse` CLI and its agent skill provide a consistent interface across Android, iOS and Flutter.
+MobileUse 让 Coding Agent 可以直接访问自己开发的移动应用的运行态。Debug SDK 提供真实组件树与运行时对象，`mobileuse` CLI 和配套 Agent Skill 为 Android、iOS 和 Flutter 提供统一的使用方式。
 
-Instead of guessing which component is on screen or repeatedly adding logs and rebuilding the app, an agent can inspect the running UI, trace its creation site, execute a language-native query, interact with it, and observe the result.
+Agent 不必仅凭截图猜测控件来自哪里，也不必为了每次检查反复修改日志、重新编译应用。它可以直接读取正在运行的界面，追踪创建位置，执行原生语言代码，操作控件并观察结果。
 
-## ✨ Capabilities
+## ✨ 核心能力
 
-| | Capability | What the agent can do |
+| | 能力 | Agent 可以做什么 |
 | :---: | --- | --- |
-| 🔍 | **UI Inspection** | Read the actual component hierarchy, find controls by text, class or ID, and inspect visibility, actions and geometry. |
-| 📍 | **Source Location** | Trace a UI node back to a creation call, resource declaration or creation stack. |
-| ⚡ | **Runtime Evaluation** | Execute Kotlin, Swift or Dart in the running debug app; inspect live objects and modify state. |
-| 🎯 | **UI Interaction** | Target controls by reference or coordinates, send gestures and keys, edit text fields, and inspect UI changes. |
-| 📋 | **[Device Logs](.agents/skills/mobileuse/references/logs.md)** | Read system history, follow new records, or capture output at launch without integrating the SDK. |
-| ⌘ | **Code Mode** | Orchestrate multiple commands in TypeScript, query a frozen snapshot locally, and return selected data. |
+| 🔍 | **UI Inspection · UI 检查** | 读取真实组件层级，按文本、类名或标识查找控件，检查可见性、动作和几何信息。 |
+| 📍 | **Source Location · 源码定位** | 从界面节点追踪到创建调用、资源声明或创建栈。 |
+| ⚡ | **Runtime Evaluation · 运行态求值** | 在运行中的 Debug 应用内执行 Kotlin、Swift 或 Dart，查询对象、读取或修改业务状态。 |
+| 🎯 | **UI Interaction · UI 操作** | 按引用或坐标操作控件，发送按键，编辑输入框，并观察界面变化。 |
+| 📋 | **[Device Logs · 设备日志](.agents/skills/mobileuse/references/logs.md)** | 无需 SDK，查询系统保留的日志、监听新增记录，或在启动应用时采集输出。 |
+| ⌘ | **Code Mode · 代码模式** | 用 TypeScript 编排多个命令，在本地搜索冻结快照，仅返回所需数据。 |
 
-The SDK supports Android View and Compose, UIKit and SwiftUI, and native–Flutter mixed hierarchies.
+SDK 支持 Android View 与 Compose、UIKit 与 SwiftUI，以及 Flutter 和原生框架的混排组件树。
 
-## 🚀 Getting started
+## 🚀 快速开始
 
-### Install
+### 安装
 
-Requires Node.js 24 or later.
+需要 Node.js 24 或更高版本。
 
 ```bash
 npm install -g @mimichunterz/mobileuse@0.2.0
@@ -49,89 +49,86 @@ mobileuse skill install
 mobileuse --version
 ```
 
-The npm package contains the CLI, the daemon and the matching agent skill. The daemon starts on demand. No separate MCP server is needed.
+npm 包内包含 CLI、守护进程及同版本的 Agent Skill。守护进程按需启动，无需另行配置 MCP Server。
 
-### Connect your app
+### 接入应用
 
-Copy this prompt to your coding agent in the target application's workspace:
+在目标应用的工作区中，将下面整段复制给你的 Coding Agent：
 
 ```text
-Set up MobileUse in this project.
+在当前项目中接入 MobileUse。
 
-With Node.js 24+ installed, install the CLI and its matching Skill:
+确认 Node.js 24+ 可用，然后安装 CLI 和配套 Skill：
   npm install -g @mimichunterz/mobileuse@0.2.0
   mobileuse skill install
   mobileuse --version
 
-Inspect the existing framework and build configuration and follow the
-matching integration guide:
+识别现有框架和构建配置，阅读匹配的接入指南：
 Android: https://github.com/MimicHunterZ/MobileUse/blob/main/sdk/android/README.md
 iOS: https://github.com/MimicHunterZ/MobileUse/blob/main/sdk/ios/README.md
 Flutter: https://github.com/MimicHunterZ/MobileUse/blob/main/sdk/flutter/README.md
 
-Follow the project's conventions, preserve existing changes, and
-integrate the matching SDK only into Debug builds.
-Use existing test devices or simulators. Build and run the app, verify
-that MobileUse reads its live UI, and confirm production-build isolation.
-Release your device lock and report actual results and unverified items.
+沿用项目约定并保留现有改动，仅在 Debug 构建接入同版本 SDK。使用已有测试设备或模拟器，实际构建运行应用，
+验证 MobileUse 能读取真实界面，并确认生产构建不包含调试实现。
+释放本次设备锁，报告实际验收结果及未验证项。
 ```
 
-## 🖥️ Using MobileUse
+## 🖥️ 使用 MobileUse
 
-### Inspect the live UI
+### 检查运行中的界面
 
-The [Android integration guide](sdk/android/README.md#kotlin-片段编译) covers the compiler requirements for Kotlin evaluation.
+Android 上执行 Kotlin 代码所需的编译环境见 [Kotlin 求值](sdk/android/README.md#kotlin-片段编译)。
 
-Select the device and the connected app, then acquire a device lock.
+选择设备和已连接的目标应用，再申请设备锁。
 
 ```bash
 mobileuse devices
-mobileuse apps -d '<device-id>'
+mobileuse apps -d '<设备-id>'
 
-export MOBILEUSE_DEVICE='<device-id>'
-export MOBILEUSE_APP='<app-target>'
+export MOBILEUSE_DEVICE='<设备-id>'
+export MOBILEUSE_APP='<应用-target>'
 
-# Replace the placeholders with values returned by the commands above.
+# 根据上方命令的返回结果替换占位值
 MOBILEUSE_LOCK=$(mobileuse lock | jq -er '.data.lockId') && export MOBILEUSE_LOCK
-# Continue only after the lock is acquired successfully.
+# 确认申请成功后再继续
 
 mobileuse tree
-mobileuse find 'Login'
+mobileuse find '登录'
 ```
 
-The examples below use this device, app and lock. Run them in the same shell and finish with `mobileuse unlock`. The lock assignment example uses `jq`.
+下面的示例复用当前 Shell 中的设备、应用和锁。结束后执行 `mobileuse unlock`。上述锁获取命令需要 `jq`。
 
-The compact tree is designed for reading in an agent's context; complete JSON snapshots are retained as files for detailed inspection. Search also covers hidden, offscreen and collapsed nodes that are present in the collected hierarchy.
+紧凑树便于 Agent 阅读，完整 JSON 快照保存为文件，可进一步检查被折叠、隐藏和位于视口外的已采集节点。
 
-### Trace a control to source
+### 从控件追踪到源码
 
 ```bash
-mobileuse find 'Login'
+mobileuse find '登录'
 mobileuse locate @12
 ```
 
-Here and below, use the reference from your actual query after confirming it identifies the intended control.
+本例及后续示例中的引用，请替换为实际查询返回并确认过的控件引用。
 
-Source locations include Compose call sites, Android XML layouts, UIKit creation stacks, SwiftUI creation markers, Storyboard/XIB declarations and Flutter widget creation sites. Precision depends on the framework's debug metadata and the configured source-marking options.
+定位来源覆盖 Compose 调用位置、Android XML 布局、UIKit 创建栈、SwiftUI 创建标记、Storyboard/XIB 声明和 Flutter Widget 创建位置。定位精度取决于框架的调试信息和已启用的源码标记配置。
 
-### Evaluate code in the running app
+### 在运行中的应用内执行代码
 
 ```bash
 # Android
 mobileuse eval --runtime native 'app.packageName'
 
-# iOS simulator
+# iOS 模拟器
 mobileuse eval --runtime native 'Bundle.main.bundleIdentifier'
 
 # Flutter
 mobileuse eval --runtime flutter '1 + 2'
 ```
 
-Use a control reference or an object handle to evaluate against a specific runtime instance. More complex snippets can be supplied with `--file`. The target language is selected through the runtime or the app's capabilities.
+绑定控件引用或对象句柄，可以直接检查具体运行时实例。复杂代码片段可使用 `--file` 传入。目标语言由运行时参数或应用所提供的能力决定。
 
-Snippets can [await asynchronous results](.agents/skills/mobileuse/references/eval.md#等待异步结果). On Android, [`inspect`, `prop` and `callSuspend`](.agents/skills/mobileuse/references/eval.md#android-原生) let agents explore objects, read nested properties and call Kotlin suspend functions.
+求值片段可以[等待异步结果](.agents/skills/mobileuse/references/eval.md#等待异步结果)。在 Android 上，Agent 还能通过 [`inspect`、`prop` 和 `callSuspend`](.agents/skills/mobileuse/references/eval.md#android-原生) 查看对象结构、读取嵌套属性和调用 Kotlin 挂起函数。
 
-### Interact and observe changes
+### 操作界面并观察变化
 
 ```bash
 mobileuse tree
@@ -143,20 +140,20 @@ mobileuse drag @12 @25
 mobileuse key ENTER
 ```
 
-Each example is a separate operation; choose targets appropriate to the current UI.
+各命令是独立的操作示例，执行前根据当前界面选择正确目标。
 
-For multi-touch gestures such as zooming a map or rotating a photo, [`gesture`](.agents/skills/mobileuse/references/gesture.md) describes each finger’s path on a shared timeline.
+对于地图缩放、图片旋转等多指操作，[`gesture`](.agents/skills/mobileuse/references/gesture.md) 可以在同一时间轴上描述每根手指的移动轨迹。
 
-Agents can insert, replace or clear text in the focused field and trigger actions such as Search or Send.
+Agent 可以在当前输入框中插入、替换或清空文字，也可以触发应用定义的搜索、发送等动作。
 
 ```bash
 mobileuse tap @12
-mobileuse fill "mobile"
-mobileuse type " apps"
+mobileuse fill "移动"
+mobileuse type "应用"
 mobileuse key action
 ```
 
-A real response from the iOS demo after tapping the upper button:
+iOS Demo 点击上层按钮后的实际回执：
 
 ```text
 tap @822 sent
@@ -166,16 +163,16 @@ diff:
   ~ AccessibilityNode @930 label="上层按钮" value="开始、上层按钮"
 ```
 
-Input delivery and business outcomes are separate: the agent can inspect the diff or query runtime state to check whether the expected effect occurred, rather than automatically repeating the input.
+输入发送成功和业务结果是两回事。Agent 可以读取界面差异或再次查询运行状态，确认预期的变化，而不是在结果不明确时盲目重发。
 
 ### Code Mode
 
-Run TypeScript on the development machine. Collect a snapshot once, search it locally, and return only the required result.
+TypeScript 在开发机上执行。一次采集快照、本地完成搜索，只向 Agent 返回所需结果。
 
 ```bash
 mobileuse run <<'TS'
 const snapshot = await mobileuse.tree()
-const buttons = snapshot.find({ text: "Login", exact: true })
+const buttons = snapshot.find({ text: "登录", exact: true })
 const [button] = buttons
 
 if (buttons.length !== 1 || !button) {
@@ -186,35 +183,35 @@ return await mobileuse.locate(button.ref)
 TS
 ```
 
-Code Mode supports local modules, installed npm packages, control flow, asynchronous operations and structured results. Combine UI queries, interactions and application-native eval in one script.
+Code Mode 支持本地模块、已安装的 npm 包、控制流、异步操作和结构化返回值。通过一个脚本组合 UI 查询、交互和应用内代码执行。
 
-For example, when several products have an “Add to cart” button, a script can [find the right row and button by product name](.agents/skills/mobileuse/references/run.md#一次采集多次本地查询) in a single snapshot, tap it and use [`waitFor`](.agents/skills/mobileuse/references/run.md#等待条件waitfor) to wait for the cart count to update.
+例如，多个商品都有「加入购物车」按钮时，脚本可以在同一份快照中[按商品名找到对应行和按钮](.agents/skills/mobileuse/references/run.md#一次采集多次本地查询)，点击后通过 [`waitFor`](.agents/skills/mobileuse/references/run.md#等待条件waitfor) 等待购物车数量更新。
 
-When finished, release the lock acquired for the task:
+完成操作后，释放本次任务申请的锁：
 
 ```bash
 mobileuse unlock
 unset MOBILEUSE_LOCK
 ```
 
-## 📱 Platform support
+## 📱 平台支持
 
-| Framework | Supported runtime | App integration | Source location |
+| 框架 | 支持范围 | 接入方式 | 源码定位 |
 | --- | --- | --- | --- |
-| **Android View** | Android 7.0 / API 24+ | Debug Maven dependency | XML / resource evidence |
-| **Jetpack Compose** | Android API 24+ | Debug Compose extension | Composable call sites |
-| **UIKit** | iOS 15+ simulator | SwiftPM or Git CocoaPods | Creation stacks, Storyboard/XIB |
-| **SwiftUI** | iOS 16+ simulator | SwiftPM or Git CocoaPods | Debug source markers |
-| **Flutter** | Flutter 3.35+, Dart 3.9+, Android API 24+ / iOS 16+ simulator | Git dev dependency pinned to a published release tag | Widget creation locations |
+| **Android View** | Android 7.0 / API 24+ | Maven Debug 依赖 | XML / 资源证据 |
+| **Jetpack Compose** | Android API 24+ | Debug Compose 扩展 | Composable 调用位置 |
+| **UIKit** | iOS 15+ 模拟器 | SwiftPM 或 Git CocoaPods | 创建栈、Storyboard/XIB |
+| **SwiftUI** | iOS 16+ 模拟器 | SwiftPM 或 Git CocoaPods | Debug 源码标记 |
+| **Flutter** | Flutter 3.35+、Dart 3.9+、Android API 24+ / iOS 16+ 模拟器 | 固定到已发布标签的 Git 开发依赖 | Widget 创建位置 |
 
-Kotlin projects on Android, including Flutter Android hosts, require Kotlin 2.0.0 or later. Java-only apps do not need the Kotlin plugin.
+Android 和 Flutter Android 的 Kotlin 工程要求 Kotlin 2.0.0+。纯 Java 宿主无需引入 Kotlin 插件。
 
-Android supports both physical devices and emulators through ADB. iOS debugging and input are simulator-only and require a compatible macOS/Xcode environment. iOS native evaluation uses LLDB-DAP, and an existing debugger attachment must be detached before evaluation.
+Android 通过 ADB 支持真机和模拟器。iOS 调试与输入范围限于模拟器，需要兼容的 macOS 和 Xcode 环境；原生求值依赖 LLDB-DAP，已有调试器附加时应先解除。
 
-**Debug-only by design.** When integrated as documented, production builds exclude the debugging implementation and its initialization side effects.
+**仅用于 Debug。** 按文档接入后，生产构建不包含调试实现及其初始化副作用。
 
-Source location is evidence-based, not guaranteed for every node. Optional source-marking configurations and framework metadata determine the available precision. Flutter is not yet distributed through pub.dev. MobileUse is an early 0.x project; use matching CLI, SDK and skill versions.
+源码定位以实际证据为准，并非所有节点都能获得精确位置。框架调试信息与选配源码标记决定可达到的精度。Flutter 暂未通过 pub.dev 分发。MobileUse 仍处于 0.x 早期版本，请保持 CLI、SDK 和 Skill 的版本一致。
 
 ## License
 
-[Apache License 2.0](LICENSE).
+[Apache License 2.0](LICENSE)。

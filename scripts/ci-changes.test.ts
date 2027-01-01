@@ -22,7 +22,7 @@ test("documentation stays on one Linux runner, including guides outside docs/", 
       "docs/release.md",
       "docs/adr/example.md",
       "README.md",
-      "README.zh-CN.md",
+      "README.en.md",
       "sdk/flutter/README.md",
     ]),
   ).toEqual(["docs_only"]);

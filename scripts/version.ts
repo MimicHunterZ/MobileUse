@@ -33,7 +33,7 @@ export function releaseVersions(root: string, mode: "--check" | "--sync", reques
     "sdk/flutter/mobileuse_flutter/pubspec.yaml": /^version: (\S+)/dgm,
     "sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter.podspec": /^ +s\.version += '([^']*)'/dgm,
     "README.md": readme,
-    "README.zh-CN.md": readme,
+    "README.en.md": readme,
     "sdk/android/README.md": [
       /"io\.github\.mimichunterz:mobileuse-sdk:([^"\s]+)"/dg,
       /"io\.github\.mimichunterz:mobileuse-compose:([^"\s]+)"/dg,
