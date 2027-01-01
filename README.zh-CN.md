@@ -14,6 +14,10 @@
 
 [English](README.md) · **简体中文**
 
+https://github.com/user-attachments/assets/e65c52c9-e88f-4eb1-b71c-e4e397e42df1
+
+*模拟选座场景的动画演示，Token 数量仅作示意。*
+
 </div>
 
 MobileUse 让 Coding Agent 可以直接访问自己开发的移动应用的运行态。Debug SDK 提供真实组件树与运行时对象，`mobileuse` CLI 和配套 Agent Skill 为 Android、iOS 和 Flutter 提供统一的使用方式。
@@ -73,7 +77,7 @@ Flutter: https://github.com/MimicHunterZ/MobileUse/blob/main/sdk/flutter/README.
 
 ### 检查运行中的界面
 
-如需 [Kotlin 求值](sdk/android/README.md#kotlin-片段编译)，先用 `mobileuse --version` 核对协议版本。从协议 2 起，请在申请设备锁前运行 `mobileuse setup android`。安装时可能从 Maven Central 下载文件，期间不会续锁。
+Android 上执行 Kotlin 代码所需的编译环境见 [Kotlin 求值](sdk/android/README.md#kotlin-片段编译)。
 
 选择设备和已连接的目标应用，再申请设备锁。
 
@@ -122,6 +126,8 @@ mobileuse eval --runtime flutter '1 + 2'
 
 绑定控件引用或对象句柄，可以直接检查具体运行时实例。复杂代码片段可使用 `--file` 传入。目标语言由运行时参数或应用所提供的能力决定。
 
+求值片段可以[等待异步结果](.agents/skills/mobileuse/references/eval.md#等待异步结果)。在 Android 上，Agent 还能通过 [`inspect`、`prop` 和 `callSuspend`](.agents/skills/mobileuse/references/eval.md#android-原生) 查看对象结构、读取嵌套属性和调用 Kotlin 挂起函数。
+
 ### 操作界面并观察变化
 
 ```bash
@@ -136,7 +142,9 @@ mobileuse key ENTER
 
 各命令是独立的操作示例，执行前根据当前界面选择正确目标。
 
-Android（View、Compose、Flutter）和 iOS 模拟器（UIKit、SwiftUI、Flutter）可通过支持编辑的 Debug SDK 操作当前输入框。例如先点击搜索框，再将全文替换为「移动」，在光标处追加「应用」，最后触发搜索。用 `mobileuse fill ""` 可清空当前框。
+对于地图缩放、图片旋转等多指操作，[`gesture`](.agents/skills/mobileuse/references/gesture.md) 可以在同一时间轴上描述每根手指的移动轨迹。
+
+Agent 可以在当前输入框中插入、替换或清空文字，也可以触发应用定义的搜索、发送等动作。
 
 ```bash
 mobileuse tap @12
@@ -176,6 +184,8 @@ TS
 ```
 
 Code Mode 支持本地模块、已安装的 npm 包、控制流、异步操作和结构化返回值。通过一个脚本组合 UI 查询、交互和应用内代码执行。
+
+例如，多个商品都有「加入购物车」按钮时，脚本可以在同一份快照中[按商品名找到对应行和按钮](.agents/skills/mobileuse/references/run.md#一次采集多次本地查询)，点击后通过 [`waitFor`](.agents/skills/mobileuse/references/run.md#等待条件waitfor) 等待购物车数量更新。
 
 完成操作后，释放本次任务申请的锁：
 

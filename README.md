@@ -14,6 +14,10 @@ Inspect the interface. Find the source. Evaluate live state. Verify the result.
 
 **English** · [简体中文](README.zh-CN.md)
 
+https://github.com/user-attachments/assets/f4de9216-7df7-4af6-a786-2f8470c4cbc5
+
+*This animation uses a simulated booking flow and illustrative token counts.*
+
 </div>
 
 MobileUse gives coding agents access to the runtime of the mobile apps they develop. A debug SDK exposes the live component hierarchy and runtime objects; the `mobileuse` CLI and its agent skill provide a consistent interface across Android, iOS and Flutter.
@@ -76,7 +80,7 @@ Release your device lock and report actual results and unverified items.
 
 ### Inspect the live UI
 
-For [Kotlin evaluation](sdk/android/README.md#kotlin-片段编译), check `mobileuse --version`. Starting with protocol 2, run `mobileuse setup android` before acquiring a device lock. Setup may download files from Maven Central and does not renew the lock.
+The [Android integration guide](sdk/android/README.md#kotlin-片段编译) covers the compiler requirements for Kotlin evaluation.
 
 Select the device and the connected app, then acquire a device lock.
 
@@ -125,6 +129,8 @@ mobileuse eval --runtime flutter '1 + 2'
 
 Use a control reference or an object handle to evaluate against a specific runtime instance. More complex snippets can be supplied with `--file`. The target language is selected through the runtime or the app's capabilities.
 
+Snippets can [await asynchronous results](.agents/skills/mobileuse/references/eval.md#等待异步结果). On Android, [`inspect`, `prop` and `callSuspend`](.agents/skills/mobileuse/references/eval.md#android-原生) let agents explore objects, read nested properties and call Kotlin suspend functions.
+
 ### Interact and observe changes
 
 ```bash
@@ -139,7 +145,9 @@ mobileuse key ENTER
 
 Each example is a separate operation; choose targets appropriate to the current UI.
 
-On Android and iOS simulators, a Debug SDK with editor support can edit the focused field in View, Compose, UIKit, SwiftUI or Flutter. Tap a search field, replace its contents, append at the cursor and invoke its search action. Use `mobileuse fill ""` to clear the field.
+For multi-touch gestures such as zooming a map or rotating a photo, [`gesture`](.agents/skills/mobileuse/references/gesture.md) describes each finger’s path on a shared timeline.
+
+Agents can insert, replace or clear text in the focused field and trigger actions such as Search or Send.
 
 ```bash
 mobileuse tap @12
@@ -179,6 +187,8 @@ TS
 ```
 
 Code Mode supports local modules, installed npm packages, control flow, asynchronous operations and structured results. Combine UI queries, interactions and application-native eval in one script.
+
+For example, when several products have an “Add to cart” button, a script can [find the right row and button by product name](.agents/skills/mobileuse/references/run.md#一次采集多次本地查询) in a single snapshot, tap it and use [`waitFor`](.agents/skills/mobileuse/references/run.md#等待条件waitfor) to wait for the cart count to update.
 
 When finished, release the lock acquired for the task:
 
