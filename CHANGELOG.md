@@ -1,5 +1,23 @@
 # MobileUse 变更记录
 
+## [0.2.0] - 2027-01-01
+
+**升级前请注意** 协议版本升级至 `2`，与旧版不兼容。请先用旧版 CLI 停止守护进程，再同步升级 CLI、Agent Skill 和目标平台 Debug SDK，并重新构建 Debug 应用。
+
+```sh
+mobileuse daemon stop
+npm install -g @mimichunterz/mobileuse@0.2.0
+mobileuse skill install
+mobileuse --version
+```
+
+- **Android Kotlin 基线与求值工具链**：协议 2 下，使用独立 KGP 的 Android 及 Flutter Android 宿主要求 Kotlin 2.0.0+；Flutter 插件改用 `mobileuse-sdk` 与 `mobileuse-flutter` 双 AAR 自动接入。首次使用 Android Kotlin 求值或升级 CLI 后，在申请设备锁前运行 `mobileuse setup android` 安装固定编译工具链（详见 [Android 指南](sdk/android/README.md#kotlin-片段编译)与 [Flutter 指南](sdk/flutter/README.md#androidapi-24)）。
+- **异步求值与 Android 求值辅助**：`eval` 支持 Kotlin、Swift 和 Dart 片段直接等待异步结果，并在取消时清理会话中的挂起求值。Android 求值新增 `inspect`、`prop`、`callSuspend` 等对象探查、反射与跨线程辅助函数，同时改进编译与运行期诊断。
+- **设备与应用日志**：支持按需流式查询 Android 和 iOS 历史日志及实时监听（无需接入 SDK），支持在日志就绪后显式启动 Android 应用、合并 iOS 启动日志与标准流输出，并在取消时释放采集进程。
+- **统一手势轨迹与触摸执行**：新增 `gesture` 命令，在统一时间轴上描述并执行单指与多指轨迹，支持整组取消。Android 统一触摸注入并复用辅助进程；iOS 模拟器统一触摸执行并按 CoreSimulator 版本接入 DTUHID。
+- **当前输入框文本编辑**：Android（View、Compose、Flutter）和 iOS 模拟器（UIKit、SwiftUI、Flutter）支持对当前聚焦输入框执行 `type`、`fill` 和编辑器动作按键（如搜索、发送）。
+- **Code Mode 快照查询与等待**：支持在单次快照上执行多次本地查询，并新增异步 `waitFor` 条件等待。
+
 ## [0.1.2] - 2026-12-26
 
 **升级前请注意** 本次改名会影响已有脚本。请先用旧版 CLI 停止守护进程，再升级并重新安装 Agent Skill。

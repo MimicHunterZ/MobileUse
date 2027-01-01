@@ -17,7 +17,7 @@ public typealias ErrorCode = MobileUseProtocol.ErrorCode
 #endif
 
 public enum MobileUseSDK {
-    public static let version = "0.1.2"
+    public static let version = "0.2.0"
 
     #if DEBUG && os(iOS) && targetEnvironment(simulator)
     @MainActor
