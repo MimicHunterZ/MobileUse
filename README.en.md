@@ -16,8 +16,6 @@ Inspect the interface. Find the source. Evaluate live state. Verify the result.
 
 https://github.com/user-attachments/assets/f4de9216-7df7-4af6-a786-2f8470c4cbc5
 
-*This animation uses a simulated booking flow and illustrative token counts.*
-
 </div>
 
 MobileUse gives coding agents access to the runtime of the mobile apps they develop. A debug SDK exposes the live component hierarchy and runtime objects; the `mobileuse` CLI and its agent skill provide a consistent interface across Android, iOS and Flutter.
@@ -32,7 +30,7 @@ Instead of guessing which component is on screen or repeatedly adding logs and r
 | 📍 | **Source Location** | Trace a UI node back to a creation call, resource declaration or creation stack. |
 | ⚡ | **Runtime Evaluation** | Execute Kotlin, Swift or Dart in the running debug app; inspect live objects and modify state. |
 | 🎯 | **UI Interaction** | Target controls by reference or coordinates, send gestures and keys, edit text fields, and inspect UI changes. |
-| 📋 | **[Device Logs](.agents/skills/mobileuse/references/logs.md)** | Read system history, follow new records, or capture output at launch without integrating the SDK. |
+| 📋 | **Device Logs** | Read system history, follow new records, or capture output at launch without integrating the SDK. |
 | ⌘ | **Code Mode** | Orchestrate multiple commands in TypeScript, query a frozen snapshot locally, and return selected data. |
 
 The SDK supports Android View and Compose, UIKit and SwiftUI, and native–Flutter mixed hierarchies.
@@ -49,7 +47,7 @@ mobileuse skill install
 mobileuse --version
 ```
 
-The npm package contains the CLI, the daemon and the matching agent skill. The daemon starts on demand. No separate MCP server is needed.
+The npm package contains the CLI, the daemon and the matching agent skill.
 
 ### Connect your app
 
@@ -73,7 +71,7 @@ Follow the project's conventions, preserve existing changes, and
 integrate the matching SDK only into Debug builds.
 Use existing test devices or simulators. Build and run the app, verify
 that MobileUse reads its live UI, and confirm production-build isolation.
-Release your device lock and report actual results and unverified items.
+Release your device lock and report actual results.
 ```
 
 ## 🖥️ Using MobileUse
@@ -118,16 +116,19 @@ Source locations include Compose call sites, Android XML layouts, UIKit creation
 
 ```bash
 # Android
-mobileuse eval --runtime native 'app.packageName'
+mobileuse eval @12 'prop(self!!, "viewModel.uiState.value")'
+mobileuse eval @12 'callSuspend(self!!, "refreshOrders")'
 
 # iOS simulator
-mobileuse eval --runtime native 'Bundle.main.bundleIdentifier'
+mobileuse eval --thread main 'CartStore.shared.items.map(\.sku)'
+mobileuse eval --thread main 'await SessionManager.shared.refreshToken()'
 
 # Flutter
-mobileuse eval --runtime flutter '1 + 2'
+mobileuse eval @12 'state._selectedSeats'
+mobileuse eval --library auth_store.dart 'await AuthStore.instance.currentUser()'
 ```
 
-Use a control reference or an object handle to evaluate against a specific runtime instance. More complex snippets can be supplied with `--file`. The target language is selected through the runtime or the app's capabilities.
+Replace the example class and field names with symbols from your app. Use a control reference or an object handle to evaluate against a specific runtime instance. More complex snippets can be supplied with `--file`. The target language is selected through the runtime or the app's capabilities.
 
 Snippets can [await asynchronous results](.agents/skills/mobileuse/references/eval.md#等待异步结果). On Android, [`inspect`, `prop` and `callSuspend`](.agents/skills/mobileuse/references/eval.md#android-原生) let agents explore objects, read nested properties and call Kotlin suspend functions.
 
@@ -188,8 +189,6 @@ TS
 
 Code Mode supports local modules, installed npm packages, control flow, asynchronous operations and structured results. Combine UI queries, interactions and application-native eval in one script.
 
-For example, when several products have an “Add to cart” button, a script can [find the right row and button by product name](.agents/skills/mobileuse/references/run.md#一次采集多次本地查询) in a single snapshot, tap it and use [`waitFor`](.agents/skills/mobileuse/references/run.md#等待条件waitfor) to wait for the cart count to update.
-
 When finished, release the lock acquired for the task:
 
 ```bash
@@ -199,13 +198,13 @@ unset MOBILEUSE_LOCK
 
 ## 📱 Platform support
 
-| Framework | Supported runtime | App integration | Source location |
-| --- | --- | --- | --- |
-| **Android View** | Android 7.0 / API 24+ | Debug Maven dependency | XML / resource evidence |
-| **Jetpack Compose** | Android API 24+ | Debug Compose extension | Composable call sites |
-| **UIKit** | iOS 15+ simulator | SwiftPM or Git CocoaPods | Creation stacks, Storyboard/XIB |
-| **SwiftUI** | iOS 16+ simulator | SwiftPM or Git CocoaPods | Debug source markers |
-| **Flutter** | Flutter 3.35+, Dart 3.9+, Android API 24+ / iOS 16+ simulator | Git dev dependency pinned to a published release tag | Widget creation locations |
+| Framework | Supported runtime | App integration |
+| --- | --- | --- |
+| **Android View** | Android API 24+ | Debug Maven dependency |
+| **Jetpack Compose** | Android API 24+ | Debug Compose extension |
+| **UIKit** | iOS 15+ simulator | SwiftPM or Git CocoaPods |
+| **SwiftUI** | iOS 16+ simulator | SwiftPM or Git CocoaPods |
+| **Flutter** | Flutter 3.35+, Dart 3.9+, Android API 24+ / iOS 16+ simulator | Git dev dependency pinned to a published release tag |
 
 Kotlin projects on Android, including Flutter Android hosts, require Kotlin 2.0.0 or later. Java-only apps do not need the Kotlin plugin.
 
@@ -213,8 +212,12 @@ Android supports both physical devices and emulators through ADB. iOS debugging 
 
 **Debug-only by design.** When integrated as documented, production builds exclude the debugging implementation and its initialization side effects.
 
-Source location is evidence-based, not guaranteed for every node. Optional source-marking configurations and framework metadata determine the available precision. Flutter is not yet distributed through pub.dev. MobileUse is an early 0.x project; use matching CLI, SDK and skill versions.
+MobileUse is still in early development; use matching CLI, SDK and skill versions.
 
 ## License
 
 [Apache License 2.0](LICENSE).
+
+## FriendLink
+
+[Linux.do](https://linux.do)
