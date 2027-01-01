@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { closeSync, openSync, statSync, unlinkSync } from "node:fs";
+import { statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createConnection, type Socket } from "node:net";
 import { setTimeout } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -28,35 +28,29 @@ async function connectUnixSocket(socketPath: string, signal?: AbortSignal) {
   }
 }
 
-function resolveDaemonBinPath(): string {
-  return fileURLToPath(new URL("../dist/daemon-bin.mjs", import.meta.url));
-}
-
 export type DaemonClient = Awaited<ReturnType<typeof handshake>>;
 
 function hasErrorCode(err: unknown, code: string): boolean {
   return typeof err === "object" && err !== null && "code" in err && err.code === code;
 }
 
-function tryAcquireStartLock(lockPath: string): number | null {
+function tryAcquireStartLock(lockPath: string): boolean {
+  // Exclusivity comes from creating the path, not from keeping a descriptor open.
+  const create = () => writeFileSync(lockPath, "", { flag: "wx", mode: 0o600 });
   try {
-    return openSync(lockPath, "wx", 0o600);
+    create();
   } catch (err) {
-    if (!hasErrorCode(err, "EEXIST")) {
-      throw err;
-    }
-    // Check if an older crashed starter left a stale lockfile
+    if (!hasErrorCode(err, "EEXIST")) throw err;
     try {
-      const st = statSync(lockPath);
-      if (Date.now() - st.mtimeMs > START_LOCK_STALE_MS) {
-        unlinkSync(lockPath);
-        return openSync(lockPath, "wx", 0o600);
-      }
+      if (Date.now() - statSync(lockPath).mtimeMs <= START_LOCK_STALE_MS) return false;
+      unlinkSync(lockPath);
+      create();
     } catch {
-      // Another process is actively racing; fall through to wait
+      // Another starter may have replaced the stale lock.
+      return false;
     }
-    return null;
   }
+  return true;
 }
 
 async function waitForSocket(socketPath: string, signal: AbortSignal): Promise<Socket> {
@@ -97,15 +91,41 @@ async function handshake(socket: Socket, signal?: AbortSignal) {
   return { call, logs: logs.request, close };
 }
 
-export async function connectExistingDaemon(paths?: MobileUsePaths): Promise<DaemonClient | null> {
-  const resolved = paths ?? resolveMobileUsePaths();
-  let socket: Socket;
+export async function connectExistingDaemon(
+  paths = resolveMobileUsePaths(),
+): Promise<DaemonClient | null> {
+  const socket = await connectUnixSocket(paths.socketPath).catch(() => null);
+  return socket && handshake(socket);
+}
+
+async function startOrWait(
+  paths: MobileUsePaths,
+  daemonBinPath: string | undefined,
+  signal: AbortSignal,
+): Promise<Socket> {
+  signal.throwIfAborted();
+  ensureMobileUseHome(paths);
+  if (!tryAcquireStartLock(paths.startLockPath)) return waitForSocket(paths.socketPath, signal);
   try {
-    socket = await connectUnixSocket(resolved.socketPath);
-  } catch {
-    return null;
+    // A peer may have started the daemon between our failed connection and acquiring the lock.
+    const existing = await connectUnixSocket(paths.socketPath, signal).catch(() => null);
+    if (existing) return existing;
+    signal.throwIfAborted();
+    const binPath =
+      daemonBinPath ?? fileURLToPath(new URL("../dist/daemon-bin.mjs", import.meta.url));
+    spawn(process.execPath, [binPath], {
+      detached: true,
+      stdio: "ignore",
+      env: { ...process.env, MOBILEUSE_HOME: paths.homeDir },
+    }).unref();
+    return await waitForSocket(paths.socketPath, signal);
+  } finally {
+    try {
+      unlinkSync(paths.startLockPath);
+    } catch {
+      // An abandoned lock expires.
+    }
   }
-  return handshake(socket);
 }
 
 export async function connectOrStartDaemon(
@@ -113,49 +133,8 @@ export async function connectOrStartDaemon(
   signal: AbortSignal,
 ): Promise<DaemonClient> {
   const paths = options.paths ?? resolveMobileUsePaths();
-  let socket: Socket;
-
-  try {
-    socket = await connectUnixSocket(paths.socketPath, signal);
-  } catch {
-    signal.throwIfAborted();
-    ensureMobileUseHome(paths);
-    const lockFd = tryAcquireStartLock(paths.startLockPath);
-    if (lockFd !== null) {
-      try {
-        // Double-check in case daemon finished starting right before we took the lock
-        try {
-          socket = await connectUnixSocket(paths.socketPath, signal);
-        } catch {
-          signal.throwIfAborted();
-          const binPath = options.daemonBinPath ?? resolveDaemonBinPath();
-          const child = spawn(process.execPath, [binPath], {
-            detached: true,
-            stdio: "ignore",
-            env: {
-              ...process.env,
-              MOBILEUSE_HOME: paths.homeDir,
-            },
-          });
-          child.unref();
-          socket = await waitForSocket(paths.socketPath, signal);
-        }
-      } finally {
-        try {
-          closeSync(lockFd);
-        } catch {
-          // Ignore
-        }
-        try {
-          unlinkSync(paths.startLockPath);
-        } catch {
-          // Ignore
-        }
-      }
-    } else {
-      socket = await waitForSocket(paths.socketPath, signal);
-    }
-  }
-
+  const socket = await connectUnixSocket(paths.socketPath, signal).catch(() =>
+    startOrWait(paths, options.daemonBinPath, signal),
+  );
   return handshake(socket, signal);
 }

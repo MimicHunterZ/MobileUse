@@ -14,19 +14,17 @@ internal final class SimulatorSession: @unchecked Sendable {
         let value: AnyObject
     }
 
-    private enum ReplyPayload: Sendable {
+    private enum Reply: Sendable {
         case encoded(Data)
+        case capture(base: NodeRegistry?, CaptureReply)
+        case failure(ErrorCode, String, ErrorReceipt?)
+    }
+
+    // The session queue must validate the base before sending data or pinning a target.
+    private enum CaptureReply: Sendable {
+        case tree(Data, NodeRegistry)
+        case location(Data)
         case evalTarget(UncheckedObject)
-    }
-
-    private struct CaptureState: Sendable {
-        let base: NodeRegistry?
-        let updated: NodeRegistry?
-    }
-
-    private struct Reply: Sendable {
-        let payload: ReplyPayload
-        let capture: CaptureState?
     }
 
     private enum RequestKind: Equatable, Sendable {
@@ -45,27 +43,16 @@ internal final class SimulatorSession: @unchecked Sendable {
             }
         }
 
-        var preExecutionReceipt: ErrorReceipt? {
-            switch self {
-            case .standard: nil
-            case .eval: .eval(.not_started)
-            case .inputEdit: .inputEdit(.not_sent)
-            }
-        }
+        enum FailurePhase { case rejected, timeout, failed }
 
-        var timeoutReceipt: ErrorReceipt? {
-            switch self {
-            case .standard: nil
-            case .eval: .eval(.unknown)
-            case .inputEdit: .inputEdit(.unknown)
-            }
-        }
-
-        var failureReceipt: ErrorReceipt? {
-            switch self {
-            case .standard: nil
-            case .eval: .eval(.failed)
-            case .inputEdit: .inputEdit(.unknown)
+        func receipt(_ phase: FailurePhase) -> ErrorReceipt? {
+            switch (self, phase) {
+            case (.standard, _): nil
+            case (.eval, .rejected): .eval(.not_started)
+            case (.eval, .timeout): .eval(.unknown)
+            case (.eval, .failed): .eval(.failed)
+            case (.inputEdit, .rejected): .inputEdit(.not_sent)
+            case (.inputEdit, .timeout), (.inputEdit, .failed): .inputEdit(.unknown)
             }
         }
     }
@@ -75,43 +62,78 @@ internal final class SimulatorSession: @unchecked Sendable {
         case inputEdit(InputEditFailure)
     }
 
-    private struct RequestFailure: Error, Sendable {
-        let code: ErrorCode
-        let message: String
-        let receipt: ErrorReceipt?
-    }
-
-    private enum CaptureMode: Sendable {
-        case tree
-        case locate(UiLocateParams)
-        case evalTarget(Int)
-    }
-
     private typealias Work = @Sendable () async throws -> Reply
     private typealias Outcome<Result> = GeneratedRpcOutcome<Result, Work>
 
     private struct SessionRequestHandler: GeneratedRpcHandler {
         let session: SimulatorSession
 
-        private func capture<Result>(
-            _ id: String, _ options: UiGetTreeParams, _ mode: CaptureMode
-        ) throws -> Outcome<Result> {
+        // Resolve live targets before releasing observations. Only the selected result leaves the main actor.
+        private func capture<Selection: Sendable>(
+            _ id: String, _ options: UiGetTreeParams,
+            select: @escaping @MainActor @Sendable (any UiService, NodeRegistry, UiGetTreeResult) throws -> Selection,
+            encode: @escaping @Sendable (Selection) throws -> CaptureReply
+        ) throws -> Work {
             guard let service = session.uiService else {
                 throw CaptureError(.unsupported, "UI unavailable")
             }
-            return .deferred { [base = session.registry] in
-                try await SimulatorSession.capture(id, options, mode, base, service)
+            let base = session.registry
+            @MainActor @Sendable func collect() async throws -> Selection {
+                try Task.checkCancellation()
+                let registry = NodeRegistry(continuing: base)
+                let ids = options.targetIds ?? []
+                guard ids.allSatisfy({ $0 <= registry.maxIssuedId }) else {
+                    throw CaptureError(.staleRef, "Unknown node in this session")
+                }
+                let tree = try await service.getTree(options, registry: registry)
+                try Task.checkCancellation()
+                try registry.validate(ids, in: tree)
+                let selected = try select(service, registry, tree)
+                registry.releaseObservations()
+                return selected
+            }
+            return {
+                #if MOBILEUSE_PERFORMANCE
+                let dispatchedAt = DispatchTime.now().uptimeNanoseconds
+                let selected = try await PerformanceContext.$requestId.withValue(id) {
+                    try await PerformanceContext.$mainDispatchedAt.withValue(dispatchedAt) {
+                        try await collect()
+                    }
+                }
+                #else
+                let selected = try await collect()
+                #endif
+                try Task.checkCancellation()
+                return .capture(base: base, try encode(selected))
             }
         }
 
         func handleUiGetTree(
             id: String,
             params: UiGetTreeParams
-        ) throws -> Outcome<UiGetTreeResult> {
+        ) throws -> Work {
             if let ids = params.targetIds, ids.isEmpty || !ids.allSatisfy(SimulatorSession.validIds.contains) {
                 throw CaptureError(.invalidArgs, "Invalid tree request")
             }
-            return try capture(id, params, .tree)
+            return try capture(id, params) { _, registry, tree in
+                (tree, registry, registry.observedCount)
+            } encode: { tree, registry, count in
+                #if MOBILEUSE_PERFORMANCE
+                let started = DispatchTime.now().uptimeNanoseconds
+                #endif
+                let payload = try encodeTreeResponse(id: id, result: tree, nodeCount: count)
+                #if MOBILEUSE_PERFORMANCE
+                let duration = DispatchTime.now().uptimeNanoseconds - started
+                var usage = rusage()
+                precondition(getrusage(RUSAGE_SELF, &usage) == 0)
+                let record = "encode id=\(id) duration=\(duration) frameBytes=\(payload.count + 4) maxRSS=\(usage.ru_maxrss)\n"
+                FileHandle.standardOutput.write(Data(record.utf8))
+                #endif
+                guard payload.count <= ProtocolConstants.maxFrameBytes else {
+                    throw CaptureError(.internal, "Snapshot exceeds the RPC frame size")
+                }
+                return .tree(payload, registry)
+            }
         }
 
         func handleUiLocate(
@@ -122,7 +144,12 @@ internal final class SimulatorSession: @unchecked Sendable {
                 throw CaptureError(.invalidArgs, "Invalid locate request")
             }
             let options = UiGetTreeParams(includeHidden: true, targetIds: [params.localId])
-            return try capture(id, options, .locate(params))
+            return .deferred(try capture(id, options) { service, registry, _ in
+                try service.locate(params, registry: registry)
+            } encode: { location in
+                let response = GeneratedWireCodec.asResponse(location, id: id)
+                return .location(try GeneratedWireCodec.encodeMessage(.successResponse(response)))
+            })
         }
 
         private func validate(_ target: EvalTarget) throws {
@@ -155,7 +182,9 @@ internal final class SimulatorSession: @unchecked Sendable {
                 return .immediate(session.resolveResult(pinning: instance))
             case .node(let node):
                 let options = UiGetTreeParams(includeHidden: true, targetIds: [node.localId])
-                return try capture(id, options, .evalTarget(node.localId))
+                return .deferred(try capture(id, options) { _, registry, _ in
+                    UncheckedObject(value: try SimulatorSession.evalInstance(registry.resolve(node.localId)))
+                } encode: { .evalTarget($0) })
             }
         }
 
@@ -172,7 +201,7 @@ internal final class SimulatorSession: @unchecked Sendable {
             return .deferred { [objects = session.objects] in
                 do {
                     let value = try await evaluation(objects)
-                    return try SimulatorSession.encodedReply(GeneratedWireCodec.asResponse(value, id: id), capture: nil)
+                    return try SimulatorSession.encodedReply(GeneratedWireCodec.asResponse(value, id: id))
                 } catch {
                     throw CaptureError(.evalFailed, MobileUseEvalBridge.failureMessage(error))
                 }
@@ -213,7 +242,7 @@ internal final class SimulatorSession: @unchecked Sendable {
             )
             return .deferred { [base = session.registry] in
                 let result = try await service.flutterResolve(options, nodes: base)
-                return try SimulatorSession.encodedReply(GeneratedWireCodec.asResponse(result, id: id), capture: nil)
+                return try SimulatorSession.encodedReply(GeneratedWireCodec.asResponse(result, id: id))
             }
         }
 
@@ -227,7 +256,7 @@ internal final class SimulatorSession: @unchecked Sendable {
             }
             return .deferred {
                 let result = try await service.flutterRelease(params)
-                return try SimulatorSession.encodedReply(GeneratedWireCodec.asResponse(result, id: id), capture: nil)
+                return try SimulatorSession.encodedReply(GeneratedWireCodec.asResponse(result, id: id))
             }
         }
 
@@ -240,7 +269,7 @@ internal final class SimulatorSession: @unchecked Sendable {
             }
             return .deferred {
                 let result = try await operation(service)
-                return try SimulatorSession.encodedReply(GeneratedWireCodec.asResponse(result, id: id), capture: nil)
+                return try SimulatorSession.encodedReply(GeneratedWireCodec.asResponse(result, id: id))
             }
         }
 
@@ -279,14 +308,34 @@ internal final class SimulatorSession: @unchecked Sendable {
     private let objects = SessionObjects()
     private let evalSessionId: Int
 
+    private struct RequestTrace {
+        #if MOBILEUSE_PERFORMANCE
+        let receivedAt = DispatchTime.now().uptimeNanoseconds
+        var decodeStarted: UInt64 = 0
+        var decodeNs: UInt64?
+        #endif
+
+        mutating func decoded() {
+            #if MOBILEUSE_PERFORMANCE
+            decodeNs = DispatchTime.now().uptimeNanoseconds - decodeStarted
+            #endif
+        }
+
+        func emit(_ id: String, _ status: String) {
+            #if MOBILEUSE_PERFORMANCE
+            let now = DispatchTime.now().uptimeNanoseconds
+            let decode = decodeNs ?? (now - decodeStarted)
+            let record = "rpc id=\(id) status=\(status) decode=\(decode) total=\(now - receivedAt)\n"
+            FileHandle.standardOutput.write(Data(record.utf8))
+            #endif
+        }
+    }
+
     private struct PendingRequest {
         let token: UUID
         let task: Task<Void, Never>
         let kind: RequestKind
-        #if MOBILEUSE_PERFORMANCE
-        let receivedAt: UInt64
-        let decodeNs: UInt64
-        #endif
+        let trace: RequestTrace
     }
 
     let connection: NWConnection
@@ -446,9 +495,7 @@ internal final class SimulatorSession: @unchecked Sendable {
         case .cancel(let cancel):
             if let request = requests.removeValue(forKey: cancel.id) {
                 request.task.cancel()
-                #if MOBILEUSE_PERFORMANCE
-                emitRpc(id: cancel.id, status: "cancelled", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
-                #endif
+                request.trace.emit(cancel.id, "cancelled")
             }
         default:
             throw InvalidMessage()
@@ -456,76 +503,50 @@ internal final class SimulatorSession: @unchecked Sendable {
     }
 
     private func startRequest(_ request: RpcRequest) throws {
-        #if MOBILEUSE_PERFORMANCE
-        let receivedAt = DispatchTime.now().uptimeNanoseconds
-        #endif
+        var trace = RequestTrace()
         let id = request.id
         let kind = RequestKind(method: request.method)
         guard !id.isEmpty, requests[id] == nil else { throw InvalidMessage() }
         #if MOBILEUSE_PERFORMANCE
-        let decodeStarted = DispatchTime.now().uptimeNanoseconds
+        trace.decodeStarted = DispatchTime.now().uptimeNanoseconds
         #endif
         func reject(_ code: ErrorCode, _ message: String, receipt: ErrorReceipt? = nil) throws {
-            #if MOBILEUSE_PERFORMANCE
-            let duration = DispatchTime.now().uptimeNanoseconds - decodeStarted
-            emitRpc(id: id, status: "error", decodeNs: duration, receivedAt: receivedAt)
-            #endif
-            try sendError(id, code, message, receipt: receipt ?? kind.preExecutionReceipt)
+            trace.emit(id, "error")
+            try sendError(id, code, message, receipt: receipt ?? kind.receipt(.rejected))
         }
         let timeoutMs = request.timeoutMs ?? Self.defaultTimeoutMs
         guard timeoutMs > 0 else {
             return try reject(.invalidArgs, "Invalid timeout")
         }
-        func replyNow(_ response: RpcSuccessResponse) throws {
-            try send(.successResponse(response))
-            #if MOBILEUSE_PERFORMANCE
-            let duration = DispatchTime.now().uptimeNanoseconds - decodeStarted
-            emitRpc(id: id, status: "ok", decodeNs: duration, receivedAt: receivedAt)
-            #endif
-        }
-        let action: Outcome<RpcSuccessResponse>
+        let work: Work
         do {
-            action = try GeneratedDispatcher.dispatch(request, to: SessionRequestHandler(session: self))
+            switch try GeneratedDispatcher.dispatch(request, to: SessionRequestHandler(session: self)) {
+            case .immediate(let response):
+                try send(.successResponse(response))
+                trace.emit(id, "ok")
+                return
+            case .deferred(let pending):
+                work = pending
+            }
         } catch let error as InputEditError {
             return try reject(error.code, error.message, receipt: .inputEdit(error.delivery))
         } catch let error as CaptureError {
             return try reject(error.code, error.message)
         }
-        let work: Work
-        switch action {
-        case .immediate(let response):
-            return try replyNow(response)
-        case .deferred(let pending):
-            work = pending
-        }
         let token = UUID()
-        #if MOBILEUSE_PERFORMANCE
-        let decodeNs = DispatchTime.now().uptimeNanoseconds - decodeStarted
-        #endif
+        trace.decoded()
         let deadline = DispatchTime.now() + .milliseconds(timeoutMs)
         let task = Task { [weak self, queue] in
-            let response: Result<Reply, RequestFailure>
+            let response: Reply
             do {
                 try Task.checkCancellation()
-                response = .success(try await work())
+                response = try await work()
             } catch let error as InputEditError {
-                response = .failure(RequestFailure(
-                    code: error.code,
-                    message: error.message,
-                    receipt: .inputEdit(error.delivery)
-                ))
+                response = .failure(error.code, error.message, .inputEdit(error.delivery))
             } catch let error as CaptureError {
-                response = .failure(RequestFailure(
-                    code: error.code,
-                    message: error.message,
-                    receipt: kind.failureReceipt
-                ))
+                response = .failure(error.code, error.message, kind.receipt(.failed))
             } catch {
-                response = .failure(RequestFailure(
-                    code: .internal,
-                    message: "Failed to process request",
-                    receipt: kind.failureReceipt
-                ))
+                response = .failure(.internal, "Failed to process request", kind.receipt(.failed))
             }
             // A snippet can cancel its own task. The request token in finish detects caller cancellation.
             guard kind == .eval || !Task.isCancelled else { return }
@@ -533,20 +554,10 @@ internal final class SimulatorSession: @unchecked Sendable {
                 self?.finish(id, token: token, response: response, deadline: deadline)
             }
         }
-        #if MOBILEUSE_PERFORMANCE
-        requests[id] = PendingRequest(token: token, task: task, kind: kind, receivedAt: receivedAt, decodeNs: decodeNs)
-        #else
-        requests[id] = PendingRequest(token: token, task: task, kind: kind)
-        #endif
+        requests[id] = PendingRequest(token: token, task: task, kind: kind, trace: trace)
         queue.asyncAfter(deadline: deadline) { [weak self] in
             self?.finish(id, token: token, response: nil, deadline: deadline)
         }
-    }
-
-    private enum CaptureOutcome: Sendable {
-        case tree(UiGetTreeResult, NodeRegistry, Int)
-        case locate(UiLocateResult)
-        case evalTarget(UncheckedObject)
     }
 
     @MainActor
@@ -563,77 +574,8 @@ internal final class SimulatorSession: @unchecked Sendable {
         return resolved
     }
 
-    private static func capture(
-        _ id: String, _ options: UiGetTreeParams, _ mode: CaptureMode, _ base: NodeRegistry?, _ uiService: any UiService
-    ) async throws -> Reply {
-        @MainActor @Sendable func collect() async throws -> CaptureOutcome {
-            try Task.checkCancellation()
-            let registry = NodeRegistry(continuing: base)
-            let ids = options.targetIds ?? []
-            guard ids.allSatisfy({ $0 <= registry.maxIssuedId }) else {
-                throw CaptureError(.staleRef, "Unknown node in this session")
-            }
-            let tree = try await uiService.getTree(options, registry: registry)
-            try Task.checkCancellation()
-            try registry.validate(ids, in: tree)
-            let outcome: CaptureOutcome
-            switch mode {
-            case .tree:
-                outcome = .tree(tree, registry, registry.observedCount)
-            case .locate(let locateParams):
-                outcome = .locate(try uiService.locate(locateParams, registry: registry))
-            case .evalTarget(let evalId):
-                outcome = .evalTarget(UncheckedObject(value: try evalInstance(registry.resolve(evalId))))
-            }
-            registry.releaseObservations()
-            return outcome
-        }
-        #if MOBILEUSE_PERFORMANCE
-        let dispatchedAt = DispatchTime.now().uptimeNanoseconds
-        let outcome = try await PerformanceContext.$requestId.withValue(id) {
-            try await PerformanceContext.$mainDispatchedAt.withValue(dispatchedAt) {
-                try await collect()
-            }
-        }
-        #else
-        let outcome = try await collect()
-        #endif
-        try Task.checkCancellation()
-        switch outcome {
-        case .evalTarget(let evalObject):
-            return Reply(payload: .evalTarget(evalObject), capture: CaptureState(base: base, updated: nil))
-        case .locate(let location):
-            return try encodedReply(
-                GeneratedWireCodec.asResponse(location, id: id),
-                capture: CaptureState(base: base, updated: nil)
-            )
-        case .tree(let tree, let registry, let count):
-            #if MOBILEUSE_PERFORMANCE
-            let started = DispatchTime.now().uptimeNanoseconds
-            #endif
-            let payload = try encodeTreeResponse(id: id, result: tree, nodeCount: count)
-            #if MOBILEUSE_PERFORMANCE
-            let duration = DispatchTime.now().uptimeNanoseconds - started
-            var usage = rusage()
-            precondition(getrusage(RUSAGE_SELF, &usage) == 0)
-            let record = "encode id=\(id) duration=\(duration) frameBytes=\(payload.count + 4) maxRSS=\(usage.ru_maxrss)\n"
-            FileHandle.standardOutput.write(Data(record.utf8))
-            #endif
-            guard payload.count <= ProtocolConstants.maxFrameBytes else {
-                throw CaptureError(.internal, "Snapshot exceeds the RPC frame size")
-            }
-            return Reply(payload: .encoded(payload), capture: CaptureState(base: base, updated: registry))
-        }
-    }
-
-    private static func encodedReply(
-        _ response: RpcSuccessResponse,
-        capture: CaptureState?
-    ) throws -> Reply {
-        Reply(
-            payload: .encoded(try GeneratedWireCodec.encodeMessage(.successResponse(response))),
-            capture: capture
-        )
+    private static func encodedReply(_ response: RpcSuccessResponse) throws -> Reply {
+        .encoded(try GeneratedWireCodec.encodeMessage(.successResponse(response)))
     }
 
     private func resolveResult(pinning target: AnyObject?) -> IosEvalResolveResult {
@@ -646,60 +588,48 @@ internal final class SimulatorSession: @unchecked Sendable {
         )
     }
 
-    private func finish(_ id: String, token: UUID, response: Result<Reply, RequestFailure>?, deadline: DispatchTime) {
+    private func finish(_ id: String, token: UUID, response: Reply?, deadline: DispatchTime) {
         guard requests[id]?.token == token, let request = requests.removeValue(forKey: id) else { return }
         do {
             guard let response, .now() < deadline else {
                 request.task.cancel()
-                try sendError(id, .timeout, "Request timed out", receipt: request.kind.timeoutReceipt)
-                #if MOBILEUSE_PERFORMANCE
-                emitRpc(id: id, status: "timeout", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
-                #endif
+                try sendError(id, .timeout, "Request timed out", receipt: request.kind.receipt(.timeout))
+                request.trace.emit(id, "timeout")
                 return
             }
             switch response {
-            case .success(let reply):
-                if let capture = reply.capture, registry !== capture.base {
+            case .failure(let code, let message, let receipt):
+                try sendError(id, code, message, receipt: receipt)
+                request.trace.emit(id, "error")
+                return
+            case .encoded(let data):
+                if request.kind == .eval, data.count > ProtocolConstants.maxFrameBytes {
+                    try sendError(id, .evalFailed, "Eval result exceeds the RPC frame size", receipt: .eval(.failed))
+                    return
+                }
+                try send(data)
+            case .capture(let base, let reply):
+                guard registry === base else {
                     try sendError(id, .timeout, "UI capture superseded", receipt: nil)
                     return
                 }
-                switch reply.payload {
-                case .encoded(let data):
-                    if request.kind == .eval, data.count > ProtocolConstants.maxFrameBytes {
-                        try sendError(id, .evalFailed, "Eval result exceeds the RPC frame size", receipt: .eval(.failed))
-                        return
-                    }
+                switch reply {
+                case .tree(let data, let updated):
+                    try send(data)
+                    registry = updated
+                case .location(let data):
                     try send(data)
                 case .evalTarget(let target):
                     let resolved = resolveResult(pinning: target.value)
                     try send(.successResponse(GeneratedWireCodec.asResponse(resolved, id: id)))
                 }
-                if let updated = reply.capture?.updated { registry = updated }
-                #if MOBILEUSE_PERFORMANCE
-                emitRpc(id: id, status: "ok", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
-                #endif
-            case .failure(let error):
-                try sendError(id, error.code, error.message, receipt: error.receipt)
-                #if MOBILEUSE_PERFORMANCE
-                emitRpc(id: id, status: "error", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
-                #endif
             }
+            request.trace.emit(id, "ok")
         } catch {
-            #if MOBILEUSE_PERFORMANCE
-            emitRpc(id: id, status: "error", decodeNs: request.decodeNs, receivedAt: request.receivedAt)
-            #endif
+            request.trace.emit(id, "error")
             connection.cancel()
         }
     }
-
-    #if MOBILEUSE_PERFORMANCE
-    private func emitRpc(id: String, status: String, decodeNs: UInt64, receivedAt: UInt64) {
-        let now = DispatchTime.now().uptimeNanoseconds
-        let totalNs = now > receivedAt ? now - receivedAt : 0
-        let record = "rpc id=\(id) status=\(status) decode=\(decodeNs) total=\(totalNs)\n"
-        FileHandle.standardOutput.write(Data(record.utf8))
-    }
-    #endif
 
     private func sendError(_ id: String, _ code: ErrorCode, _ message: String, receipt: ErrorReceipt?) throws {
         let data: [String: JsonValue]?

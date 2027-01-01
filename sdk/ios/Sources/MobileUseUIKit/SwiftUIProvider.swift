@@ -47,7 +47,7 @@ public final class SwiftUIProvider: NodeProvider {
             try trace.measure(\.swiftuiMountsNs) {
                 try mounts.associate(trees, in: view, pixel: 1 / reader.screen.scale)
             }
-            trace.swiftuiMountCount += mounts.associatedCount
+            trace.swiftuiMountCount += mounts.pendingCount
         } else {
             try mounts.associate(trees, in: view, pixel: 1 / reader.screen.scale)
         }
@@ -57,19 +57,15 @@ public final class SwiftUIProvider: NodeProvider {
         try mounts.associate(trees, in: view, pixel: 1 / reader.screen.scale)
         #endif
         return try reader.snapshotHostView(view, traversal: traversal, childMounts: mounts) { childClip, hostHidden in
-            if ctx.includeHidden, mounts.hasUnresolvedAssignments {
+            if ctx.includeHidden, mounts.pendingCount > 0 {
                 throw CaptureError(.internal, "SwiftUI snapshot merge failed: native mount disappeared")
             }
-            let freezer = SwiftUIFreezer(
-                host: view,
-                screen: reader.screen,
-                clip: childClip,
-                mounts: mounts,
+            var freezer = SwiftUIFreezer(
+                rootSpace: LayoutSpace(view: view, screen: reader.screen, clip: childClip),
                 occlusion: reader.occlusion,
-                registry: ctx.registry
-            ) { bounds, clip in
-                hostHidden ? .hidden(.init()) : MobileUseUIKit.offscreen(bounds, clip: clip)
-            }
+                registry: ctx.registry,
+                hostHidden: hostHidden
+            )
             #if MOBILEUSE_PERFORMANCE
             return try trace?.measure(\.swiftuiFreezeNs) { try freezer.freeze(trees) } ?? freezer.freeze(trees)
             #else
@@ -107,69 +103,50 @@ final class SwiftUINodeHandle: SourceLocatedHandle {
 }
 
 @MainActor
-private final class SwiftUIFreezer {
+private struct SwiftUIFreezer {
     private struct FreezeState {
         let space: LayoutSpace
         let hidden: Bool
         let allowsHit: Bool
         let inButton: Bool
+        let enclosingBranch: Branch?
     }
 
-    private struct Branch {
+    private final class Branch {
         let index: Int
         let slot: StackSlot
+        var targets: [Occlusion.StackMember] = []
         var paintOrder: (Double, Int) { (slot.zIndex, index) }
-    }
 
-    private struct FrozenNode {
-        let raw: RawNode
-        let hitPath: HitPath?
-        let targets: [Occlusion.StackMember]
-    }
-
-    private let host: UIView
-    private let rootSpace: LayoutSpace
-    private let mounts: SwiftUIMounts
-    private let occlusion: Occlusion
-    private let registry: NodeRegistry
-    private let visibility: (CGRect, CGRect) -> NodeVisibility?
-    private var hasResolvedLayout = false
-
-    init(
-        host: UIView,
-        screen: UIScreen,
-        clip: CGRect,
-        mounts: SwiftUIMounts,
-        occlusion: Occlusion,
-        registry: NodeRegistry,
-        visibility: @escaping (CGRect, CGRect) -> NodeVisibility?
-    ) {
-        self.host = host
-        self.rootSpace = LayoutSpace(view: host, screen: screen, clip: clip)
-        self.mounts = mounts
-        self.occlusion = occlusion
-        self.registry = registry
-        self.visibility = visibility
-    }
-
-    func freeze(_ roots: [ParsedSwiftUINode]) throws -> [RawNode] {
-        hasResolvedLayout = false
-        let frozen = try roots.map { root in
-            let state = FreezeState(space: rootSpace, hidden: false, allowsHit: true, inButton: false)
-            return try freeze(root, state: state, branch: nil).raw
+        init(index: Int, slot: StackSlot) {
+            self.index = index
+            self.slot = slot
         }
+    }
+
+    let rootSpace: LayoutSpace
+    let occlusion: Occlusion
+    let registry: NodeRegistry
+    let hostHidden: Bool
+    private(set) var hasResolvedLayout = false
+
+    mutating func freeze(_ roots: [ParsedSwiftUINode]) throws -> [RawNode] {
+        hasResolvedLayout = false
+        let state = FreezeState(space: rootSpace, hidden: false, allowsHit: true, inButton: false, enclosingBranch: nil)
+        let frozen = try roots.map { try freeze($0, state: state, branch: nil).raw }
         guard hasResolvedLayout else {
             throw CaptureError(.internal, "SwiftUI snapshot merge failed: missing layout")
         }
         return frozen
     }
 
-    private func freeze(
+    private mutating func freeze(
         _ node: ParsedSwiftUINode,
         state: FreezeState,
         branch: Branch?
-    ) throws -> FrozenNode {
+    ) throws -> (raw: RawNode, hitPath: HitPath?) {
         try Task.checkCancellation()
+        let host = rootSpace.view
         let id = registry.idForCandidate(
             provider: SwiftUIProvider.providerId, host: host,
             identity: node.identity,
@@ -179,10 +156,6 @@ private final class SwiftUIFreezer {
         }
         let hidden = state.hidden || node.hiddenForReuse || (node.text != nil && node.frame?.isEmpty == true)
         var ios = node.ios
-        if let mountMeta = mounts.metadata(for: node) {
-            ios.mountCandidates = mountMeta.candidates
-            ios.mountSource = mountMeta.source
-        }
         if let branch {
             ios.stackIndex = branch.index
             ios.zIndex = branch.slot.zIndex
@@ -198,27 +171,31 @@ private final class SwiftUIFreezer {
         }
 
         let childSpace: LayoutSpace
-        if let scroll = mounts.scrollView(for: node) {
+        if let scroll = node.attachment?.scrollView {
             childSpace = state.space.content(of: scroll)
         } else if node.mount == .scroll, !node.bounds.isNull {
             childSpace = state.space.unmountedScroll(bounds: node.bounds)
         } else {
             childSpace = state.space
         }
+        let activeBranch = branch ?? state.enclosingBranch
+        let start = activeBranch?.targets.count ?? 0
+        let native = node.attachment?.subtree
+        if let native { activeBranch?.targets.append(.mount(native.id)) }
         let childState = FreezeState(
             space: childSpace,
             hidden: hidden,
             allowsHit: allowsHit,
-            inButton: state.inButton || node.isButton
+            inButton: state.inButton || node.isButton,
+            enclosingBranch: activeBranch
         )
-        var frozenChildren: [FrozenNode] = []
+        var inheritedPath: HitPath?
         var nested: [RawNode] = []
         for (index, child) in node.children.enumerated() {
             let frozen = try freeze(child, state: childState, branch: branches?[index])
-            frozenChildren.append(frozen)
             nested.append(frozen.raw)
+            if node.children.count == 1, !child.isButton { inheritedPath = frozen.hitPath }
         }
-        let native = mounts.nativeNode(for: node)
         if let native { nested.append(native) }
 
         let (rect, source) = resolve(node: node, native: native, in: state.space, nested: nested)
@@ -242,10 +219,8 @@ private final class SwiftUIFreezer {
                 screen: state.space.screen,
                 clip: state.space.convert(layout).intersection(state.space.clip)
             )
-        } else if node.children.count == 1, !node.children[0].isButton {
-            hitPath = frozenChildren[0].hitPath
         } else {
-            hitPath = nil
+            hitPath = inheritedPath
         }
 
         var actions = GestureActions()
@@ -263,7 +238,9 @@ private final class SwiftUIFreezer {
         }
         // Accessibility labels can inherit a zero-size frame without a frame of their own.
         let resolvedHidden = hidden || source == "none" || (node.text != nil && source == "shared" && rect.isEmpty)
-        let nodeVisibility = resolvedHidden ? NodeVisibility.hidden(.init()) : visibility(region, state.space.clip)
+        let nodeVisibility = resolvedHidden || hostHidden
+            ? NodeVisibility.hidden(.init())
+            : MobileUseUIKit.offscreen(region, clip: state.space.clip)
         let raw = RawNode(
             id: id,
             className: node.name,
@@ -271,8 +248,8 @@ private final class SwiftUIFreezer {
             role: node.isButton ? "button" : nil,
             text: node.text,
             label: node.label,
-            testId: mounts.testID(for: node),
-            bounds: Rect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height),
+            testId: node.testID,
+            bounds: Rect(rect),
             state: NodeState(enabled: node.enabled),
             visibility: nodeVisibility,
             actions: actions.kinds,
@@ -286,28 +263,22 @@ private final class SwiftUIFreezer {
         )
 
         guard allowsHit, !resolvedHidden else {
-            return FrozenNode(raw: raw, hitPath: hitPath, targets: [])
+            activeBranch?.targets.removeSubrange(start...)
+            return (raw, hitPath)
         }
         if let branches {
-            let order = branches.indices.sorted { branches[$0].paintOrder < branches[$1].paintOrder }
-            occlusion.stack(id, branches: order.map { index in
-                Occlusion.StackBranch(
-                    targets: frozenChildren[index].targets,
-                    conditional: branches[index].slot.conditional
-                )
+            let order = branches.sorted { $0.paintOrder < $1.paintOrder }
+            occlusion.stack(id, branches: order.map {
+                Occlusion.StackBranch(targets: $0.targets, conditional: $0.slot.conditional)
             })
+            // Preserve child traversal order when this stack contributes to an enclosing branch.
+            for child in branches { activeBranch?.targets += child.targets }
         }
-        var targets: [Occlusion.StackMember] = native.map { [.mount($0.id)] } ?? []
-        for child in frozenChildren {
-            targets += child.targets
+        let independent = !state.inButton && (hasGesture || (node.text != nil && source != "shared"))
+        if node.isButton || independent, let target = occlusion.register(raw, owner: state.space.view, rect: clipped) {
+            activeBranch?.targets.append(.target(target.id))
         }
-        guard node.isButton || (!state.inButton && (hasGesture || (node.text != nil && source != "shared"))) else {
-            return FrozenNode(raw: raw, hitPath: hitPath, targets: targets)
-        }
-        if let target = occlusion.register(raw, owner: state.space.view, rect: clipped) {
-            targets.append(.target(target.id))
-        }
-        return FrozenNode(raw: raw, hitPath: hitPath, targets: targets)
+        return (raw, hitPath)
     }
 
     private func resolve(
@@ -486,40 +457,31 @@ enum SwiftUIReflection {
         }
     }
 
+    // Materialize sibling fields in one Mirror pass. A value can itself be an Optional.
+    private static func fields(of value: Any) -> [String: Any] {
+        var fields: [String: Any] = [:]
+        for case let (label?, child) in Mirror(reflecting: value).children {
+            fields[label] = child
+        }
+        return fields
+    }
+
     private static func resolveAnyTextStorage(_ storage: Any) -> (text: String, source: String?)? {
-        var localizedKey: Any?
-        var table: String?
-        var bundle: Bundle?
-        var firstText: Text?
-        var secondText: Text?
-        var attributed: AttributedString?
-        var resource: Any?
-        for child in Mirror(reflecting: storage).children {
-            switch child.label {
-            case "key": localizedKey = child.value
-            case "table": table = unwrapOptional(child.value) as? String
-            case "bundle": bundle = unwrapOptional(child.value) as? Bundle
-            case "first": firstText = child.value as? Text
-            case "second": secondText = child.value as? Text
-            case "str": attributed = child.value as? AttributedString
-            case "resource": resource = child.value
-            default: break
-            }
+        let data = fields(of: storage)
+        if let key = data["key"] {
+            let table = data["table"].flatMap(unwrapOptional) as? String
+            let bundle = data["bundle"].flatMap(unwrapOptional) as? Bundle ?? .main
+            return resolveLocalizedStorage(key, table: table, bundle: bundle)
         }
-        if let localizedKey {
-            return resolveLocalizedStorage(localizedKey, table: table, bundle: bundle)
-        }
-        if let firstText, let secondText {
-            let lhs = resolveText(firstText)?.text ?? ""
-            let rhs = resolveText(secondText)?.text ?? ""
-            let combined = lhs + rhs
+        if let first = data["first"] as? Text, let second = data["second"] as? Text {
+            let combined = (string(first) ?? "") + (string(second) ?? "")
             return combined.isEmpty ? nil : (combined, nil)
         }
-        if let attributed {
+        if let attributed = data["str"] as? AttributedString {
             return (String(attributed.characters), nil)
         }
-        if #available(iOS 16.0, *), let localizedResource = resource as? LocalizedStringResource {
-            return (String(localized: localizedResource), "localized")
+        if #available(iOS 16.0, *), let resource = data["resource"] as? LocalizedStringResource {
+            return (String(localized: resource), "localized")
         }
         return nil
     }
@@ -527,30 +489,17 @@ enum SwiftUIReflection {
     private static func resolveLocalizedStorage(
         _ localizedKey: Any,
         table: String?,
-        bundle: Bundle?
+        bundle: Bundle
     ) -> (text: String, source: String?)? {
-        var keyString: String?
-        var hasFormatting = false
-        var rawArguments: Any?
-        for child in Mirror(reflecting: localizedKey).children {
-            switch child.label {
-            case "key": keyString = child.value as? String
-            case "hasFormatting": hasFormatting = child.value as? Bool ?? false
-            case "arguments": rawArguments = child.value
-            default: break
-            }
-        }
-        guard let keyString else { return nil }
-        let template = (bundle ?? .main).localizedString(forKey: keyString, value: nil, table: table)
-        guard hasFormatting, let rawArguments else {
+        let data = fields(of: localizedKey)
+        guard let key = data["key"] as? String else { return nil }
+        let template = bundle.localizedString(forKey: key, value: nil, table: table)
+        guard data["hasFormatting"] as? Bool == true, let raw = data["arguments"] else {
             return (template, "localizationKey")
         }
-        let arguments = Mirror(reflecting: rawArguments).children.compactMap { resolveFormatArgument($0.value) }
-        guard !arguments.isEmpty else {
-            return (template, "localizationKey")
-        }
-        let formatted = formatLocalized(template, arguments: arguments)
-        return (formatted, "localizationKey")
+        let arguments = Mirror(reflecting: raw).children.compactMap { resolveFormatArgument($0.value) }
+        let text = arguments.isEmpty ? template : formatLocalized(template, arguments: arguments)
+        return (text, "localizationKey")
     }
 
     private static func resolveFormatArgument(_ argument: Any) -> ResolvedFormatArg? {
@@ -558,15 +507,10 @@ enum SwiftUIReflection {
         for child in Mirror(reflecting: storage).children {
             switch child.label {
             case "value":
-                let tuple = Mirror(reflecting: child.value)
-                var rawValue: Any?
-                var rawFormatter: Any?
-                for item in tuple.children {
-                    if item.label == ".0" { rawValue = item.value }
-                    if item.label == ".1" { rawFormatter = unwrapOptional(item.value) }
-                }
-                guard let value = rawValue else { return nil }
-                if let formatter = rawFormatter as? Formatter, let formatted = formatter.string(for: value) {
+                let tuple = fields(of: child.value)
+                guard let value = tuple[".0"] else { return nil }
+                if let formatter = tuple[".1"].flatMap(unwrapOptional) as? Formatter,
+                   let formatted = formatter.string(for: value) {
                     return .string(formatted)
                 }
                 return classifyFormatValue(value)
@@ -604,22 +548,28 @@ enum SwiftUIReflection {
         }
     }
 
-    private struct FormatPlaceholder {
-        let range: Range<String.Index>
-        let argIndex: Int
-        let conversion: Character
+    private static func isCompatible(conversion: Character, argument: ResolvedFormatArg) -> Bool {
+        if conversion == "#" { return true }
+        switch argument {
+        case .string: return conversion == "@"
+        case .signedInt: return "diuoxX".contains(conversion)
+        case .unsignedInt: return "uoxX".contains(conversion)
+        case .floating: return "fFeEgGaA".contains(conversion)
+        }
     }
 
-    private static func parseFormatPlaceholders(in template: String) -> [FormatPlaceholder]? {
+    private static func formatLocalized(_ template: String, arguments: [ResolvedFormatArg]) -> String {
         func digit(_ c: Character) -> Bool { c.isASCII && c.isNumber }
-        var result: [FormatPlaceholder] = []
         var nextSequential = 0
         var rest = template[...]
+        var compatible = true
+        var plain = ""
         while let start = rest.firstIndex(of: "%") {
+            plain.append(contentsOf: rest[..<start])
             rest = rest[start...].dropFirst()
             if rest.first == "%" {
                 rest.removeFirst()
-                result.append(FormatPlaceholder(range: start..<rest.startIndex, argIndex: -1, conversion: "%"))
+                plain.append("%")
                 continue
             }
 
@@ -635,58 +585,33 @@ enum SwiftUIReflection {
 
             let conversion: Character
             if rest.starts(with: "#@") {
-                guard let end = rest.dropFirst(2).firstIndex(of: "@") else { return nil }
-                rest = rest[end...].dropFirst()
+                // A missing terminator must not consume the @ of the next conversion.
+                let name = rest.dropFirst(2).prefix { $0 != "@" && $0 != "%" }
+                guard !name.isEmpty, rest[name.endIndex...].first == "@" else { return template }
+                rest = rest[name.endIndex...].dropFirst()
                 conversion = "#"
             } else {
                 rest = rest.drop(while: { "-+ #0'".contains($0) }).drop(while: digit)
                 if rest.first == "." { rest = rest.dropFirst().drop(while: digit) }
                 rest = rest.drop(while: { "hlqjzZtL".contains($0) })
-                guard let verb = rest.popFirst(), "@diouxXfFeEgGaAcC".contains(verb) else { return nil }
+                guard let verb = rest.popFirst(), "@diouxXfFeEgGaAcC".contains(verb) else { return template }
                 conversion = verb
             }
-            result.append(FormatPlaceholder(range: start..<rest.startIndex, argIndex: index, conversion: conversion))
+            if arguments.indices.contains(index) {
+                let argument = arguments[index]
+                compatible = compatible && isCompatible(conversion: conversion, argument: argument)
+                plain.append(argument.textValue)
+            } else {
+                compatible = false
+                plain.append(contentsOf: template[start..<rest.startIndex])
+            }
         }
-        return result
-    }
-
-    private static func isCompatible(conversion: Character, argument: ResolvedFormatArg) -> Bool {
-        if conversion == "#" { return true }
-        switch argument {
-        case .string: return conversion == "@"
-        case .signedInt: return "diuoxX".contains(conversion)
-        case .unsignedInt: return "uoxX".contains(conversion)
-        case .floating: return "fFeEgGaA".contains(conversion)
-        }
-    }
-
-    private static func formatLocalized(_ template: String, arguments: [ResolvedFormatArg]) -> String {
-        guard let placeholders = parseFormatPlaceholders(in: template) else {
-            return template
-        }
-        let allCompatible = placeholders.allSatisfy { placeholder in
-            if placeholder.conversion == "%" { return true }
-            guard arguments.indices.contains(placeholder.argIndex) else { return false }
-            return isCompatible(conversion: placeholder.conversion, argument: arguments[placeholder.argIndex])
-        }
-        if allCompatible {
+        // The translated format can reorder or omit arguments. Never pass a mismatched list to C varargs.
+        if compatible {
             return String(format: template, locale: .current, arguments: arguments.map(\.cVarArg))
         }
-        var output = ""
-        var cursor = template.startIndex
-        for placeholder in placeholders {
-            output.append(contentsOf: template[cursor..<placeholder.range.lowerBound])
-            if placeholder.conversion == "%" {
-                output.append("%")
-            } else if arguments.indices.contains(placeholder.argIndex) {
-                output.append(arguments[placeholder.argIndex].textValue)
-            } else {
-                output.append(contentsOf: template[placeholder.range])
-            }
-            cursor = placeholder.range.upperBound
-        }
-        output.append(contentsOf: template[cursor..<template.endIndex])
-        return output
+        plain.append(contentsOf: rest)
+        return plain
     }
 
     static func isCoordinateSpaceTagElement(_ element: Any) -> Bool {
@@ -730,19 +655,9 @@ enum SwiftUIReflection {
     }
 
     static func viewTransformParts(_ transform: Any) -> (head: AnyObject?, pendingTranslation: CGSize) {
-        var head: AnyObject?
-        var pending = CGSize.zero
-        for child in Mirror(reflecting: transform).children {
-            switch child.label {
-            case "head":
-                head = unwrapOptional(child.value) as AnyObject?
-            case "pendingTranslation":
-                if let size = child.value as? CGSize { pending = size }
-            default:
-                break
-            }
-        }
-        return (head, pending)
+        let data = fields(of: transform)
+        let head = data["head"].flatMap(unwrapOptional) as AnyObject?
+        return (head, data["pendingTranslation"] as? CGSize ?? .zero)
     }
 
     static func viewTransformNode(_ node: AnyObject) -> (element: Any?, translation: CGSize, next: AnyObject?) {
@@ -769,16 +684,8 @@ enum SwiftUIReflection {
     }
 
     static func transformMatrix(for element: Any) -> ProjectionTransform? {
-        var matrix: Any?
-        var inverse: Bool?
-        for child in Mirror(reflecting: element).children {
-            switch child.label {
-            case "matrix": matrix = child.value
-            case "inverse": inverse = child.value as? Bool
-            default: break
-            }
-        }
-        guard let matrix, let inverse else { return nil }
+        let data = fields(of: element)
+        guard let matrix = data["matrix"], let inverse = data["inverse"] as? Bool else { return nil }
         if let affine = matrix as? CGAffineTransform {
             if inverse { return ProjectionTransform(affine) }
             guard abs(affine.a * affine.d - affine.b * affine.c) > 1e-12 else { return nil }

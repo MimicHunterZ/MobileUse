@@ -377,32 +377,24 @@ public extension RawNode {
     ) rethrows -> RawNode {
         struct Frame {
             let node: RawNode
-            let children: [RawNode]
+            let children: [RawNode]?
             var built: [RawNode] = []
         }
 
-        let initial = childrenOf(self)
-        guard let children = initial, !children.isEmpty else {
-            return try transform(self, initial)
-        }
-        var stack = [Frame(node: self, children: children)]
+        var stack = [Frame(node: self, children: childrenOf(self))]
         while true {
             let top = stack.count - 1
-            let index = stack[top].built.count
-            if index == stack[top].children.count {
-                let finished = stack.removeLast()
-                let rebuilt = try transform(finished.node, finished.built)
-                if stack.isEmpty { return rebuilt }
-                stack[top - 1].built.append(rebuilt)
+            let next = stack[top].built.count
+            if let children = stack[top].children, next < children.count {
+                let child = children[next]
+                stack.append(Frame(node: child, children: childrenOf(child)))
                 continue
             }
-            let child = stack[top].children[index]
-            let descendants = childrenOf(child)
-            if let nested = descendants, !nested.isEmpty {
-                stack.append(Frame(node: child, children: nested))
-            } else {
-                stack[top].built.append(try transform(child, descendants))
-            }
+
+            let finished = stack.removeLast()
+            let rebuilt = try transform(finished.node, finished.children == nil ? nil : finished.built)
+            if stack.isEmpty { return rebuilt }
+            stack[top - 1].built.append(rebuilt)
         }
     }
 

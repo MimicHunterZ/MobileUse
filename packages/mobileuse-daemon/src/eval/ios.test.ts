@@ -1281,6 +1281,36 @@ describe("executeEval on iOS via lldb-dap", () => {
     });
   });
 
+  it("isolates cancelled DAP requests and delivers early or shared events only once", async () => {
+    const { dap } = debuggerEval();
+    const client = new LldbDapClient(dap.scriptPath);
+    const signal = AbortSignal.timeout(5000);
+    try {
+      const cancelled = new AbortController();
+      const first = client.request("initialize", {}, cancelled.signal);
+      const waiting = client.waitForEvent("initialized", cancelled.signal);
+      cancelled.abort(new Error("cancelled"));
+      await expect(first).rejects.toThrow("cancelled");
+      await expect(waiting).rejects.toThrow("cancelled");
+
+      // The adapter sends the cancelled response, then initialized, then the attach response.
+      await client.request("attach", { pid: 1 }, signal);
+      await expect(client.waitForEvent("initialized", signal)).resolves.toEqual({});
+
+      const a = client.waitForEvent("stopped", signal);
+      const b = client.waitForEvent("stopped", signal);
+      await client.request("configurationDone", {}, signal);
+      const stopped = { reason: "entry", threadId: 2 };
+      await expect(Promise.all([a, b])).resolves.toEqual([stopped, stopped]);
+      const extra = client.waitForEvent("stopped", signal);
+      const check = expect(extra).rejects.toMatchObject({ code: "DISCONNECTED" });
+      await client.detachAndClose(true);
+      await check;
+    } finally {
+      await client.detachAndClose(false);
+    }
+  });
+
   it("does not replay already-consumed DAP events on subsequent waitForEvent calls", async () => {
     const harness = setupIosHarness();
     const dap = createDapAdapterScript(harness.dir);

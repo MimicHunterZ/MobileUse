@@ -8,64 +8,94 @@ import io.github.mimichunterz.mobileuse.core.PerfRpcStatus
 import io.github.mimichunterz.mobileuse.core.PerformanceContext
 import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.PongParams
-import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants
+import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants.MAX_FRAME_BYTES
+import io.github.mimichunterz.mobileuse.protocol.ProtocolConstants.PROTOCOL_VERSION
 import io.github.mimichunterz.mobileuse.protocol.ProtocolMethods
 import io.github.mimichunterz.mobileuse.protocol.SessionForegroundParams
 import io.github.mimichunterz.mobileuse.protocol.SessionHelloParams
 import io.github.mimichunterz.mobileuse.protocol.SessionRejectParams
 import java.io.BufferedInputStream
+import java.io.Closeable
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
 import java.io.IOException
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.StateFlow
 
-// Single-use abstract socket transport: once stopped, a new instance is created per start.
+private fun Closeable.closeQuietly() {
+    try {
+        close()
+    } catch (_: IOException) {
+    }
+}
+
+// Admission and stop must agree on who owns the accepted socket, even during a peer check.
+// Closing a session can call into a host plugin, so it always happens outside the monitor.
+internal class SessionListener(@Volatile private var server: Closeable?) : TransportHandle {
+    val listening get() = server != null
+
+    @Volatile
+    var current: Closeable? = null
+        private set
+
+    fun attach(session: Closeable): Boolean {
+        val previous = synchronized(this) {
+            if (server == null) session else current.also { current = session }
+        }
+        previous?.close()
+        return current === session
+    }
+
+    fun detach(session: Closeable) {
+        synchronized(this) {
+            if (current !== session) return
+            current = null
+        }
+        session.close()
+    }
+
+    override fun stop() {
+        val listener: Closeable
+        val active = synchronized(this) {
+            listener = server ?: return
+            server = null
+            current.also { current = null }
+        }
+        try {
+            active?.close()
+        } finally {
+            listener.closeQuietly()
+        }
+    }
+}
+
 internal class LocalSocketTransport(
     private val router: RpcRouter,
     private val foreground: StateFlow<Boolean>,
     private val performanceEnabled: () -> Boolean,
     private val helloSupplier: (Boolean) -> SessionHelloParams,
 ) {
-    private val running = AtomicBoolean(false)
-    private val serverRef = AtomicReference<LocalServerSocket?>()
-    private val activeSession = AtomicReference<ActiveSession?>()
-    private var acceptThread: Thread? = null
+    private val socketName = "mobileuse_${Process.myPid()}"
+    val listener: SessionListener
 
-    val socketName: String = "mobileuse_${Process.myPid()}"
-
-    fun start() {
-        if (!running.compareAndSet(false, true)) return
-
+    init {
         val server = try {
             LocalServerSocket(socketName)
         } catch (e: IOException) {
-            running.set(false)
             Log.e(TAG, "Failed to bind abstract socket @$socketName", e)
-            return
+            null
         }
-        serverRef.set(server)
-
-        acceptThread = Thread({ acceptLoop(server) }, "mobileuse-accept").apply {
-            isDaemon = true
-            start()
-        }
-        Log.i(TAG, "Listening on localabstract:$socketName")
-    }
-
-    fun stop() {
-        if (!running.compareAndSet(true, false)) return
-        activeSession.getAndSet(null)?.close()
-        try {
-            serverRef.getAndSet(null)?.close()
-        } catch (_: IOException) {
+        // LocalServerSocket has close() on API 24 but implements Closeable only from API 28.
+        listener = SessionListener(server?.let { Closeable(it::close) })
+        if (server != null) {
+            thread(name = "mobileuse-accept", isDaemon = true) { acceptLoop(server) }
+            Log.i(TAG, "Listening on localabstract:$socketName")
         }
     }
 
     private fun acceptLoop(server: LocalServerSocket) {
-        while (running.get()) {
+        while (listener.listening) {
             val client = try {
                 server.accept()
             } catch (_: IOException) {
@@ -74,20 +104,13 @@ internal class LocalSocketTransport(
 
             if (!isAuthorizedPeer(client)) {
                 Log.w(TAG, "Rejected unauthorized peer connection on @$socketName")
-                try {
-                    client.close()
-                } catch (_: IOException) {
-                }
+                client.closeQuietly()
                 continue
             }
 
-            // Preempt any existing half-open session
             val session = ActiveSession(client)
-            activeSession.getAndSet(session)?.close()
-            Thread({ session.runLoop() }, "mobileuse-session").apply {
-                isDaemon = true
-                start()
-            }
+            if (!listener.attach(session)) return
+            thread(name = "mobileuse-session", isDaemon = true) { session.runLoop() }
         }
     }
 
@@ -101,20 +124,17 @@ internal class LocalSocketTransport(
         }
     }
 
-    private inner class ActiveSession(private val socket: LocalSocket) {
-        private val closed = AtomicBoolean(false)
-        private val writeLock = Any()
+    private inner class ActiveSession(private val socket: LocalSocket) : Closeable {
+        private val closed get() = listener.current !== this
         private val session = RpcSession(router)
-        private var out: DataOutputStream? = null
 
         fun runLoop() {
             try {
                 val input = DataInputStream(BufferedInputStream(socket.inputStream))
                 val output = DataOutputStream(socket.outputStream)
-                out = output
 
                 val hello = helloSupplier(foreground.value)
-                sendMessage(GeneratedWireCodec.asEvent(hello))
+                output.sendEvent(GeneratedWireCodec.asEvent(hello))
 
                 val rejection = readHandshake(input)
                 if (rejection != null) {
@@ -124,133 +144,94 @@ internal class LocalSocketTransport(
                 var announcedForeground = hello.foreground
                 session.observeForeground(foreground) { active ->
                     if (active == announcedForeground) return@observeForeground
-                    sendMessage(GeneratedWireCodec.asEvent(SessionForegroundParams(active)))
+                    output.sendEvent(GeneratedWireCodec.asEvent(SessionForegroundParams(active)))
                     announcedForeground = active
                 }
                 Log.i(TAG, "Session established with mobileuse-daemon")
 
-                while (!closed.get() && running.get()) {
-                    val payload = readFrame(input)
-                    val perfEnabled = performanceEnabled()
-                    val receivedAtNs = if (perfEnabled) System.nanoTime() else 0L
-                    val message = GeneratedWireCodec.decodeMessage(payload)
-                    val perfCtx = if (perfEnabled && message is RpcRequest) {
-                        val frameDecodeNs = (System.nanoTime() - receivedAtNs).coerceAtLeast(0L)
-                        PerformanceContext(message.id, receivedAtNs, frameDecodeNs)
-                    } else null
-                    handleMessage(message, perfCtx)
-                }
+                while (!closed) output.handleMessage(readFrame(input))
             } catch (_: EOFException) {
             } catch (e: IOException) {
-                if (!closed.get()) {
+                if (!closed) {
                     Log.d(TAG, "Session I/O ended: ${e.message}")
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "Session protocol error", t)
             } finally {
-                close()
-                activeSession.compareAndSet(this, null)
+                listener.detach(this)
             }
         }
 
-        private fun handleMessage(
-            message: RpcMessage,
-            perfCtx: PerformanceContext?,
-        ) {
-            when (message) {
+        private fun DataOutputStream.handleMessage(payload: ByteArray) {
+            val received = if (performanceEnabled()) System.nanoTime() else null
+            when (val message = GeneratedWireCodec.decodeMessage(payload)) {
                 is RpcRequest -> {
-                    if (closed.get()) return
-                    session.launch(message, perfCtx) { responseBytes ->
-                        if (closed.get()) {
-                            perfCtx?.emitRpc(PerfRpcStatus.CANCELLED, 0L)
-                            return@launch
+                    if (closed) return
+                    val perf = received?.let { PerformanceContext(message.id, it, System.nanoTime() - it) }
+                    session.launch(message, perf) { bytes ->
+                        if (closed) {
+                            perf?.emitRpc(PerfRpcStatus.CANCELLED, 0L)
+                        } else {
+                            sendResponse(message.id, bytes, perf)
                         }
-                        sendResponseBytes(message.id, responseBytes, perfCtx)
                     }
                 }
-                is RpcCancel -> {
-                    session.cancel(message.id)
-                }
-                is RpcEvent -> sendMessage(heartbeatReply(message))
+                is RpcCancel -> session.cancel(message.id)
+                is RpcEvent -> sendEvent(heartbeatReply(message))
                 is RpcResponse -> throw ProtocolDecodeException("Unexpected RPC response")
             }
         }
 
-        // Oversized responses are replaced by an INTERNAL error so mobileuse-daemon never waits for a dropped frame.
-        private fun sendResponseBytes(
-            requestId: String,
-            bytes: ByteArray,
-            perfCtx: PerformanceContext?,
-        ) {
-            var writeNs = 0L
-            try {
-                if (bytes.size <= ProtocolConstants.MAX_FRAME_BYTES) {
-                    writeNs = writeFrameTimed(bytes, perfCtx)
-                    return
-                }
-                perfCtx?.markStatus(PerfRpcStatus.ERROR)
-                Log.e(TAG, "Response to $requestId exceeds MAX_FRAME_BYTES: ${bytes.size}")
-                val errorBytes = GeneratedWireCodec.encodeMessage(
-                    RpcErrorResponse(
-                        id = requestId,
-                        error = RpcError(
-                            code = ErrorCode.INTERNAL,
-                            message = "Response of ${bytes.size} bytes exceeds the ${ProtocolConstants.MAX_FRAME_BYTES}-byte frame limit",
-                            data = null,
-                        ),
-                    ),
-                )
-                if (errorBytes.size <= ProtocolConstants.MAX_FRAME_BYTES) {
-                    writeNs = writeFrameTimed(errorBytes, perfCtx)
-                }
-            } finally {
-                perfCtx?.emitRpc(writeNs)
-            }
-        }
-
-        private fun writeFrameTimed(bytes: ByteArray, perfCtx: PerformanceContext?): Long {
-            if (perfCtx == null) {
-                writeFrame(bytes)
-                return 0L
-            }
-            val start = System.nanoTime()
-            val ok = writeFrame(bytes)
-            val duration = (System.nanoTime() - start).coerceAtLeast(0L)
-            if (!ok) perfCtx.markStatus(PerfRpcStatus.ERROR)
-            return duration
-        }
-
-        fun sendMessage(message: RpcMessage) {
-            val bytes = GeneratedWireCodec.encodeMessage(message)
-            if (bytes.size > ProtocolConstants.MAX_FRAME_BYTES) {
+        private fun DataOutputStream.sendEvent(event: RpcEvent) {
+            val bytes = GeneratedWireCodec.encodeMessage(event)
+            if (bytes.size > MAX_FRAME_BYTES) {
                 Log.e(TAG, "Dropping outgoing frame exceeding MAX_FRAME_BYTES: ${bytes.size}")
                 return
             }
             writeFrame(bytes)
         }
 
-        private fun writeFrame(bytes: ByteArray): Boolean {
-            val output = out ?: return false
-            synchronized(writeLock) {
-                if (closed.get()) return false
-                try {
-                    output.writeInt(bytes.size)
-                    output.write(bytes)
-                    output.flush()
-                    return true
-                } catch (_: IOException) {
-                    close()
-                    return false
+        private fun DataOutputStream.sendResponse(id: String, bytes: ByteArray, perf: PerformanceContext?) {
+            var writeNs = 0L
+            try {
+                // An oversized result still needs an error reply with the original request ID.
+                val frame = if (bytes.size <= MAX_FRAME_BYTES) bytes else {
+                    perf?.markStatus(PerfRpcStatus.ERROR)
+                    Log.e(TAG, "Response to $id exceeds MAX_FRAME_BYTES: ${bytes.size}")
+                    val message = "Response of ${bytes.size} bytes exceeds the $MAX_FRAME_BYTES-byte frame limit"
+                    val error = RpcError(ErrorCode.INTERNAL, message, data = null)
+                    GeneratedWireCodec.encodeMessage(RpcErrorResponse(id, error))
                 }
+                if (frame.size > MAX_FRAME_BYTES) return
+                val start = if (perf != null) System.nanoTime() else 0L
+                val sent = writeFrame(frame)
+                if (perf != null) {
+                    writeNs = System.nanoTime() - start
+                    if (!sent) perf.markStatus(PerfRpcStatus.ERROR)
+                }
+            } finally {
+                perf?.emitRpc(writeNs)
             }
         }
 
-        fun close() {
-            if (!closed.compareAndSet(false, true)) return
-            session.close()
+        private fun DataOutputStream.writeFrame(bytes: ByteArray): Boolean = synchronized(this) {
+            if (closed) return false
             try {
-                socket.close()
+                writeInt(bytes.size)
+                write(bytes)
+                flush()
+                true
             } catch (_: IOException) {
+                listener.detach(this@ActiveSession)
+                false
+            }
+        }
+
+        override fun close() {
+            try {
+                session.close()
+            } finally {
+                socket.closeQuietly()
             }
         }
     }
@@ -265,7 +246,7 @@ internal class LocalSocketTransport(
 
 private fun readFrame(input: DataInputStream): ByteArray {
     val length = input.readInt()
-    if (length !in 1..ProtocolConstants.MAX_FRAME_BYTES) throw ProtocolDecodeException("Invalid frame length $length")
+    if (length !in 1..MAX_FRAME_BYTES) throw ProtocolDecodeException("Invalid frame length $length")
     return ByteArray(length).also(input::readFully)
 }
 
@@ -276,7 +257,7 @@ internal fun readHandshake(input: DataInputStream): SessionRejectParams? {
     if (event.method == ProtocolMethods.SESSION_REJECT) return GeneratedWireCodec.decodeSessionRejectParams(event)
     if (event.method != ProtocolMethods.SESSION_WELCOME) throw ProtocolDecodeException("Unexpected handshake event")
     val welcome = GeneratedWireCodec.decodeSessionWelcomeParams(JsonObject(event.params.orEmpty()))
-    if (welcome.protocol != ProtocolConstants.PROTOCOL_VERSION) throw ProtocolDecodeException("Incompatible protocol")
+    if (welcome.protocol != PROTOCOL_VERSION) throw ProtocolDecodeException("Incompatible protocol")
     return null
 }
 

@@ -23,31 +23,15 @@ public enum MobileUseEvalBridge {
         }
     }
 
-    private struct BufferSlot {
-        var ptr: UnsafeMutableRawPointer?
-        var capacity = 0
-    }
-
     private enum ResultTag: String {
         case ok = "OK"
         case err = "ERR"
     }
 
-    private struct BufferDescriptor {
-        let tag: ResultTag
-        let address: UInt
-        let byteCount: Int
-
-        var wireValue: String {
-            "\(tag.rawValue):\(address):\(byteCount)"
-        }
-    }
-
     private static let lock = NSLock()
     nonisolated(unsafe) private static var nextSessionId = 0
     nonisolated(unsafe) private static var sessions: [Int: WeakObjects] = [:]
-    nonisolated(unsafe) private static var bufferRing = Array(repeating: BufferSlot(), count: 2)
-    nonisolated(unsafe) private static var bufferIndex = 0
+    nonisolated(unsafe) private static var buffers: (previous: NSData?, current: NSData?) = (nil, nil)
     private static let workerStarted: Void = {
         let ready = DispatchSemaphore(value: 0)
         let thread = Thread {
@@ -190,35 +174,10 @@ public enum MobileUseEvalBridge {
     }
 
     private static func storeBuffer(tag: ResultTag, bytes: [UInt8]) -> String {
-        lock.lock()
-        defer { lock.unlock() }
-
-        let slotIndex = bufferIndex
-        bufferIndex = (bufferIndex + 1) % bufferRing.count
-        var slot = bufferRing[slotIndex]
-
-        let count = max(bytes.count, 1)
-        let maxRetainedIdleCapacity = 65_536
-        if slot.ptr == nil || slot.capacity < count || (slot.capacity > maxRetainedIdleCapacity && count <= maxRetainedIdleCapacity) {
-            slot.ptr?.deallocate()
-            let allocSize = max(count, 256)
-            slot.ptr = UnsafeMutableRawPointer.allocate(byteCount: allocSize, alignment: 8)
-            slot.capacity = allocSize
-            bufferRing[slotIndex] = slot
-        }
-        let ptr = slot.ptr!
-        if !bytes.isEmpty {
-            bytes.withUnsafeBytes { raw in
-                if let base = raw.baseAddress {
-                    ptr.copyMemory(from: base, byteCount: bytes.count)
-                }
-            }
-        }
-        return BufferDescriptor(
-            tag: tag,
-            address: UInt(bitPattern: ptr),
-            byteCount: bytes.count
-        ).wireValue
+        // LLDB reads after this call returns. Immutable NSData keeps its bytes stable until release.
+        let data = NSData(bytes: bytes, length: bytes.count)
+        lock.withLock { buffers = (buffers.current, data) }
+        return "\(tag.rawValue):\(UInt(bitPattern: data.bytes)):\(data.length)"
     }
 }
 #endif

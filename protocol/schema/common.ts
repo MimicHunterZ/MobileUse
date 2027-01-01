@@ -1,4 +1,4 @@
-import { type Static, type TSchema, Type } from "@sinclair/typebox";
+import { type Static, Type } from "@sinclair/typebox";
 import { strictObject } from "./objects.ts";
 
 export const PROTOCOL_VERSION = 2 as const;
@@ -7,15 +7,7 @@ export const IOS_SIMULATOR_PORT_START = 27100;
 export const IOS_SIMULATOR_PORT_END = 27119;
 export const IOS_EVAL_WORKER_THREAD_NAME = "io.github.mimichunterz.mobileuse.eval-worker";
 
-export type JsonValue =
-  | string
-  | number
-  | boolean
-  | null
-  | JsonValue[]
-  | { [key: string]: JsonValue };
-
-export const JsonValueSchema: TSchema = Type.Recursive(
+export const JsonValueSchema = Type.Recursive(
   (Self) =>
     Type.Union([
       Type.String(),
@@ -27,6 +19,8 @@ export const JsonValueSchema: TSchema = Type.Recursive(
     ]),
   { $id: "JsonValue" },
 );
+
+export type JsonValue = Static<typeof JsonValueSchema>;
 
 export const JsonObjectSchema = Type.Record(Type.String(), JsonValueSchema, {
   $id: "JsonObject",

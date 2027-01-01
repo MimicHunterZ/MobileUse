@@ -244,6 +244,69 @@ func evalValueTracksOnlyEmittedHandlesInEachResult() throws {
     #expect(encoder.encodeValue(entity).handles == [reused])
 }
 
+@Test
+func evalContainersRetainPairOrderAndReuseSharedReferencesOutsideCycles() throws {
+    let objects = SessionObjects()
+    let encoder = EvalEncoder(objects: objects)
+    let first = PureSwiftEntity(1)
+    let second = PureSwiftEntity(2)
+    let shared = NSMutableArray(objects: first, second)
+    shared.add(shared)
+    defer { shared.removeAllObjects() }
+
+    let table = NSMapTable<AnyObject, AnyObject>(
+        keyOptions: [.strongMemory, .objectPointerPersonality],
+        valueOptions: [.strongMemory, .objectPointerPersonality]
+    )
+    table.setObject(shared, forKey: second)
+    let result = encoder.encodeValue([table, shared] as [Any])
+    let sequence = encoder.encode(shared)
+    let key = encoder.encode(second)
+    let encountered: [AnyObject] = [second, first, shared]
+    #expect(result.handles == encountered.map { objects.handle(for: $0) })
+    #expect(result.value == .array([.array([.array([key, sequence])]), sequence]))
+
+    let pairs: [Int: Any] = [3: [7: second], 5: Optional<Int>.none as Any, 8: [1, 2]]
+    let expected = pairs.map { key, value in
+        EvalData.array([.int(Int64(key)), encoder.encode(value)])
+    }
+    #expect(encoder.encode(pairs) == .array(expected))
+    let names = ["a": first, "b": second, "c": first]
+    let ordered = names.values.first === first ? [first, second] : [second, first]
+    #expect(encoder.encodeValue(names).handles == ordered.map { objects.handle(for: $0) })
+}
+
+@Test func mixedReferenceCyclesEndAtTheBackEdgeAndDuplicateStringKeysStayPairs() throws {
+    let objects = SessionObjects()
+    let encoder = EvalEncoder(objects: objects)
+    let array = NSMutableArray()
+    let dictionary = NSMutableDictionary()
+    array.add(dictionary)
+    dictionary["back"] = array
+    defer {
+        dictionary.removeAllObjects()
+        array.removeAllObjects()
+    }
+
+    let result = encoder.encodeValue([array, dictionary, array] as [Any])
+    #expect(result.handles == [objects.handle(for: array), objects.handle(for: dictionary)])
+    #expect(result.value == .array([encoder.encode(array), encoder.encode(dictionary), encoder.encode(array)]))
+
+    let table = NSMapTable<AnyObject, AnyObject>(
+        keyOptions: [.strongMemory, .objectPointerPersonality], valueOptions: .strongMemory
+    )
+    for n in [1, 2] {
+        table.setObject(NSNumber(value: n), forKey: NSMutableString(string: "same"))
+    }
+    guard case .array(let pairs) = encoder.encode(table) else {
+        Issue.record("Equal strings from distinct keys must retain both values")
+        return
+    }
+    #expect(pairs.count == 2)
+    #expect(pairs.contains(.array([.string("same"), .int(1)])))
+    #expect(pairs.contains(.array([.string("same"), .int(2)])))
+}
+
 private struct DecodedEvalValue: Decodable {
     let value: JsonValue
     let handles: [String]

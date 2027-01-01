@@ -12,15 +12,11 @@ import type { AdbExecutor } from "../discovery/adb-backend.ts";
 import type { TcpForwardHandle } from "../discovery/device.ts";
 import { type ConnectedApp, requireForeground } from "../session/registry.ts";
 import {
-  checkEvalStart,
   checkedEvalValue,
-  checkPreSendAbort,
   createEvalSession,
   type EvalControl,
-  remainingEvalMs,
+  type EvalSession,
   resolvePinnedTarget,
-  sessionClosedError,
-  throwIfEvalSessionClosed,
 } from "./control.ts";
 import { formatDartSnippet, parseDartSnippet } from "./dart.ts";
 import { resolveBridgeContext } from "./flutter-bridge.ts";
@@ -36,9 +32,7 @@ import {
   formatVmServiceWsUri,
   parseVmServiceUrl,
   probeVmServiceWsUri,
-  subscribeServiceRegistrations,
-  type VmInstanceRef,
-  type VmIsolate,
+  type VmObject,
   VmRpcError,
   VmServiceClient,
 } from "./flutter-vm.ts";
@@ -80,7 +74,8 @@ function extensionError(details: string): RpcProtocolError {
 
 export function mapVmEvaluateError(err: unknown, stage: "prepare" | "run"): never {
   if (!(err instanceof VmRpcError)) throw err;
-  const details = (err.data as { details?: unknown } | undefined)?.details;
+  const { data } = err;
+  const details = data && typeof data === "object" && "details" in data ? data.details : undefined;
   if (stage === "run" && err.code === -32000) {
     throw extensionError(typeof details === "string" ? details : "");
   }
@@ -168,14 +163,13 @@ async function resolveVmWsEndpoint(
 }
 
 async function acquireExpressionCompiler(
-  app: ConnectedApp,
+  { app, remaining }: EvalSession,
   client: VmServiceClient,
   host: FlutterEvalHost,
-  control: EvalControl,
   signal: AbortSignal,
 ): Promise<FrontendLease> {
-  const vm = await client.call<{ version?: string }>("getVM", {}, signal);
-  const vmVersion = vm.version ?? "";
+  const { version } = await client.call("getVM", {}, signal);
+  const vmVersion = typeof version === "string" ? version : "";
 
   let kernel: Awaited<ReturnType<typeof extractAndroidKernelBlob>>;
   if (app.hello.sdk.platform === "android") {
@@ -190,7 +184,7 @@ async function acquireExpressionCompiler(
       deviceId: app.deviceId,
       appId: app.appId,
       cacheRoot: host.cacheDir,
-      timeoutMs: remainingEvalMs(control),
+      timeoutMs: remaining(),
       signal,
     });
   } else {
@@ -216,18 +210,18 @@ async function acquireExpressionCompiler(
   return host.frontendPool.acquire(sdk, kernel);
 }
 
-function checkPreparation(result: VmInstanceRef): void {
-  if (result.type === "@Error" || result.type === "Error") {
+function checkPreparation({ type, kind, message, valueAsString }: VmObject): void {
+  if (type === "@Error" || type === "Error") {
     throw new RpcProtocolError(
-      result.kind === "LanguageError" ? "COMPILE_ERROR" : "INTERNAL",
-      result.message || "Dart expression preparation failed",
+      kind === "LanguageError" ? "COMPILE_ERROR" : "INTERNAL",
+      typeof message === "string" && message ? message : "Dart expression preparation failed",
       { execution: "not_started" },
     );
   }
-  if (result.kind !== "Bool" || !["true", "false"].includes(result.valueAsString ?? "")) {
+  if (kind !== "Bool" || (valueAsString !== "true" && valueAsString !== "false")) {
     throw new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid Flutter eval registration");
   }
-  if (result.valueAsString === "false") {
+  if (valueAsString === "false") {
     throw new RpcProtocolError("STALE_REF", "Flutter eval pin expired or already used");
   }
 }
@@ -256,7 +250,7 @@ export async function executeFlutterEval(
 ): Promise<EvalValue> {
   const { code, library } = request;
   const session = createEvalSession(app, target, control);
-  const { bound, sessionSignal } = session;
+  const { sessionSignal } = session;
 
   const parsedSnippet = parseDartSnippet(code);
   if (!host) {
@@ -272,14 +266,9 @@ export async function executeFlutterEval(
   let value: unknown;
 
   try {
-    checkPreSendAbort(
-      app,
-      control.signal,
-      bound,
-      "Session closed before connecting to Dart VM Service",
-    );
+    session.checkPreparing("Session closed before connecting to Dart VM Service");
     if (!control.isCurrentApp()) {
-      throw sessionClosedError(bound, "App changed before connecting to Dart VM Service");
+      throw session.closedError("App changed before connecting to Dart VM Service");
     }
 
     const endpoint = await resolveVmWsEndpoint(app, resolved.vmServiceUri, host, sessionSignal);
@@ -287,29 +276,23 @@ export async function executeFlutterEval(
 
     client = new VmServiceClient(endpoint.wsUri);
     await client.connect(sessionSignal);
-    const services = await subscribeServiceRegistrations(client, sessionSignal);
+    await client.listenForServices(sessionSignal);
 
-    const isolate = await client.call<VmIsolate>(
-      "getIsolate",
-      { isolateId: resolved.isolateId },
-      sessionSignal,
-    );
     const bridgeCtx = await resolveBridgeContext(
       client,
-      isolate,
-      resolved.pinId,
+      resolved,
       target.kind,
       library,
       sessionSignal,
     );
 
-    if (!services.hasService("compileExpression")) {
-      const rootLibUri = isolate.rootLib?.uri;
+    if (!client.hasService("compileExpression")) {
+      const rootLibUri = bridgeCtx.rootLibraryUri;
       if (!rootLibUri) {
         throw new RpcProtocolError("INTERNAL", "Target Flutter isolate has no root library");
       }
       const compilerSignal = AbortSignal.any([sessionSignal, client.closedSignal]);
-      frontend = await acquireExpressionCompiler(app, client, host, control, compilerSignal);
+      frontend = await acquireExpressionCompiler(session, client, host, compilerSignal);
       const { proc } = frontend;
       await proc.ensureInitialized(rootLibUri, compilerSignal);
       await client.registerCompileExpression(
@@ -319,9 +302,9 @@ export async function executeFlutterEval(
     }
 
     const { isolateId, pinId } = resolved;
-    remainingEvalMs(control);
+    session.remaining();
     const prepared = await client
-      .call<VmInstanceRef>(
+      .call(
         "evaluate",
         {
           isolateId,
@@ -333,11 +316,11 @@ export async function executeFlutterEval(
         sessionSignal,
       )
       .catch((err: unknown) => {
-        checkPreSendAbort(app, control.signal, bound, "Session closed during Flutter compilation");
+        session.checkPreparing("Session closed during Flutter compilation");
         mapVmEvaluateError(err, "prepare");
       });
     checkPreparation(prepared);
-    const remaining = checkEvalStart(session);
+    const remaining = session.checkStart();
     const params: FlutterEvalExtensionParams = { pinId, timeoutMs: String(remaining) };
     try {
       value = await client.call(
@@ -348,7 +331,7 @@ export async function executeFlutterEval(
       );
       finished = true;
     } catch (err) {
-      throwIfEvalSessionClosed(app, control.signal, "Session closed during Flutter evaluation");
+      session.checkExecuting("Session closed during Flutter evaluation");
       finished = err instanceof VmRpcError && err.code === -32000;
       mapVmEvaluateError(err, "run");
     }
@@ -358,10 +341,10 @@ export async function executeFlutterEval(
     frontend?.release();
     await forward?.close();
   }
-  throwIfEvalSessionClosed(app, control.signal, "Session closed while reading Flutter eval result");
+  session.checkExecuting("Session closed while reading Flutter eval result");
   if (!control.isCurrentApp()) {
     throw new RpcProtocolError("DISCONNECTED", "App changed while reading Flutter eval result");
   }
-  remainingEvalMs(control);
+  session.remaining();
   return checkedEvalValue(value);
 }

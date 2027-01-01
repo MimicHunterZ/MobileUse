@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import {
   appendFileSync,
   chmodSync,
@@ -6,7 +7,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { createConnection, createServer, type Server, type Socket } from "node:net";
+import { createConnection, createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import {
   DaemonMethod,
@@ -14,7 +15,6 @@ import {
   type DaemonParams,
   type DaemonResult,
   daemonContracts,
-  type JsonValue,
   matchesInputError,
   PROTOCOL_VERSION,
   type RpcRequest,
@@ -84,7 +84,7 @@ export class MobileUseDaemonServer {
   private readonly input: ReturnType<typeof bindDeviceInput>;
   private readonly flutterEvalHost: FlutterEvalHost;
   private readonly onStopRequested: MobileUseDaemonServerOptions["onStopRequested"];
-  private server: Server | undefined;
+  private readonly server = createServer((socket) => this.handleCliSocket(socket));
   private stopping?: Promise<void>;
   private readonly running = new Set<Promise<unknown>>();
   private readonly cliConnections = new Set<RpcConnection>();
@@ -145,20 +145,13 @@ export class MobileUseDaemonServer {
     this.startedAt = Date.now();
     await this.discovery.start(INITIAL_DEVICES_TIMEOUT_MS);
 
-    await new Promise<void>((resolve, reject) => {
-      const srv = createServer((socket) => this.handleCliSocket(socket));
-      srv.once("error", reject);
-      srv.listen(this.paths.socketPath, () => {
-        srv.off("error", reject);
-        try {
-          chmodSync(this.paths.socketPath, 0o600);
-        } catch {
-          // Ignore on non-POSIX filesystems
-        }
-        this.server = srv;
-        resolve();
-      });
-    });
+    this.server.listen(this.paths.socketPath);
+    await once(this.server, "listening");
+    try {
+      chmodSync(this.paths.socketPath, 0o600);
+    } catch {
+      // Some filesystems do not support POSIX permissions.
+    }
 
     try {
       writeFileSync(this.paths.pidPath, `${process.pid}\n`, { mode: 0o600 });
@@ -173,17 +166,8 @@ export class MobileUseDaemonServer {
   }
 
   private async shutdown(): Promise<void> {
-    for (const conn of [...this.cliConnections]) {
-      conn.close();
-    }
-    this.cliConnections.clear();
-
-    if (this.server) {
-      const srv = this.server;
-      this.server = undefined;
-      await new Promise<void>((resolve) => srv.close(() => resolve()));
-    }
-
+    for (const conn of this.cliConnections) conn.close();
+    await this.server[Symbol.asyncDispose]();
     await Promise.allSettled(this.running);
     await Promise.all([this.appLink.stop(), this.discovery.stop()]);
     this.flutterEvalHost.frontendPool.dispose();
@@ -210,7 +194,7 @@ export class MobileUseDaemonServer {
       if (method === undefined) {
         throw new RpcProtocolError("UNSUPPORTED", `Unknown mobileuse-daemon method: ${req.method}`);
       }
-      return this.dispatchCliRequest(method, req, signal, reply, conn) as Promise<JsonValue>;
+      return this.dispatchCliRequest(method, req, signal, reply, conn);
     });
   }
 

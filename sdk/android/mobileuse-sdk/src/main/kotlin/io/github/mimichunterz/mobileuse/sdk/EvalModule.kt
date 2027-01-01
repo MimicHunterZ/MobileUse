@@ -29,7 +29,7 @@ import java.util.UUID
 
 internal class EvalModule(
     private val ctx: MobileUseContext,
-    private val capture: UiCapture,
+    private val ui: UiModule,
 ) : EvalService {
     override suspend fun evaluate(params: AndroidEvalParams, context: EvalRequestContext): EvalValue {
         val checkCoroutine = currentRequestCheck()
@@ -46,7 +46,7 @@ internal class EvalModule(
             }
             checkActive()
             val loader = loadDex(params.dex, ctx.application.classLoader)
-            val entry = loader.loadClass("io.github.mimichunterz.mobileuse.eval.SnippetKt")
+            val entry = loader.loadClass(SNIPPET_CLASS_NAME)
             check(entry.classLoader === loader) { "Host defines the eval entry point" }
             val create = entry.getMethod("create", Application::class.java, Any::class.java)
             fun instance(node: Any): Any {
@@ -70,22 +70,16 @@ internal class EvalModule(
                 EvalUnbound -> null
                 is EvalObject -> objects.resolve(target.handle)
                     ?: throw MobileUseException(ErrorCode.STALE_REF, "Object collected or session changed")
-                is EvalNode -> return when (params.thread) {
-                    EvalThread.MAIN -> capture.withTarget(
-                        target.localId,
-                        forEval = true,
-                        registry = context.registry,
-                        callerActive = context.isActive,
-                    ) { run(instance(it)) }
-                    EvalThread.WORKER -> run(
-                        capture.withTarget(
-                            target.localId,
-                            forEval = true,
-                            registry = context.registry,
-                            callerActive = context.isActive,
-                            operation = ::instance,
-                        ),
-                    )
+                is EvalNode -> {
+                    suspend fun <T> withInstance(operation: suspend (Any) -> T) =
+                        ui.withTarget(target.localId, context.registry, context.isActive, forEval = true) {
+                            operation(instance(it))
+                        }
+
+                    return when (params.thread) {
+                        EvalThread.MAIN -> withInstance(::run)
+                        EvalThread.WORKER -> run(withInstance { it })
+                    }
                 }
             }
             return when (params.thread) {
@@ -170,29 +164,15 @@ internal fun formatEvalFailure(cause: Throwable): String {
     val header = root.message?.takeIf { it.isNotEmpty() }?.let { "${root.javaClass.name}: $it" }
         ?: root.javaClass.name
 
-    val frames = ArrayList<StackTraceElement>(MAX_EVAL_FAILURE_FRAMES + 1)
-    for (frame in root.stackTrace) {
-        if (isInternalEvalFrame(frame)) continue
-        frames.add(frame)
-        if (frames.size >= MAX_EVAL_FAILURE_FRAMES) break
-    }
-
+    val frames = root.stackTrace.asSequence()
+        .filterNot(::isInternalEvalFrame)
+        .take(MAX_EVAL_FAILURE_FRAMES)
+        .toMutableList()
     if (frames.none(::isSnippetFrame)) {
-        val snippetFrame = findFirstSnippetFrame(root)
-            ?: chain.firstNotNullOfOrNull(::findFirstSnippetFrame)
-        if (snippetFrame != null) {
-            frames.add(snippetFrame)
-        }
+        val snippet = findFirstSnippetFrame(root) ?: chain.firstNotNullOfOrNull(::findFirstSnippetFrame)
+        if (snippet != null) frames.add(snippet)
     }
-
-    if (frames.isEmpty()) return header
-    return buildString {
-        append(header)
-        for (frame in frames) {
-            append("\n  ")
-            append(formatEvalFrame(frame))
-        }
-    }
+    return frames.joinToString(separator = "", prefix = header) { "\n  ${formatEvalFrame(it)}" }
 }
 
 private fun isInternalEvalFrame(frame: StackTraceElement): Boolean {

@@ -43,3 +43,4 @@ export {
   truncateText,
 } from "./tree/tree-service.ts";
 export type { PixelTree } from "./tree/tree-units.ts";
+export { visitTree, walkTree } from "./tree/tree-walk.ts";

@@ -45,6 +45,31 @@ class XmlMarksTest {
         assertNull(mark("<fragment ${NS} />"))
     }
 
+    @Test void matchesOpeningsInDocumentOrderIncludingRootAndInflaterDirectives() {
+        String xml = """<?xml version="1.0"?>
+<LinearLayout ${NS}>
+    <!-- <TextView/> -->
+    <include layout="@layout/other"/>
+    <view class="custom.View"
+        android:contentDescription="2 > 1"/>
+</LinearLayout>""".replace('\n', '\r\n')
+        def tagged = mark(xml)
+        assertEquals(2, tagged.count('MOBILEUSE_XML_2|'))
+        assertFalse(tagged.contains('|1|'))
+        assertTrue(tagged.contains('|2|'))
+        assertTrue(tagged.contains('|5|'))
+        assertTrue(tagged.contains('<include layout="@layout/other"/>'))
+        assertTrue(tagged.contains('android:contentDescription="2 > 1">'))
+    }
+
+    @Test void rejectsTheWholeLayoutWhenALaterTagIsUnsafe() {
+        for (def child : ['<fragment/>', '<View xmlns:android="urn:other"/>',
+                          '<foreign:View xmlns:foreign="urn:other"/>',
+                          '<TextView android:text="@=&#123;model.name}"/>']) {
+            assertNull(mark("<LinearLayout ${NS}><Button/>${child}</LinearLayout>"))
+        }
+    }
+
     @Test void recordsLayoutAliasAndReservedKeysEvenOutsideNamedIdFile() {
         Set aliases = [] as Set
         Set reserved = [] as Set

@@ -60,10 +60,9 @@ object MobileUseSdk {
             providers = loadServices(NodeProvider::class.java).sortedByDescending { it.priority },
             adapters = loadServices(NodeAdapter::class.java),
         )
-        val capture = UiCapture(ctx)
-        val uiService = UiModule(capture)
+        val uiService = UiModule(ctx)
         EvalModule.clearCache(application)
-        val evalService = EvalModule(ctx, capture)
+        val evalService = EvalModule(ctx, uiService)
         val flutterEvalService = loadServices(FlutterEvalService::class.java).firstOrNull()
 
         val transportHandle = MobileUseTransport.start(

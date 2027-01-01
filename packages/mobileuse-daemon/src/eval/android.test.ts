@@ -239,3 +239,29 @@ it("holds only the target device queue during evaluation and never replays a los
     result.resolve({ value: true, handles: [] });
   }
 });
+
+it.each([
+  ["compilation", "STALE_REF", 0],
+  ["execution", "DISCONNECTED", 1],
+] as const)("classifies loss of a bound Android session during %s", async (phase, code, sends) => {
+  const handle = "obj_0123456789abcdef0123456789abcdef";
+  const control = createEvalControl();
+  const onEval = vi.fn(async () => {
+    close();
+    return { value: 42, handles: [] };
+  });
+  const { app, close } = createConnectedAndroidApp(onEval);
+  onTestFinished(close);
+  compileKotlin.mockImplementationOnce(async () => {
+    if (phase === "compilation") {
+      close();
+      throw new Error("compiler interrupted");
+    }
+    return { dex: ["ZGV4"], lineMap: wrapSnippet("self").lineMap };
+  });
+  await expect(
+    executeAndroidEval(app, { kind: "object", handle }, { code: "self", thread: "main" }, control),
+  ).rejects.toMatchObject({ code });
+  expect(control.onSent).toHaveBeenCalledTimes(sends);
+  expect(onEval).toHaveBeenCalledTimes(sends);
+});

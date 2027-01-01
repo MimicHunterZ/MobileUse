@@ -47,9 +47,9 @@ export async function runCli(
   try {
     parsed = parseArgv(argv);
     commandName = parsed.path ?? commandName;
-    pretty = parsed.flags.booleans.has("pretty");
+    pretty = parsed.flags.pretty === true;
 
-    if (parsed.flags.booleans.has("version")) {
+    if (parsed.flags.version) {
       const daemon = getDaemonMetadata();
       return jsonSuccess(
         "version",
@@ -58,7 +58,7 @@ export async function runCli(
         pretty,
       );
     }
-    if (parsed.path === undefined || parsed.flags.booleans.has("help")) {
+    if (parsed.path === undefined || parsed.flags.help) {
       return jsonSuccess("help", { commands: helpCommands }, startedAt, pretty);
     }
 
@@ -118,7 +118,7 @@ export async function runCli(
     }
   } catch (err) {
     if (err instanceof ParseArgvError && err.command !== undefined) commandName = err.command;
-    const timeout = err instanceof ParseArgvError ? err.timeout : parsed?.flags.values.timeout;
+    const timeout = err instanceof ParseArgvError ? err.timeout : parsed?.flags.timeout?.[0];
     return jsonFailure(
       commandName,
       beforeSendFailure(commandName, err),

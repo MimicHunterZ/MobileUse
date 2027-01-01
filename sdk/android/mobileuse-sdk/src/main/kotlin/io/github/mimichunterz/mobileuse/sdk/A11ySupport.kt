@@ -9,21 +9,17 @@ import android.view.accessibility.AccessibilityNodeProvider
 import android.widget.Checkable
 import android.widget.ProgressBar
 import android.widget.TextView
-import io.github.mimichunterz.mobileuse.core.MobileUseException
 import io.github.mimichunterz.mobileuse.core.NodeHandle
-import io.github.mimichunterz.mobileuse.core.PerformanceTrace
 import io.github.mimichunterz.mobileuse.core.RectPx
 import io.github.mimichunterz.mobileuse.core.SnapshotContext
 import io.github.mimichunterz.mobileuse.core.TraversalContext
 import io.github.mimichunterz.mobileuse.core.measureOwnerMetric
-import io.github.mimichunterz.mobileuse.protocol.ErrorCode
 import io.github.mimichunterz.mobileuse.protocol.NodeActionKind
 import io.github.mimichunterz.mobileuse.protocol.NodeState
 import io.github.mimichunterz.mobileuse.protocol.NodeVisibilityHidden
 import io.github.mimichunterz.mobileuse.protocol.RawNode
 import io.github.mimichunterz.mobileuse.protocol.TouchGeometry
 import java.lang.ref.WeakReference
-import java.lang.reflect.Method
 import java.util.WeakHashMap
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 
@@ -73,11 +69,19 @@ internal object A11ySupport {
         AccessibilityNodeInfo::class.java.getMethod("getChecked")
     }
 
-    @Volatile
-    private var hiddenApiChecked = false
-
-    @Volatile
-    private var getChildIdMethod: Method? = null
+    @delegate:SuppressLint("PrivateApi")
+    private val getChildId by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching {
+                HiddenApiBypass.addHiddenApiExemptions("Landroid/view/accessibility/AccessibilityNodeInfo;")
+            }
+        }
+        runCatching {
+            AccessibilityNodeInfo::class.java
+                .getDeclaredMethod("getChildId", Int::class.javaPrimitiveType)
+                .apply { isAccessible = true }
+        }.getOrNull()
+    }
 
     fun readView(view: View, ctx: SnapshotContext): ViewFields {
         val hasProvider = view.accessibilityNodeProvider != null
@@ -90,14 +94,10 @@ internal object A11ySupport {
     }
 
     private fun readViewWithNodeInfo(view: View, hasProvider: Boolean, ctx: SnapshotContext): ViewFields {
-        val info = view.createAccessibilityNodeInfo()
-        try {
-            val childIds = if (info != null && hasProvider) {
-                extractChildVirtualIds(info, ctx)
-            } else emptyList()
-            return readFields(view, info, childIds)
-        } finally {
-            if (info != null) safeRecycle(info)
+        val info = view.createAccessibilityNodeInfo() ?: return readFields(view, null, emptyList())
+        return info.readAndRecycle {
+            val childIds = if (hasProvider) extractChildVirtualIds(info, ctx) else emptyList()
+            readFields(view, info, childIds)
         }
     }
 
@@ -220,9 +220,8 @@ internal object A11ySupport {
         ctx: SnapshotContext,
     ): List<RawNode> {
         if (childIds.isEmpty()) return emptyList()
-        val trace = ctx.trace
-        return trace.measureOwnerMetric("a11yVirtual") {
-            snapshotVirtualChildrenInternal(hostView, childIds, traversal, ctx, trace)
+        return ctx.trace.measureOwnerMetric("a11yVirtual") {
+            snapshotVirtualChildrenInternal(hostView, childIds, traversal, ctx)
         }
     }
 
@@ -231,7 +230,6 @@ internal object A11ySupport {
         childIds: List<Int>,
         traversal: TraversalContext,
         ctx: SnapshotContext,
-        trace: PerformanceTrace?,
     ): List<RawNode> {
         val provider = checkNotNull(hostView.accessibilityNodeProvider)
         val visited = HashSet<Int>()
@@ -239,13 +237,13 @@ internal object A11ySupport {
         val pending = ArrayDeque<Pending>()
         for (id in childIds.asReversed()) pending.add(Pending(id, result))
         while (pending.isNotEmpty()) {
-            ctx.checkActive()
+            ctx.checkActive("Capture cancelled")
             val (virtualId, destination) = pending.removeLast()
             if (!visited.add(virtualId)) continue
             val info = checkNotNull(provider.createAccessibilityNodeInfo(virtualId)) {
                 "Missing accessibility child $virtualId"
             }
-            try {
+            info.readAndRecycle {
                 val rect = AndroidRect()
                 info.getBoundsInScreen(rect)
                 val bounds = RectPx(rect.left, rect.top, rect.right, rect.bottom)
@@ -281,26 +279,20 @@ internal object A11ySupport {
                     touch = clip?.let { TouchGeometry(clip = it) },
                     children = children,
                 ))
-            } finally {
-                safeRecycle(info)
             }
         }
-        trace?.incrementCounter("a11yVirtualNodes", visited.size)
+        ctx.trace?.incrementCounter("a11yVirtualNodes", visited.size)
         return result
-    }
-
-    private fun SnapshotContext.checkActive() {
-        if (!isActive()) throw MobileUseException(ErrorCode.TIMEOUT, "Capture cancelled")
     }
 
     @SuppressLint("PrivateApi")
     private fun extractChildVirtualIds(info: AccessibilityNodeInfo, ctx: SnapshotContext): List<Int> {
         val count = info.childCount
         if (count <= 0) return emptyList()
-        val method = checkNotNull(resolveGetChildIdMethod()) { "Cannot enumerate accessibility children" }
+        val method = checkNotNull(getChildId) { "Cannot enumerate accessibility children" }
         val ids = ArrayList<Int>(count)
         for (i in 0 until count) {
-            ctx.checkActive()
+            ctx.checkActive("Capture cancelled")
             val packedId = method.invoke(info, i) as Long
             // In Android AccessibilityNodeInfo, the upper 32 bits store the virtual descendant id.
             val virtualId = (packedId ushr 32).toInt()
@@ -309,30 +301,6 @@ internal object A11ySupport {
             }
         }
         return ids
-    }
-
-    @SuppressLint("PrivateApi")
-    private fun resolveGetChildIdMethod(): Method? {
-        if (!hiddenApiChecked) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                try {
-                    HiddenApiBypass.addHiddenApiExemptions(
-                        "Landroid/view/accessibility/AccessibilityNodeInfo;",
-                    )
-                } catch (_: Throwable) {
-                    // Best effort
-                }
-            }
-            getChildIdMethod = try {
-                AccessibilityNodeInfo::class.java
-                    .getDeclaredMethod("getChildId", Int::class.javaPrimitiveType)
-                    .apply { isAccessible = true }
-            } catch (_: Throwable) {
-                null
-            }
-            hiddenApiChecked = true
-        }
-        return getChildIdMethod
     }
 
     private fun formatRangeInfo(range: AccessibilityNodeInfo.RangeInfo?): String? {
@@ -348,11 +316,11 @@ internal object A11ySupport {
     }
 
     @Suppress("DEPRECATION")
-    private fun safeRecycle(info: AccessibilityNodeInfo) {
+    private inline fun <T> AccessibilityNodeInfo.readAndRecycle(read: () -> T): T =
         try {
-            info.recycle()
-        } catch (_: Throwable) {
-            // No-op on newer Android versions
+            read()
+        } finally {
+            // Recycling is a no-op on newer versions and must not mask a failed capture.
+            runCatching { recycle() }
         }
-    }
 }

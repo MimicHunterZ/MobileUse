@@ -44,9 +44,8 @@ class ModuleRegistrationTest {
             providers = emptyList(),
             adapters = emptyList(),
         )
-        val capture = UiCapture(ctx)
-        val uiService = UiModule(capture)
-        val evalService = EvalModule(ctx, capture)
+        val uiService = UiModule(ctx)
+        val evalService = EvalModule(ctx, uiService)
 
         val cancelledTree = assertFailsWith<MobileUseException> {
             uiService.getTree(
@@ -55,6 +54,22 @@ class ModuleRegistrationTest {
             )
         }
         assertEquals(ErrorCode.TIMEOUT, cancelledTree.code)
+
+        val unknownTree = assertFailsWith<MobileUseException> {
+            uiService.getTree(
+                UiGetTreeParams(targetIds = listOf(1)),
+                RequestContext(NodeRegistry(), isActive = { true }),
+            )
+        }
+        assertEquals(ErrorCode.STALE_REF, unknownTree.code)
+
+        val expiredTarget = assertFailsWith<MobileUseException> {
+            uiService.getTree(
+                UiGetTreeParams(targetIds = listOf(1)),
+                RequestContext(NodeRegistry(), isActive = { false }),
+            )
+        }
+        assertEquals(ErrorCode.TIMEOUT, expiredTarget.code)
 
         val invalidEvalNode = assertFailsWith<MobileUseException> {
             evalService.evaluate(

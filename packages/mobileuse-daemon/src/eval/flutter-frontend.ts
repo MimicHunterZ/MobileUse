@@ -52,13 +52,12 @@ function launchFrontend(sdk: FlutterSdkInfo, kernelBlobPath: string, packageConf
   const stderr: string[] = [];
   let stdout = "";
   let waiting: PromiseWithResolvers<void> | undefined;
-  let ended = false;
-  let spawnError: Error | undefined;
+  let failure: RpcProtocolError | undefined;
   proc.stdin.on("error", () => {
     // The pipe can close before a failed spawn or exit is reported.
   });
   proc.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-    if (ended) return;
+    if (failure) return;
     stdout += chunk;
     if (chunk.includes("\n")) waiting?.resolve();
   });
@@ -67,54 +66,44 @@ function launchFrontend(sdk: FlutterSdkInfo, kernelBlobPath: string, packageConf
     if (stderr.length > 32) stderr.shift();
   });
   function finish(error?: Error) {
-    ended = true;
-    if (error) spawnError = error;
-    waiting?.resolve();
+    if (failure) return;
+    const prefix = waiting ? "frontend_server exited unexpectedly" : "frontend_server exited";
+    failure = new RpcProtocolError(
+      "INTERNAL",
+      error
+        ? `Failed to start frontend_server: ${error.message}`
+        : `${prefix} (code=${proc.exitCode}): ${stderr.join("").slice(0, 300)}`,
+    );
+    waiting?.reject(failure);
   }
   proc.on("error", finish);
   proc.once("exit", () => finish());
 
-  function exitError(prefix: string) {
-    const message = spawnError
-      ? `Failed to start frontend_server: ${spawnError.message}`
-      : `${prefix} (code=${proc.exitCode}): ${stderr.join("").slice(0, 300)}`;
-    return new RpcProtocolError("INTERNAL", message);
-  }
-
-  async function nextLine(signal: AbortSignal) {
-    let end = stdout.indexOf("\n");
-    if (end < 0) {
-      signal.throwIfAborted();
-      if (ended) throw exitError("frontend_server exited");
-      waiting = pendingReply<void>(signal, undefined);
-      try {
-        await waiting.promise;
-      } finally {
-        waiting = undefined;
-      }
-      end = stdout.indexOf("\n");
-      if (end < 0) throw exitError("frontend_server exited unexpectedly");
-    }
-    const line = stdout.slice(0, end);
-    stdout = stdout.slice(end + 1);
-    return line.endsWith("\r") ? line.slice(0, -1) : line;
-  }
-
-  async function readResult(
-    expectSources: boolean,
-    signal: AbortSignal,
-  ): Promise<{ outputFile: string | null; errorCount: number; diags: string[] }> {
+  async function readResult(mode: "initialize" | "expression", signal: AbortSignal) {
     let key: string | null = null;
     let readingSources = false;
     const diags: string[] = [];
     while (true) {
-      const line = await nextLine(signal);
+      const end = stdout.indexOf("\n");
+      if (end < 0) {
+        signal.throwIfAborted();
+        if (failure) throw failure;
+        waiting = pendingReply<void>(signal, undefined);
+        try {
+          await waiting.promise;
+        } finally {
+          waiting = undefined;
+        }
+        continue;
+      }
+      const line = stdout.slice(0, end).replace(/\r$/, "");
+      stdout = stdout.slice(end + 1);
       if (!key && line.startsWith("result ")) {
         key = line.slice("result ".length).trim();
         continue;
       }
       if (key && line.startsWith(key)) {
-        if (expectSources && !readingSources) {
+        if (mode === "initialize" && !readingSources) {
           readingSources = true;
           continue;
         }
@@ -132,7 +121,7 @@ function launchFrontend(sdk: FlutterSdkInfo, kernelBlobPath: string, packageConf
   }
 
   function stop() {
-    if (!ended) {
+    if (!failure) {
       finish();
       try {
         proc.stdin.write("quit\n");
@@ -157,7 +146,7 @@ function launchFrontend(sdk: FlutterSdkInfo, kernelBlobPath: string, packageConf
     readResult,
     stop,
     get alive() {
-      return !ended;
+      return !failure;
     },
   };
 }
@@ -165,7 +154,7 @@ function launchFrontend(sdk: FlutterSdkInfo, kernelBlobPath: string, packageConf
 export class FrontendServerProcess {
   private current: ReturnType<typeof launchFrontend> | undefined;
   private initializedRoot: string | undefined;
-  private queue: Promise<unknown> = Promise.resolve();
+  private queue: Promise<void> = Promise.resolve();
   private readonly launch: () => ReturnType<typeof launchFrontend>;
 
   constructor(sdk: FlutterSdkInfo, kernelBlobPath: string, packageConfigPath: string) {
@@ -186,7 +175,7 @@ export class FrontendServerProcess {
       const { stdin, readResult } = this.current;
       try {
         stdin.write(`compile ${rootLibraryUri}\n`);
-        const res = await readResult(true, signal);
+        const res = await readResult("initialize", signal);
         if (res.errorCount !== 0) {
           throw new RpcProtocolError(
             "COMPILE_ERROR",
@@ -210,7 +199,7 @@ export class FrontendServerProcess {
       }
       const { stdin, stderr, readResult } = this.current;
       const key = randomUUID();
-      const exprSingleLine = String(params.expression ?? "").replace(/\r?\n/g, " ");
+      const exprSingleLine = (params.expression ?? "").replace(/\r?\n/g, " ");
       const payload = [
         `compile-expression ${key}`,
         exprSingleLine,
@@ -224,14 +213,14 @@ export class FrontendServerProcess {
         params.libraryUri ?? "",
         params.klass ?? "",
         params.method ?? "",
-        String(Boolean(params.isStatic)),
+        String(params.isStatic ?? false),
         "",
       ].join("\n");
       let res: Awaited<ReturnType<typeof readResult>>;
       try {
         stderr.length = 0;
         stdin.write(payload);
-        res = await readResult(false, signal);
+        res = await readResult("expression", signal);
       } catch (err) {
         // Abort, timeout, or process exit can leave unread stdout bytes; recycle the process.
         this.stop();
@@ -256,7 +245,7 @@ export class FrontendServerProcess {
   }
 
   private enqueue<T>(task: () => Promise<T>): Promise<T> {
-    const next = this.queue.then(task, task);
+    const next = this.queue.then(task);
     this.queue = next.then(
       () => undefined,
       () => undefined,

@@ -1,19 +1,24 @@
 import type { RawNode } from "@mimichunterz/mobileuse-protocol";
-import type { DisplayNode } from "./tree-compression.ts";
-import { sameRect } from "./tree-units.ts";
-import { visitTree, walkTree } from "./tree-walk.ts";
+import type { DisplayNode, TreeCounters } from "./tree-compression.ts";
+import { visitTree } from "./tree-walk.ts";
 
-interface Branch {
-  representative: RawNode;
-  frontier: RawNode[];
-  liftable: boolean;
+interface Candidate {
+  node: RawNode;
+  counters: TreeCounters;
+  children: Branch[];
+  leaves: number;
+  grouped: boolean;
 }
 
-function signature({ representative, frontier }: Branch): string {
-  return JSON.stringify([
-    representative.origin,
-    representative.className,
-    frontier.map(({ origin, role, actions, text, value, label, hint, state }) => [
+export type Branch = DisplayNode | Candidate;
+
+function signature({ node, children }: Candidate): string {
+  const frontier: unknown[] = [];
+  // Matching uses the original kept descendants, even under a restored inner group.
+  visitTree(children, frontier, (branch, into) => {
+    if ("leaves" in branch) return into;
+    const { origin, role, actions, text, value, label, hint, state } = branch.node;
+    into.push([
       origin,
       role,
       actions,
@@ -22,11 +27,13 @@ function signature({ representative, frontier }: Branch): string {
       Boolean(label),
       Boolean(hint),
       Boolean(state.scrollable),
-    ]),
-  ]);
+    ]);
+    return;
+  });
+  return JSON.stringify([node.origin, node.className, frontier]);
 }
 
-function markSeparated(nodes: Branch[], groups: Set<number>): void {
+function markSeparated(nodes: Candidate[]): void {
   if (nodes.length < 2) return;
   // A positive-area rectangle cannot be separated from itself. Four extrema
   // suffice to find a non-overlapping peer without comparing all pairs.
@@ -34,90 +41,37 @@ function markSeparated(nodes: Branch[], groups: Set<number>): void {
   let maxTop = -Infinity;
   let minRight = Infinity;
   let minBottom = Infinity;
-  for (const {
-    representative: { bounds: b },
-  } of nodes) {
+  for (const { node } of nodes) {
+    const b = node.bounds;
     maxLeft = Math.max(maxLeft, b.x);
     maxTop = Math.max(maxTop, b.y);
     minRight = Math.min(minRight, b.x + b.width);
     minBottom = Math.min(minBottom, b.y + b.height);
   }
-  for (const {
-    representative: { id, bounds: b },
-  } of nodes) {
+  for (const branch of nodes) {
+    const b = branch.node.bounds;
     if (
       b.x >= minRight ||
       b.y >= minBottom ||
       b.x + b.width <= maxLeft ||
       b.y + b.height <= maxTop
     ) {
-      groups.add(id);
+      branch.grouped = true;
     }
   }
 }
 
-function matchSiblings(branches: Branch[], groups: Set<number>): void {
-  const candidates = branches.filter(
-    ({ representative: { bounds }, frontier }) =>
-      frontier.length > 1 && bounds.width > 0 && bounds.height > 0,
-  );
+export function restoreGroups(branches: Branch[]) {
+  if (branches.length < 2) return;
+  const candidates = branches.filter((branch): branch is Candidate => {
+    if (!("leaves" in branch)) return false;
+    const { width, height } = branch.node.bounds;
+    return width > 0 && height > 0;
+  });
   if (candidates.length < 2) return;
-  for (const peers of Map.groupBy(candidates, signature).values()) {
-    markSeparated(peers, groups);
+  // Avoid walking a growing subtree for each smaller sibling in a deep layout.
+  for (const sameSize of Map.groupBy(candidates, (item) => item.leaves).values()) {
+    if (sameSize.length < 2) continue;
+    for (const peers of Map.groupBy(sameSize, signature).values()) markSeparated(peers);
   }
-}
-
-function lift(branch: Branch, parent: RawNode): void {
-  if (!branch.liftable) return;
-  const child = branch.representative;
-  if (parent.origin === child.origin && sameRect(child.bounds, parent.bounds)) {
-    branch.representative = parent;
-  } else {
-    branch.liftable = false;
-  }
-}
-
-export function findRepeatedGroups(roots: DisplayNode[]): Set<number> {
-  const groups = new Set<number>();
-
-  for (const { node: display } of walkTree(roots)) {
-    // Each of two candidates needs at least two independently kept descendants.
-    if (display.children.length < 4) continue;
-    const frontier = new Set(display.children.map((child) => child.node));
-    const branches: Branch[] = [];
-    visitTree(
-      display.node.children ?? [],
-      branches,
-      (node, into) => {
-        if (frontier.has(node)) {
-          into.push({ representative: node, frontier: [node], liftable: false });
-          return;
-        }
-        return node.visibility?.kind === "hidden" ? undefined : [];
-      },
-      (node, children, into) => {
-        if (!children.length) return;
-        if (node.visibility?.kind === "offscreen") {
-          for (const child of children) {
-            child.liftable = false;
-            into.push(child);
-          }
-          return;
-        }
-        if (children.length === 1 && children[0]) {
-          lift(children[0], node);
-          into.push(children[0]);
-          return;
-        }
-        matchSiblings(children, groups);
-        into.push({
-          representative: node,
-          frontier: children.flatMap((child) => child.frontier),
-          liftable: true,
-        });
-      },
-    );
-    matchSiblings(branches, groups);
-  }
-  return groups;
 }

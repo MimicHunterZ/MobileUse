@@ -81,7 +81,6 @@ export function scriptGestureArgs(
   if (!Array.isArray(tracks))
     throw new RpcProtocolError("INVALID_ARGS", "Expected a gesture tracks array");
   const args = scriptArgs("gesture", operands, flags, defaults);
-  if (args.path !== "gesture") throw new Error("Unexpected command path");
   try {
     return { ...args, operands: [args.operands[0], structuredClone(tracks)] };
   } catch {

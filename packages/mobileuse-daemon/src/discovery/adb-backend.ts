@@ -1,4 +1,4 @@
-import { type ChildProcess, execFile, fork } from "node:child_process";
+import { ChildProcess, execFile, fork } from "node:child_process";
 import { extname } from "node:path";
 import { promisify } from "node:util";
 import { AdbInput } from "../input/adb-input.ts";
@@ -114,9 +114,7 @@ export class AdbBackend implements DeviceDiscoveryBackend {
   public watchDevices(onDevices: DeviceListener): DeviceWatch {
     this.forwards.recover();
     const versions: VersionCache = new Map();
-    let closed = false;
-    let child: ChildProcess | undefined;
-    let restartTimer: ReturnType<typeof setTimeout> | undefined;
+    let active: ChildProcess | NodeJS.Timeout | undefined;
     let backoffMs = TRACK_RESTART_MIN_MS;
     // Frames are enriched asynchronously; chaining keeps callbacks in arrival order.
     let chain = Promise.resolve();
@@ -124,9 +122,9 @@ export class AdbBackend implements DeviceDiscoveryBackend {
     const emit = (payload: string) => {
       chain = chain
         .then(async () => {
-          if (closed) return;
+          if (!active) return;
           const devices = await this.withOsVersions(parseDeviceLines(payload), versions);
-          if (closed) return;
+          if (!active) return;
           this.input.retainDevices(devices);
           return onDevices(devices);
         })
@@ -137,26 +135,21 @@ export class AdbBackend implements DeviceDiscoveryBackend {
     };
 
     const launch = () => {
-      if (closed) return;
       const parser = new TrackDevicesParser(emit);
       const watcher = new URL(`./adb-watch${extname(import.meta.filename)}`, import.meta.url);
       const proc = fork(watcher, [this.adbPath], {
         execArgv: [],
         stdio: ["ignore", "pipe", "ignore", "ipc"],
       });
-      child = proc;
+      active = proc;
       proc.stdout?.on("data", (chunk: Buffer) => {
         backoffMs = TRACK_RESTART_MIN_MS;
         parser.push(chunk);
       });
-      let ended = false;
       const onEnd = () => {
-        if (ended) return;
-        ended = true;
-        if (child === proc) child = undefined;
-        if (closed) return;
+        if (active !== proc) return;
         emit("");
-        restartTimer = setTimeout(launch, backoffMs);
+        active = setTimeout(launch, backoffMs);
         backoffMs = Math.min(backoffMs * 2, TRACK_RESTART_MAX_MS);
       };
       proc.once("error", onEnd);
@@ -166,10 +159,13 @@ export class AdbBackend implements DeviceDiscoveryBackend {
     launch();
     return {
       close: () => {
-        closed = true;
-        if (restartTimer) clearTimeout(restartTimer);
-        if (child?.connected) child.disconnect();
-        child = undefined;
+        const current = active;
+        active = undefined;
+        if (current instanceof ChildProcess) {
+          if (current.connected) current.disconnect();
+        } else {
+          clearTimeout(current);
+        }
       },
     };
   }

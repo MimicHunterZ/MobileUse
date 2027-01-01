@@ -199,6 +199,17 @@ import Testing
     }
 }
 
+@Test func wideContainersResumeAtTheNextSiblingAfterNestedValues() throws {
+    let fields = Dictionary(uniqueKeysWithValues: (0..<4096).map { i in
+        ("k\(i)", JsonValue.array([.int(Int64(i)), .array([]), .object([:])]))
+    })
+    let expected = fields.keys.map { key in
+        #""\#(key)":[\#(key.dropFirst()),[],{}]"#
+    }.joined(separator: ",")
+    let data = try GeneratedWireCodec.stringifyJson(.array([.object(fields), .null]), capacity: 0)
+    #expect(String(decoding: data, as: UTF8.self) == "[{\(expected)},null]")
+}
+
 @Test func alternatingArraysAndObjectsKeepAllDelimitersAndEscapedKeys() throws {
     var value = JsonValue.double(-0.0)
     var expected = "0"
@@ -371,8 +382,8 @@ import Testing
     struct StubHandler: GeneratedRpcHandler {
         typealias Deferred = String
 
-        func handleUiGetTree(id _: String, params _: UiGetTreeParams) throws -> GeneratedRpcOutcome<UiGetTreeResult, String> {
-            .deferred("ui.getTree")
+        func handleUiGetTree(id _: String, params _: UiGetTreeParams) throws -> String {
+            "ui.getTree"
         }
         func handleUiLocate(id _: String, params _: UiLocateParams) throws -> GeneratedRpcOutcome<UiLocateResult, String> {
             .deferred("ui.locate")
@@ -404,6 +415,22 @@ import Testing
     }
 
     let handler = StubHandler()
+    let tree = try GeneratedDispatcher.dispatch(
+        RpcRequest(id: "tree", method: ProtocolMethods.uiGetTree, params: nil, timeoutMs: nil),
+        to: handler
+    )
+    if case .deferred(let tag) = tree {
+        #expect(tag == "ui.getTree")
+    } else {
+        Issue.record("Expected deferred ui.getTree outcome")
+    }
+    #expect(throws: CaptureError(.invalidArgs, "Invalid tree request")) {
+        _ = try GeneratedDispatcher.dispatch(
+            RpcRequest(id: "bad-tree", method: ProtocolMethods.uiGetTree, params: ["extra": .null], timeoutMs: nil),
+            to: handler
+        )
+    }
+
     let dispatchedType = try GeneratedDispatcher.dispatch(
         RpcRequest(id: "t1", method: ProtocolMethods.inputType, params: ["text": .string("hello")], timeoutMs: nil),
         to: handler

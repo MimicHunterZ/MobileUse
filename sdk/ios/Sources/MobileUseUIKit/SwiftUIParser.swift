@@ -21,7 +21,7 @@ final class ParsedSwiftUINode {
     let slots: [StackSlot]
     let text: String?
     let label: String?
-    let testID: String?
+    var testID: String?
     fileprivate(set) var enabled: Bool
     fileprivate(set) var isButton = false
     fileprivate(set) var gesture: GestureBinding?
@@ -29,7 +29,8 @@ final class ParsedSwiftUINode {
     let mount: MountKind?
     let hiddenForReuse: Bool
     fileprivate(set) var textSizes: [CGSize]
-    fileprivate(set) var ios: IosNodeInfo
+    var ios: IosNodeInfo
+    var attachment: SwiftUIMounts.Attachment?
     fileprivate(set) var children: [ParsedSwiftUINode] = []
 
     var bounds: CGRect {
@@ -53,18 +54,18 @@ final class ParsedSwiftUINode {
         self.sharedFrame = sharedFrame
         self.enabled = enabled
         name = meta.shortName
-        storage = fields.storage.flatMap(SwiftUIReflection.storageKeyFromStorage)
-        allowsHit = fields.allowsHitTesting as? Bool != false
+        storage = fields[.storage].flatMap(SwiftUIReflection.storageKeyFromStorage)
+        allowsHit = fields[.allowsHitTesting] as? Bool != false
         shape = meta.isContentShapeModifier && !(value is _ContentShapeModifier<Rectangle>)
             ? value as? any HitShapeModifier
             : nil
         mount = meta.mountKind(parent: parentMount)
-        hiddenForReuse = fields.isHiddenForReuse as? Bool == true
-        testID = fields.storage.flatMap(SwiftUIReflection.identifierFromStorage)
+        hiddenForReuse = fields[.isHiddenForReuse] as? Bool == true
+        testID = fields[.storage].flatMap(SwiftUIReflection.identifierFromStorage)
 
         var parsedSlots: [StackSlot] = []
-        if fields.root is _ZStackLayout,
-           let content = fields.content,
+        if fields[.root] is _ZStackLayout,
+           let content = fields[.content],
            let tuple = SwiftUIReflection.field(content, "value") {
             let items = Mirror(reflecting: tuple)
             if items.displayStyle == .tuple {
@@ -97,7 +98,7 @@ final class ParsedSwiftUINode {
         text = parsedText
         label = parsedLabel
         ios = info
-        if let textField = fields.text,
+        if let textField = fields[.text],
            let entries = SwiftUIReflection.field(textField, "cache", "entries") {
             textSizes = SwiftUIReflection.metricSizes(entries)
         } else {
@@ -137,21 +138,11 @@ enum SwiftUIParser {
         }
     }
 
-    fileprivate struct NodeFields {
-        var storage: Any?
-        var allowsHitTesting: Any?
-        var isHiddenForReuse: Any?
-        var root: Any?
-        var content: Any?
-        var text: Any?
-        var gesture: Any?
-        var action: Any?
-
-        var hasAny: Bool {
-            storage != nil || allowsHitTesting != nil || isHiddenForReuse != nil ||
-                root != nil || content != nil || text != nil || gesture != nil || action != nil
-        }
+    fileprivate enum NodeField: String {
+        case storage, allowsHitTesting, isHiddenForReuse, root, content, text, gesture, action
     }
+
+    fileprivate typealias NodeFields = [NodeField: Any]
 
     private static var typeCache: [ObjectIdentifier: TypeMeta] = [:]
     private static var skippableStructTypes: Set<ObjectIdentifier> = []
@@ -187,21 +178,12 @@ enum SwiftUIParser {
             mirror = Mirror(reflecting: wrapped.value)
         }
         var fields = NodeFields()
-        for child in mirror.children {
-            guard let label = child.label else { continue }
-            switch label {
-            case "storage": fields.storage = child.value
-            case "allowsHitTesting": fields.allowsHitTesting = child.value
-            case "isHiddenForReuse": fields.isHiddenForReuse = child.value
-            case "root": fields.root = child.value
-            case "content": fields.content = child.value
-            case "text": fields.text = child.value
-            case "gesture": fields.gesture = child.value
-            case "action": fields.action = child.value
-            default: break
+        for case let (label?, value) in mirror.children {
+            if let key = NodeField(rawValue: label) {
+                fields[key] = value
             }
         }
-        if originalStyle == .struct, !fields.hasAny {
+        if originalStyle == .struct, fields.isEmpty {
             skippableStructTypes.insert(valueTypeKey)
         }
         return fields
@@ -258,29 +240,6 @@ enum SwiftUIParser {
         var current = SpaceTransform.identity
     }
 
-    private static func isSpaceTagOnlyDelta(
-        head: AnyObject?,
-        pending: CGSize,
-        state: TransformState
-    ) -> Bool {
-        guard pending == .zero || (pending == state.lastPending && head.map(ObjectIdentifier.init) != state.lastHead) else {
-            return false
-        }
-        var cursor = head
-        var sawDelta = false
-        while let node = cursor {
-            let nodeID = ObjectIdentifier(node)
-            if nodeID == state.lastHead || nodeID == state.baseHead {
-                return sawDelta
-            }
-            sawDelta = true
-            let (element, _, next) = SwiftUIReflection.viewTransformNode(node)
-            guard let element, SwiftUIReflection.isCoordinateSpaceTagElement(element) else { return false }
-            cursor = next
-        }
-        return sawDelta && state.lastHead == nil && state.baseHead == nil
-    }
-
     private static func resolveTransform(
         _ rawTransform: Any?,
         rawOrigin: CGPoint?,
@@ -299,9 +258,6 @@ enum SwiftUIParser {
             result.current = .identity
             return result
         }
-        if rawOrigin != .zero, isSpaceTagOnlyDelta(head: head, pending: pending, state: state) {
-            return result
-        }
         if headID == state.baseHead {
             let dx = pending.width - state.basePending.width
             let dy = pending.height - state.basePending.height
@@ -310,35 +266,36 @@ enum SwiftUIParser {
                 : SpaceTransform(projection: ProjectionTransform(CGAffineTransform(translationX: -dx, y: -dy)))
             return result
         }
+        // Only coordinate-space names were added if the new prefix consists of
+        // tags and rejoins the previous or base chain. Keep the inherited matrix.
+        var tagsOnly = rawOrigin != .zero && headID != state.lastHead &&
+            (pending == .zero || pending == state.lastPending)
         var projection = ProjectionTransform(.identity)
-        if pending.width != 0 || pending.height != 0 {
-            projection = projection.concatenating(
-                ProjectionTransform(CGAffineTransform(translationX: -pending.width, y: -pending.height))
-            )
+        func translate(_ dx: CGFloat, _ dy: CGFloat) {
+            guard dx != 0 || dy != 0 else { return }
+            let move = CGAffineTransform(translationX: dx, y: dy)
+            projection = projection.concatenating(ProjectionTransform(move))
         }
+        translate(-pending.width, -pending.height)
         var cursor = head
         while let node = cursor {
-            if let baseHead = state.baseHead, ObjectIdentifier(node) == baseHead {
-                if state.basePending.width != 0 || state.basePending.height != 0 {
-                    projection = projection.concatenating(
-                        ProjectionTransform(
-                            CGAffineTransform(translationX: state.basePending.width, y: state.basePending.height)
-                        )
-                    )
-                }
+            let id = ObjectIdentifier(node)
+            if tagsOnly, id == state.lastHead || id == state.baseHead { return result }
+            if id == state.baseHead {
+                translate(state.basePending.width, state.basePending.height)
                 break
             }
             let (element, translation, next) = SwiftUIReflection.viewTransformNode(node)
+            if tagsOnly {
+                tagsOnly = element.map(SwiftUIReflection.isCoordinateSpaceTagElement) == true
+            }
             if let element, let step = SwiftUIReflection.transformMatrix(for: element) {
                 projection = projection.concatenating(step)
             }
-            if translation.width != 0 || translation.height != 0 {
-                projection = projection.concatenating(
-                    ProjectionTransform(CGAffineTransform(translationX: -translation.width, y: -translation.height))
-                )
-            }
+            translate(-translation.width, -translation.height)
             cursor = next
         }
+        if tagsOnly, state.baseHead == nil, state.lastHead == nil { return result }
         result.current = SpaceTransform(projection: projection)
         return result
     }
@@ -386,7 +343,7 @@ enum SwiftUIParser {
                   content.children.count == 1, let modifier = content.children.first,
                   modifier.type == wrapper.wrappedModifier, modifier.value is any ViewModifier,
                   modifier.properties.isEmpty, !(modifier.value is any HitShapeModifier),
-                  !extractFields(modifier.value).hasAny,
+                  extractFields(modifier.value).isEmpty,
                   modifier.children.count == 1, let next = modifier.children.first,
                   next.properties.keys.allSatisfy({ $0 == .environment }) else { return nil }
             content = next
@@ -399,20 +356,37 @@ enum SwiftUIParser {
         return content
     }
 
+    // These candidates can only own an action on the same single-child path.
+    private struct ButtonPath {
+        var tagged: ParsedSwiftUINode?
+        var measured: ParsedSwiftUINode?
+        var customViewName: String?
+    }
+
+    private struct Ancestors {
+        var enabled: Bool?
+        var source: SwiftUICallSite?
+        var sharedFrame: CGRect?
+        var mount: MountKind?
+        var button = ButtonPath()
+        var transform = TransformState()
+    }
+
     private static func parse(_ records: [SwiftUIRecord], state: inout ParseState) throws -> [ParsedSwiftUINode] {
+        func read(_ record: SwiftUIRecord, parent: Ancestors) throws -> ParsedSwiftUINode {
+            let (node, next) = try parseNode(record, parent: parent, state: &state)
+            node.children.reserveCapacity(record.children.count)
+            for child in record.children {
+                let branch = try read(child, parent: next)
+                node.children.append(branch)
+            }
+            if node.textSizes.isEmpty, node.children.count == 1 {
+                node.textSizes = node.children[0].textSizes
+            }
+            return node
+        }
         let nodes = try records.map { record in
-            try read(
-                auxiliaryContent(record, among: records) ?? record,
-                inheritedEnabled: nil,
-                inheritedSource: nil,
-                sharedFrame: nil,
-                identifierOwner: nil,
-                layoutOwner: nil,
-                parentMount: nil,
-                customViewName: nil,
-                transformState: TransformState(),
-                state: &state
-            )
+            try read(auxiliaryContent(record, among: records) ?? record, parent: Ancestors())
         }
         if let partialType = state.firstPartialType, !(state.sawPosition && state.sawSize) {
             throw CaptureError(.unsupported, "Unrecognized SwiftUI debug layout for \(partialType)")
@@ -420,18 +394,11 @@ enum SwiftUIParser {
         return nodes
     }
 
-    private static func read(
+    private static func parseNode(
         _ record: SwiftUIRecord,
-        inheritedEnabled: Bool?,
-        inheritedSource: SwiftUICallSite?,
-        sharedFrame: CGRect?,
-        identifierOwner: ParsedSwiftUINode?,
-        layoutOwner: ParsedSwiftUINode?,
-        parentMount: MountKind?,
-        customViewName: String?,
-        transformState: TransformState,
+        parent: Ancestors,
         state: inout ParseState
-    ) throws -> ParsedSwiftUINode {
+    ) throws -> (ParsedSwiftUINode, Ancestors) {
         try Task.checkCancellation()
         #if MOBILEUSE_PERFORMANCE
         state.recordCount += 1
@@ -440,11 +407,15 @@ enum SwiftUIParser {
         let children = record.children
         let type = record.type
         let value = record.value
-        let environment = data[.environment] as? EnvironmentValues
-        guard environment != nil || data[.environment] == nil else {
-            throw CaptureError(.unsupported, "Unrecognized SwiftUI debug environment for \(type)")
+        var next = parent
+        if let raw = data[.environment] {
+            guard let environment = raw as? EnvironmentValues else {
+                throw CaptureError(.unsupported, "Unrecognized SwiftUI debug environment for \(type)")
+            }
+            next.enabled = environment.isEnabled
+            next.source = environment.mobileUseSource
         }
-        guard let enabled = environment?.isEnabled ?? inheritedEnabled else {
+        guard let enabled = next.enabled else {
             throw CaptureError(.unsupported, "SwiftUI debug environment unavailable for \(type)")
         }
         let rawPosition = data[.position]
@@ -454,12 +425,12 @@ enum SwiftUIParser {
         guard (rawPosition == nil || origin != nil), (rawSize == nil || size != nil) else {
             throw CaptureError(.unsupported, "Unrecognized SwiftUI debug layout for \(type)")
         }
-        let nextTransform = resolveTransform(data[.transform], rawOrigin: origin, state: transformState)
+        next.transform = resolveTransform(data[.transform], rawOrigin: origin, state: parent.transform)
         if origin != nil { state.sawPosition = true }
         if size != nil { state.sawSize = true }
         let frame: CGRect?
         if let origin, let size {
-            frame = nextTransform.current.apply(to: CGRect(origin: origin, size: size))
+            frame = next.transform.current.apply(to: CGRect(origin: origin, size: size))
         } else {
             if origin != nil || size != nil, state.firstPartialType == nil {
                 state.firstPartialType = type
@@ -475,28 +446,27 @@ enum SwiftUIParser {
             value: value,
             fields: fields,
             enabled: enabled,
-            inheritedEnvironment: environment == nil,
+            inheritedEnvironment: data[.environment] == nil,
             frame: frame,
-            sharedFrame: sharedFrame,
-            parentMount: parentMount
+            sharedFrame: parent.sharedFrame,
+            parentMount: parent.mount
         )
         if let key = record.identity, let previous = state.candidates.updateValue(node, forKey: key) {
             previous.ambiguousIdentity = true
             node.ambiguousIdentity = true
         }
-        let source = environment == nil ? inheritedSource : environment?.mobileUseSource
-        node.source = source
-        let tagged = node.testID == nil ? identifierOwner : node
-        let measured = frame == nil ? layoutOwner : node
-        let currentCustomView = customViewName ?? (meta.isCustomView ? node.name : nil)
-        let gesture = fields.gesture as? any Gesture
-        let isButton = gesture != nil && fields.action is () -> Void
+        node.source = next.source
+        if node.testID != nil { next.button.tagged = node }
+        if frame != nil { next.button.measured = node }
+        if meta.isCustomView, next.button.customViewName == nil { next.button.customViewName = node.name }
+        let gesture = fields[.gesture] as? any Gesture
+        let isButton = gesture != nil && fields[.action] is () -> Void
         if isButton {
-            let owner = tagged ?? measured ?? node
-            owner.source = source
+            let owner = next.button.tagged ?? next.button.measured ?? node
+            owner.source = next.source
             owner.isButton = true
-            owner.displayName = currentCustomView ?? "Button"
-            owner.gestureBounds = measured?.frame
+            owner.displayName = next.button.customViewName ?? "Button"
+            owner.gestureBounds = next.button.measured?.frame
             owner.enabled = enabled
             owner.ios.enabledSource = "actionEnvironment"
             owner.ios.actionSource = "gesture+action"
@@ -505,32 +475,14 @@ enum SwiftUIParser {
         }
 
         let unary = children.count == 1
-        let entersScroll = node.mount == .scroll
-        var childTransform = nextTransform
-        if entersScroll {
-            childTransform.awaitingScrollBase = true
-            childTransform.current = .identity
+        if !unary || isButton { next.button = ButtonPath() }
+        next.mount = node.mount
+        next.sharedFrame = unary && node.mount != .scroll ? frame ?? parent.sharedFrame : nil
+        if node.mount == .scroll {
+            next.transform.awaitingScrollBase = true
+            next.transform.current = .identity
         }
-        node.children.reserveCapacity(children.count)
-        for child in children {
-            let branch = try read(
-                child,
-                inheritedEnabled: enabled,
-                inheritedSource: source,
-                sharedFrame: entersScroll ? nil : (unary ? frame ?? sharedFrame : nil),
-                identifierOwner: unary && !isButton ? tagged : nil,
-                layoutOwner: unary && !isButton ? measured : nil,
-                parentMount: node.mount,
-                customViewName: unary && !isButton ? currentCustomView : nil,
-                transformState: childTransform,
-                state: &state
-            )
-            node.children.append(branch)
-        }
-        if node.textSizes.isEmpty, node.children.count == 1 {
-            node.textSizes = node.children[0].textSizes
-        }
-        return node
+        return (node, next)
     }
 }
 #endif

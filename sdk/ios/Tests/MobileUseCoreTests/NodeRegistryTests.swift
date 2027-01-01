@@ -529,4 +529,60 @@ func weakEvalHandleSurvivesReleaseAndRetiresWithVirtualKeyOrHost() throws {
         #expect(error.code == .staleRef)
     }
 }
+
+@Test
+@MainActor
+func pendingCaptureUpdatesOnlyItsOwnBindings() throws {
+    let host = DummyNode(1)
+    let published = NodeRegistry(continuing: nil)
+    func register(in registry: NodeRegistry, provider: String, elementId: Int) -> Int {
+        registry.idForVirtual(
+            provider: provider, host: host, localKey: "item",
+            evalHandle: DummyWeakEvalHandle(owner: host, elementId: elementId)
+        ) {
+            DummyHandle(owner: host, key: "capture-\(elementId)")
+        }
+    }
+    let native = published.idFor(host)
+    let item = register(in: published, provider: "first", elementId: 1)
+    let other = register(in: published, provider: "second", elementId: 2)
+    published.releaseObservations()
+
+    let pending = NodeRegistry(continuing: published)
+    #expect(pending.existingIdFor(host) == nil)
+    #expect(pending.idFor(host) == native)
+    #expect(register(in: pending, provider: "first", elementId: 3) == item)
+    #expect(register(in: pending, provider: "first", elementId: 4) == item)
+    #expect((pending.resolve(item) as? DummyHandle)?.key == "capture-3")
+    #expect((try pending.evalHandle(item) as? DummyWeakEvalHandle)?.elementId == 4)
+    pending.retainVirtualKeys(provider: "second", host: host, localKeys: [])
+    #expect(throws: CaptureError.self) { _ = try pending.evalHandle(other) }
+    #expect(pending.observedCount == 2)
+    try pending.validate([native, item], in: tree([native, item], page: nil))
+    #expect(published.observedCount == 0)
+    #expect((try published.evalHandle(item) as? DummyWeakEvalHandle)?.elementId == 1)
+    #expect((try published.evalHandle(other) as? DummyWeakEvalHandle)?.elementId == 2)
+}
+
+@Test
+@MainActor
+func releasedAdapterChildIsStaleEvenWhenItsHostIsStillObserved() throws {
+    let registry = NodeRegistry()
+    let host = DummyNode(1)
+    let native = registry.idFor(host)
+    var child: DummyNode? = DummyNode(2)
+    let adapter = registry.idForAdapterChild(host: host, child: try #require(child)) {
+        DummyHandle(owner: host, key: "item")
+    }
+    child = nil
+    #expect(throws: CaptureError.self) { _ = try registry.evalHandle(adapter) }
+    #expect(try errorCode(registry, adapter, tree([native], page: nil)) == .staleRef)
+    registry.beginSnapshot()
+    #expect(registry.idFor(host) == native)
+    let replacement = DummyNode(2)
+    let next = registry.idForAdapterChild(host: host, child: replacement) {
+        DummyHandle(owner: host, key: "item")
+    }
+    #expect(next > adapter)
+}
 #endif

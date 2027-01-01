@@ -422,33 +422,29 @@ public enum EvalThread: String, Equatable, Sendable, CaseIterable {
 }
 
 public struct EvalUnbound: Equatable, Sendable {
-    public let kind: String
+    public let kind: String = "unbound"
 
-    public init() {
-        self.kind = "unbound"
-    }
+    public init() {}
 }
 
 public struct EvalNode: Equatable, Sendable {
-    public let kind: String
+    public let kind: String = "node"
     public let localId: Int
 
     public init(
         localId: Int
     ) {
-        self.kind = "node"
         self.localId = localId
     }
 }
 
 public struct EvalObject: Equatable, Sendable {
-    public let kind: String
+    public let kind: String = "object"
     public let handle: String
 
     public init(
         handle: String
     ) {
-        self.kind = "object"
         self.handle = handle
     }
 }
@@ -666,16 +662,13 @@ public struct InputFillParams: Equatable, Sendable {
 
 public struct InputPerformEditorActionParams: Equatable, Sendable {
 
-    public init() {
-    }
+    public init() {}
 }
 
 public struct InputEditResult: Equatable, Sendable {
-    public let delivery: String
+    public let delivery: String = "sent"
 
-    public init() {
-        self.delivery = "sent"
-    }
+    public init() {}
 }
 
 public enum InputEditFailure: String, Equatable, Sendable, CaseIterable {
@@ -835,22 +828,20 @@ public enum XmlSourceOrigin: String, Equatable, Sendable, CaseIterable {
 }
 
 public struct ComposeLocation: Equatable, Sendable {
-    public let kind: String
-    public let resolution: String
+    public let kind: String = "compose"
+    public let resolution: String = "live"
     public let calls: [ComposeCallSite]
 
     public init(
         calls: [ComposeCallSite]
     ) {
-        self.kind = "compose"
-        self.resolution = "live"
         self.calls = calls
     }
 }
 
 public struct XmlLocation: Equatable, Sendable {
-    public let kind: String
-    public let resolution: String
+    public let kind: String = "xml"
+    public let resolution: String = "live"
     public let resource: String
     public let apkPath: String?
     public let candidateLine: Int?
@@ -860,8 +851,6 @@ public struct XmlLocation: Equatable, Sendable {
         apkPath: String? = nil,
         candidateLine: Int? = nil
     ) {
-        self.kind = "xml"
-        self.resolution = "live"
         self.resource = resource
         self.apkPath = apkPath
         self.candidateLine = candidateLine
@@ -869,8 +858,8 @@ public struct XmlLocation: Equatable, Sendable {
 }
 
 public struct XmlSourceLocation: Equatable, Sendable {
-    public let kind: String
-    public let resolution: String
+    public let kind: String = "xmlSource"
+    public let resolution: String = "live"
     public let resource: String
     public let origin: XmlSourceOrigin
     public let owner: String
@@ -884,8 +873,6 @@ public struct XmlSourceLocation: Equatable, Sendable {
         sourcePath: String,
         line: Int
     ) {
-        self.kind = "xmlSource"
-        self.resolution = "live"
         self.resource = resource
         self.origin = origin
         self.owner = owner
@@ -895,36 +882,32 @@ public struct XmlSourceLocation: Equatable, Sendable {
 }
 
 public struct SwiftUILocation: Equatable, Sendable {
-    public let kind: String
-    public let resolution: String
+    public let kind: String = "swiftUI"
+    public let resolution: String = "snapshot"
     public let calls: [SwiftUICallSite]
 
     public init(
         calls: [SwiftUICallSite]
     ) {
-        self.kind = "swiftUI"
-        self.resolution = "snapshot"
         self.calls = calls
     }
 }
 
 public struct FlutterLocation: Equatable, Sendable {
-    public let kind: String
-    public let resolution: String
+    public let kind: String = "flutter"
+    public let resolution: String = "snapshot"
     public let calls: [FlutterCallSite]
 
     public init(
         calls: [FlutterCallSite]
     ) {
-        self.kind = "flutter"
-        self.resolution = "snapshot"
         self.calls = calls
     }
 }
 
 public struct InterfaceBuilderLocation: Equatable, Sendable {
-    public let kind: String
-    public let resolution: String
+    public let kind: String = "interfaceBuilder"
+    public let resolution: String = "live"
     public let sourcePath: String
     public let line: Int
     public let objectId: String
@@ -934,8 +917,6 @@ public struct InterfaceBuilderLocation: Equatable, Sendable {
         line: Int,
         objectId: String
     ) {
-        self.kind = "interfaceBuilder"
-        self.resolution = "live"
         self.sourcePath = sourcePath
         self.line = line
         self.objectId = objectId
@@ -943,27 +924,24 @@ public struct InterfaceBuilderLocation: Equatable, Sendable {
 }
 
 public struct LocationUnavailable: Equatable, Sendable {
-    public let kind: String
+    public let kind: String = "unavailable"
     public let reason: String
 
     public init(
         reason: String
     ) {
-        self.kind = "unavailable"
         self.reason = reason
     }
 }
 
 public struct UIKitCreationStack: Equatable, Sendable {
-    public let kind: String
-    public let resolution: String
+    public let kind: String = "uiKitStack"
+    public let resolution: String = "live"
     public let addresses: [String]
 
     public init(
         addresses: [String]
     ) {
-        self.kind = "uiKitStack"
-        self.resolution = "live"
         self.addresses = addresses
     }
 }
@@ -1103,27 +1081,24 @@ public struct NodeState: Equatable, Sendable {
 }
 
 public struct NodeVisibilityHidden: Equatable, Sendable {
-    public let kind: String
+    public let kind: String = "hidden"
 
-    public init() {
-        self.kind = "hidden"
-    }
+    public init() {}
 }
 
 public struct NodeVisibilityOffscreen: Equatable, Sendable {
-    public let kind: String
+    public let kind: String = "offscreen"
     public let direction: OffscreenDirection?
 
     public init(
         direction: OffscreenDirection? = nil
     ) {
-        self.kind = "offscreen"
         self.direction = direction
     }
 }
 
 public struct NodeVisibilityBlocked: Equatable, Sendable {
-    public let kind: String
+    public let kind: String = "blocked"
     public let byId: Int
     public let byName: String
     public let inferred: Bool?
@@ -1133,7 +1108,6 @@ public struct NodeVisibilityBlocked: Equatable, Sendable {
         byName: String,
         inferred: Bool? = nil
     ) {
-        self.kind = "blocked"
         self.byId = byId
         self.byName = byName
         self.inferred = inferred
@@ -1147,61 +1121,56 @@ public enum NodeVisibility: Equatable, Sendable {
 }
 
 public struct HitPathM: Equatable, Sendable {
-    public let verb: String
+    public let verb: String = "M"
     public let coords: [Double]
 
     public init(
         coords: [Double]
     ) {
-        self.verb = "M"
         self.coords = coords
     }
 }
 
 public struct HitPathL: Equatable, Sendable {
-    public let verb: String
+    public let verb: String = "L"
     public let coords: [Double]
 
     public init(
         coords: [Double]
     ) {
-        self.verb = "L"
         self.coords = coords
     }
 }
 
 public struct HitPathQ: Equatable, Sendable {
-    public let verb: String
+    public let verb: String = "Q"
     public let coords: [Double]
 
     public init(
         coords: [Double]
     ) {
-        self.verb = "Q"
         self.coords = coords
     }
 }
 
 public struct HitPathC: Equatable, Sendable {
-    public let verb: String
+    public let verb: String = "C"
     public let coords: [Double]
 
     public init(
         coords: [Double]
     ) {
-        self.verb = "C"
         self.coords = coords
     }
 }
 
 public struct HitPathZ: Equatable, Sendable {
-    public let verb: String
+    public let verb: String = "Z"
     public let coords: [Double]
 
     public init(
         coords: [Double]
     ) {
-        self.verb = "Z"
         self.coords = coords
     }
 }
@@ -1325,19 +1294,18 @@ public struct IosNodeInfo: Equatable, Sendable {
 }
 
 public struct GestureTap: Equatable, Sendable {
-    public let kind: String
+    public let kind: String = "tap"
     public let count: Int
 
     public init(
         count: Int
     ) {
-        self.kind = "tap"
         self.count = count
     }
 }
 
 public struct GestureLongPress: Equatable, Sendable {
-    public let kind: String
+    public let kind: String = "longPress"
     public let seconds: Double
     public let maximumDistance: Double
 
@@ -1345,98 +1313,87 @@ public struct GestureLongPress: Equatable, Sendable {
         seconds: Double,
         maximumDistance: Double
     ) {
-        self.kind = "longPress"
         self.seconds = seconds
         self.maximumDistance = maximumDistance
     }
 }
 
 public struct GestureDrag: Equatable, Sendable {
-    public let kind: String
+    public let kind: String = "drag"
     public let minimumDistance: Double
 
     public init(
         minimumDistance: Double
     ) {
-        self.kind = "drag"
         self.minimumDistance = minimumDistance
     }
 }
 
 public struct GestureExclusive: Equatable, Sendable {
-    public let kind: String
+    public let kind: String = "exclusive"
     public let children: [GestureTree]
 
     public init(
         children: [GestureTree]
     ) {
-        self.kind = "exclusive"
         self.children = children
     }
 }
 
 public struct GestureSequence: Equatable, Sendable {
-    public let kind: String
+    public let kind: String = "sequence"
     public let children: [GestureTree]
 
     public init(
         children: [GestureTree]
     ) {
-        self.kind = "sequence"
         self.children = children
     }
 }
 
 public struct GestureSimultaneous: Equatable, Sendable {
-    public let kind: String
+    public let kind: String = "simultaneous"
     public let children: [GestureTree]
 
     public init(
         children: [GestureTree]
     ) {
-        self.kind = "simultaneous"
         self.children = children
     }
 }
 
 public struct GesturePinch: Equatable, Sendable {
-    public let kind: String
+    public let kind: String = "pinch"
     public let minimumScaleDelta: Double
 
     public init(
         minimumScaleDelta: Double
     ) {
-        self.kind = "pinch"
         self.minimumScaleDelta = minimumScaleDelta
     }
 }
 
 public struct GestureRotate: Equatable, Sendable {
-    public let kind: String
+    public let kind: String = "rotate"
     public let minimumAngleDelta: Double
 
     public init(
         minimumAngleDelta: Double
     ) {
-        self.kind = "rotate"
         self.minimumAngleDelta = minimumAngleDelta
     }
 }
 
 public struct GesturePhysicalButtonPress: Equatable, Sendable {
-    public let kind: String
+    public let kind: String = "physicalButtonPress"
 
-    public init() {
-        self.kind = "physicalButtonPress"
-    }
+    public init() {}
 }
 
 public struct GestureUnknown: Equatable, Sendable {
-    public let kind: String
+    public let kind: String = "unknown"
 
-    public init() {
-        self.kind = "unknown"
-    }
+    public init() {}
 }
 
 public enum GestureTree: Equatable, Sendable {

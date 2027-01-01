@@ -17,16 +17,18 @@ struct JsonStreamWriter {
         bytes.append(b)
     }
 
-    mutating func optional(_ prefix: StaticString, _ value: String?) {
-        guard let value else { return }
+    // Generated callers are at an object boundary. No complete JSON value ends with an opening brace.
+    mutating func key(_ prefix: StaticString) {
+        if bytes.last != 0x7B { byte(0x2C) }
         raw(prefix)
-        string(value)
     }
 
-    mutating func optional(_ prefix: StaticString, _ value: Bool?) {
+    mutating func optional<T>(
+        _ prefix: StaticString, _ value: T?, _ write: (T, inout Self) throws -> Void
+    ) throws {
         guard let value else { return }
-        raw(prefix)
-        bool(value)
+        key(prefix)
+        try write(value, &self)
     }
 
     mutating func array<T>(_ items: [T], _ write: (T, inout Self) throws -> Void) throws {
@@ -113,50 +115,43 @@ struct JsonStreamWriter {
     }
 
     enum Container<Value> {
-        case array([Value])
-        case object([String: Value])
-    }
-
-    private enum ValueStep<Value> {
-        case value(Value)
-        case byte(UInt8)
-        case objectKey(String)
+        case array([Value], Int = 0)
+        case object([String: Value], Dictionary<String, Value>.Index? = nil)
     }
 
     mutating func writeTree<Value>(
         _ root: Value,
         _ write: (Value, inout Self) throws -> Container<Value>?
     ) rethrows {
-        var stack = [ValueStep.value(root)]
-        while let step = stack.popLast() {
-            switch step {
-            case .byte(let delimiter):
-                byte(delimiter)
-            case .objectKey(let key):
-                string(key)
-                byte(0x3A)
-            case .value(let item):
-                switch try write(item, &self) {
-                case nil:
+        guard let first = try write(root, &self) else { return }
+        var stack = [first]
+        while let parent = stack.popLast() {
+            let child: Value
+            switch parent {
+            case .array(let items, let index):
+                if index == 0 { byte(0x5B) }
+                guard index < items.count else {
+                    byte(0x5D)
                     continue
-                case .array(let items):
-                    byte(0x5B)
-                    stack.append(.byte(0x5D))
-                    for i in items.indices.reversed() {
-                        stack.append(.value(items[i]))
-                        if i > 0 { stack.append(.byte(0x2C)) }
-                    }
-                case .object(let fields):
-                    byte(0x7B)
-                    stack.append(.byte(0x7D))
-                    let pairs = Array(fields)
-                    for i in pairs.indices.reversed() {
-                        stack.append(.value(pairs[i].value))
-                        stack.append(.objectKey(pairs[i].key))
-                        if i > 0 { stack.append(.byte(0x2C)) }
-                    }
                 }
+                if index > 0 { byte(0x2C) }
+                stack.append(.array(items, index + 1))
+                child = items[index]
+            case .object(let fields, let cursor):
+                if cursor == nil { byte(0x7B) }
+                let index = cursor ?? fields.startIndex
+                guard index != fields.endIndex else {
+                    byte(0x7D)
+                    continue
+                }
+                if cursor != nil { byte(0x2C) }
+                let entry = fields[index]
+                string(entry.key)
+                byte(0x3A)
+                stack.append(.object(fields, fields.index(after: index)))
+                child = entry.value
             }
+            if let nested = try write(child, &self) { stack.append(nested) }
         }
     }
 

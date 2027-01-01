@@ -77,15 +77,7 @@ extension MobileUseUIKit {
         reader.trace = trace
         #endif
         ctx.setAttachment(reader)
-        let rootTraversal = reader.makeTraversal(
-            screenRect: screen.bounds,
-            clipRect: screen.bounds,
-            parentHidden: false,
-            parent: .root,
-            mounts: nil,
-            scrollBounds: nil,
-            mountedFrame: nil
-        )
+        let rootTraversal = reader.makeTraversal(screenRect: screen.bounds, clipRect: screen.bounds)
         func traverse() throws -> [RawNode] {
             try windows.compactMap {
                 try reader.visit($0, source: nil, traversal: rootTraversal, parent: .root, mounts: nil)
@@ -228,13 +220,11 @@ private final class InputFrame: NSObject {
 
 @MainActor
 private final class AdapterChildHandle: NodeHandle {
-    private weak var host: AnyObject?
     private weak var parent: AnyObject?
     private let parentHandle: AdapterChildHandle?
     private weak var child: AnyObject?
 
-    init(host: AnyObject, parent: AnyObject, parentHandle: AdapterChildHandle?, child: AnyObject) {
-        self.host = host
+    init(parent: AnyObject, parentHandle: AdapterChildHandle?, child: AnyObject) {
         self.parent = parent
         self.parentHandle = parentHandle
         self.child = child
@@ -242,8 +232,8 @@ private final class AdapterChildHandle: NodeHandle {
 
     var isAlive: Bool {
         guard parentHandle?.isAlive ?? true else { return false }
-        guard let host, let parent, let child else { return false }
-        if parentHandle == nil, let view = host as? UIView, view.window == nil {
+        guard let parent, let child else { return false }
+        if parentHandle == nil, let view = parent as? UIView, view.window == nil {
             return false
         }
         return MobileUseUIKit.adapterRunner.children(of: parent).contains(where: { $0 === child })
@@ -286,11 +276,11 @@ final class SnapshotReader {
     func makeTraversal(
         screenRect: CGRect,
         clipRect: CGRect,
-        parentHidden: Bool,
-        parent: UIKitControl.Context,
-        mounts: SwiftUIMounts?,
-        scrollBounds: CGRect?,
-        mountedFrame: CGRect?
+        parentHidden: Bool = false,
+        parent: UIKitControl.Context = .root,
+        mounts: SwiftUIMounts? = nil,
+        scrollBounds: CGRect? = nil,
+        mountedFrame: CGRect? = nil
     ) -> TraversalContext {
         TraversalContext(
             screenRect: screenRect,
@@ -430,9 +420,21 @@ final class SnapshotReader {
         var owner = view
         var local = traversal.mountedFrame == nil ? view?.bounds : nil
         var missingFrame = false
-        var testID: String?
+        let testID: String?
         let childClip: CGRect
         var children: [RawNode] = []
+
+        func descend(mounts: SwiftUIMounts? = nil, mountedFrame: CGRect? = nil) -> TraversalContext {
+            makeTraversal(
+                screenRect: traversal.screenRect,
+                clipRect: childClip,
+                parentHidden: hidden,
+                parent: control.context,
+                mounts: mounts,
+                scrollBounds: traversal.scrollBounds,
+                mountedFrame: mountedFrame
+            )
+        }
 
         if let view {
             testID = view.accessibilityIdentifier ?? outerMounts?.identifier(for: view, control: control)
@@ -459,16 +461,8 @@ final class SnapshotReader {
                     } else {
                         subMounted = nil
                     }
-                    let childTraversal = self.makeTraversal(
-                        screenRect: traversal.screenRect,
-                        clipRect: childClip,
-                        parentHidden: hidden,
-                        parent: control.context,
-                        mounts: childMounts,
-                        scrollBounds: traversal.scrollBounds,
-                        mountedFrame: subMounted
-                    )
-                    return try self.visit(subview, source: nil, traversal: childTraversal, parent: control.context, mounts: childMounts)
+                    let child = descend(mounts: childMounts, mountedFrame: subMounted)
+                    return try self.visit(subview, source: nil, traversal: child, parent: control.context, mounts: childMounts)
                 }
                 #if MOBILEUSE_PERFORMANCE
                 children = try withOwner(.uikit) {
@@ -489,65 +483,16 @@ final class SnapshotReader {
             childClip = traversal.clipRect
         }
 
-        let childTraversal = makeTraversal(
-            screenRect: traversal.screenRect,
-            clipRect: childClip,
-            parentHidden: hidden,
-            parent: control.context,
-            mounts: nil,
-            scrollBounds: traversal.scrollBounds,
-            mountedFrame: nil
-        )
-
-        var role = control.role
-        var text = control.text
-        var label = control.label
-        var hint = control.hint
-        var value = control.value
-        var nodeSource = source
-
-        let resolved = ctx.adapters.describe(object)
-        if let resolved {
-            let merged = resolved.merged(
-                role: role,
-                text: text,
-                label: label,
-                hint: hint,
-                value: value,
-                testId: testID,
-                source: nodeSource
+        let childTraversal = descend()
+        let adapter = ctx.adapters.describe(object)
+        if adapter != nil {
+            children += try adapterChildren(
+                of: object,
+                frame: frame,
+                traversal: childTraversal,
+                context: control.context,
+                mounts: childMounts
             )
-            role = merged.role
-            text = merged.text
-            label = merged.label
-            hint = merged.hint
-            value = merged.value
-            testID = merged.testId
-            nodeSource = merged.source
-
-            for child in ctx.adapters.children(of: object) {
-                if let childObject = child as? NSObject,
-                   childObject is UIView || providers.contains(where: { $0.claims(childObject) }) {
-                    if let childNode = try visit(
-                        childObject,
-                        source: nil,
-                        traversal: childTraversal,
-                        parent: control.context,
-                        mounts: childMounts
-                    ) {
-                        children.append(childNode)
-                    }
-                } else if let virtualNode = try snapshotAdapterChild(
-                    child,
-                    host: object,
-                    parent: object,
-                    parentHandle: nil,
-                    hostFrame: frame,
-                    traversal: childTraversal
-                ) {
-                    children.append(virtualNode)
-                }
-            }
         }
 
         children += try accessibility.children(of: object) { child, childSource in
@@ -580,32 +525,32 @@ final class SnapshotReader {
             info.geometry = "unavailable"
             ios = info
         }
-        let node = RawNode(
+        var node = RawNode(
             id: id,
             className: NSStringFromClass(type(of: object)),
             simpleName: simpleTypeName(type(of: object)),
-            role: role,
-            text: text,
-            label: label,
-            hint: hint,
-            value: value,
+            role: control.role,
+            text: control.text,
+            label: control.label,
+            hint: control.hint,
+            value: control.value,
             testId: testID,
-            bounds: Rect(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height),
+            bounds: Rect(frame),
             state: control.state,
             visibility: hidden
                 ? .hidden(.init())
                 : MobileUseUIKit.offscreen(frame, clip: traversal.clipRect, scrollBounds: traversal.scrollBounds),
             actions: control.actions,
             origin: view == nil ? "a11y" : MobileUseUIKit.providerId,
-            source: nodeSource,
+            source: source,
             ios: ios,
             touch: touch,
             window: windowInfo,
             hitPath: hitPath,
             actionParams: control.actionParams,
-            ext: resolved?.ext,
             children: children.isEmpty ? nil : children
         )
+        if let adapter { node.apply(adapter) }
         if let owner { _ = occlusion.register(node, owner: owner, rect: clipped) }
         if let view, outerMounts?.attach(node, for: view) == true { return nil }
         return node
@@ -632,58 +577,68 @@ final class SnapshotReader {
         )
     }
 
-    private func snapshotAdapterChild(
-        _ child: AnyObject,
-        host: NSObject,
-        parent: AnyObject,
-        parentHandle: AdapterChildHandle?,
-        hostFrame: CGRect,
-        traversal: TraversalContext
-    ) throws -> RawNode? {
-        try Task.checkCancellation()
-        guard ctx.isActive() else { return nil }
-        let handle = AdapterChildHandle(host: host, parent: parent, parentHandle: parentHandle, child: child)
-        let id = ctx.registry.idForAdapterChild(host: host, child: child) { handle }
-        let activeHandle = (ctx.registry.resolve(id) as? AdapterChildHandle) ?? handle
-        let resolved = ctx.adapters.describe(child)
-        let merged = resolved?.merged()
-        var nested: [RawNode] = []
-        if resolved != nil {
-            for grandChild in ctx.adapters.children(of: child) {
-                if let node = try snapshotAdapterChild(
-                    grandChild,
-                    host: host,
-                    parent: child,
-                    parentHandle: activeHandle,
-                    hostFrame: hostFrame,
-                    traversal: traversal
-                ) {
-                    nested.append(node)
+    private func adapterChildren(
+        of host: NSObject,
+        frame: CGRect,
+        traversal: TraversalContext,
+        context: UIKitControl.Context,
+        mounts: SwiftUIMounts?
+    ) throws -> [RawNode] {
+        func children(of parent: AnyObject, via parentHandle: AdapterChildHandle?) throws -> [RawNode] {
+            try ctx.adapters.children(of: parent).compactMap { child in
+                // Only direct children of the native host can re-enter provider dispatch.
+                if parentHandle == nil, let object = child as? NSObject,
+                   object is UIView || providers.contains(where: { $0.claims(object) }) {
+                    return try visit(object, source: nil, traversal: traversal, parent: context, mounts: mounts)
                 }
+                try Task.checkCancellation()
+                guard ctx.isActive() else { return nil }
+                let handle = AdapterChildHandle(parent: parent, parentHandle: parentHandle, child: child)
+                let id = ctx.registry.idForAdapterChild(host: host, child: child) { handle }
+                let active = (ctx.registry.resolve(id) as? AdapterChildHandle) ?? handle
+                let adapter = ctx.adapters.describe(child)
+                let nested = adapter == nil ? [] : try children(of: child, via: active)
+                let childType: AnyObject.Type = type(of: child)
+                var node = RawNode(
+                    id: id,
+                    className: String(reflecting: childType),
+                    simpleName: simpleTypeName(childType),
+                    bounds: Rect(frame),
+                    state: NodeState(enabled: true),
+                    visibility: traversal.parentHidden
+                        ? .hidden(.init())
+                        : MobileUseUIKit.offscreen(frame, clip: traversal.clipRect, scrollBounds: traversal.scrollBounds),
+                    actions: [],
+                    origin: "adapter",
+                    children: nested.isEmpty ? nil : nested
+                )
+                if let adapter { node.apply(adapter) }
+                return node
             }
         }
-        let childType: AnyObject.Type = type(of: child)
-        return RawNode(
-            id: id,
-            className: String(reflecting: childType),
-            simpleName: simpleTypeName(childType),
-            role: merged?.role,
-            text: merged?.text,
-            label: merged?.label,
-            hint: merged?.hint,
-            value: merged?.value,
-            testId: merged?.testId,
-            bounds: Rect(x: hostFrame.minX, y: hostFrame.minY, width: hostFrame.width, height: hostFrame.height),
-            state: NodeState(enabled: true),
-            visibility: traversal.parentHidden
-                ? .hidden(.init())
-                : MobileUseUIKit.offscreen(hostFrame, clip: traversal.clipRect, scrollBounds: traversal.scrollBounds),
-            actions: [],
-            origin: "adapter",
-            source: merged?.source,
-            ext: merged?.ext,
-            children: nested.isEmpty ? nil : nested
+        return try children(of: host, via: nil)
+    }
+}
+
+private extension RawNode {
+    mutating func apply(_ adapter: ResolvedMetadata) {
+        let metadata = adapter.merged(
+            role: role,
+            text: text,
+            label: label,
+            hint: hint,
+            value: value,
+            testId: testId,
+            source: source
         )
+        role = metadata.role
+        text = metadata.text
+        label = metadata.label
+        hint = metadata.hint
+        value = metadata.value
+        testId = metadata.testId
+        source = metadata.source
+        ext = metadata.ext
     }
 }
 

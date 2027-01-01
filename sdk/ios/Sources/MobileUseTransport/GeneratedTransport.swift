@@ -52,16 +52,6 @@ internal struct RpcError: Equatable, Sendable {
     internal let code: ErrorCode
     internal let message: String
     internal let data: [String: JsonValue]?
-
-    internal init(
-        code: ErrorCode,
-        message: String,
-        data: [String: JsonValue]?
-    ) {
-        self.code = code
-        self.message = message
-        self.data = data
-    }
 }
 
 internal struct RpcRequest: Equatable, Sendable {
@@ -69,44 +59,16 @@ internal struct RpcRequest: Equatable, Sendable {
     internal let method: String
     internal let params: [String: JsonValue]?
     internal let timeoutMs: Int?
-
-    internal init(
-        id: String,
-        method: String,
-        params: [String: JsonValue]?,
-        timeoutMs: Int?
-    ) {
-        self.id = id
-        self.method = method
-        self.params = params
-        self.timeoutMs = timeoutMs
-    }
 }
 
 internal struct RpcSuccessResponse: Equatable, Sendable {
     internal let id: String
     internal let result: JsonValue
-
-    internal init(
-        id: String,
-        result: JsonValue
-    ) {
-        self.id = id
-        self.result = result
-    }
 }
 
 internal struct RpcErrorResponse: Equatable, Sendable {
     internal let id: String
     internal let error: RpcError
-
-    internal init(
-        id: String,
-        error: RpcError
-    ) {
-        self.id = id
-        self.error = error
-    }
 }
 
 internal enum RpcResponse: Equatable, Sendable {
@@ -116,25 +78,11 @@ internal enum RpcResponse: Equatable, Sendable {
 
 internal struct RpcCancel: Equatable, Sendable {
     internal let id: String
-
-    internal init(
-        id: String
-    ) {
-        self.id = id
-    }
 }
 
 internal struct RpcEvent: Equatable, Sendable {
     internal let method: String
     internal let params: [String: JsonValue]?
-
-    internal init(
-        method: String,
-        params: [String: JsonValue]?
-    ) {
-        self.method = method
-        self.params = params
-    }
 }
 
 internal enum RpcMessage: Equatable, Sendable {
@@ -168,14 +116,14 @@ internal enum GeneratedWireCodec {
         try decodeRpcMessage(try parseJson(data))
     }
 
-    private static func asObject(_ value: JsonValue, _ label: String) throws -> [String: JsonValue] {
+    internal static func asObject(_ value: JsonValue, _ label: String) throws -> [String: JsonValue] {
         guard case .object(let fields) = value else {
             throw ProtocolDecodeError("Expected object for \(label)")
         }
         return fields
     }
 
-    private static func strictObject(_ value: JsonValue, _ label: String, _ keys: Set<String>) throws -> [String: JsonValue] {
+    internal static func strictObject(_ value: JsonValue, _ label: String, _ keys: Set<String>) throws -> [String: JsonValue] {
         let obj = try asObject(value, label)
         guard keys.isSuperset(of: obj.keys) else {
             throw ProtocolDecodeError("Unexpected field in \(label)")
@@ -183,28 +131,28 @@ internal enum GeneratedWireCodec {
         return obj
     }
 
-    private static func requireLiteral(_ obj: [String: JsonValue], _ owner: String, _ key: String, _ expected: String) throws {
+    internal static func requireLiteral(_ obj: [String: JsonValue], _ owner: String, _ key: String, _ expected: String) throws {
         let actual = try asString(try require(key, in: obj, owner: owner), "\(owner).\(key)")
         guard actual == expected else {
             throw ProtocolDecodeError("Expected \(owner).\(key) == '\(expected)', got '\(actual)'")
         }
     }
 
-    private static func asArray(_ value: JsonValue, _ label: String) throws -> [JsonValue] {
+    internal static func asArray(_ value: JsonValue, _ label: String) throws -> [JsonValue] {
         guard case .array(let items) = value else {
             throw ProtocolDecodeError("Expected array for \(label)")
         }
         return items
     }
 
-    private static func asString(_ value: JsonValue, _ label: String) throws -> String {
+    internal static func asString(_ value: JsonValue, _ label: String) throws -> String {
         guard case .string(let text) = value else {
             throw ProtocolDecodeError("Expected string for \(label)")
         }
         return text
     }
 
-    private static func asEnum<T: RawRepresentable>(_ value: JsonValue, _ label: String) throws -> T where T.RawValue == String {
+    internal static func asEnum<T: RawRepresentable>(_ value: JsonValue, _ label: String) throws -> T where T.RawValue == String {
         let raw = try asString(value, label)
         guard let decoded = T(rawValue: raw) else {
             throw ProtocolDecodeError("Unknown \(label): \(raw)")
@@ -212,28 +160,28 @@ internal enum GeneratedWireCodec {
         return decoded
     }
 
-    private static func asBool(_ value: JsonValue, _ label: String) throws -> Bool {
+    internal static func asBool(_ value: JsonValue, _ label: String) throws -> Bool {
         guard case .bool(let flag) = value else {
             throw ProtocolDecodeError("Expected boolean for \(label)")
         }
         return flag
     }
 
-    private static func asInt(_ value: JsonValue, _ label: String) throws -> Int {
+    internal static func asInt(_ value: JsonValue, _ label: String) throws -> Int {
         guard case .int(let number) = value, let exact = Int(exactly: number) else {
             throw ProtocolDecodeError("Expected integer for \(label)")
         }
         return exact
     }
 
-    private static func asInt64(_ value: JsonValue, _ label: String) throws -> Int64 {
+    internal static func asInt64(_ value: JsonValue, _ label: String) throws -> Int64 {
         guard case .int(let number) = value else {
             throw ProtocolDecodeError("Expected int64 for \(label)")
         }
         return number
     }
 
-    private static func asDouble(_ value: JsonValue, _ label: String) throws -> Double {
+    internal static func asDouble(_ value: JsonValue, _ label: String) throws -> Double {
         switch value {
         case .double(let number):
             guard number.isFinite else {
@@ -247,14 +195,14 @@ internal enum GeneratedWireCodec {
         }
     }
 
-    private static func require(_ key: String, in obj: [String: JsonValue], owner: String) throws -> JsonValue {
+    internal static func require(_ key: String, in obj: [String: JsonValue], owner: String) throws -> JsonValue {
         guard let value = obj[key] else {
             throw ProtocolDecodeError("Missing required field '\(key)' in \(owner)")
         }
         return value
     }
 
-    private static func optional<T>(
+    internal static func optional<T>(
         _ key: String,
         in obj: [String: JsonValue],
         _ decode: (JsonValue) throws -> T
@@ -263,7 +211,7 @@ internal enum GeneratedWireCodec {
         return try decode(raw)
     }
 
-    private static func optionalNullable<T>(
+    internal static func optionalNullable<T>(
         _ key: String,
         in obj: [String: JsonValue],
         _ decode: (JsonValue) throws -> T
@@ -273,116 +221,8 @@ internal enum GeneratedWireCodec {
         return try decode(raw)
     }
 
-    internal static func decodeExtValue(_ root: JsonValue) throws -> ExtValue {
-        try JsonTree.map(root, array: ExtValue.array, object: ExtValue.object) { current in
-            switch current {
-            case .null:
-                return .scalar(.null)
-            case .bool(let value):
-                return .scalar(.bool(value))
-            case .int(let value):
-                return .scalar(.int(value))
-            case .double(let value):
-                guard value.isFinite else {
-                    throw ProtocolDecodeError("Non-finite ExtValue.double")
-                }
-                return .scalar(.double(value))
-            case .string(let value):
-                return .scalar(.string(value))
-            case .array(let items):
-                return .array(items)
-            case .object(let fields):
-                return .object(fields)
-            }
-        }
-    }
-
-    internal static func encodeExtValue(_ root: ExtValue) -> JsonValue {
-        JsonTree.map(root, array: JsonValue.array, object: JsonValue.object) { current in
-            switch current {
-            case .null:
-                return .scalar(.null)
-            case .bool(let value):
-                return .scalar(.bool(value))
-            case .int(let value):
-                return .scalar(.int(value))
-            case .double(let value):
-                return .scalar(.double(value))
-            case .string(let value):
-                return .scalar(.string(value))
-            case .array(let items):
-                return .array(items)
-            case .object(let fields):
-                return .object(fields)
-            }
-        }
-    }
-
-    internal static func writeExtValue(_ root: ExtValue, to writer: inout JsonStreamWriter) throws {
-        try writer.writeTree(root) { current, writer in
-            switch current {
-            case .null:
-                writer.raw("null")
-            case .bool(let value):
-                writer.bool(value)
-            case .int(let value):
-                writer.int64(value)
-            case .double(let value):
-                try writer.double(value)
-            case .string(let value):
-                writer.string(value)
-            case .array(let items):
-                return .array(items)
-            case .object(let fields):
-                return .object(fields)
-            }
-            return nil
-        }
-    }
-
-    internal static func decodeHostExtensions(_ value: JsonValue) throws -> HostExtensions {
-        let obj = try asObject(value, "HostExtensions")
-        let builder = HostExtensions.Builder()
-        for (key, entry) in obj {
-            builder.put(key, try decodeExtValue(entry))
-        }
-        return builder.build()
-    }
-
-    internal static func encodeHostExtensions(_ value: HostExtensions) -> JsonValue {
-        .object(value.entries.mapValues(encodeExtValue))
-    }
-
-    internal static func writeHostExtensions(_ value: HostExtensions, to writer: inout JsonStreamWriter) throws {
-        try writeExtValue(.object(value.entries), to: &writer)
-    }
-
-    internal static func decodeEvalData(_ root: JsonValue) throws -> EvalData {
-        try JsonTree.map(root, array: EvalData.array, object: EvalData.object) { current in
-            switch current {
-            case .null:
-                return .scalar(.null)
-            case .bool(let value):
-                return .scalar(.bool(value))
-            case .int(let value):
-                return .scalar(.int(value))
-            case .double(let value):
-                guard value.isFinite else {
-                    throw ProtocolDecodeError("Non-finite EvalData.double")
-                }
-                return .scalar(.double(value))
-            case .string(let value):
-                return .scalar(.string(value))
-            case .array(let items):
-                return .array(items)
-            case .object(let fields):
-                return .object(fields)
-            }
-        }
-    }
-
     internal static func encodeEvalData(_ root: EvalData) -> JsonValue {
-        JsonTree.map(root, array: JsonValue.array, object: JsonValue.object) { current in
+        JsonTree.map(root) { current in
             switch current {
             case .null:
                 return .scalar(.null)
@@ -395,9 +235,9 @@ internal enum GeneratedWireCodec {
             case .string(let value):
                 return .scalar(.string(value))
             case .array(let items):
-                return .array(items)
+                return .children(items) { .array(Array($0)) }
             case .object(let fields):
-                return .object(fields)
+                return .object(fields, as: JsonValue.object)
             case .handle(let value):
                 return .scalar(encodeEvalHandle(value))
             case .summary(let value):
@@ -432,6 +272,32 @@ internal enum GeneratedWireCodec {
         }
     }
 
+    internal static func writeExtValue(_ root: ExtValue, to writer: inout JsonStreamWriter) throws {
+        try writer.writeTree(root) { current, writer in
+            switch current {
+            case .null:
+                writer.raw("null")
+            case .bool(let value):
+                writer.bool(value)
+            case .int(let value):
+                writer.int64(value)
+            case .double(let value):
+                try writer.double(value)
+            case .string(let value):
+                writer.string(value)
+            case .array(let items):
+                return .array(items)
+            case .object(let fields):
+                return .object(fields)
+            }
+            return nil
+        }
+    }
+
+    internal static func writeHostExtensions(_ value: HostExtensions, to writer: inout JsonStreamWriter) throws {
+        try writeExtValue(.object(value.entries), to: &writer)
+    }
+
     internal static func encodeErrorCode(_ value: ErrorCode) -> JsonValue { .string(value.rawValue) }
 
     internal static func decodeErrorCode(_ value: JsonValue) throws -> ErrorCode {
@@ -440,15 +306,7 @@ internal enum GeneratedWireCodec {
 
     internal static func encodePlatform(_ value: Platform) -> JsonValue { .string(value.rawValue) }
 
-    internal static func decodePlatform(_ value: JsonValue) throws -> Platform {
-        try asEnum(value, "Platform")
-    }
-
     internal static func encodeScreenUnit(_ value: ScreenUnit) -> JsonValue { .string(value.rawValue) }
-
-    internal static func decodeScreenUnit(_ value: JsonValue) throws -> ScreenUnit {
-        try asEnum(value, "ScreenUnit")
-    }
 
     internal static func encodePoint(_ value: Point) -> JsonValue {
         .object([
@@ -463,15 +321,6 @@ internal enum GeneratedWireCodec {
         writer.raw(#","y":"#)
         try writer.double(value.y)
         writer.byte(0x7D)
-    }
-
-    private static let keysPoint: Set<String> = ["x", "y"]
-    internal static func decodePoint(_ value: JsonValue) throws -> Point {
-        let obj = try strictObject(value, "Point", keysPoint)
-        return Point(
-            x: try asDouble(try require("x", in: obj, owner: "Point"), "Point.x"),
-            y: try asDouble(try require("y", in: obj, owner: "Point"), "Point.y")
-        )
     }
 
     internal static func encodeRect(_ value: Rect) -> JsonValue {
@@ -493,17 +342,6 @@ internal enum GeneratedWireCodec {
         writer.raw(#","height":"#)
         try writer.double(value.height)
         writer.byte(0x7D)
-    }
-
-    private static let keysRect: Set<String> = ["x", "y", "width", "height"]
-    internal static func decodeRect(_ value: JsonValue) throws -> Rect {
-        let obj = try strictObject(value, "Rect", keysRect)
-        return Rect(
-            x: try asDouble(try require("x", in: obj, owner: "Rect"), "Rect.x"),
-            y: try asDouble(try require("y", in: obj, owner: "Rect"), "Rect.y"),
-            width: try asDouble(try require("width", in: obj, owner: "Rect"), "Rect.width"),
-            height: try asDouble(try require("height", in: obj, owner: "Rect"), "Rect.height")
-        )
     }
 
     internal static func encodeScreenInfo(_ value: ScreenInfo) -> JsonValue {
@@ -529,26 +367,9 @@ internal enum GeneratedWireCodec {
         try writer.double(value.scale)
         writer.raw(#","rotation":"#)
         writer.int(value.rotation)
-        if let fieldValue = value.windowOrigin {
-            writer.raw(#","windowOrigin":"#)
-            try writePoint(fieldValue, to: &writer)
-        }
-        writer.optional(#","hasWindowFocus":"#, value.hasWindowFocus)
+        try writer.optional(#""windowOrigin":"#, value.windowOrigin, writePoint)
+        try writer.optional(#""hasWindowFocus":"#, value.hasWindowFocus) { field, writer in writer.bool(field) }
         writer.byte(0x7D)
-    }
-
-    private static let keysScreenInfo: Set<String> = ["width", "height", "unit", "scale", "rotation", "windowOrigin", "hasWindowFocus"]
-    internal static func decodeScreenInfo(_ value: JsonValue) throws -> ScreenInfo {
-        let obj = try strictObject(value, "ScreenInfo", keysScreenInfo)
-        return ScreenInfo(
-            width: try asInt(try require("width", in: obj, owner: "ScreenInfo"), "ScreenInfo.width"),
-            height: try asInt(try require("height", in: obj, owner: "ScreenInfo"), "ScreenInfo.height"),
-            unit: try decodeScreenUnit(try require("unit", in: obj, owner: "ScreenInfo")),
-            scale: try asDouble(try require("scale", in: obj, owner: "ScreenInfo"), "ScreenInfo.scale"),
-            rotation: try asInt(try require("rotation", in: obj, owner: "ScreenInfo"), "ScreenInfo.rotation"),
-            windowOrigin: try optional("windowOrigin", in: obj) { raw in try decodePoint(raw) },
-            hasWindowFocus: try optional("hasWindowFocus", in: obj) { raw in try asBool(raw, "ScreenInfo.hasWindowFocus") }
-        )
     }
 
     internal static func encodeRpcError(_ value: RpcError) -> JsonValue {
@@ -712,15 +533,6 @@ internal enum GeneratedWireCodec {
         ])
     }
 
-    private static let keysSdkInfo: Set<String> = ["version", "platform"]
-    internal static func decodeSdkInfo(_ value: JsonValue) throws -> SdkInfo {
-        let obj = try strictObject(value, "SdkInfo", keysSdkInfo)
-        return SdkInfo(
-            version: try asString(try require("version", in: obj, owner: "SdkInfo"), "SdkInfo.version"),
-            platform: try decodePlatform(try require("platform", in: obj, owner: "SdkInfo"))
-        )
-    }
-
     internal static func encodeAppInfo(_ value: AppInfo) -> JsonValue {
         .object([
             "id": .string(value.id),
@@ -728,17 +540,6 @@ internal enum GeneratedWireCodec {
             "version": .string(value.version),
             "pid": .int(Int64(value.pid)),
         ])
-    }
-
-    private static let keysAppInfo: Set<String> = ["id", "name", "version", "pid"]
-    internal static func decodeAppInfo(_ value: JsonValue) throws -> AppInfo {
-        let obj = try strictObject(value, "AppInfo", keysAppInfo)
-        return AppInfo(
-            id: try asString(try require("id", in: obj, owner: "AppInfo"), "AppInfo.id"),
-            name: try asString(try require("name", in: obj, owner: "AppInfo"), "AppInfo.name"),
-            version: try asString(try require("version", in: obj, owner: "AppInfo"), "AppInfo.version"),
-            pid: try asInt(try require("pid", in: obj, owner: "AppInfo"), "AppInfo.pid")
-        )
     }
 
     internal static func encodeDeviceInfo(_ value: DeviceInfo) -> JsonValue {
@@ -749,16 +550,6 @@ internal enum GeneratedWireCodec {
         return .object(fields)
     }
 
-    private static let keysDeviceInfo: Set<String> = ["osVersion", "model", "simulatorUdid"]
-    internal static func decodeDeviceInfo(_ value: JsonValue) throws -> DeviceInfo {
-        let obj = try strictObject(value, "DeviceInfo", keysDeviceInfo)
-        return DeviceInfo(
-            osVersion: try asString(try require("osVersion", in: obj, owner: "DeviceInfo"), "DeviceInfo.osVersion"),
-            model: try asString(try require("model", in: obj, owner: "DeviceInfo"), "DeviceInfo.model"),
-            simulatorUdid: try optionalNullable("simulatorUdid", in: obj) { raw in try asString(raw, "DeviceInfo.simulatorUdid") }
-        )
-    }
-
     internal static func encodeModuleDescriptor(_ value: ModuleDescriptor) -> JsonValue {
         .object([
             "name": .string(value.name),
@@ -767,28 +558,10 @@ internal enum GeneratedWireCodec {
         ])
     }
 
-    private static let keysModuleDescriptor: Set<String> = ["name", "version", "methods"]
-    internal static func decodeModuleDescriptor(_ value: JsonValue) throws -> ModuleDescriptor {
-        let obj = try strictObject(value, "ModuleDescriptor", keysModuleDescriptor)
-        return ModuleDescriptor(
-            name: try asString(try require("name", in: obj, owner: "ModuleDescriptor"), "ModuleDescriptor.name"),
-            version: try asInt(try require("version", in: obj, owner: "ModuleDescriptor"), "ModuleDescriptor.version"),
-            methods: try asArray(try require("methods", in: obj, owner: "ModuleDescriptor"), "ModuleDescriptor.methods").map { item in try asString(item, "ModuleDescriptor.methods[]") }
-        )
-    }
-
     internal static func encodeSessionForegroundParams(_ value: SessionForegroundParams) -> JsonValue {
         .object([
             "foreground": .bool(value.foreground),
         ])
-    }
-
-    private static let keysSessionForegroundParams: Set<String> = ["foreground"]
-    internal static func decodeSessionForegroundParams(_ value: JsonValue) throws -> SessionForegroundParams {
-        let obj = try strictObject(value, "SessionForegroundParams", keysSessionForegroundParams)
-        return SessionForegroundParams(
-            foreground: try asBool(try require("foreground", in: obj, owner: "SessionForegroundParams"), "SessionForegroundParams.foreground")
-        )
     }
 
     internal static func encodeSessionHelloParams(_ value: SessionHelloParams) -> JsonValue {
@@ -803,42 +576,11 @@ internal enum GeneratedWireCodec {
         ])
     }
 
-    private static let keysSessionHelloParams: Set<String> = ["protocol", "sdk", "app", "device", "screen", "modules", "foreground"]
-    internal static func decodeSessionHelloParams(_ value: JsonValue) throws -> SessionHelloParams {
-        let obj = try strictObject(value, "SessionHelloParams", keysSessionHelloParams)
-        return SessionHelloParams(
-            protocol: try asInt(try require("protocol", in: obj, owner: "SessionHelloParams"), "SessionHelloParams.protocol"),
-            sdk: try decodeSdkInfo(try require("sdk", in: obj, owner: "SessionHelloParams")),
-            app: try decodeAppInfo(try require("app", in: obj, owner: "SessionHelloParams")),
-            device: try decodeDeviceInfo(try require("device", in: obj, owner: "SessionHelloParams")),
-            screen: try decodeScreenInfo(try require("screen", in: obj, owner: "SessionHelloParams")),
-            modules: try asArray(try require("modules", in: obj, owner: "SessionHelloParams"), "SessionHelloParams.modules").map { item in try decodeModuleDescriptor(item) },
-            foreground: try asBool(try require("foreground", in: obj, owner: "SessionHelloParams"), "SessionHelloParams.foreground")
-        )
-    }
-
     internal static func encodeSessionKeyboardParams(_ value: SessionKeyboardParams) -> JsonValue {
         var fields: [String: JsonValue] = [:]
         fields["screen"] = encodeScreenInfo(value.screen)
         if let fieldValue = value.frame { fields["frame"] = encodeRect(fieldValue) }
         return .object(fields)
-    }
-
-    private static let keysSessionKeyboardParams: Set<String> = ["screen", "frame"]
-    internal static func decodeSessionKeyboardParams(_ value: JsonValue) throws -> SessionKeyboardParams {
-        let obj = try strictObject(value, "SessionKeyboardParams", keysSessionKeyboardParams)
-        return SessionKeyboardParams(
-            screen: try decodeScreenInfo(try require("screen", in: obj, owner: "SessionKeyboardParams")),
-            frame: try optional("frame", in: obj) { raw in try decodeRect(raw) }
-        )
-    }
-
-    internal static func encodeSessionWelcomeParams(_ value: SessionWelcomeParams) -> JsonValue {
-        .object([
-            "protocol": .int(Int64(value.`protocol`)),
-            "daemonVersion": .string(value.daemonVersion),
-            "sessionId": .string(value.sessionId),
-        ])
     }
 
     private static let keysSessionWelcomeParams: Set<String> = ["protocol", "daemonVersion", "sessionId"]
@@ -851,14 +593,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    internal static func encodeSessionRejectParams(_ value: SessionRejectParams) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["code"] = encodeErrorCode(value.code)
-        fields["message"] = .string(value.message)
-        if let fieldValue = value.expectedProtocol { fields["expectedProtocol"] = .int(Int64(fieldValue)) }
-        return .object(fields)
-    }
-
     private static let keysSessionRejectParams: Set<String> = ["code", "message", "expectedProtocol"]
     internal static func decodeSessionRejectParams(_ value: JsonValue) throws -> SessionRejectParams {
         let obj = try strictObject(value, "SessionRejectParams", keysSessionRejectParams)
@@ -867,12 +601,6 @@ internal enum GeneratedWireCodec {
             message: try asString(try require("message", in: obj, owner: "SessionRejectParams"), "SessionRejectParams.message"),
             expectedProtocol: try optional("expectedProtocol", in: obj) { raw in try asInt(raw, "SessionRejectParams.expectedProtocol") }
         )
-    }
-
-    internal static func encodePingParams(_ value: PingParams) -> JsonValue {
-        .object([
-            "ts": .int(value.ts),
-        ])
     }
 
     private static let keysPingParams: Set<String> = ["ts"]
@@ -889,32 +617,11 @@ internal enum GeneratedWireCodec {
         ])
     }
 
-    private static let keysPongParams: Set<String> = ["ts"]
-    internal static func decodePongParams(_ value: JsonValue) throws -> PongParams {
-        let obj = try strictObject(value, "PongParams", keysPongParams)
-        return PongParams(
-            ts: try asInt64(try require("ts", in: obj, owner: "PongParams"), "PongParams.ts")
-        )
-    }
-
-    internal static func encodeEvalUnbound(_ _: EvalUnbound) -> JsonValue {
-        .object([
-            "kind": .string("unbound"),
-        ])
-    }
-
     private static let keysEvalUnbound: Set<String> = ["kind"]
     internal static func decodeEvalUnbound(_ value: JsonValue) throws -> EvalUnbound {
         let obj = try strictObject(value, "EvalUnbound", keysEvalUnbound)
         try requireLiteral(obj, "EvalUnbound", "kind", "unbound")
         return EvalUnbound()
-    }
-
-    internal static func encodeEvalNode(_ value: EvalNode) -> JsonValue {
-        .object([
-            "kind": .string("node"),
-            "localId": .int(Int64(value.localId)),
-        ])
     }
 
     private static let keysEvalNode: Set<String> = ["kind", "localId"]
@@ -926,13 +633,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    internal static func encodeEvalObject(_ value: EvalObject) -> JsonValue {
-        .object([
-            "kind": .string("object"),
-            "handle": .string(value.handle),
-        ])
-    }
-
     private static let keysEvalObject: Set<String> = ["kind", "handle"]
     internal static func decodeEvalObject(_ value: JsonValue) throws -> EvalObject {
         let obj = try strictObject(value, "EvalObject", keysEvalObject)
@@ -940,17 +640,6 @@ internal enum GeneratedWireCodec {
         return EvalObject(
             handle: try asString(try require("handle", in: obj, owner: "EvalObject"), "EvalObject.handle")
         )
-    }
-
-    internal static func encodeEvalTarget(_ value: EvalTarget) -> JsonValue {
-        switch value {
-        case .unbound(let member):
-            return encodeEvalUnbound(member)
-        case .node(let member):
-            return encodeEvalNode(member)
-        case .object(let member):
-            return encodeEvalObject(member)
-        }
     }
 
     internal static func decodeEvalTarget(_ value: JsonValue) throws -> EvalTarget {
@@ -966,12 +655,6 @@ internal enum GeneratedWireCodec {
         default:
             throw ProtocolDecodeError("Unknown EvalTarget.kind: \(tag)")
         }
-    }
-
-    internal static func encodeIosEvalResolveParams(_ value: IosEvalResolveParams) -> JsonValue {
-        .object([
-            "target": encodeEvalTarget(value.target),
-        ])
     }
 
     private static let keysIosEvalResolveParams: Set<String> = ["target"]
@@ -991,36 +674,12 @@ internal enum GeneratedWireCodec {
         return .object(fields)
     }
 
-    private static let keysIosEvalResolveResult: Set<String> = ["session", "bridgeModule", "pinId", "address"]
-    internal static func decodeIosEvalResolveResult(_ value: JsonValue) throws -> IosEvalResolveResult {
-        let obj = try strictObject(value, "IosEvalResolveResult", keysIosEvalResolveResult)
-        return IosEvalResolveResult(
-            session: try asInt(try require("session", in: obj, owner: "IosEvalResolveResult"), "IosEvalResolveResult.session"),
-            bridgeModule: try asString(try require("bridgeModule", in: obj, owner: "IosEvalResolveResult"), "IosEvalResolveResult.bridgeModule"),
-            pinId: try asString(try require("pinId", in: obj, owner: "IosEvalResolveResult"), "IosEvalResolveResult.pinId"),
-            address: try optional("address", in: obj) { raw in try asString(raw, "IosEvalResolveResult.address") }
-        )
-    }
-
-    internal static func encodeIosEvalExecuteParams(_ value: IosEvalExecuteParams) -> JsonValue {
-        .object([
-            "pinId": .string(value.pinId),
-        ])
-    }
-
     private static let keysIosEvalExecuteParams: Set<String> = ["pinId"]
     internal static func decodeIosEvalExecuteParams(_ value: JsonValue) throws -> IosEvalExecuteParams {
         let obj = try strictObject(value, "IosEvalExecuteParams", keysIosEvalExecuteParams)
         return IosEvalExecuteParams(
             pinId: try asString(try require("pinId", in: obj, owner: "IosEvalExecuteParams"), "IosEvalExecuteParams.pinId")
         )
-    }
-
-    internal static func encodeFlutterEvalResolveRpcParams(_ value: FlutterEvalResolveRpcParams) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["target"] = encodeEvalTarget(value.target)
-        if let fieldValue = value.pinTtlMs { fields["pinTtlMs"] = .int(Int64(fieldValue)) }
-        return .object(fields)
     }
 
     private static let keysFlutterEvalResolveRpcParams: Set<String> = ["target", "pinTtlMs"]
@@ -1030,12 +689,6 @@ internal enum GeneratedWireCodec {
             target: try decodeEvalTarget(try require("target", in: obj, owner: "FlutterEvalResolveRpcParams")),
             pinTtlMs: try optional("pinTtlMs", in: obj) { raw in try asInt(raw, "FlutterEvalResolveRpcParams.pinTtlMs") }
         )
-    }
-
-    internal static func encodeEvalReleaseParams(_ value: EvalReleaseParams) -> JsonValue {
-        .object([
-            "pinId": .string(value.pinId),
-        ])
     }
 
     private static let keysEvalReleaseParams: Set<String> = ["pinId"]
@@ -1052,30 +705,12 @@ internal enum GeneratedWireCodec {
         ])
     }
 
-    private static let keysEvalReleaseResult: Set<String> = ["released"]
-    internal static func decodeEvalReleaseResult(_ value: JsonValue) throws -> EvalReleaseResult {
-        let obj = try strictObject(value, "EvalReleaseResult", keysEvalReleaseResult)
-        return EvalReleaseResult(
-            released: try asBool(try require("released", in: obj, owner: "EvalReleaseResult"), "EvalReleaseResult.released")
-        )
-    }
-
     internal static func encodeFlutterEvalResolveResult(_ value: FlutterEvalResolveResult) -> JsonValue {
         .object([
             "vmServiceUri": .string(value.vmServiceUri),
             "isolateId": .string(value.isolateId),
             "pinId": .string(value.pinId),
         ])
-    }
-
-    private static let keysFlutterEvalResolveResult: Set<String> = ["vmServiceUri", "isolateId", "pinId"]
-    internal static func decodeFlutterEvalResolveResult(_ value: JsonValue) throws -> FlutterEvalResolveResult {
-        let obj = try strictObject(value, "FlutterEvalResolveResult", keysFlutterEvalResolveResult)
-        return FlutterEvalResolveResult(
-            vmServiceUri: try asString(try require("vmServiceUri", in: obj, owner: "FlutterEvalResolveResult"), "FlutterEvalResolveResult.vmServiceUri"),
-            isolateId: try asString(try require("isolateId", in: obj, owner: "FlutterEvalResolveResult"), "FlutterEvalResolveResult.isolateId"),
-            pinId: try asString(try require("pinId", in: obj, owner: "FlutterEvalResolveResult"), "FlutterEvalResolveResult.pinId")
-        )
     }
 
     internal static func encodeEvalHandle(_ value: EvalHandle) -> JsonValue {
@@ -1093,15 +728,6 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    private static let keysEvalHandle: Set<String> = ["handle", "type"]
-    internal static func decodeEvalHandle(_ value: JsonValue) throws -> EvalHandle {
-        let obj = try strictObject(value, "EvalHandle", keysEvalHandle)
-        return EvalHandle(
-            handle: try asString(try require("handle", in: obj, owner: "EvalHandle"), "EvalHandle.handle"),
-            type: try asString(try require("type", in: obj, owner: "EvalHandle"), "EvalHandle.type")
-        )
-    }
-
     internal static func encodeEvalValueSummary(_ value: EvalValueSummary) -> JsonValue {
         .object([
             "type": .string(value.type),
@@ -1115,15 +741,6 @@ internal enum GeneratedWireCodec {
         writer.raw(#","description":"#)
         writer.string(value.description)
         writer.byte(0x7D)
-    }
-
-    private static let keysEvalValueSummary: Set<String> = ["type", "description"]
-    internal static func decodeEvalValueSummary(_ value: JsonValue) throws -> EvalValueSummary {
-        let obj = try strictObject(value, "EvalValueSummary", keysEvalValueSummary)
-        return EvalValueSummary(
-            type: try asString(try require("type", in: obj, owner: "EvalValueSummary"), "EvalValueSummary.type"),
-            description: try asString(try require("description", in: obj, owner: "EvalValueSummary"), "EvalValueSummary.description")
-        )
     }
 
     internal static func encodeEvalValue(_ value: EvalValue) -> JsonValue {
@@ -1141,38 +758,11 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    private static let keysEvalValue: Set<String> = ["value", "handles"]
-    internal static func decodeEvalValue(_ value: JsonValue) throws -> EvalValue {
-        let obj = try strictObject(value, "EvalValue", keysEvalValue)
-        return EvalValue(
-            value: try decodeEvalData(try require("value", in: obj, owner: "EvalValue")),
-            handles: try asArray(try require("handles", in: obj, owner: "EvalValue"), "EvalValue.handles").map { item in try asString(item, "EvalValue.handles[]") }
-        )
-    }
-
     internal static func encodeEvalExecution(_ value: EvalExecution) -> JsonValue { .string(value.rawValue) }
-
-    internal static func decodeEvalExecution(_ value: JsonValue) throws -> EvalExecution {
-        try asEnum(value, "EvalExecution")
-    }
 
     internal static func encodeEvalErrorData(_ value: EvalErrorData) -> JsonValue {
         .object([
             "execution": encodeEvalExecution(value.execution),
-        ])
-    }
-
-    private static let keysEvalErrorData: Set<String> = ["execution"]
-    internal static func decodeEvalErrorData(_ value: JsonValue) throws -> EvalErrorData {
-        let obj = try strictObject(value, "EvalErrorData", keysEvalErrorData)
-        return EvalErrorData(
-            execution: try decodeEvalExecution(try require("execution", in: obj, owner: "EvalErrorData"))
-        )
-    }
-
-    internal static func encodeInputTypeParams(_ value: InputTypeParams) -> JsonValue {
-        .object([
-            "text": .string(value.text),
         ])
     }
 
@@ -1184,12 +774,6 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    internal static func encodeInputFillParams(_ value: InputFillParams) -> JsonValue {
-        .object([
-            "text": .string(value.text),
-        ])
-    }
-
     private static let keysInputFillParams: Set<String> = ["text"]
     internal static func decodeInputFillParams(_ value: JsonValue) throws -> InputFillParams {
         let obj = try strictObject(value, "InputFillParams", keysInputFillParams)
@@ -1197,8 +781,6 @@ internal enum GeneratedWireCodec {
             text: try asString(try require("text", in: obj, owner: "InputFillParams"), "InputFillParams.text")
         )
     }
-
-    internal static func encodeInputPerformEditorActionParams(_ _: InputPerformEditorActionParams) -> JsonValue { .object([:]) }
 
     private static let keysInputPerformEditorActionParams: Set<String> = []
     internal static func decodeInputPerformEditorActionParams(_ value: JsonValue) throws -> InputPerformEditorActionParams {
@@ -1212,31 +794,12 @@ internal enum GeneratedWireCodec {
         ])
     }
 
-    private static let keysInputEditResult: Set<String> = ["delivery"]
-    internal static func decodeInputEditResult(_ value: JsonValue) throws -> InputEditResult {
-        let obj = try strictObject(value, "InputEditResult", keysInputEditResult)
-        try requireLiteral(obj, "InputEditResult", "delivery", "sent")
-        return InputEditResult()
-    }
-
     internal static func encodeInputEditFailure(_ value: InputEditFailure) -> JsonValue { .string(value.rawValue) }
-
-    internal static func decodeInputEditFailure(_ value: JsonValue) throws -> InputEditFailure {
-        try asEnum(value, "InputEditFailure")
-    }
 
     internal static func encodeInputEditErrorData(_ value: InputEditErrorData) -> JsonValue {
         .object([
             "delivery": encodeInputEditFailure(value.delivery),
         ])
-    }
-
-    private static let keysInputEditErrorData: Set<String> = ["delivery"]
-    internal static func decodeInputEditErrorData(_ value: JsonValue) throws -> InputEditErrorData {
-        let obj = try strictObject(value, "InputEditErrorData", keysInputEditErrorData)
-        return InputEditErrorData(
-            delivery: try decodeInputEditFailure(try require("delivery", in: obj, owner: "InputEditErrorData"))
-        )
     }
 
     internal static func encodeComposeCallSite(_ value: ComposeCallSite) -> JsonValue {
@@ -1250,19 +813,6 @@ internal enum GeneratedWireCodec {
         ])
     }
 
-    private static let keysComposeCallSite: Set<String> = ["file", "packageHash", "line", "offset", "length", "call"]
-    internal static func decodeComposeCallSite(_ value: JsonValue) throws -> ComposeCallSite {
-        let obj = try strictObject(value, "ComposeCallSite", keysComposeCallSite)
-        return ComposeCallSite(
-            file: try asString(try require("file", in: obj, owner: "ComposeCallSite"), "ComposeCallSite.file"),
-            packageHash: try asInt(try require("packageHash", in: obj, owner: "ComposeCallSite"), "ComposeCallSite.packageHash"),
-            line: try asInt(try require("line", in: obj, owner: "ComposeCallSite"), "ComposeCallSite.line"),
-            offset: try asInt(try require("offset", in: obj, owner: "ComposeCallSite"), "ComposeCallSite.offset"),
-            length: try asInt(try require("length", in: obj, owner: "ComposeCallSite"), "ComposeCallSite.length"),
-            call: try asString(try require("call", in: obj, owner: "ComposeCallSite"), "ComposeCallSite.call")
-        )
-    }
-
     internal static func encodeFlutterCallSite(_ value: FlutterCallSite) -> JsonValue {
         .object([
             "file": .string(value.file),
@@ -1274,42 +824,12 @@ internal enum GeneratedWireCodec {
         ])
     }
 
-    private static let keysFlutterCallSite: Set<String> = ["file", "line", "column", "call", "local", "depth"]
-    internal static func decodeFlutterCallSite(_ value: JsonValue) throws -> FlutterCallSite {
-        let obj = try strictObject(value, "FlutterCallSite", keysFlutterCallSite)
-        return FlutterCallSite(
-            file: try asString(try require("file", in: obj, owner: "FlutterCallSite"), "FlutterCallSite.file"),
-            line: try asInt(try require("line", in: obj, owner: "FlutterCallSite"), "FlutterCallSite.line"),
-            column: try asInt(try require("column", in: obj, owner: "FlutterCallSite"), "FlutterCallSite.column"),
-            call: try asString(try require("call", in: obj, owner: "FlutterCallSite"), "FlutterCallSite.call"),
-            local: try asBool(try require("local", in: obj, owner: "FlutterCallSite"), "FlutterCallSite.local"),
-            depth: try asInt(try require("depth", in: obj, owner: "FlutterCallSite"), "FlutterCallSite.depth")
-        )
-    }
-
     internal static func encodeSwiftUICallSite(_ value: SwiftUICallSite) -> JsonValue {
         .object([
             "file": .string(value.file),
             "line": .int(Int64(value.line)),
             "column": .int(Int64(value.column)),
             "call": .string(value.call),
-        ])
-    }
-
-    private static let keysSwiftUICallSite: Set<String> = ["file", "line", "column", "call"]
-    internal static func decodeSwiftUICallSite(_ value: JsonValue) throws -> SwiftUICallSite {
-        let obj = try strictObject(value, "SwiftUICallSite", keysSwiftUICallSite)
-        return SwiftUICallSite(
-            file: try asString(try require("file", in: obj, owner: "SwiftUICallSite"), "SwiftUICallSite.file"),
-            line: try asInt(try require("line", in: obj, owner: "SwiftUICallSite"), "SwiftUICallSite.line"),
-            column: try asInt(try require("column", in: obj, owner: "SwiftUICallSite"), "SwiftUICallSite.column"),
-            call: try asString(try require("call", in: obj, owner: "SwiftUICallSite"), "SwiftUICallSite.call")
-        )
-    }
-
-    internal static func encodeUiLocateParams(_ value: UiLocateParams) -> JsonValue {
-        .object([
-            "localId": .int(Int64(value.localId)),
         ])
     }
 
@@ -1323,26 +843,12 @@ internal enum GeneratedWireCodec {
 
     internal static func encodeXmlSourceOrigin(_ value: XmlSourceOrigin) -> JsonValue { .string(value.rawValue) }
 
-    internal static func decodeXmlSourceOrigin(_ value: JsonValue) throws -> XmlSourceOrigin {
-        try asEnum(value, "XmlSourceOrigin")
-    }
-
     internal static func encodeComposeLocation(_ value: ComposeLocation) -> JsonValue {
         .object([
             "kind": .string("compose"),
             "resolution": .string("live"),
             "calls": .array(value.calls.map { item in encodeComposeCallSite(item) }),
         ])
-    }
-
-    private static let keysComposeLocation: Set<String> = ["kind", "resolution", "calls"]
-    internal static func decodeComposeLocation(_ value: JsonValue) throws -> ComposeLocation {
-        let obj = try strictObject(value, "ComposeLocation", keysComposeLocation)
-        try requireLiteral(obj, "ComposeLocation", "kind", "compose")
-        try requireLiteral(obj, "ComposeLocation", "resolution", "live")
-        return ComposeLocation(
-            calls: try asArray(try require("calls", in: obj, owner: "ComposeLocation"), "ComposeLocation.calls").map { item in try decodeComposeCallSite(item) }
-        )
     }
 
     internal static func encodeXmlLocation(_ value: XmlLocation) -> JsonValue {
@@ -1353,18 +859,6 @@ internal enum GeneratedWireCodec {
         if let fieldValue = value.apkPath { fields["apkPath"] = .string(fieldValue) }
         if let fieldValue = value.candidateLine { fields["candidateLine"] = .int(Int64(fieldValue)) }
         return .object(fields)
-    }
-
-    private static let keysXmlLocation: Set<String> = ["kind", "resolution", "resource", "apkPath", "candidateLine"]
-    internal static func decodeXmlLocation(_ value: JsonValue) throws -> XmlLocation {
-        let obj = try strictObject(value, "XmlLocation", keysXmlLocation)
-        try requireLiteral(obj, "XmlLocation", "kind", "xml")
-        try requireLiteral(obj, "XmlLocation", "resolution", "live")
-        return XmlLocation(
-            resource: try asString(try require("resource", in: obj, owner: "XmlLocation"), "XmlLocation.resource"),
-            apkPath: try optional("apkPath", in: obj) { raw in try asString(raw, "XmlLocation.apkPath") },
-            candidateLine: try optional("candidateLine", in: obj) { raw in try asInt(raw, "XmlLocation.candidateLine") }
-        )
     }
 
     internal static func encodeXmlSourceLocation(_ value: XmlSourceLocation) -> JsonValue {
@@ -1379,20 +873,6 @@ internal enum GeneratedWireCodec {
         ])
     }
 
-    private static let keysXmlSourceLocation: Set<String> = ["kind", "resolution", "resource", "origin", "owner", "sourcePath", "line"]
-    internal static func decodeXmlSourceLocation(_ value: JsonValue) throws -> XmlSourceLocation {
-        let obj = try strictObject(value, "XmlSourceLocation", keysXmlSourceLocation)
-        try requireLiteral(obj, "XmlSourceLocation", "kind", "xmlSource")
-        try requireLiteral(obj, "XmlSourceLocation", "resolution", "live")
-        return XmlSourceLocation(
-            resource: try asString(try require("resource", in: obj, owner: "XmlSourceLocation"), "XmlSourceLocation.resource"),
-            origin: try decodeXmlSourceOrigin(try require("origin", in: obj, owner: "XmlSourceLocation")),
-            owner: try asString(try require("owner", in: obj, owner: "XmlSourceLocation"), "XmlSourceLocation.owner"),
-            sourcePath: try asString(try require("sourcePath", in: obj, owner: "XmlSourceLocation"), "XmlSourceLocation.sourcePath"),
-            line: try asInt(try require("line", in: obj, owner: "XmlSourceLocation"), "XmlSourceLocation.line")
-        )
-    }
-
     internal static func encodeSwiftUILocation(_ value: SwiftUILocation) -> JsonValue {
         .object([
             "kind": .string("swiftUI"),
@@ -1401,32 +881,12 @@ internal enum GeneratedWireCodec {
         ])
     }
 
-    private static let keysSwiftUILocation: Set<String> = ["kind", "resolution", "calls"]
-    internal static func decodeSwiftUILocation(_ value: JsonValue) throws -> SwiftUILocation {
-        let obj = try strictObject(value, "SwiftUILocation", keysSwiftUILocation)
-        try requireLiteral(obj, "SwiftUILocation", "kind", "swiftUI")
-        try requireLiteral(obj, "SwiftUILocation", "resolution", "snapshot")
-        return SwiftUILocation(
-            calls: try asArray(try require("calls", in: obj, owner: "SwiftUILocation"), "SwiftUILocation.calls").map { item in try decodeSwiftUICallSite(item) }
-        )
-    }
-
     internal static func encodeFlutterLocation(_ value: FlutterLocation) -> JsonValue {
         .object([
             "kind": .string("flutter"),
             "resolution": .string("snapshot"),
             "calls": .array(value.calls.map { item in encodeFlutterCallSite(item) }),
         ])
-    }
-
-    private static let keysFlutterLocation: Set<String> = ["kind", "resolution", "calls"]
-    internal static func decodeFlutterLocation(_ value: JsonValue) throws -> FlutterLocation {
-        let obj = try strictObject(value, "FlutterLocation", keysFlutterLocation)
-        try requireLiteral(obj, "FlutterLocation", "kind", "flutter")
-        try requireLiteral(obj, "FlutterLocation", "resolution", "snapshot")
-        return FlutterLocation(
-            calls: try asArray(try require("calls", in: obj, owner: "FlutterLocation"), "FlutterLocation.calls").map { item in try decodeFlutterCallSite(item) }
-        )
     }
 
     internal static func encodeInterfaceBuilderLocation(_ value: InterfaceBuilderLocation) -> JsonValue {
@@ -1439,32 +899,11 @@ internal enum GeneratedWireCodec {
         ])
     }
 
-    private static let keysInterfaceBuilderLocation: Set<String> = ["kind", "resolution", "sourcePath", "line", "objectId"]
-    internal static func decodeInterfaceBuilderLocation(_ value: JsonValue) throws -> InterfaceBuilderLocation {
-        let obj = try strictObject(value, "InterfaceBuilderLocation", keysInterfaceBuilderLocation)
-        try requireLiteral(obj, "InterfaceBuilderLocation", "kind", "interfaceBuilder")
-        try requireLiteral(obj, "InterfaceBuilderLocation", "resolution", "live")
-        return InterfaceBuilderLocation(
-            sourcePath: try asString(try require("sourcePath", in: obj, owner: "InterfaceBuilderLocation"), "InterfaceBuilderLocation.sourcePath"),
-            line: try asInt(try require("line", in: obj, owner: "InterfaceBuilderLocation"), "InterfaceBuilderLocation.line"),
-            objectId: try asString(try require("objectId", in: obj, owner: "InterfaceBuilderLocation"), "InterfaceBuilderLocation.objectId")
-        )
-    }
-
     internal static func encodeLocationUnavailable(_ value: LocationUnavailable) -> JsonValue {
         .object([
             "kind": .string("unavailable"),
             "reason": .string(value.reason),
         ])
-    }
-
-    private static let keysLocationUnavailable: Set<String> = ["kind", "reason"]
-    internal static func decodeLocationUnavailable(_ value: JsonValue) throws -> LocationUnavailable {
-        let obj = try strictObject(value, "LocationUnavailable", keysLocationUnavailable)
-        try requireLiteral(obj, "LocationUnavailable", "kind", "unavailable")
-        return LocationUnavailable(
-            reason: try asString(try require("reason", in: obj, owner: "LocationUnavailable"), "LocationUnavailable.reason")
-        )
     }
 
     internal static func encodeUIKitCreationStack(_ value: UIKitCreationStack) -> JsonValue {
@@ -1473,16 +912,6 @@ internal enum GeneratedWireCodec {
             "resolution": .string("live"),
             "addresses": .array(value.addresses.map { item in .string(item) }),
         ])
-    }
-
-    private static let keysUIKitCreationStack: Set<String> = ["kind", "resolution", "addresses"]
-    internal static func decodeUIKitCreationStack(_ value: JsonValue) throws -> UIKitCreationStack {
-        let obj = try strictObject(value, "UIKitCreationStack", keysUIKitCreationStack)
-        try requireLiteral(obj, "UIKitCreationStack", "kind", "uiKitStack")
-        try requireLiteral(obj, "UIKitCreationStack", "resolution", "live")
-        return UIKitCreationStack(
-            addresses: try asArray(try require("addresses", in: obj, owner: "UIKitCreationStack"), "UIKitCreationStack.addresses").map { item in try asString(item, "UIKitCreationStack.addresses[]") }
-        )
     }
 
     internal static func encodeUiLocateResult(_ value: UiLocateResult) -> JsonValue {
@@ -1506,249 +935,49 @@ internal enum GeneratedWireCodec {
         }
     }
 
-    internal static func decodeUiLocateResult(_ value: JsonValue) throws -> UiLocateResult {
-        let obj = try asObject(value, "UiLocateResult")
-        let tag = try asString(try require("kind", in: obj, owner: "UiLocateResult"), "UiLocateResult.kind")
-        switch tag {
-        case "compose":
-            return .compose(try decodeComposeLocation(.object(obj)))
-        case "xml":
-            return .xml(try decodeXmlLocation(.object(obj)))
-        case "xmlSource":
-            return .xmlSource(try decodeXmlSourceLocation(.object(obj)))
-        case "swiftUI":
-            return .swiftUI(try decodeSwiftUILocation(.object(obj)))
-        case "flutter":
-            return .flutter(try decodeFlutterLocation(.object(obj)))
-        case "interfaceBuilder":
-            return .interfaceBuilder(try decodeInterfaceBuilderLocation(.object(obj)))
-        case "unavailable":
-            return .unavailable(try decodeLocationUnavailable(.object(obj)))
-        case "uiKitStack":
-            return .uiKitStack(try decodeUIKitCreationStack(.object(obj)))
-        default:
-            throw ProtocolDecodeError("Unknown UiLocateResult.kind: \(tag)")
-        }
-    }
-
-    internal static func encodeNodeActionKind(_ value: NodeActionKind) -> JsonValue { .string(value.rawValue) }
-
-    internal static func decodeNodeActionKind(_ value: JsonValue) throws -> NodeActionKind {
-        try asEnum(value, "NodeActionKind")
-    }
-
-    internal static func encodeOffscreenDirection(_ value: OffscreenDirection) -> JsonValue { .string(value.rawValue) }
-
-    internal static func decodeOffscreenDirection(_ value: JsonValue) throws -> OffscreenDirection {
-        try asEnum(value, "OffscreenDirection")
-    }
-
-    internal static func encodeSwipeDirection(_ value: SwipeDirection) -> JsonValue { .string(value.rawValue) }
-
-    internal static func decodeSwipeDirection(_ value: JsonValue) throws -> SwipeDirection {
-        try asEnum(value, "SwipeDirection")
-    }
-
-    internal static func encodeDragAxis(_ value: DragAxis) -> JsonValue { .string(value.rawValue) }
-
-    internal static func decodeDragAxis(_ value: JsonValue) throws -> DragAxis {
-        try asEnum(value, "DragAxis")
-    }
-
-    internal static func encodeLongClickActionParams(_ value: LongClickActionParams) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let fieldValue = value.minimumDurationMs { fields["minimumDurationMs"] = .double(fieldValue) }
-        return .object(fields)
-    }
-
     internal static func writeLongClickActionParams(_ value: LongClickActionParams, to writer: inout JsonStreamWriter) throws {
         writer.byte(0x7B)
-        if let fieldValue = value.minimumDurationMs {
-            writer.raw(#""minimumDurationMs":"#)
-            try writer.double(fieldValue)
-        }
+        try writer.optional(#""minimumDurationMs":"#, value.minimumDurationMs) { field, writer in try writer.double(field) }
         writer.byte(0x7D)
-    }
-
-    private static let keysLongClickActionParams: Set<String> = ["minimumDurationMs"]
-    internal static func decodeLongClickActionParams(_ value: JsonValue) throws -> LongClickActionParams {
-        let obj = try strictObject(value, "LongClickActionParams", keysLongClickActionParams)
-        return LongClickActionParams(
-            minimumDurationMs: try optional("minimumDurationMs", in: obj) { raw in try asDouble(raw, "LongClickActionParams.minimumDurationMs") }
-        )
-    }
-
-    internal static func encodeDragActionParams(_ value: DragActionParams) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let fieldValue = value.axis { fields["axis"] = encodeDragAxis(fieldValue) }
-        if let fieldValue = value.minimumDistance { fields["minimumDistance"] = .double(fieldValue) }
-        return .object(fields)
     }
 
     internal static func writeDragActionParams(_ value: DragActionParams, to writer: inout JsonStreamWriter) throws {
         writer.byte(0x7B)
-        var first = true
-        if let fieldValue = value.axis {
-            first = false
-            writer.raw(#""axis":"#)
-            writer.string(fieldValue.rawValue)
-        }
-        if let fieldValue = value.minimumDistance {
-            if !first { writer.byte(0x2C) }
-            writer.raw(#""minimumDistance":"#)
-            try writer.double(fieldValue)
-        }
+        try writer.optional(#""axis":"#, value.axis) { field, writer in writer.string(field.rawValue) }
+        try writer.optional(#""minimumDistance":"#, value.minimumDistance) { field, writer in try writer.double(field) }
         writer.byte(0x7D)
-    }
-
-    private static let keysDragActionParams: Set<String> = ["axis", "minimumDistance"]
-    internal static func decodeDragActionParams(_ value: JsonValue) throws -> DragActionParams {
-        let obj = try strictObject(value, "DragActionParams", keysDragActionParams)
-        return DragActionParams(
-            axis: try optional("axis", in: obj) { raw in try decodeDragAxis(raw) },
-            minimumDistance: try optional("minimumDistance", in: obj) { raw in try asDouble(raw, "DragActionParams.minimumDistance") }
-        )
-    }
-
-    internal static func encodeLongPressDragActionParams(_ value: LongPressDragActionParams) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let fieldValue = value.minimumDurationMs { fields["minimumDurationMs"] = .double(fieldValue) }
-        if let fieldValue = value.minimumDistance { fields["minimumDistance"] = .double(fieldValue) }
-        return .object(fields)
     }
 
     internal static func writeLongPressDragActionParams(_ value: LongPressDragActionParams, to writer: inout JsonStreamWriter) throws {
         writer.byte(0x7B)
-        var first = true
-        if let fieldValue = value.minimumDurationMs {
-            first = false
-            writer.raw(#""minimumDurationMs":"#)
-            try writer.double(fieldValue)
-        }
-        if let fieldValue = value.minimumDistance {
-            if !first { writer.byte(0x2C) }
-            writer.raw(#""minimumDistance":"#)
-            try writer.double(fieldValue)
-        }
+        try writer.optional(#""minimumDurationMs":"#, value.minimumDurationMs) { field, writer in try writer.double(field) }
+        try writer.optional(#""minimumDistance":"#, value.minimumDistance) { field, writer in try writer.double(field) }
         writer.byte(0x7D)
-    }
-
-    private static let keysLongPressDragActionParams: Set<String> = ["minimumDurationMs", "minimumDistance"]
-    internal static func decodeLongPressDragActionParams(_ value: JsonValue) throws -> LongPressDragActionParams {
-        let obj = try strictObject(value, "LongPressDragActionParams", keysLongPressDragActionParams)
-        return LongPressDragActionParams(
-            minimumDurationMs: try optional("minimumDurationMs", in: obj) { raw in try asDouble(raw, "LongPressDragActionParams.minimumDurationMs") },
-            minimumDistance: try optional("minimumDistance", in: obj) { raw in try asDouble(raw, "LongPressDragActionParams.minimumDistance") }
-        )
-    }
-
-    internal static func encodeSwipeActionParams(_ value: SwipeActionParams) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let fieldValue = value.direction { fields["direction"] = encodeSwipeDirection(fieldValue) }
-        return .object(fields)
     }
 
     internal static func writeSwipeActionParams(_ value: SwipeActionParams, to writer: inout JsonStreamWriter) throws {
         writer.byte(0x7B)
-        if let fieldValue = value.direction {
-            writer.raw(#""direction":"#)
-            writer.string(fieldValue.rawValue)
-        }
+        try writer.optional(#""direction":"#, value.direction) { field, writer in writer.string(field.rawValue) }
         writer.byte(0x7D)
-    }
-
-    private static let keysSwipeActionParams: Set<String> = ["direction"]
-    internal static func decodeSwipeActionParams(_ value: JsonValue) throws -> SwipeActionParams {
-        let obj = try strictObject(value, "SwipeActionParams", keysSwipeActionParams)
-        return SwipeActionParams(
-            direction: try optional("direction", in: obj) { raw in try decodeSwipeDirection(raw) }
-        )
-    }
-
-    internal static func encodeActionParams(_ value: ActionParams) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let fieldValue = value.longClick { fields["longClick"] = encodeLongClickActionParams(fieldValue) }
-        if let fieldValue = value.drag { fields["drag"] = encodeDragActionParams(fieldValue) }
-        if let fieldValue = value.longPressDrag { fields["longPressDrag"] = encodeLongPressDragActionParams(fieldValue) }
-        if let fieldValue = value.swipe { fields["swipe"] = encodeSwipeActionParams(fieldValue) }
-        return .object(fields)
     }
 
     internal static func writeActionParams(_ value: ActionParams, to writer: inout JsonStreamWriter) throws {
         writer.byte(0x7B)
-        var first = true
-        if let fieldValue = value.longClick {
-            first = false
-            writer.raw(#""longClick":"#)
-            try writeLongClickActionParams(fieldValue, to: &writer)
-        }
-        if let fieldValue = value.drag {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""drag":"#)
-            try writeDragActionParams(fieldValue, to: &writer)
-        }
-        if let fieldValue = value.longPressDrag {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""longPressDrag":"#)
-            try writeLongPressDragActionParams(fieldValue, to: &writer)
-        }
-        if let fieldValue = value.swipe {
-            if !first { writer.byte(0x2C) }
-            writer.raw(#""swipe":"#)
-            try writeSwipeActionParams(fieldValue, to: &writer)
-        }
+        try writer.optional(#""longClick":"#, value.longClick, writeLongClickActionParams)
+        try writer.optional(#""drag":"#, value.drag, writeDragActionParams)
+        try writer.optional(#""longPressDrag":"#, value.longPressDrag, writeLongPressDragActionParams)
+        try writer.optional(#""swipe":"#, value.swipe, writeSwipeActionParams)
         writer.byte(0x7D)
-    }
-
-    private static let keysActionParams: Set<String> = ["longClick", "drag", "longPressDrag", "swipe"]
-    internal static func decodeActionParams(_ value: JsonValue) throws -> ActionParams {
-        let obj = try strictObject(value, "ActionParams", keysActionParams)
-        return ActionParams(
-            longClick: try optional("longClick", in: obj) { raw in try decodeLongClickActionParams(raw) },
-            drag: try optional("drag", in: obj) { raw in try decodeDragActionParams(raw) },
-            longPressDrag: try optional("longPressDrag", in: obj) { raw in try decodeLongPressDragActionParams(raw) },
-            swipe: try optional("swipe", in: obj) { raw in try decodeSwipeActionParams(raw) }
-        )
-    }
-
-    internal static func encodeNodeState(_ value: NodeState) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["enabled"] = .bool(value.enabled)
-        if let fieldValue = value.checked { fields["checked"] = .bool(fieldValue) }
-        if let fieldValue = value.selected { fields["selected"] = .bool(fieldValue) }
-        if let fieldValue = value.focused { fields["focused"] = .bool(fieldValue) }
-        if let fieldValue = value.scrollable { fields["scrollable"] = .bool(fieldValue) }
-        return .object(fields)
     }
 
     internal static func writeNodeState(_ value: NodeState, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"enabled":"#)
         writer.bool(value.enabled)
-        writer.optional(#","checked":"#, value.checked)
-        writer.optional(#","selected":"#, value.selected)
-        writer.optional(#","focused":"#, value.focused)
-        writer.optional(#","scrollable":"#, value.scrollable)
+        try writer.optional(#""checked":"#, value.checked) { field, writer in writer.bool(field) }
+        try writer.optional(#""selected":"#, value.selected) { field, writer in writer.bool(field) }
+        try writer.optional(#""focused":"#, value.focused) { field, writer in writer.bool(field) }
+        try writer.optional(#""scrollable":"#, value.scrollable) { field, writer in writer.bool(field) }
         writer.byte(0x7D)
-    }
-
-    private static let keysNodeState: Set<String> = ["enabled", "checked", "selected", "focused", "scrollable"]
-    internal static func decodeNodeState(_ value: JsonValue) throws -> NodeState {
-        let obj = try strictObject(value, "NodeState", keysNodeState)
-        return NodeState(
-            enabled: try asBool(try require("enabled", in: obj, owner: "NodeState"), "NodeState.enabled"),
-            checked: try optional("checked", in: obj) { raw in try asBool(raw, "NodeState.checked") },
-            selected: try optional("selected", in: obj) { raw in try asBool(raw, "NodeState.selected") },
-            focused: try optional("focused", in: obj) { raw in try asBool(raw, "NodeState.focused") },
-            scrollable: try optional("scrollable", in: obj) { raw in try asBool(raw, "NodeState.scrollable") }
-        )
-    }
-
-    internal static func encodeNodeVisibilityHidden(_ _: NodeVisibilityHidden) -> JsonValue {
-        .object([
-            "kind": .string("hidden"),
-        ])
     }
 
     internal static func writeNodeVisibilityHidden(_ _: NodeVisibilityHidden, to writer: inout JsonStreamWriter) throws {
@@ -1756,45 +985,10 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    private static let keysNodeVisibilityHidden: Set<String> = ["kind"]
-    internal static func decodeNodeVisibilityHidden(_ value: JsonValue) throws -> NodeVisibilityHidden {
-        let obj = try strictObject(value, "NodeVisibilityHidden", keysNodeVisibilityHidden)
-        try requireLiteral(obj, "NodeVisibilityHidden", "kind", "hidden")
-        return NodeVisibilityHidden()
-    }
-
-    internal static func encodeNodeVisibilityOffscreen(_ value: NodeVisibilityOffscreen) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["kind"] = .string("offscreen")
-        if let fieldValue = value.direction { fields["direction"] = encodeOffscreenDirection(fieldValue) }
-        return .object(fields)
-    }
-
     internal static func writeNodeVisibilityOffscreen(_ value: NodeVisibilityOffscreen, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"offscreen""#)
-        if let fieldValue = value.direction {
-            writer.raw(#","direction":"#)
-            writer.string(fieldValue.rawValue)
-        }
+        try writer.optional(#""direction":"#, value.direction) { field, writer in writer.string(field.rawValue) }
         writer.byte(0x7D)
-    }
-
-    private static let keysNodeVisibilityOffscreen: Set<String> = ["kind", "direction"]
-    internal static func decodeNodeVisibilityOffscreen(_ value: JsonValue) throws -> NodeVisibilityOffscreen {
-        let obj = try strictObject(value, "NodeVisibilityOffscreen", keysNodeVisibilityOffscreen)
-        try requireLiteral(obj, "NodeVisibilityOffscreen", "kind", "offscreen")
-        return NodeVisibilityOffscreen(
-            direction: try optional("direction", in: obj) { raw in try decodeOffscreenDirection(raw) }
-        )
-    }
-
-    internal static func encodeNodeVisibilityBlocked(_ value: NodeVisibilityBlocked) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["kind"] = .string("blocked")
-        fields["byId"] = .int(Int64(value.byId))
-        fields["byName"] = .string(value.byName)
-        if let fieldValue = value.inferred { fields["inferred"] = .bool(fieldValue) }
-        return .object(fields)
     }
 
     internal static func writeNodeVisibilityBlocked(_ value: NodeVisibilityBlocked, to writer: inout JsonStreamWriter) throws {
@@ -1803,45 +997,8 @@ internal enum GeneratedWireCodec {
         writer.int(value.byId)
         writer.raw(#","byName":"#)
         writer.string(value.byName)
-        writer.optional(#","inferred":"#, value.inferred)
+        try writer.optional(#""inferred":"#, value.inferred) { field, writer in writer.bool(field) }
         writer.byte(0x7D)
-    }
-
-    private static let keysNodeVisibilityBlocked: Set<String> = ["kind", "byId", "byName", "inferred"]
-    internal static func decodeNodeVisibilityBlocked(_ value: JsonValue) throws -> NodeVisibilityBlocked {
-        let obj = try strictObject(value, "NodeVisibilityBlocked", keysNodeVisibilityBlocked)
-        try requireLiteral(obj, "NodeVisibilityBlocked", "kind", "blocked")
-        return NodeVisibilityBlocked(
-            byId: try asInt(try require("byId", in: obj, owner: "NodeVisibilityBlocked"), "NodeVisibilityBlocked.byId"),
-            byName: try asString(try require("byName", in: obj, owner: "NodeVisibilityBlocked"), "NodeVisibilityBlocked.byName"),
-            inferred: try optional("inferred", in: obj) { raw in try asBool(raw, "NodeVisibilityBlocked.inferred") }
-        )
-    }
-
-    internal static func encodeNodeVisibility(_ value: NodeVisibility) -> JsonValue {
-        switch value {
-        case .hidden(let member):
-            return encodeNodeVisibilityHidden(member)
-        case .offscreen(let member):
-            return encodeNodeVisibilityOffscreen(member)
-        case .blocked(let member):
-            return encodeNodeVisibilityBlocked(member)
-        }
-    }
-
-    internal static func decodeNodeVisibility(_ value: JsonValue) throws -> NodeVisibility {
-        let obj = try asObject(value, "NodeVisibility")
-        let tag = try asString(try require("kind", in: obj, owner: "NodeVisibility"), "NodeVisibility.kind")
-        switch tag {
-        case "hidden":
-            return .hidden(try decodeNodeVisibilityHidden(.object(obj)))
-        case "offscreen":
-            return .offscreen(try decodeNodeVisibilityOffscreen(.object(obj)))
-        case "blocked":
-            return .blocked(try decodeNodeVisibilityBlocked(.object(obj)))
-        default:
-            throw ProtocolDecodeError("Unknown NodeVisibility.kind: \(tag)")
-        }
     }
 
     internal static func writeNodeVisibility(_ value: NodeVisibility, to writer: inout JsonStreamWriter) throws {
@@ -1855,33 +1012,11 @@ internal enum GeneratedWireCodec {
         }
     }
 
-    internal static func encodeHitPathM(_ value: HitPathM) -> JsonValue {
-        .object([
-            "verb": .string("M"),
-            "coords": .array(value.coords.map { item in .double(item) }),
-        ])
-    }
-
     internal static func writeHitPathM(_ value: HitPathM, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"verb":"M""#)
         writer.raw(#","coords":"#)
         try writer.array(value.coords) { item, writer in try writer.double(item) }
         writer.byte(0x7D)
-    }
-
-    internal static func decodeHitPathM(_ value: JsonValue) throws -> HitPathM {
-        let obj = try asObject(value, "HitPathM")
-        try requireLiteral(obj, "HitPathM", "verb", "M")
-        return HitPathM(
-            coords: try asArray(try require("coords", in: obj, owner: "HitPathM"), "HitPathM.coords").map { item in try asDouble(item, "HitPathM.coords[]") }
-        )
-    }
-
-    internal static func encodeHitPathL(_ value: HitPathL) -> JsonValue {
-        .object([
-            "verb": .string("L"),
-            "coords": .array(value.coords.map { item in .double(item) }),
-        ])
     }
 
     internal static func writeHitPathL(_ value: HitPathL, to writer: inout JsonStreamWriter) throws {
@@ -1891,41 +1026,11 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal static func decodeHitPathL(_ value: JsonValue) throws -> HitPathL {
-        let obj = try asObject(value, "HitPathL")
-        try requireLiteral(obj, "HitPathL", "verb", "L")
-        return HitPathL(
-            coords: try asArray(try require("coords", in: obj, owner: "HitPathL"), "HitPathL.coords").map { item in try asDouble(item, "HitPathL.coords[]") }
-        )
-    }
-
-    internal static func encodeHitPathQ(_ value: HitPathQ) -> JsonValue {
-        .object([
-            "verb": .string("Q"),
-            "coords": .array(value.coords.map { item in .double(item) }),
-        ])
-    }
-
     internal static func writeHitPathQ(_ value: HitPathQ, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"verb":"Q""#)
         writer.raw(#","coords":"#)
         try writer.array(value.coords) { item, writer in try writer.double(item) }
         writer.byte(0x7D)
-    }
-
-    internal static func decodeHitPathQ(_ value: JsonValue) throws -> HitPathQ {
-        let obj = try asObject(value, "HitPathQ")
-        try requireLiteral(obj, "HitPathQ", "verb", "Q")
-        return HitPathQ(
-            coords: try asArray(try require("coords", in: obj, owner: "HitPathQ"), "HitPathQ.coords").map { item in try asDouble(item, "HitPathQ.coords[]") }
-        )
-    }
-
-    internal static func encodeHitPathC(_ value: HitPathC) -> JsonValue {
-        .object([
-            "verb": .string("C"),
-            "coords": .array(value.coords.map { item in .double(item) }),
-        ])
     }
 
     internal static func writeHitPathC(_ value: HitPathC, to writer: inout JsonStreamWriter) throws {
@@ -1935,68 +1040,11 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal static func decodeHitPathC(_ value: JsonValue) throws -> HitPathC {
-        let obj = try asObject(value, "HitPathC")
-        try requireLiteral(obj, "HitPathC", "verb", "C")
-        return HitPathC(
-            coords: try asArray(try require("coords", in: obj, owner: "HitPathC"), "HitPathC.coords").map { item in try asDouble(item, "HitPathC.coords[]") }
-        )
-    }
-
-    internal static func encodeHitPathZ(_ value: HitPathZ) -> JsonValue {
-        .object([
-            "verb": .string("Z"),
-            "coords": .array(value.coords.map { item in .double(item) }),
-        ])
-    }
-
     internal static func writeHitPathZ(_ value: HitPathZ, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"verb":"Z""#)
         writer.raw(#","coords":"#)
         try writer.array(value.coords) { item, writer in try writer.double(item) }
         writer.byte(0x7D)
-    }
-
-    internal static func decodeHitPathZ(_ value: JsonValue) throws -> HitPathZ {
-        let obj = try asObject(value, "HitPathZ")
-        try requireLiteral(obj, "HitPathZ", "verb", "Z")
-        return HitPathZ(
-            coords: try asArray(try require("coords", in: obj, owner: "HitPathZ"), "HitPathZ.coords").map { item in try asDouble(item, "HitPathZ.coords[]") }
-        )
-    }
-
-    internal static func encodeHitPathElement(_ value: HitPathElement) -> JsonValue {
-        switch value {
-        case .m(let member):
-            return encodeHitPathM(member)
-        case .l(let member):
-            return encodeHitPathL(member)
-        case .q(let member):
-            return encodeHitPathQ(member)
-        case .c(let member):
-            return encodeHitPathC(member)
-        case .z(let member):
-            return encodeHitPathZ(member)
-        }
-    }
-
-    internal static func decodeHitPathElement(_ value: JsonValue) throws -> HitPathElement {
-        let obj = try asObject(value, "HitPathElement")
-        let tag = try asString(try require("verb", in: obj, owner: "HitPathElement"), "HitPathElement.verb")
-        switch tag {
-        case "M":
-            return .m(try decodeHitPathM(.object(obj)))
-        case "L":
-            return .l(try decodeHitPathL(.object(obj)))
-        case "Q":
-            return .q(try decodeHitPathQ(.object(obj)))
-        case "C":
-            return .c(try decodeHitPathC(.object(obj)))
-        case "Z":
-            return .z(try decodeHitPathZ(.object(obj)))
-        default:
-            throw ProtocolDecodeError("Unknown HitPathElement.verb: \(tag)")
-        }
     }
 
     internal static func writeHitPathElement(_ value: HitPathElement, to writer: inout JsonStreamWriter) throws {
@@ -2014,14 +1062,6 @@ internal enum GeneratedWireCodec {
         }
     }
 
-    internal static func encodeHitPath(_ value: HitPath) -> JsonValue {
-        .object([
-            "clip": encodeRect(value.clip),
-            "evenOdd": .bool(value.evenOdd),
-            "elements": .array(value.elements.map { item in encodeHitPathElement(item) }),
-        ])
-    }
-
     internal static func writeHitPath(_ value: HitPath, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"clip":"#)
         try writeRect(value.clip, to: &writer)
@@ -2032,60 +1072,14 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal static func decodeHitPath(_ value: JsonValue) throws -> HitPath {
-        let obj = try asObject(value, "HitPath")
-        return HitPath(
-            clip: try decodeRect(try require("clip", in: obj, owner: "HitPath")),
-            evenOdd: try asBool(try require("evenOdd", in: obj, owner: "HitPath"), "HitPath.evenOdd"),
-            elements: try asArray(try require("elements", in: obj, owner: "HitPath"), "HitPath.elements").map { item in try decodeHitPathElement(item) }
-        )
-    }
-
-    internal static func encodeTouchGeometry(_ value: TouchGeometry) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let fieldValue = value.clip { fields["clip"] = encodeRect(fieldValue) }
-        if let fieldValue = value.blockerIds { fields["blockerIds"] = .array(fieldValue.map { item in .int(Int64(item)) }) }
-        if let fieldValue = value.clipsChildren { fields["clipsChildren"] = .bool(fieldValue) }
-        return .object(fields)
-    }
-
     internal static func writeTouchGeometry(_ value: TouchGeometry, to writer: inout JsonStreamWriter) throws {
         writer.byte(0x7B)
-        var first = true
-        if let fieldValue = value.clip {
-            first = false
-            writer.raw(#""clip":"#)
-            try writeRect(fieldValue, to: &writer)
+        try writer.optional(#""clip":"#, value.clip, writeRect)
+        try writer.optional(#""blockerIds":"#, value.blockerIds) { field, writer in
+            try writer.array(field) { item, writer in writer.int(item) }
         }
-        if let fieldValue = value.blockerIds {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""blockerIds":"#)
-            try writer.array(fieldValue) { item, writer in writer.int(item) }
-        }
-        if let fieldValue = value.clipsChildren {
-            if !first { writer.byte(0x2C) }
-            writer.raw(#""clipsChildren":"#)
-            writer.bool(fieldValue)
-        }
+        try writer.optional(#""clipsChildren":"#, value.clipsChildren) { field, writer in writer.bool(field) }
         writer.byte(0x7D)
-    }
-
-    private static let keysTouchGeometry: Set<String> = ["clip", "blockerIds", "clipsChildren"]
-    internal static func decodeTouchGeometry(_ value: JsonValue) throws -> TouchGeometry {
-        let obj = try strictObject(value, "TouchGeometry", keysTouchGeometry)
-        return TouchGeometry(
-            clip: try optional("clip", in: obj) { raw in try decodeRect(raw) },
-            blockerIds: try optional("blockerIds", in: obj) { raw in try asArray(raw, "TouchGeometry.blockerIds").map { item in try asInt(item, "TouchGeometry.blockerIds[]") } },
-            clipsChildren: try optional("clipsChildren", in: obj) { raw in try asBool(raw, "TouchGeometry.clipsChildren") }
-        )
-    }
-
-    internal static func encodeTouchWindow(_ value: TouchWindow) -> JsonValue {
-        .object([
-            "displayId": .int(Int64(value.displayId)),
-            "touchable": .bool(value.touchable),
-        ])
     }
 
     internal static func writeTouchWindow(_ value: TouchWindow, to writer: inout JsonStreamWriter) throws {
@@ -2096,188 +1090,31 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    private static let keysTouchWindow: Set<String> = ["displayId", "touchable"]
-    internal static func decodeTouchWindow(_ value: JsonValue) throws -> TouchWindow {
-        let obj = try strictObject(value, "TouchWindow", keysTouchWindow)
-        return TouchWindow(
-            displayId: try asInt(try require("displayId", in: obj, owner: "TouchWindow"), "TouchWindow.displayId"),
-            touchable: try asBool(try require("touchable", in: obj, owner: "TouchWindow"), "TouchWindow.touchable")
-        )
-    }
-
-    internal static func encodeFlutterNodeInfo(_ value: FlutterNodeInfo) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let fieldValue = value.local { fields["local"] = .bool(fieldValue) }
-        if let fieldValue = value.platformViewId { fields["platformViewId"] = .int(fieldValue) }
-        if let fieldValue = value.noBox { fields["noBox"] = .bool(fieldValue) }
-        if let fieldValue = value.clipRect { fields["clipRect"] = encodeRect(fieldValue) }
-        return .object(fields)
-    }
-
     internal static func writeFlutterNodeInfo(_ value: FlutterNodeInfo, to writer: inout JsonStreamWriter) throws {
         writer.byte(0x7B)
-        var first = true
-        if let fieldValue = value.local {
-            first = false
-            writer.raw(#""local":"#)
-            writer.bool(fieldValue)
-        }
-        if let fieldValue = value.platformViewId {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""platformViewId":"#)
-            writer.int64(fieldValue)
-        }
-        if let fieldValue = value.noBox {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""noBox":"#)
-            writer.bool(fieldValue)
-        }
-        if let fieldValue = value.clipRect {
-            if !first { writer.byte(0x2C) }
-            writer.raw(#""clipRect":"#)
-            try writeRect(fieldValue, to: &writer)
-        }
+        try writer.optional(#""local":"#, value.local) { field, writer in writer.bool(field) }
+        try writer.optional(#""platformViewId":"#, value.platformViewId) { field, writer in writer.int64(field) }
+        try writer.optional(#""noBox":"#, value.noBox) { field, writer in writer.bool(field) }
+        try writer.optional(#""clipRect":"#, value.clipRect, writeRect)
         writer.byte(0x7D)
-    }
-
-    private static let keysFlutterNodeInfo: Set<String> = ["local", "platformViewId", "noBox", "clipRect"]
-    internal static func decodeFlutterNodeInfo(_ value: JsonValue) throws -> FlutterNodeInfo {
-        let obj = try strictObject(value, "FlutterNodeInfo", keysFlutterNodeInfo)
-        return FlutterNodeInfo(
-            local: try optional("local", in: obj) { raw in try asBool(raw, "FlutterNodeInfo.local") },
-            platformViewId: try optional("platformViewId", in: obj) { raw in try asInt64(raw, "FlutterNodeInfo.platformViewId") },
-            noBox: try optional("noBox", in: obj) { raw in try asBool(raw, "FlutterNodeInfo.noBox") },
-            clipRect: try optional("clipRect", in: obj) { raw in try decodeRect(raw) }
-        )
-    }
-
-    internal static func encodeIosNodeInfo(_ value: IosNodeInfo) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let fieldValue = value.windowLevel { fields["windowLevel"] = .double(fieldValue) }
-        if let fieldValue = value.sceneId { fields["sceneId"] = .string(fieldValue) }
-        if let fieldValue = value.geometry { fields["geometry"] = .string(fieldValue) }
-        if let fieldValue = value.enabledSource { fields["enabledSource"] = .string(fieldValue) }
-        if let fieldValue = value.actionSource { fields["actionSource"] = .string(fieldValue) }
-        if let fieldValue = value.textSource { fields["textSource"] = .string(fieldValue) }
-        if let fieldValue = value.mountCandidates { fields["mountCandidates"] = .int(Int64(fieldValue)) }
-        if let fieldValue = value.mountSource { fields["mountSource"] = .string(fieldValue) }
-        if let fieldValue = value.stackIndex { fields["stackIndex"] = .int(Int64(fieldValue)) }
-        if let fieldValue = value.zIndex { fields["zIndex"] = .double(fieldValue) }
-        if let fieldValue = value.paintOrder { fields["paintOrder"] = .string(fieldValue) }
-        if let fieldValue = value.allowsHitTesting { fields["allowsHitTesting"] = .bool(fieldValue) }
-        if let fieldValue = value.placeholder { fields["placeholder"] = .bool(fieldValue) }
-        return .object(fields)
     }
 
     internal static func writeIosNodeInfo(_ value: IosNodeInfo, to writer: inout JsonStreamWriter) throws {
         writer.byte(0x7B)
-        var first = true
-        if let fieldValue = value.windowLevel {
-            first = false
-            writer.raw(#""windowLevel":"#)
-            try writer.double(fieldValue)
-        }
-        if let fieldValue = value.sceneId {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""sceneId":"#)
-            writer.string(fieldValue)
-        }
-        if let fieldValue = value.geometry {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""geometry":"#)
-            writer.string(fieldValue)
-        }
-        if let fieldValue = value.enabledSource {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""enabledSource":"#)
-            writer.string(fieldValue)
-        }
-        if let fieldValue = value.actionSource {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""actionSource":"#)
-            writer.string(fieldValue)
-        }
-        if let fieldValue = value.textSource {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""textSource":"#)
-            writer.string(fieldValue)
-        }
-        if let fieldValue = value.mountCandidates {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""mountCandidates":"#)
-            writer.int(fieldValue)
-        }
-        if let fieldValue = value.mountSource {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""mountSource":"#)
-            writer.string(fieldValue)
-        }
-        if let fieldValue = value.stackIndex {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""stackIndex":"#)
-            writer.int(fieldValue)
-        }
-        if let fieldValue = value.zIndex {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""zIndex":"#)
-            try writer.double(fieldValue)
-        }
-        if let fieldValue = value.paintOrder {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""paintOrder":"#)
-            writer.string(fieldValue)
-        }
-        if let fieldValue = value.allowsHitTesting {
-            if !first { writer.byte(0x2C) }
-            first = false
-            writer.raw(#""allowsHitTesting":"#)
-            writer.bool(fieldValue)
-        }
-        if let fieldValue = value.placeholder {
-            if !first { writer.byte(0x2C) }
-            writer.raw(#""placeholder":"#)
-            writer.bool(fieldValue)
-        }
+        try writer.optional(#""windowLevel":"#, value.windowLevel) { field, writer in try writer.double(field) }
+        try writer.optional(#""sceneId":"#, value.sceneId) { field, writer in writer.string(field) }
+        try writer.optional(#""geometry":"#, value.geometry) { field, writer in writer.string(field) }
+        try writer.optional(#""enabledSource":"#, value.enabledSource) { field, writer in writer.string(field) }
+        try writer.optional(#""actionSource":"#, value.actionSource) { field, writer in writer.string(field) }
+        try writer.optional(#""textSource":"#, value.textSource) { field, writer in writer.string(field) }
+        try writer.optional(#""mountCandidates":"#, value.mountCandidates) { field, writer in writer.int(field) }
+        try writer.optional(#""mountSource":"#, value.mountSource) { field, writer in writer.string(field) }
+        try writer.optional(#""stackIndex":"#, value.stackIndex) { field, writer in writer.int(field) }
+        try writer.optional(#""zIndex":"#, value.zIndex) { field, writer in try writer.double(field) }
+        try writer.optional(#""paintOrder":"#, value.paintOrder) { field, writer in writer.string(field) }
+        try writer.optional(#""allowsHitTesting":"#, value.allowsHitTesting) { field, writer in writer.bool(field) }
+        try writer.optional(#""placeholder":"#, value.placeholder) { field, writer in writer.bool(field) }
         writer.byte(0x7D)
-    }
-
-    private static let keysIosNodeInfo: Set<String> = ["windowLevel", "sceneId", "geometry", "enabledSource", "actionSource", "textSource", "mountCandidates", "mountSource", "stackIndex", "zIndex", "paintOrder", "allowsHitTesting", "placeholder"]
-    internal static func decodeIosNodeInfo(_ value: JsonValue) throws -> IosNodeInfo {
-        let obj = try strictObject(value, "IosNodeInfo", keysIosNodeInfo)
-        return IosNodeInfo(
-            windowLevel: try optional("windowLevel", in: obj) { raw in try asDouble(raw, "IosNodeInfo.windowLevel") },
-            sceneId: try optional("sceneId", in: obj) { raw in try asString(raw, "IosNodeInfo.sceneId") },
-            geometry: try optional("geometry", in: obj) { raw in try asString(raw, "IosNodeInfo.geometry") },
-            enabledSource: try optional("enabledSource", in: obj) { raw in try asString(raw, "IosNodeInfo.enabledSource") },
-            actionSource: try optional("actionSource", in: obj) { raw in try asString(raw, "IosNodeInfo.actionSource") },
-            textSource: try optional("textSource", in: obj) { raw in try asString(raw, "IosNodeInfo.textSource") },
-            mountCandidates: try optional("mountCandidates", in: obj) { raw in try asInt(raw, "IosNodeInfo.mountCandidates") },
-            mountSource: try optional("mountSource", in: obj) { raw in try asString(raw, "IosNodeInfo.mountSource") },
-            stackIndex: try optional("stackIndex", in: obj) { raw in try asInt(raw, "IosNodeInfo.stackIndex") },
-            zIndex: try optional("zIndex", in: obj) { raw in try asDouble(raw, "IosNodeInfo.zIndex") },
-            paintOrder: try optional("paintOrder", in: obj) { raw in try asString(raw, "IosNodeInfo.paintOrder") },
-            allowsHitTesting: try optional("allowsHitTesting", in: obj) { raw in try asBool(raw, "IosNodeInfo.allowsHitTesting") },
-            placeholder: try optional("placeholder", in: obj) { raw in try asBool(raw, "IosNodeInfo.placeholder") }
-        )
-    }
-
-    internal static func encodeGestureTap(_ value: GestureTap) -> JsonValue {
-        .object([
-            "kind": .string("tap"),
-            "count": .int(Int64(value.count)),
-        ])
     }
 
     internal static func writeGestureTap(_ value: GestureTap, to writer: inout JsonStreamWriter) throws {
@@ -2285,22 +1122,6 @@ internal enum GeneratedWireCodec {
         writer.raw(#","count":"#)
         writer.int(value.count)
         writer.byte(0x7D)
-    }
-
-    internal static func decodeGestureTap(_ value: JsonValue) throws -> GestureTap {
-        let obj = try asObject(value, "GestureTap")
-        try requireLiteral(obj, "GestureTap", "kind", "tap")
-        return GestureTap(
-            count: try asInt(try require("count", in: obj, owner: "GestureTap"), "GestureTap.count")
-        )
-    }
-
-    internal static func encodeGestureLongPress(_ value: GestureLongPress) -> JsonValue {
-        .object([
-            "kind": .string("longPress"),
-            "seconds": .double(value.seconds),
-            "maximumDistance": .double(value.maximumDistance),
-        ])
     }
 
     internal static func writeGestureLongPress(_ value: GestureLongPress, to writer: inout JsonStreamWriter) throws {
@@ -2312,42 +1133,11 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal static func decodeGestureLongPress(_ value: JsonValue) throws -> GestureLongPress {
-        let obj = try asObject(value, "GestureLongPress")
-        try requireLiteral(obj, "GestureLongPress", "kind", "longPress")
-        return GestureLongPress(
-            seconds: try asDouble(try require("seconds", in: obj, owner: "GestureLongPress"), "GestureLongPress.seconds"),
-            maximumDistance: try asDouble(try require("maximumDistance", in: obj, owner: "GestureLongPress"), "GestureLongPress.maximumDistance")
-        )
-    }
-
-    internal static func encodeGestureDrag(_ value: GestureDrag) -> JsonValue {
-        .object([
-            "kind": .string("drag"),
-            "minimumDistance": .double(value.minimumDistance),
-        ])
-    }
-
     internal static func writeGestureDrag(_ value: GestureDrag, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"drag""#)
         writer.raw(#","minimumDistance":"#)
         try writer.double(value.minimumDistance)
         writer.byte(0x7D)
-    }
-
-    internal static func decodeGestureDrag(_ value: JsonValue) throws -> GestureDrag {
-        let obj = try asObject(value, "GestureDrag")
-        try requireLiteral(obj, "GestureDrag", "kind", "drag")
-        return GestureDrag(
-            minimumDistance: try asDouble(try require("minimumDistance", in: obj, owner: "GestureDrag"), "GestureDrag.minimumDistance")
-        )
-    }
-
-    internal static func encodeGestureExclusive(_ value: GestureExclusive) -> JsonValue {
-        .object([
-            "kind": .string("exclusive"),
-            "children": .array(value.children.map { item in encodeGestureTree(item) }),
-        ])
     }
 
     internal static func writeGestureExclusive(_ value: GestureExclusive, to writer: inout JsonStreamWriter) throws {
@@ -2357,41 +1147,11 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal static func decodeGestureExclusive(_ value: JsonValue) throws -> GestureExclusive {
-        let obj = try asObject(value, "GestureExclusive")
-        try requireLiteral(obj, "GestureExclusive", "kind", "exclusive")
-        return GestureExclusive(
-            children: try asArray(try require("children", in: obj, owner: "GestureExclusive"), "GestureExclusive.children").map { item in try decodeGestureTree(item) }
-        )
-    }
-
-    internal static func encodeGestureSequence(_ value: GestureSequence) -> JsonValue {
-        .object([
-            "kind": .string("sequence"),
-            "children": .array(value.children.map { item in encodeGestureTree(item) }),
-        ])
-    }
-
     internal static func writeGestureSequence(_ value: GestureSequence, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"sequence""#)
         writer.raw(#","children":"#)
         try writer.array(value.children, writeGestureTree)
         writer.byte(0x7D)
-    }
-
-    internal static func decodeGestureSequence(_ value: JsonValue) throws -> GestureSequence {
-        let obj = try asObject(value, "GestureSequence")
-        try requireLiteral(obj, "GestureSequence", "kind", "sequence")
-        return GestureSequence(
-            children: try asArray(try require("children", in: obj, owner: "GestureSequence"), "GestureSequence.children").map { item in try decodeGestureTree(item) }
-        )
-    }
-
-    internal static func encodeGestureSimultaneous(_ value: GestureSimultaneous) -> JsonValue {
-        .object([
-            "kind": .string("simultaneous"),
-            "children": .array(value.children.map { item in encodeGestureTree(item) }),
-        ])
     }
 
     internal static func writeGestureSimultaneous(_ value: GestureSimultaneous, to writer: inout JsonStreamWriter) throws {
@@ -2401,41 +1161,11 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal static func decodeGestureSimultaneous(_ value: JsonValue) throws -> GestureSimultaneous {
-        let obj = try asObject(value, "GestureSimultaneous")
-        try requireLiteral(obj, "GestureSimultaneous", "kind", "simultaneous")
-        return GestureSimultaneous(
-            children: try asArray(try require("children", in: obj, owner: "GestureSimultaneous"), "GestureSimultaneous.children").map { item in try decodeGestureTree(item) }
-        )
-    }
-
-    internal static func encodeGesturePinch(_ value: GesturePinch) -> JsonValue {
-        .object([
-            "kind": .string("pinch"),
-            "minimumScaleDelta": .double(value.minimumScaleDelta),
-        ])
-    }
-
     internal static func writeGesturePinch(_ value: GesturePinch, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"pinch""#)
         writer.raw(#","minimumScaleDelta":"#)
         try writer.double(value.minimumScaleDelta)
         writer.byte(0x7D)
-    }
-
-    internal static func decodeGesturePinch(_ value: JsonValue) throws -> GesturePinch {
-        let obj = try asObject(value, "GesturePinch")
-        try requireLiteral(obj, "GesturePinch", "kind", "pinch")
-        return GesturePinch(
-            minimumScaleDelta: try asDouble(try require("minimumScaleDelta", in: obj, owner: "GesturePinch"), "GesturePinch.minimumScaleDelta")
-        )
-    }
-
-    internal static func encodeGestureRotate(_ value: GestureRotate) -> JsonValue {
-        .object([
-            "kind": .string("rotate"),
-            "minimumAngleDelta": .double(value.minimumAngleDelta),
-        ])
     }
 
     internal static func writeGestureRotate(_ value: GestureRotate, to writer: inout JsonStreamWriter) throws {
@@ -2445,100 +1175,14 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal static func decodeGestureRotate(_ value: JsonValue) throws -> GestureRotate {
-        let obj = try asObject(value, "GestureRotate")
-        try requireLiteral(obj, "GestureRotate", "kind", "rotate")
-        return GestureRotate(
-            minimumAngleDelta: try asDouble(try require("minimumAngleDelta", in: obj, owner: "GestureRotate"), "GestureRotate.minimumAngleDelta")
-        )
-    }
-
-    internal static func encodeGesturePhysicalButtonPress(_ _: GesturePhysicalButtonPress) -> JsonValue {
-        .object([
-            "kind": .string("physicalButtonPress"),
-        ])
-    }
-
     internal static func writeGesturePhysicalButtonPress(_ _: GesturePhysicalButtonPress, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"physicalButtonPress""#)
         writer.byte(0x7D)
     }
 
-    internal static func decodeGesturePhysicalButtonPress(_ value: JsonValue) throws -> GesturePhysicalButtonPress {
-        let obj = try asObject(value, "GesturePhysicalButtonPress")
-        try requireLiteral(obj, "GesturePhysicalButtonPress", "kind", "physicalButtonPress")
-        return GesturePhysicalButtonPress()
-    }
-
-    internal static func encodeGestureUnknown(_ _: GestureUnknown) -> JsonValue {
-        .object([
-            "kind": .string("unknown"),
-        ])
-    }
-
     internal static func writeGestureUnknown(_ _: GestureUnknown, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"kind":"unknown""#)
         writer.byte(0x7D)
-    }
-
-    internal static func decodeGestureUnknown(_ value: JsonValue) throws -> GestureUnknown {
-        let obj = try asObject(value, "GestureUnknown")
-        try requireLiteral(obj, "GestureUnknown", "kind", "unknown")
-        return GestureUnknown()
-    }
-
-    internal static func encodeGestureTree(_ value: GestureTree) -> JsonValue {
-        switch value {
-        case .tap(let member):
-            return encodeGestureTap(member)
-        case .longPress(let member):
-            return encodeGestureLongPress(member)
-        case .drag(let member):
-            return encodeGestureDrag(member)
-        case .exclusive(let member):
-            return encodeGestureExclusive(member)
-        case .sequence(let member):
-            return encodeGestureSequence(member)
-        case .simultaneous(let member):
-            return encodeGestureSimultaneous(member)
-        case .pinch(let member):
-            return encodeGesturePinch(member)
-        case .rotate(let member):
-            return encodeGestureRotate(member)
-        case .physicalButtonPress(let member):
-            return encodeGesturePhysicalButtonPress(member)
-        case .unknown(let member):
-            return encodeGestureUnknown(member)
-        }
-    }
-
-    internal static func decodeGestureTree(_ value: JsonValue) throws -> GestureTree {
-        let obj = try asObject(value, "GestureTree")
-        let tag = try asString(try require("kind", in: obj, owner: "GestureTree"), "GestureTree.kind")
-        switch tag {
-        case "tap":
-            return .tap(try decodeGestureTap(.object(obj)))
-        case "longPress":
-            return .longPress(try decodeGestureLongPress(.object(obj)))
-        case "drag":
-            return .drag(try decodeGestureDrag(.object(obj)))
-        case "exclusive":
-            return .exclusive(try decodeGestureExclusive(.object(obj)))
-        case "sequence":
-            return .sequence(try decodeGestureSequence(.object(obj)))
-        case "simultaneous":
-            return .simultaneous(try decodeGestureSimultaneous(.object(obj)))
-        case "pinch":
-            return .pinch(try decodeGesturePinch(.object(obj)))
-        case "rotate":
-            return .rotate(try decodeGestureRotate(.object(obj)))
-        case "physicalButtonPress":
-            return .physicalButtonPress(try decodeGesturePhysicalButtonPress(.object(obj)))
-        case "unknown":
-            return .unknown(try decodeGestureUnknown(.object(obj)))
-        default:
-            throw ProtocolDecodeError("Unknown GestureTree.kind: \(tag)")
-        }
     }
 
     internal static func writeGestureTree(_ value: GestureTree, to writer: inout JsonStreamWriter) throws {
@@ -2566,61 +1210,13 @@ internal enum GeneratedWireCodec {
         }
     }
 
-    internal static func encodeGesturePriority(_ value: GesturePriority) -> JsonValue { .string(value.rawValue) }
-
-    internal static func decodeGesturePriority(_ value: JsonValue) throws -> GesturePriority {
-        try asEnum(value, "GesturePriority")
-    }
-
-    internal static func encodeGestureBinding(_ value: GestureBinding) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["priority"] = encodeGesturePriority(value.priority)
-        if let fieldValue = value.mask { fields["mask"] = .int(fieldValue) }
-        fields["tree"] = encodeGestureTree(value.tree)
-        return .object(fields)
-    }
-
     internal static func writeGestureBinding(_ value: GestureBinding, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"priority":"#)
         writer.string(value.priority.rawValue)
-        if let fieldValue = value.mask {
-            writer.raw(#","mask":"#)
-            writer.int64(fieldValue)
-        }
+        try writer.optional(#""mask":"#, value.mask) { field, writer in writer.int64(field) }
         writer.raw(#","tree":"#)
         try writeGestureTree(value.tree, to: &writer)
         writer.byte(0x7D)
-    }
-
-    internal static func decodeGestureBinding(_ value: JsonValue) throws -> GestureBinding {
-        let obj = try asObject(value, "GestureBinding")
-        return GestureBinding(
-            priority: try decodeGesturePriority(try require("priority", in: obj, owner: "GestureBinding")),
-            mask: try optional("mask", in: obj) { raw in try asInt64(raw, "GestureBinding.mask") },
-            tree: try decodeGestureTree(try require("tree", in: obj, owner: "GestureBinding"))
-        )
-    }
-
-    internal static func encodeOcclusionCoverage(_ value: OcclusionCoverage) -> JsonValue { .string(value.rawValue) }
-
-    internal static func decodeOcclusionCoverage(_ value: JsonValue) throws -> OcclusionCoverage {
-        try asEnum(value, "OcclusionCoverage")
-    }
-
-    internal static func encodeOcclusionSource(_ value: OcclusionSource) -> JsonValue { .string(value.rawValue) }
-
-    internal static func decodeOcclusionSource(_ value: JsonValue) throws -> OcclusionSource {
-        try asEnum(value, "OcclusionSource")
-    }
-
-    internal static func encodeOcclusionBlocker(_ value: OcclusionBlocker) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["byId"] = .int(Int64(value.byId))
-        fields["byName"] = .string(value.byName)
-        if let fieldValue = value.cells { fields["cells"] = .array(fieldValue.map { item in encodeRect(item) }) }
-        fields["source"] = encodeOcclusionSource(value.source)
-        fields["inferred"] = .bool(value.inferred)
-        return .object(fields)
     }
 
     internal static func writeOcclusionBlocker(_ value: OcclusionBlocker, to writer: inout JsonStreamWriter) throws {
@@ -2628,35 +1224,14 @@ internal enum GeneratedWireCodec {
         writer.int(value.byId)
         writer.raw(#","byName":"#)
         writer.string(value.byName)
-        if let fieldValue = value.cells {
-            writer.raw(#","cells":"#)
-            try writer.array(fieldValue, writeRect)
+        try writer.optional(#""cells":"#, value.cells) { field, writer in
+            try writer.array(field, writeRect)
         }
         writer.raw(#","source":"#)
         writer.string(value.source.rawValue)
         writer.raw(#","inferred":"#)
         writer.bool(value.inferred)
         writer.byte(0x7D)
-    }
-
-    internal static func decodeOcclusionBlocker(_ value: JsonValue) throws -> OcclusionBlocker {
-        let obj = try asObject(value, "OcclusionBlocker")
-        return OcclusionBlocker(
-            byId: try asInt(try require("byId", in: obj, owner: "OcclusionBlocker"), "OcclusionBlocker.byId"),
-            byName: try asString(try require("byName", in: obj, owner: "OcclusionBlocker"), "OcclusionBlocker.byName"),
-            cells: try optional("cells", in: obj) { raw in try asArray(raw, "OcclusionBlocker.cells").map { item in try decodeRect(item) } },
-            source: try decodeOcclusionSource(try require("source", in: obj, owner: "OcclusionBlocker")),
-            inferred: try asBool(try require("inferred", in: obj, owner: "OcclusionBlocker"), "OcclusionBlocker.inferred")
-        )
-    }
-
-    internal static func encodeOcclusionEvidence(_ value: OcclusionEvidence) -> JsonValue {
-        .object([
-            "coverage": encodeOcclusionCoverage(value.coverage),
-            "tested": encodeRect(value.tested),
-            "remaining": .array(value.remaining.map { item in encodeRect(item) }),
-            "blockers": .array(value.blockers.map { item in encodeOcclusionBlocker(item) }),
-        ])
     }
 
     internal static func writeOcclusionEvidence(_ value: OcclusionEvidence, to writer: inout JsonStreamWriter) throws {
@@ -2671,46 +1246,6 @@ internal enum GeneratedWireCodec {
         writer.byte(0x7D)
     }
 
-    internal static func decodeOcclusionEvidence(_ value: JsonValue) throws -> OcclusionEvidence {
-        let obj = try asObject(value, "OcclusionEvidence")
-        return OcclusionEvidence(
-            coverage: try decodeOcclusionCoverage(try require("coverage", in: obj, owner: "OcclusionEvidence")),
-            tested: try decodeRect(try require("tested", in: obj, owner: "OcclusionEvidence")),
-            remaining: try asArray(try require("remaining", in: obj, owner: "OcclusionEvidence"), "OcclusionEvidence.remaining").map { item in try decodeRect(item) },
-            blockers: try asArray(try require("blockers", in: obj, owner: "OcclusionEvidence"), "OcclusionEvidence.blockers").map { item in try decodeOcclusionBlocker(item) }
-        )
-    }
-
-    internal static func encodeRawNode(_ value: RawNode) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["id"] = .int(Int64(value.id))
-        fields["className"] = .string(value.className)
-        fields["simpleName"] = .string(value.simpleName)
-        if let fieldValue = value.role { fields["role"] = .string(fieldValue) }
-        if let fieldValue = value.text { fields["text"] = .string(fieldValue) }
-        if let fieldValue = value.label { fields["label"] = .string(fieldValue) }
-        if let fieldValue = value.hint { fields["hint"] = .string(fieldValue) }
-        if let fieldValue = value.value { fields["value"] = .string(fieldValue) }
-        if let fieldValue = value.testId { fields["testId"] = .string(fieldValue) }
-        fields["bounds"] = encodeRect(value.bounds)
-        fields["state"] = encodeNodeState(value.state)
-        if let fieldValue = value.visibility { fields["visibility"] = encodeNodeVisibility(fieldValue) }
-        fields["actions"] = .array(value.actions.map { item in encodeNodeActionKind(item) })
-        fields["origin"] = .string(value.origin)
-        if let fieldValue = value.source { fields["source"] = .string(fieldValue) }
-        if let fieldValue = value.ios { fields["ios"] = encodeIosNodeInfo(fieldValue) }
-        if let fieldValue = value.flutter { fields["flutter"] = encodeFlutterNodeInfo(fieldValue) }
-        if let fieldValue = value.touch { fields["touch"] = encodeTouchGeometry(fieldValue) }
-        if let fieldValue = value.window { fields["window"] = encodeTouchWindow(fieldValue) }
-        if let fieldValue = value.occlusion { fields["occlusion"] = encodeOcclusionEvidence(fieldValue) }
-        if let fieldValue = value.hitPath { fields["hitPath"] = encodeHitPath(fieldValue) }
-        if let fieldValue = value.gesture { fields["gesture"] = encodeGestureBinding(fieldValue) }
-        if let fieldValue = value.actionParams { fields["actionParams"] = encodeActionParams(fieldValue) }
-        if let fieldValue = value.ext { fields["ext"] = encodeHostExtensions(fieldValue) }
-        if let fieldValue = value.children { fields["children"] = .array(fieldValue.map { item in encodeRawNode(item) }) }
-        return .object(fields)
-    }
-
     internal static func writeRawNodeHeader(_ value: RawNode, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"id":"#)
         writer.int(value.id)
@@ -2718,105 +1253,31 @@ internal enum GeneratedWireCodec {
         writer.string(value.className)
         writer.raw(#","simpleName":"#)
         writer.string(value.simpleName)
-        writer.optional(#","role":"#, value.role)
-        writer.optional(#","text":"#, value.text)
-        writer.optional(#","label":"#, value.label)
-        writer.optional(#","hint":"#, value.hint)
-        writer.optional(#","value":"#, value.value)
-        writer.optional(#","testId":"#, value.testId)
+        try writer.optional(#""role":"#, value.role) { field, writer in writer.string(field) }
+        try writer.optional(#""text":"#, value.text) { field, writer in writer.string(field) }
+        try writer.optional(#""label":"#, value.label) { field, writer in writer.string(field) }
+        try writer.optional(#""hint":"#, value.hint) { field, writer in writer.string(field) }
+        try writer.optional(#""value":"#, value.value) { field, writer in writer.string(field) }
+        try writer.optional(#""testId":"#, value.testId) { field, writer in writer.string(field) }
         writer.raw(#","bounds":"#)
         try writeRect(value.bounds, to: &writer)
         writer.raw(#","state":"#)
         try writeNodeState(value.state, to: &writer)
-        if let fieldValue = value.visibility {
-            writer.raw(#","visibility":"#)
-            try writeNodeVisibility(fieldValue, to: &writer)
-        }
+        try writer.optional(#""visibility":"#, value.visibility, writeNodeVisibility)
         writer.raw(#","actions":"#)
         try writer.array(value.actions) { item, writer in writer.string(item.rawValue) }
         writer.raw(#","origin":"#)
         writer.string(value.origin)
-        writer.optional(#","source":"#, value.source)
-        if let fieldValue = value.ios {
-            writer.raw(#","ios":"#)
-            try writeIosNodeInfo(fieldValue, to: &writer)
-        }
-        if let fieldValue = value.flutter {
-            writer.raw(#","flutter":"#)
-            try writeFlutterNodeInfo(fieldValue, to: &writer)
-        }
-        if let fieldValue = value.touch {
-            writer.raw(#","touch":"#)
-            try writeTouchGeometry(fieldValue, to: &writer)
-        }
-        if let fieldValue = value.window {
-            writer.raw(#","window":"#)
-            try writeTouchWindow(fieldValue, to: &writer)
-        }
-        if let fieldValue = value.occlusion {
-            writer.raw(#","occlusion":"#)
-            try writeOcclusionEvidence(fieldValue, to: &writer)
-        }
-        if let fieldValue = value.hitPath {
-            writer.raw(#","hitPath":"#)
-            try writeHitPath(fieldValue, to: &writer)
-        }
-        if let fieldValue = value.gesture {
-            writer.raw(#","gesture":"#)
-            try writeGestureBinding(fieldValue, to: &writer)
-        }
-        if let fieldValue = value.actionParams {
-            writer.raw(#","actionParams":"#)
-            try writeActionParams(fieldValue, to: &writer)
-        }
-        if let fieldValue = value.ext {
-            writer.raw(#","ext":"#)
-            try writeHostExtensions(fieldValue, to: &writer)
-        }
-    }
-
-    private static let keysRawNode: Set<String> = ["id", "className", "simpleName", "role", "text", "label", "hint", "value", "testId", "bounds", "state", "visibility", "actions", "origin", "source", "ios", "flutter", "touch", "window", "occlusion", "hitPath", "gesture", "actionParams", "ext", "children"]
-    internal static func decodeRawNode(_ value: JsonValue) throws -> RawNode {
-        let obj = try strictObject(value, "RawNode", keysRawNode)
-        return RawNode(
-            id: try asInt(try require("id", in: obj, owner: "RawNode"), "RawNode.id"),
-            className: try asString(try require("className", in: obj, owner: "RawNode"), "RawNode.className"),
-            simpleName: try asString(try require("simpleName", in: obj, owner: "RawNode"), "RawNode.simpleName"),
-            role: try optional("role", in: obj) { raw in try asString(raw, "RawNode.role") },
-            text: try optional("text", in: obj) { raw in try asString(raw, "RawNode.text") },
-            label: try optional("label", in: obj) { raw in try asString(raw, "RawNode.label") },
-            hint: try optional("hint", in: obj) { raw in try asString(raw, "RawNode.hint") },
-            value: try optional("value", in: obj) { raw in try asString(raw, "RawNode.value") },
-            testId: try optional("testId", in: obj) { raw in try asString(raw, "RawNode.testId") },
-            bounds: try decodeRect(try require("bounds", in: obj, owner: "RawNode")),
-            state: try decodeNodeState(try require("state", in: obj, owner: "RawNode")),
-            visibility: try optional("visibility", in: obj) { raw in try decodeNodeVisibility(raw) },
-            actions: try asArray(try require("actions", in: obj, owner: "RawNode"), "RawNode.actions").map { item in try decodeNodeActionKind(item) },
-            origin: try asString(try require("origin", in: obj, owner: "RawNode"), "RawNode.origin"),
-            source: try optional("source", in: obj) { raw in try asString(raw, "RawNode.source") },
-            ios: try optional("ios", in: obj) { raw in try decodeIosNodeInfo(raw) },
-            flutter: try optional("flutter", in: obj) { raw in try decodeFlutterNodeInfo(raw) },
-            touch: try optional("touch", in: obj) { raw in try decodeTouchGeometry(raw) },
-            window: try optional("window", in: obj) { raw in try decodeTouchWindow(raw) },
-            occlusion: try optional("occlusion", in: obj) { raw in try decodeOcclusionEvidence(raw) },
-            hitPath: try optional("hitPath", in: obj) { raw in try decodeHitPath(raw) },
-            gesture: try optional("gesture", in: obj) { raw in try decodeGestureBinding(raw) },
-            actionParams: try optional("actionParams", in: obj) { raw in try decodeActionParams(raw) },
-            ext: try optional("ext", in: obj) { raw in try decodeHostExtensions(raw) },
-            children: try optional("children", in: obj) { raw in try asArray(raw, "RawNode.children").map { item in try decodeRawNode(item) } }
-        )
-    }
-
-    internal static func encodePageNode(_ value: PageNode) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["id"] = .int(Int64(value.id))
-        fields["className"] = .string(value.className)
-        fields["simpleName"] = .string(value.simpleName)
-        if let fieldValue = value.rootId { fields["rootId"] = .int(Int64(fieldValue)) }
-        if let fieldValue = value.isContainer { fields["isContainer"] = .bool(fieldValue) }
-        if let fieldValue = value.isPresented { fields["isPresented"] = .bool(fieldValue) }
-        if let fieldValue = value.children { fields["children"] = .array(fieldValue.map { item in encodePageNode(item) }) }
-        return .object(fields)
+        try writer.optional(#""source":"#, value.source) { field, writer in writer.string(field) }
+        try writer.optional(#""ios":"#, value.ios, writeIosNodeInfo)
+        try writer.optional(#""flutter":"#, value.flutter, writeFlutterNodeInfo)
+        try writer.optional(#""touch":"#, value.touch, writeTouchGeometry)
+        try writer.optional(#""window":"#, value.window, writeTouchWindow)
+        try writer.optional(#""occlusion":"#, value.occlusion, writeOcclusionEvidence)
+        try writer.optional(#""hitPath":"#, value.hitPath, writeHitPath)
+        try writer.optional(#""gesture":"#, value.gesture, writeGestureBinding)
+        try writer.optional(#""actionParams":"#, value.actionParams, writeActionParams)
+        try writer.optional(#""ext":"#, value.ext) { field, writer in try writeHostExtensions(field, to: &writer) }
     }
 
     internal static func writePageNodeHeader(_ value: PageNode, to writer: inout JsonStreamWriter) throws {
@@ -2826,34 +1287,9 @@ internal enum GeneratedWireCodec {
         writer.string(value.className)
         writer.raw(#","simpleName":"#)
         writer.string(value.simpleName)
-        if let fieldValue = value.rootId {
-            writer.raw(#","rootId":"#)
-            writer.int(fieldValue)
-        }
-        writer.optional(#","isContainer":"#, value.isContainer)
-        writer.optional(#","isPresented":"#, value.isPresented)
-    }
-
-    private static let keysPageNode: Set<String> = ["id", "className", "simpleName", "rootId", "isContainer", "isPresented", "children"]
-    internal static func decodePageNode(_ value: JsonValue) throws -> PageNode {
-        let obj = try strictObject(value, "PageNode", keysPageNode)
-        return PageNode(
-            id: try asInt(try require("id", in: obj, owner: "PageNode"), "PageNode.id"),
-            className: try asString(try require("className", in: obj, owner: "PageNode"), "PageNode.className"),
-            simpleName: try asString(try require("simpleName", in: obj, owner: "PageNode"), "PageNode.simpleName"),
-            rootId: try optional("rootId", in: obj) { raw in try asInt(raw, "PageNode.rootId") },
-            isContainer: try optional("isContainer", in: obj) { raw in try asBool(raw, "PageNode.isContainer") },
-            isPresented: try optional("isPresented", in: obj) { raw in try asBool(raw, "PageNode.isPresented") },
-            children: try optional("children", in: obj) { raw in try asArray(raw, "PageNode.children").map { item in try decodePageNode(item) } }
-        )
-    }
-
-    internal static func encodeUiGetTreeParams(_ value: UiGetTreeParams) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        if let fieldValue = value.includeHidden { fields["includeHidden"] = .bool(fieldValue) }
-        if let fieldValue = value.afterInput { fields["afterInput"] = .bool(fieldValue) }
-        if let fieldValue = value.targetIds { fields["targetIds"] = .array(fieldValue.map { item in .int(Int64(item)) }) }
-        return .object(fields)
+        try writer.optional(#""rootId":"#, value.rootId) { field, writer in writer.int(field) }
+        try writer.optional(#""isContainer":"#, value.isContainer) { field, writer in writer.bool(field) }
+        try writer.optional(#""isPresented":"#, value.isPresented) { field, writer in writer.bool(field) }
     }
 
     private static let keysUiGetTreeParams: Set<String> = ["includeHidden", "afterInput", "targetIds"]
@@ -2866,23 +1302,10 @@ internal enum GeneratedWireCodec {
         )
     }
 
-    internal static func encodeUiGetTreeResult(_ value: UiGetTreeResult) -> JsonValue {
-        var fields: [String: JsonValue] = [:]
-        fields["screen"] = encodeScreenInfo(value.screen)
-        if let fieldValue = value.maxLocalId { fields["maxLocalId"] = .int(Int64(fieldValue)) }
-        fields["roots"] = .array(value.roots.map { item in encodeRawNode(item) })
-        if let fieldValue = value.pages { fields["pages"] = .array(fieldValue.map { item in encodePageNode(item) }) }
-        if let fieldValue = value.truncated { fields["truncated"] = .bool(fieldValue) }
-        return .object(fields)
-    }
-
     internal static func writeUiGetTreeResult(_ value: UiGetTreeResult, to writer: inout JsonStreamWriter) throws {
         writer.raw(#"{"screen":"#)
         try writeScreenInfo(value.screen, to: &writer)
-        if let fieldValue = value.maxLocalId {
-            writer.raw(#","maxLocalId":"#)
-            writer.int(fieldValue)
-        }
+        try writer.optional(#""maxLocalId":"#, value.maxLocalId) { field, writer in writer.int(field) }
         writer.raw(#","roots":"#)
         try writer.writeForest(
             value.roots,
@@ -2890,45 +1313,28 @@ internal enum GeneratedWireCodec {
             childrenPrefix: #","children":["#,
             writeHeader: writeRawNodeHeader
         )
-        if let fieldValue = value.pages {
-            writer.raw(#","pages":"#)
+        try writer.optional(#""pages":"#, value.pages) { field, writer in
             try writer.writeForest(
-                fieldValue,
+                field,
                 children: \.children,
                 childrenPrefix: #","children":["#,
                 writeHeader: writePageNodeHeader
             )
         }
-        writer.optional(#","truncated":"#, value.truncated)
+        try writer.optional(#""truncated":"#, value.truncated) { field, writer in writer.bool(field) }
         writer.byte(0x7D)
-    }
-
-    private static let keysUiGetTreeResult: Set<String> = ["screen", "maxLocalId", "roots", "pages", "truncated"]
-    internal static func decodeUiGetTreeResult(_ value: JsonValue) throws -> UiGetTreeResult {
-        let obj = try strictObject(value, "UiGetTreeResult", keysUiGetTreeResult)
-        return UiGetTreeResult(
-            screen: try decodeScreenInfo(try require("screen", in: obj, owner: "UiGetTreeResult")),
-            maxLocalId: try optional("maxLocalId", in: obj) { raw in try asInt(raw, "UiGetTreeResult.maxLocalId") },
-            roots: try asArray(try require("roots", in: obj, owner: "UiGetTreeResult"), "UiGetTreeResult.roots").map { item in try decodeRawNode(item) },
-            pages: try optional("pages", in: obj) { raw in try asArray(raw, "UiGetTreeResult.pages").map { item in try decodePageNode(item) } },
-            truncated: try optional("truncated", in: obj) { raw in try asBool(raw, "UiGetTreeResult.truncated") }
-        )
-    }
-
-    internal static func asResponse(_ value: UiGetTreeResult, id: String) -> RpcSuccessResponse {
-        RpcSuccessResponse(id: id, result: encodeUiGetTreeResult(value))
     }
 
     internal static func asResponse(_ value: UiLocateResult, id: String) -> RpcSuccessResponse {
         RpcSuccessResponse(id: id, result: encodeUiLocateResult(value))
     }
 
-    internal static func asResponse(_ value: EvalValue, id: String) -> RpcSuccessResponse {
-        RpcSuccessResponse(id: id, result: encodeEvalValue(value))
-    }
-
     internal static func asResponse(_ value: IosEvalResolveResult, id: String) -> RpcSuccessResponse {
         RpcSuccessResponse(id: id, result: encodeIosEvalResolveResult(value))
+    }
+
+    internal static func asResponse(_ value: EvalValue, id: String) -> RpcSuccessResponse {
+        RpcSuccessResponse(id: id, result: encodeEvalValue(value))
     }
 
     internal static func asResponse(_ value: EvalReleaseResult, id: String) -> RpcSuccessResponse {
@@ -2992,7 +1398,7 @@ internal enum GeneratedRpcOutcome<Result, Deferred> {
 
 internal protocol GeneratedRpcHandler {
     associatedtype Deferred
-    func handleUiGetTree(id: String, params: UiGetTreeParams) throws -> GeneratedRpcOutcome<UiGetTreeResult, Deferred>
+    func handleUiGetTree(id: String, params: UiGetTreeParams) throws -> Deferred
     func handleUiLocate(id: String, params: UiLocateParams) throws -> GeneratedRpcOutcome<UiLocateResult, Deferred>
     func handleRuntimeResolve(id: String, params: IosEvalResolveParams) throws -> GeneratedRpcOutcome<IosEvalResolveResult, Deferred>
     func handleRuntimeExecute(id: String, params: IosEvalExecuteParams) throws -> GeneratedRpcOutcome<EvalValue, Deferred>
@@ -3040,16 +1446,17 @@ internal enum GeneratedDispatcher {
         _ request: RpcRequest,
         to handler: Handler
     ) throws -> GeneratedRpcOutcome<RpcSuccessResponse, Handler.Deferred> {
-        func invoke<Params, Result>(
-            _ decode: (JsonValue) throws -> Params,
-            invalid: String,
-            handler: (String, Params) throws -> GeneratedRpcOutcome<Result, Handler.Deferred>,
-            encode: (Result) -> JsonValue
-        ) throws -> GeneratedRpcOutcome<RpcSuccessResponse, Handler.Deferred> {
-            guard let params = try? decode(.object(request.params ?? [:])) else {
+        func decode<T>(_ read: (JsonValue) throws -> T, _ invalid: String) throws -> T {
+            guard let params = try? read(.object(request.params ?? [:])) else {
                 throw CaptureError(.invalidArgs, invalid)
             }
-            switch try handler(request.id, params) {
+            return params
+        }
+        func response<Result>(
+            _ outcome: GeneratedRpcOutcome<Result, Handler.Deferred>,
+            encode: (Result) -> JsonValue
+        ) -> GeneratedRpcOutcome<RpcSuccessResponse, Handler.Deferred> {
+            switch outcome {
             case .immediate(let result):
                 return .immediate(RpcSuccessResponse(id: request.id, result: encode(result)))
             case .deferred(let work):
@@ -3058,65 +1465,44 @@ internal enum GeneratedDispatcher {
         }
         switch request.method {
         case ProtocolMethods.uiGetTree:
-            return try invoke(
-                GeneratedWireCodec.decodeUiGetTreeParams,
-                invalid: "Invalid tree request",
-                handler: handler.handleUiGetTree
-            ) { result in GeneratedWireCodec.encodeUiGetTreeResult(result) }
+            let params = try decode(GeneratedWireCodec.decodeUiGetTreeParams, "Invalid tree request")
+            return .deferred(try handler.handleUiGetTree(id: request.id, params: params))
         case ProtocolMethods.uiLocate:
-            return try invoke(
-                GeneratedWireCodec.decodeUiLocateParams,
-                invalid: "Invalid locate request",
-                handler: handler.handleUiLocate
-            ) { result in GeneratedWireCodec.encodeUiLocateResult(result) }
+            let params = try decode(GeneratedWireCodec.decodeUiLocateParams, "Invalid locate request")
+            let outcome = try handler.handleUiLocate(id: request.id, params: params)
+            return response(outcome) { result in GeneratedWireCodec.encodeUiLocateResult(result) }
         case ProtocolMethods.runtimeResolve:
-            return try invoke(
-                GeneratedWireCodec.decodeIosEvalResolveParams,
-                invalid: "Invalid eval resolve request",
-                handler: handler.handleRuntimeResolve
-            ) { result in GeneratedWireCodec.encodeIosEvalResolveResult(result) }
+            let params = try decode(GeneratedWireCodec.decodeIosEvalResolveParams, "Invalid eval resolve request")
+            let outcome = try handler.handleRuntimeResolve(id: request.id, params: params)
+            return response(outcome) { result in GeneratedWireCodec.encodeIosEvalResolveResult(result) }
         case ProtocolMethods.runtimeExecute:
-            return try invoke(
-                GeneratedWireCodec.decodeIosEvalExecuteParams,
-                invalid: "Invalid eval execution request",
-                handler: handler.handleRuntimeExecute
-            ) { result in GeneratedWireCodec.encodeEvalValue(result) }
+            let params = try decode(GeneratedWireCodec.decodeIosEvalExecuteParams, "Invalid eval execution request")
+            let outcome = try handler.handleRuntimeExecute(id: request.id, params: params)
+            return response(outcome) { result in GeneratedWireCodec.encodeEvalValue(result) }
         case ProtocolMethods.runtimeRelease:
-            return try invoke(
-                GeneratedWireCodec.decodeEvalReleaseParams,
-                invalid: "Invalid eval release request",
-                handler: handler.handleRuntimeRelease
-            ) { result in GeneratedWireCodec.encodeEvalReleaseResult(result) }
+            let params = try decode(GeneratedWireCodec.decodeEvalReleaseParams, "Invalid eval release request")
+            let outcome = try handler.handleRuntimeRelease(id: request.id, params: params)
+            return response(outcome) { result in GeneratedWireCodec.encodeEvalReleaseResult(result) }
         case ProtocolMethods.runtimeFlutterResolve:
-            return try invoke(
-                GeneratedWireCodec.decodeFlutterEvalResolveRpcParams,
-                invalid: "Invalid Flutter eval resolve request",
-                handler: handler.handleRuntimeFlutterResolve
-            ) { result in GeneratedWireCodec.encodeFlutterEvalResolveResult(result) }
+            let params = try decode(GeneratedWireCodec.decodeFlutterEvalResolveRpcParams, "Invalid Flutter eval resolve request")
+            let outcome = try handler.handleRuntimeFlutterResolve(id: request.id, params: params)
+            return response(outcome) { result in GeneratedWireCodec.encodeFlutterEvalResolveResult(result) }
         case ProtocolMethods.runtimeFlutterRelease:
-            return try invoke(
-                GeneratedWireCodec.decodeEvalReleaseParams,
-                invalid: "Invalid Flutter eval release request",
-                handler: handler.handleRuntimeFlutterRelease
-            ) { result in GeneratedWireCodec.encodeEvalReleaseResult(result) }
+            let params = try decode(GeneratedWireCodec.decodeEvalReleaseParams, "Invalid Flutter eval release request")
+            let outcome = try handler.handleRuntimeFlutterRelease(id: request.id, params: params)
+            return response(outcome) { result in GeneratedWireCodec.encodeEvalReleaseResult(result) }
         case ProtocolMethods.inputType:
-            return try invoke(
-                GeneratedWireCodec.decodeInputTypeParams,
-                invalid: "Invalid editor request",
-                handler: handler.handleInputType
-            ) { result in GeneratedWireCodec.encodeInputEditResult(result) }
+            let params = try decode(GeneratedWireCodec.decodeInputTypeParams, "Invalid editor request")
+            let outcome = try handler.handleInputType(id: request.id, params: params)
+            return response(outcome) { result in GeneratedWireCodec.encodeInputEditResult(result) }
         case ProtocolMethods.inputFill:
-            return try invoke(
-                GeneratedWireCodec.decodeInputFillParams,
-                invalid: "Invalid editor request",
-                handler: handler.handleInputFill
-            ) { result in GeneratedWireCodec.encodeInputEditResult(result) }
+            let params = try decode(GeneratedWireCodec.decodeInputFillParams, "Invalid editor request")
+            let outcome = try handler.handleInputFill(id: request.id, params: params)
+            return response(outcome) { result in GeneratedWireCodec.encodeInputEditResult(result) }
         case ProtocolMethods.inputPerformEditorAction:
-            return try invoke(
-                GeneratedWireCodec.decodeInputPerformEditorActionParams,
-                invalid: "Invalid editor request",
-                handler: handler.handleInputPerformEditorAction
-            ) { result in GeneratedWireCodec.encodeInputEditResult(result) }
+            let params = try decode(GeneratedWireCodec.decodeInputPerformEditorActionParams, "Invalid editor request")
+            let outcome = try handler.handleInputPerformEditorAction(id: request.id, params: params)
+            return response(outcome) { result in GeneratedWireCodec.encodeInputEditResult(result) }
         default:
             throw CaptureError(.unsupported, "Unsupported method: \(request.method)")
         }

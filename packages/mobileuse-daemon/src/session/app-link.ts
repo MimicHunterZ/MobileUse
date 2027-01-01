@@ -39,20 +39,15 @@ interface SimulatorScan {
   devices: "cached" | "refreshed";
 }
 
-type DormantProbe =
-  | { kind: "waitingHello"; rpc: RpcConnection }
-  | { kind: "verifying"; rpc: RpcConnection; done: Promise<SimulatorQueryError | undefined> };
+interface DormantProbe {
+  verifying?: Promise<void>;
+}
 
-type HelloWaitResult =
-  | { kind: "hello"; params: unknown }
-  | { kind: "timeout" }
-  | { kind: "closed" };
-
-async function awaitBounded<T>(done: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
-  if (signal.aborted) return undefined;
-  const cancelled = Promise.withResolvers<undefined>();
-  using _listener = addAbortListener(signal, () => cancelled.resolve(undefined));
-  return Promise.race([done, cancelled.promise]);
+// These jobs have their own lifetimes. Only cancel this caller's wait.
+async function waitForScan<T>(job: Promise<T>, signal: AbortSignal): Promise<T> {
+  const cancelled = Promise.withResolvers<never>();
+  using _listener = addAbortListener(signal, () => cancelled.reject(signal.reason));
+  return await Promise.race([job, cancelled.promise]);
 }
 
 class SimulatorQueryError extends Error {
@@ -63,16 +58,6 @@ class SimulatorQueryError extends Error {
     super(`Cannot verify app ownership on simulator ${udid}: ${detail}`, { cause });
     this.udid = udid;
   }
-}
-
-// Android scans have bounded ADB operations and keep their existing per-device lifetime.
-async function waitForAndroid(
-  signal: AbortSignal,
-  scans: Promise<AppProtocolMismatch[]>[],
-): Promise<AppProtocolMismatch[]> {
-  const cancelled = Promise.withResolvers<never>();
-  using _listener = addAbortListener(signal, () => cancelled.reject(signal.reason));
-  return (await Promise.race([Promise.all(scans), cancelled.promise])).flat();
 }
 
 function protocolMismatch(sdkProtocol: number): SessionRejectParams {
@@ -123,18 +108,14 @@ export interface AppLinkOptions {
 }
 
 export class AppLink {
-  private readonly backend: DeviceDiscoveryBackend;
-  private readonly simulators: SimctlBackend | undefined;
   private readonly registry: Registry;
   private readonly daemonVersion: string;
   private readonly heartbeat: HeartbeatOptions;
   private readonly initialDevicesTimeoutMs: number;
 
-  private readonly pending = new Set<RpcConnection>();
   private readonly dormantProbes = new Map<string, DormantProbe>();
   private readonly stopController = new AbortController();
   private readonly heartbeatSuspensions = new WeakMap<RpcConnection, Set<symbol>>();
-  private readonly devices: DeviceDirectory;
   private readonly discovery: DeviceDiscovery;
   private readonly ownedDiscovery?: DeviceDiscovery;
   private readonly inflightAndroid = new Map<string, Promise<AppProtocolMismatch[]>>();
@@ -142,7 +123,6 @@ export class AppLink {
     void,
     { failures: SimulatorQueryError[]; mismatches: AppProtocolMismatch[] }
   >();
-  private stopped = false;
 
   constructor(
     source: DeviceDiscoveryBackend | DeviceDiscovery,
@@ -150,15 +130,12 @@ export class AppLink {
     options: AppLinkOptions,
   ) {
     this.registry = registry;
-    this.devices = registry.devices;
     if (source instanceof DeviceDiscovery) {
       this.discovery = source;
     } else {
-      this.discovery = new DeviceDiscovery(this.devices, source, options.simulators);
+      this.discovery = new DeviceDiscovery(registry.devices, source, options.simulators);
       this.ownedDiscovery = this.discovery;
     }
-    this.backend = this.discovery.backend;
-    this.simulators = this.discovery.simulators;
     this.daemonVersion = options.daemonVersion;
     this.heartbeat = {
       intervalMs: options.heartbeatIntervalMs ?? 5000,
@@ -173,20 +150,14 @@ export class AppLink {
 
   public async refreshDevices(deviceId: string | undefined, signal: AbortSignal): Promise<void> {
     signal.throwIfAborted();
-    if (this.stopped) return;
+    if (this.stopController.signal.aborted) return;
     const waiting = AbortSignal.any([signal, this.stopController.signal]);
     await this.discovery.refreshDevices(deviceId, waiting);
   }
 
   public async stop(): Promise<void> {
-    this.stopped = true;
     this.stopController.abort();
-    for (const rpc of this.pending) rpc.close();
-    const dormantVerifying: Promise<SimulatorQueryError | undefined>[] = [];
-    for (const probe of [...this.dormantProbes.values()]) {
-      if (probe.kind === "verifying") dormantVerifying.push(probe.done);
-      probe.rpc.close();
-    }
+    const dormantVerifying = Array.from(this.dormantProbes.values(), (probe) => probe.verifying);
     this.dormantProbes.clear();
     this.registry.closeAll();
     await Promise.all([
@@ -195,7 +166,7 @@ export class AppLink {
       Promise.allSettled(this.inflightAndroid.values()),
       Promise.allSettled(dormantVerifying),
     ]);
-    await this.backend.drainForwards();
+    await this.discovery.backend.drainForwards();
   }
 
   private syncHeartbeat({ connection, foreground }: ConnectedApp): void {
@@ -221,32 +192,32 @@ export class AppLink {
     signal: AbortSignal,
   ): Promise<AppProtocolMismatch[]> {
     signal.throwIfAborted();
-    if (this.stopped) return [];
-    if (this.simulators && deviceId && this.devices.getDevice(deviceId)?.platform === "ios") {
+    if (this.stopController.signal.aborted) return [];
+    const { simulators } = this.discovery;
+    const { devices } = this.registry;
+    if (simulators && deviceId && devices.getDevice(deviceId)?.platform === "ios") {
       // Existing sockets track disconnects and foreground changes. Every new
       // session still has to prove its UDID, PID and bundle via launchctl.
-      const mismatches = await this.scanSimulatorPorts(this.simulators, deviceId, signal, "cached");
+      const mismatches = await this.scanSimulatorPorts(simulators, deviceId, signal, "cached");
       if (!this.registry.listApps(deviceId).length) await this.refreshDevices(undefined, signal);
       return mismatches;
     }
     await this.refreshDevices(deviceId, signal);
     signal.throwIfAborted();
-    if (this.stopped) return [];
-    const platform = deviceId ? this.devices.getDevice(deviceId)?.platform : undefined;
+    if (this.stopController.signal.aborted) return [];
+    const platform = deviceId ? devices.getDevice(deviceId)?.platform : undefined;
     const scans: Promise<AppProtocolMismatch[]>[] = [];
     if (!deviceId || platform === "android") {
-      const android: Promise<AppProtocolMismatch[]>[] = [];
       for (const dev of this.discovery.watchedDevices) {
         if (dev.state === "online" && (!deviceId || dev.id === deviceId)) {
-          android.push(this.scanAndroid(dev.id));
+          scans.push(this.scanAndroid(dev.id));
         }
       }
-      if (android.length > 0) scans.push(waitForAndroid(signal, android));
     }
-    if (this.simulators && this.discovery.hasSimulators && (!deviceId || platform === "ios")) {
-      scans.push(this.scanSimulatorPorts(this.simulators, deviceId, signal, "refreshed"));
+    if (simulators && this.discovery.hasSimulators && (!deviceId || platform === "ios")) {
+      scans.push(this.scanSimulatorPorts(simulators, deviceId, signal, "refreshed"));
     }
-    return (await Promise.all(scans)).flat();
+    return (await waitForScan(Promise.all(scans), signal)).flat();
   }
 
   private async scanSimulatorPorts(
@@ -277,14 +248,15 @@ export class AppLink {
   }
 
   private async connectAndroidApps(deviceId: string): Promise<AppProtocolMismatch[]> {
-    const sockets = await this.backend.listAppSockets(deviceId);
-    if (this.stopped) return [];
+    const { backend } = this.discovery;
+    const sockets = await backend.listAppSockets(deviceId);
+    if (this.stopController.signal.aborted) return [];
     const mismatches: AppProtocolMismatch[] = [];
     const connections = new Map<string, Promise<void>>();
     for (const sock of sockets) {
       const key = `${sock.deviceId}:${sock.socketName}`;
       if (this.registry.hasSocketKey(key) || connections.has(key)) continue;
-      const pending = this.backend
+      const pending = backend
         .openForward(sock.deviceId, sock.socketName)
         .then((forward) => this.connect(key, sock, forward, mismatches))
         .catch(() => {
@@ -304,13 +276,7 @@ export class AppLink {
       if (this.registry.hasSocketKey(key)) continue;
       const dormant = this.dormantProbes.get(key);
       if (dormant) {
-        if (dormant.kind === "verifying") {
-          connections.push(
-            awaitBounded(dormant.done, scan.signal).then((error) => {
-              if (error) throw error;
-            }),
-          );
-        }
+        if (dormant.verifying) connections.push(waitForScan(dormant.verifying, scan.signal));
         continue;
       }
       connections.push(
@@ -336,73 +302,95 @@ export class AppLink {
     scan?: SimulatorScan,
   ): Promise<void> {
     const forward = "close" in endpoint ? endpoint : undefined;
-    let rpc: RpcConnection | undefined;
-    let registered = false;
-    let parked = false;
+    if (this.stopController.signal.aborted || scan?.signal.aborted) return forward?.close();
+    let rpc: RpcConnection;
     try {
-      if (this.stopped || scan?.signal.aborted) return;
       const socket =
         endpoint.path !== undefined
           ? createConnection(endpoint.path)
           : createConnection({ host: endpoint.host, port: endpoint.port });
       rpc = new RpcConnection(socket);
-      this.pending.add(rpc);
-      // The handshake belongs to both this probe and this socket. Registered and parked sessions outlive it.
-      const active = scan ? AbortSignal.any([scan.signal, rpc.closedSignal]) : rpc.closedSignal;
-      using _close = addAbortListener(active, () => rpc?.close());
-      const waitResult = await this.waitForHello(
-        rpc,
-        scan ? SIMULATOR_HELLO_WAIT_MS : HELLO_TIMEOUT_MS,
-      );
-      if (this.stopped || active.aborted || rpc.isClosed) return;
-      if (waitResult.kind === "closed") return;
-      if (waitResult.kind === "timeout") {
-        if (scan && source === this.simulators) {
-          this.parkDormantProbe(socketKey, source, rpc);
-          parked = true;
-        }
-        return;
-      }
-      const hello = waitResult.params;
-      if (!checkSchema(SessionIdentitySchema, hello)) return;
-      if (hello.protocol !== PROTOCOL_VERSION) {
-        const rejection = protocolMismatch(hello.protocol);
-        rpc.sendEvent(SdkMethod.SESSION_REJECT, rejection);
-        // An SDK may disconnect immediately after rejection. Verification belongs to the scan.
-        // A concurrent caller for a newly booted device can join a cached scan.
-        const owner = await this.resolveHello(
-          hello,
-          source,
-          scan?.signal ?? active,
-          scan?.devices === "cached",
-        );
-        if (typeof owner === "string") {
-          mismatches.push({
-            deviceId: owner,
-            appId: hello.app.id,
-            pid: hello.app.pid,
-            sdkProtocol: hello.protocol,
-            mobileuseDaemonProtocol: PROTOCOL_VERSION,
-            message: rejection.message,
-          });
-        }
-        return;
-      }
-      if (!isSessionHelloParams(hello)) return;
-      const deviceId = await this.resolveHello(hello, source, active, true);
-      if (this.stopped || active.aborted) return;
-      if (typeof deviceId !== "string") {
-        rpc.sendEvent(SdkMethod.SESSION_REJECT, deviceId);
-        return;
-      }
-      registered = this.registerApp(socketKey, deviceId, hello, rpc, forward);
-    } finally {
-      if (rpc) this.pending.delete(rpc);
-      if (!registered && !parked) {
-        rpc?.close();
-        await forward?.close();
-      }
+    } catch (error) {
+      await forward?.close();
+      throw error;
     }
+
+    // A parked hello outlives its scan. Keep the socket tied to the session manager until registration.
+    const shutdown = addAbortListener(this.stopController.signal, () => rpc.close());
+    const parked = Promise.withResolvers<void>();
+    let dormant: DormantProbe | undefined;
+    let registered = false;
+    const timer = setTimeout(
+      () => {
+        if (!scan) return rpc.close();
+        if (scan.signal.aborted || rpc.isClosed) return;
+        // Release the scan, leaving the same socket and hello listener alive for a suspended app.
+        dormant = {};
+        this.dormantProbes.set(socketKey, dormant);
+        parked.resolve();
+      },
+      scan ? SIMULATOR_HELLO_WAIT_MS : HELLO_TIMEOUT_MS,
+    );
+
+    const active = scan ? AbortSignal.any([scan.signal, rpc.closedSignal]) : rpc.closedSignal;
+    using _close = addAbortListener(active, () => {
+      if (!dormant && !registered) rpc.close();
+    });
+    const handshake: Promise<void> = waitForHello(rpc)
+      .then(async (hello) => {
+        clearTimeout(timer);
+        if (rpc.isClosed) return;
+        if (dormant) dormant.verifying = handshake;
+        const signal = dormant
+          ? AbortSignal.any([rpc.closedSignal, AbortSignal.timeout(DORMANT_VERIFY_TIMEOUT_MS)])
+          : active;
+        if (signal.aborted) return;
+        if (!checkSchema(SessionIdentitySchema, hello)) return;
+        if (hello.protocol !== PROTOCOL_VERSION) {
+          const rejection = protocolMismatch(hello.protocol);
+          rpc.sendEvent(SdkMethod.SESSION_REJECT, rejection);
+          if (dormant) return;
+          // An SDK may disconnect immediately after rejection. Verification belongs to the scan.
+          // A concurrent caller for a newly booted device can join a cached scan.
+          const owner = await this.resolveHello(
+            hello,
+            source,
+            scan?.signal ?? active,
+            scan?.devices === "cached",
+          );
+          if (typeof owner === "string") {
+            mismatches.push({
+              deviceId: owner,
+              appId: hello.app.id,
+              pid: hello.app.pid,
+              sdkProtocol: hello.protocol,
+              mobileuseDaemonProtocol: PROTOCOL_VERSION,
+              message: rejection.message,
+            });
+          }
+          return;
+        }
+        if (!isSessionHelloParams(hello)) return;
+        const deviceId = await this.resolveHello(hello, source, signal, true);
+        if (signal.aborted) return;
+        if (typeof deviceId !== "string") {
+          rpc.sendEvent(SdkMethod.SESSION_REJECT, deviceId);
+          return;
+        }
+        registered = this.registerApp(socketKey, deviceId, hello, rpc, forward);
+      })
+      .finally(async () => {
+        shutdown[Symbol.dispose]();
+        if (dormant && this.dormantProbes.get(socketKey) === dormant)
+          this.dormantProbes.delete(socketKey);
+        if (!registered) {
+          rpc.close();
+          await forward?.close();
+        }
+      });
+
+    // The race observes late rejections too. A concurrent scan joins verification above.
+    return await Promise.race([handshake, parked.promise]);
   }
 
   private registerApp(
@@ -460,74 +448,6 @@ export class AppLink {
     return true;
   }
 
-  private deleteDormantProbe(socketKey: string, rpc: RpcConnection): void {
-    if (this.dormantProbes.get(socketKey)?.rpc === rpc) {
-      this.dormantProbes.delete(socketKey);
-    }
-  }
-
-  private parkDormantProbe(socketKey: string, simulators: SimctlBackend, rpc: RpcConnection): void {
-    this.dormantProbes.set(socketKey, { kind: "waitingHello", rpc });
-
-    const onClose = () => {
-      offHello();
-      this.deleteDormantProbe(socketKey, rpc);
-    };
-    rpc.closedSignal.addEventListener("abort", onClose, { once: true });
-
-    const offHello = rpc.onEvent((event) => {
-      if (event.method !== SdkMethod.SESSION_HELLO) return;
-      offHello();
-      rpc.closedSignal.removeEventListener("abort", onClose);
-      if (this.stopped || rpc.isClosed) {
-        this.deleteDormantProbe(socketKey, rpc);
-        return;
-      }
-      // Schedule verification asynchronously so dormantProbes enters "verifying" before finally can run.
-      const done = Promise.resolve().then(() =>
-        this.completeDormantHello(socketKey, simulators, rpc, event.params),
-      );
-      this.dormantProbes.set(socketKey, { kind: "verifying", rpc, done });
-    });
-  }
-
-  private async completeDormantHello(
-    socketKey: string,
-    simulators: SimctlBackend,
-    rpc: RpcConnection,
-    rawHello: unknown,
-  ): Promise<SimulatorQueryError | undefined> {
-    let registered = false;
-    const active = AbortSignal.any([
-      this.stopController.signal,
-      rpc.closedSignal,
-      AbortSignal.timeout(DORMANT_VERIFY_TIMEOUT_MS),
-    ]);
-    try {
-      if (this.stopped || active.aborted) return undefined;
-      if (!checkSchema(SessionIdentitySchema, rawHello)) return undefined;
-      if (rawHello.protocol !== PROTOCOL_VERSION) {
-        rpc.sendEvent(SdkMethod.SESSION_REJECT, protocolMismatch(rawHello.protocol));
-        return undefined;
-      }
-      if (!isSessionHelloParams(rawHello)) return undefined;
-      const deviceId = await this.resolveHello(rawHello, simulators, active, true);
-      if (this.stopped || active.aborted) return undefined;
-      if (typeof deviceId !== "string") {
-        rpc.sendEvent(SdkMethod.SESSION_REJECT, deviceId);
-        return undefined;
-      }
-      registered = this.registerApp(socketKey, deviceId, rawHello, rpc);
-      return undefined;
-    } catch (error) {
-      // Return SimulatorQueryError to any concurrent scanApps waiter without rejecting in background.
-      return error instanceof SimulatorQueryError ? error : undefined;
-    } finally {
-      this.deleteDormantProbe(socketKey, rpc);
-      if (!registered) rpc.close();
-    }
-  }
-
   private async resolveHello(
     hello: SessionIdentity,
     source: DiscoveredSocket | SimctlBackend,
@@ -535,36 +455,31 @@ export class AppLink {
     refreshUnknown: boolean,
   ): Promise<string | SessionRejectParams> {
     const udid = hello.device.simulatorUdid;
-    if (source !== this.simulators || hello.sdk.platform !== "ios" || !udid) {
-      return verifyOwner(hello, source, this.devices, signal);
+    if ("deviceId" in source || hello.sdk.platform !== "ios" || !udid) {
+      return verifyOwner(hello, source, this.registry.devices, signal);
     }
     try {
-      if (refreshUnknown && !this.devices.getDevice(udid)) {
+      if (refreshUnknown && !this.registry.devices.getDevice(udid)) {
         await this.refreshDevices(undefined, signal);
       }
       signal.throwIfAborted();
-      return await verifyOwner(hello, source, this.devices, signal);
+      return await verifyOwner(hello, source, this.registry.devices, signal);
     } catch (cause) {
       signal.throwIfAborted();
       throw new SimulatorQueryError(udid, cause);
     }
   }
+}
 
-  private async waitForHello(rpc: RpcConnection, timeoutMs: number): Promise<HelloWaitResult> {
-    if (rpc.isClosed) return { kind: "closed" };
-    const hello = Promise.withResolvers<HelloWaitResult>();
-    const off = rpc.onEvent((event) => {
-      if (event.method === SdkMethod.SESSION_HELLO) {
-        hello.resolve({ kind: "hello", params: event.params });
-      }
-    });
-    using _closed = addAbortListener(rpc.closedSignal, () => hello.resolve({ kind: "closed" }));
-    const timer = setTimeout(() => hello.resolve({ kind: "timeout" }), timeoutMs);
-    try {
-      return await hello.promise;
-    } finally {
-      clearTimeout(timer);
-      off();
-    }
+async function waitForHello(rpc: RpcConnection): Promise<unknown> {
+  const hello = Promise.withResolvers<unknown>();
+  const off = rpc.onEvent((event) => {
+    if (event.method === SdkMethod.SESSION_HELLO) hello.resolve(event.params);
+  });
+  using _closed = addAbortListener(rpc.closedSignal, () => hello.resolve(undefined));
+  try {
+    return await hello.promise;
+  } finally {
+    off();
   }
 }

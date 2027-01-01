@@ -94,9 +94,9 @@ abstract class XmlLocateOverlay extends DefaultTask {
         if (compiled.isEmpty()) return
         if (!compile(aapt, dir, "res/values/${XmlMarks.ID}.xml", "<resources><item type=\"id\" name=\"${XmlMarks.ID}\"/></resources>\n".getBytes('UTF-8'), compiled)) return
 
-        def staging = new File(dir, 'overlay.zip')
-        staging.withOutputStream { stream ->
-            new ZipOutputStream(stream).withCloseable { entries ->
+        def digest = MessageDigest.getInstance('SHA-256')
+        zip.withOutputStream { stream ->
+            new ZipOutputStream(new DigestOutputStream(stream, digest)).withCloseable { entries ->
                 compiled.each { name, f ->
                     ZipEntry entry = new ZipEntry(name)
                     entry.time = 0
@@ -105,10 +105,6 @@ abstract class XmlLocateOverlay extends DefaultTask {
                     entries.closeEntry()
                 }
             }
-        }
-        def digest = MessageDigest.getInstance('SHA-256')
-        zip.withOutputStream { out ->
-            staging.withInputStream { input -> input.transferTo(new DigestOutputStream(out, digest)) }
         }
         String checksum = digest.digest().encodeHex().toString()
         // The manifest stays semantically identical (including original source line numbers).

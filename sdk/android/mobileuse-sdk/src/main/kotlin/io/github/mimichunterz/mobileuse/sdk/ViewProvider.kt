@@ -27,6 +27,7 @@ import io.github.mimichunterz.mobileuse.protocol.RawNode
 import io.github.mimichunterz.mobileuse.protocol.TouchGeometry
 import io.github.mimichunterz.mobileuse.protocol.TouchWindow
 import java.lang.ref.WeakReference
+import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.concurrent.ConcurrentHashMap
 
@@ -36,13 +37,8 @@ import java.util.concurrent.ConcurrentHashMap
 internal class ViewProvider(
     private val delegates: List<NodeProvider>,
     private val adapters: NodeAdapterRunner,
-) : NodeProvider {
+) {
     private val customTouch = ConcurrentHashMap<Class<*>, Boolean>()
-
-    override val id: String = "view"
-    override val priority: Int = 0
-
-    override fun claims(host: Any): Boolean = host is View
 
     fun checkAdapterMembership(handle: WeakEvalHandle, callerActive: () -> Boolean) {
         if (handle !is AdapterVirtualNodeHandle) return
@@ -51,47 +47,34 @@ internal class ViewProvider(
     }
 
     fun checkAdapterChild(host: Any, target: Any, callerActive: () -> Boolean) {
-        val path = ArrayDeque<Any>()
-        val children = IdentityHashMap<Any, Iterator<Any>>()
-        fun enter(parent: Any) {
-            if (children.containsKey(parent)) return
-            if (adapters.find(parent) == null) return
-            path.add(parent)
-            children[parent] = adapters.children(parent).iterator()
-        }
-        enter(host)
+        val path = Collections.newSetFromMap(IdentityHashMap<Any, Boolean>())
         var found = false
-        while (path.isNotEmpty()) {
-            ensureRequestActive(callerActive)
-            val iterator = children.getValue(path.last())
-            if (!iterator.hasNext()) {
-                children.remove(path.removeLast())
-                continue
+        val visit = DeepRecursiveFunction<Any, Unit> { parent ->
+            if (parent in path || adapters.find(parent) == null) return@DeepRecursiveFunction
+            path.add(parent)
+            val children = adapters.children(parent).iterator()
+            while (true) {
+                ensureRequestActive(callerActive)
+                if (!children.hasNext()) break
+                val child = children.next()
+                if (child is View || child is MountedView || delegates.any { it.claims(child) }) continue
+                if (child !== target) callRecursive(child)
+                else if (found) throw MobileUseException(ErrorCode.AMBIGUOUS, "Multiple adapter children match the target")
+                else found = true
             }
-            val child = iterator.next()
-            if (child is View || child is MountedView || delegates.any { it.claims(child) }) continue
-            if (child !== target) {
-                enter(child)
-                continue
-            }
-            if (found) throw MobileUseException(ErrorCode.AMBIGUOUS, "Multiple adapter children match the target")
-            found = true
+            path.remove(parent)
         }
+        visit(host)
         if (!found) throw MobileUseException(ErrorCode.NOT_HITTABLE, "Adapter child is detached")
-    }
-
-    override fun snapshot(mount: Any, ctx: SnapshotContext, traversal: TraversalContext): RawNode? {
-        val view = mount as? View ?: return null
-        return snapshotView(view, ctx, traversal, ViewGeometry.at(view))
     }
 
     fun dispatch(
         target: Any,
         ctx: SnapshotContext,
         traversal: TraversalContext,
-        parent: View?,
-        geometry: ViewGeometry?,
-        parentVisibility: NodeVisibility?,
+        parent: View? = null,
+        geometry: ViewGeometry? = null,
+        parentVisibility: NodeVisibility? = null,
     ): RawNode? {
         if (!ctx.isActive()) return null
         val trace = ctx.trace
@@ -109,7 +92,7 @@ internal class ViewProvider(
                 )
                 parent != null && geometry != null && target.parent === parent ->
                     snapshotView(target, ctx, traversal, geometry.child(parent, target))
-                else -> snapshot(target, ctx, traversal)
+                else -> snapshotView(target, ctx, traversal, ViewGeometry.at(target))
             }
         }
     }

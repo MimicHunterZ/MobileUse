@@ -96,25 +96,28 @@ describe("workspace layers", () => {
       ),
     ).toEqual([]);
   });
-  it("keeps the doubletap state machine independent of device submission", () => {
-    const file = "packages/mobileuse-daemon/src/input/doubletap.ts";
-    for (const [source, target] of [
-      ['import { adbShell } from "./adb-shell.ts"', "adb-shell.ts"],
-      ['import { spawn } from "node:child_process"', "node:child_process"],
-      ['import { bindDeviceInput } from "./input-dispatch.ts"', "input-dispatch.ts"],
-    ] as const) {
-      const errors = checkSource(file, source);
-      expect(errors).toHaveLength(1);
-      expect(errors[0]).toContain(target);
-      expect(errors[0]).toContain("let bindDeviceInput submit it to the platform backend");
-    }
-    expect(
-      checkSource(
-        file,
-        'import type { ActiveInput } from "./input-execution.ts"; import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc"',
-      ),
-    ).toEqual([]);
-  });
+  it.each(["doubletap.ts", "track-progress.ts"])(
+    "keeps %s independent of device submission",
+    (name) => {
+      const file = `packages/mobileuse-daemon/src/input/${name}`;
+      for (const [source, target] of [
+        ['import { adbShell } from "./adb-shell.ts"', "adb-shell.ts"],
+        ['import { spawn } from "node:child_process"', "node:child_process"],
+        ['import { bindDeviceInput } from "./input-dispatch.ts"', "input-dispatch.ts"],
+      ] as const) {
+        const errors = checkSource(file, source);
+        expect(errors).toHaveLength(1);
+        expect(errors[0]).toContain(target);
+        expect(errors[0]).toContain("let bindDeviceInput submit it to the platform backend");
+      }
+      expect(
+        checkSource(
+          file,
+          'import type { ActiveInput } from "./input-execution.ts"; import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc"',
+        ),
+      ).toEqual([]);
+    },
+  );
   it("keeps command and daemon implementations independent of their entry points", () => {
     const command = "packages/cli/src/commands/tree.ts";
     const query = "packages/mobileuse-daemon/src/snapshot/snapshot-query.ts";

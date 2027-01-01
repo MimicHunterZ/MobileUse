@@ -49,8 +49,7 @@ export async function executeInput<T>(
   prepare: (context: InputExecutionContext) => Promise<PreparedInput<T>>,
 ): Promise<T> {
   const deadline = Math.min(params.deadlineMs, Date.now() + timeoutMs);
-  let submitted = false;
-  let progress: InputErrorData | undefined;
+  let submitted: { confirmed: boolean; progress?: InputErrorData } | undefined;
   const interrupted = new AbortController();
   const active = AbortSignal.any([signal, interrupted.signal]);
   const timeout = new RpcProtocolError("TIMEOUT", "Input deadline exceeded");
@@ -60,17 +59,6 @@ export async function executeInput<T>(
     return ms;
   };
   let timer: NodeJS.Timeout | undefined;
-  let appSignal: AbortSignal | undefined;
-  let checkOnDisconnect: (() => void) | undefined;
-  const disconnect = () => {
-    try {
-      if (!submitted) checkOnDisconnect?.();
-    } catch (error) {
-      interrupted.abort(error);
-      return;
-    }
-    interrupted.abort(appSignal?.reason);
-  };
   const reply = Promise.withResolvers<T>();
   const cancel = () => {
     // Use half the CLI receipt margin for release confirmation. The queue still awaits the backend.
@@ -81,7 +69,8 @@ export async function executeInput<T>(
   try {
     active.throwIfAborted();
     timer = setTimeout(() => interrupted.abort(timeout), remaining());
-    active.addEventListener("abort", cancel, { once: true });
+    using sending = new DisposableStack();
+    sending.use(addAbortListener(active, cancel));
     const task = locks.enqueueLocked(params, active, async (deviceId, unlocked) => {
       using _unlock = addAbortListener(unlocked, () => interrupted.abort(unlocked.reason));
       const input = await prepare({ deviceId, signal: active, remaining });
@@ -91,35 +80,44 @@ export async function executeInput<T>(
         remaining();
       };
       checkBeforeSend();
-      checkOnDisconnect = input.checkOnDisconnect;
-      appSignal = input.sessionSignal;
-      appSignal?.throwIfAborted();
-      appSignal?.addEventListener("abort", disconnect, { once: true });
+      const { sessionSignal, checkOnDisconnect } = input;
+      if (sessionSignal) {
+        sessionSignal.throwIfAborted();
+        const disconnect = () => {
+          try {
+            if (!submitted) checkOnDisconnect?.();
+          } catch (error) {
+            interrupted.abort(error);
+            return;
+          }
+          interrupted.abort(sessionSignal.reason);
+        };
+        sending.use(addAbortListener(sessionSignal, disconnect));
+      }
       active.throwIfAborted();
-      let confirmed = false;
       const result = await input.send(
         {
           deadlineMs: deadline,
           signal: active,
           onSubmit() {
-            submitted = true;
+            submitted ??= { confirmed: false };
+            const state = submitted;
             return {
               checkBeforeSend,
               report(value) {
-                if (value.delivery === "sent") confirmed = true;
-                else progress = value;
+                if (value.delivery === "sent") state.confirmed = true;
+                else state.progress = value;
               },
             };
           },
         },
         reply.reject,
       );
-      if (!confirmed && (active.aborted || Date.now() >= deadline)) {
+      if (!submitted?.confirmed && (active.aborted || Date.now() >= deadline)) {
         const reason = active.reason instanceof RpcProtocolError ? active.reason : timeout;
         throw new RpcProtocolError(reason.code, reason.message, { release: "confirmed" });
       }
-      active.removeEventListener("abort", cancel);
-      appSignal?.removeEventListener("abort", disconnect);
+      sending.dispose();
       if (active.aborted) clearTimeout(timer);
       reply.resolve(input.afterSend ? await input.afterSend(result) : result);
     });
@@ -131,6 +129,7 @@ export async function executeInput<T>(
         ? error
         : new RpcProtocolError("INTERNAL", error instanceof Error ? error.message : String(error));
     const { delivery } = cause.data ?? {};
+    const progress = submitted?.progress;
     if (!submitted || (progress?.delivery ?? delivery) === "not_sent") {
       throw new RpcProtocolError(cause.code, cause.message, {
         ...cause.data,
@@ -144,7 +143,5 @@ export async function executeInput<T>(
     });
   } finally {
     clearTimeout(timer);
-    active.removeEventListener("abort", cancel);
-    appSignal?.removeEventListener("abort", disconnect);
   }
 }

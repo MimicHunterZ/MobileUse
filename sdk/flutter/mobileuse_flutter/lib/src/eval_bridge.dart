@@ -43,35 +43,10 @@ String encodeEvalValue(Object? value) =>
     wire.EvalDataWriter.encode((out) => _writeEvalData(out, value));
 
 void _writeEvalData(wire.EvalDataWriter out, Object? root) {
-  final values = <Object?>[root];
-  // Library-scoped eval can return even the encoder's private types as data.
-  final frames = <({int base, Object? owner, _MapEntries? map})>[];
+  final frames = <(Object, Iterator<Object?>)>[];
   final ancestors = Set<Object>.identity();
 
-  while (values.isNotEmpty || frames.isNotEmpty) {
-    if (frames.isNotEmpty && frames.last.base == values.length) {
-      final frame = frames.last;
-      final map = frame.map;
-      if (map == null || !map.entries.moveNext()) {
-        frames.removeLast();
-        if (frame.owner != null) ancestors.remove(frame.owner);
-        out.endContainer();
-        continue;
-      }
-      final entry = map.entries.current;
-      if (map.asObject) {
-        out.writeKey(entry.key as String);
-        values.add(entry.value);
-      } else {
-        out.beginArray();
-        frames.add((base: values.length, owner: null, map: null));
-        values.add(entry.value);
-        values.add(entry.key);
-      }
-      continue;
-    }
-
-    final value = values.removeLast();
+  void write(Object? value) {
     switch (value) {
       case null:
         out.writeNull();
@@ -86,28 +61,27 @@ void _writeEvalData(wire.EvalDataWriter out, Object? root) {
         out.writeNumber(value);
       case Iterable<Object?>() when ancestors.add(value):
         out.beginArray();
-        frames.add((base: values.length, owner: value, map: null));
+        // Snapshot siblings before descending. Keep the original reverse read order for indexed lists.
         final items = value is List<Object?>
-            ? value
+            ? [for (var i = value.length - 1; i >= 0; i--) value[i]].reversed
             : value.toList(growable: false);
-        for (var i = items.length - 1; i >= 0; i--) {
-          values.add(items[i]);
-        }
+        frames.add((value, items.iterator));
       case Map<Object?, Object?>() when ancestors.add(value):
-        final entries = value.entries.toList(growable: false);
-        final asObject = _hasUniqueStringKeys(entries);
-        if (asObject) {
-          out.beginObject();
-        } else {
-          out.beginArray();
-        }
-        frames.add((
-          base: values.length,
-          owner: value,
-          map: _MapEntries(entries.iterator, asObject),
-        ));
+        frames.add((value, _mapValues(out, value).iterator));
       default:
         _writeHandle(out, value);
+    }
+  }
+
+  write(root);
+  while (frames.isNotEmpty) {
+    final (owner, children) = frames.last;
+    if (children.moveNext()) {
+      write(children.current);
+    } else {
+      frames.removeLast();
+      ancestors.remove(owner);
+      out.endContainer();
     }
   }
 }
@@ -122,19 +96,31 @@ void _writeHandle(wire.EvalDataWriter out, Object value) {
   out.writeEvalHandle(handle: handle, type: type);
 }
 
-bool _hasUniqueStringKeys(List<MapEntry<Object?, Object?>> entries) {
-  final seen = <String>{};
-  for (final entry in entries) {
+Iterable<Object?> _mapValues(
+  wire.EvalDataWriter out,
+  Map<Object?, Object?> value,
+) sync* {
+  final entries = value.entries.toList(growable: false);
+  final keys = <String>{};
+  final asObject = entries.every((entry) {
     final key = entry.key;
-    if (key is! String || !seen.add(key)) return false;
+    return key is String && keys.add(key);
+  });
+  if (asObject) {
+    out.beginObject();
+    for (final entry in entries) {
+      out.writeKey(entry.key as String);
+      yield entry.value;
+    }
+  } else {
+    out.beginArray();
+    for (final entry in entries) {
+      out.beginArray();
+      yield entry.key;
+      yield entry.value;
+      out.endContainer();
+    }
   }
-  return true;
-}
-
-final class _MapEntries {
-  const _MapEntries(this.entries, this.asObject);
-  final Iterator<MapEntry<Object?, Object?>> entries;
-  final bool asObject;
 }
 
 abstract final class MobileUseEvalBridge {

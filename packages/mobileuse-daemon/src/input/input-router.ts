@@ -25,37 +25,26 @@ export type InputPlan = { checkBeforeSend(): void } & (
     }
 );
 
-export interface InputRoute {
+export interface InputRouter {
   device: DiscoveredDevice;
   plan(display: InputDisplay): Promise<InputPlan>;
 }
 
-export class InputRouter {
-  private readonly devices: Pick<DeviceDirectory, "getDevice">;
-  private readonly bind: BindApp;
-
-  constructor(devices: Pick<DeviceDirectory, "getDevice">, bind: BindApp) {
-    this.devices = devices;
-    this.bind = bind;
+export function routeInput(
+  devices: Pick<DeviceDirectory, "getDevice">,
+  bind: BindApp,
+  params: InputParams,
+  context: InputExecutionContext,
+): InputRouter {
+  const { deviceId, signal, remaining } = context;
+  const device = devices.getDevice(deviceId);
+  if (device?.state !== "online") {
+    throw new RpcProtocolError("DISCONNECTED", `Device ${deviceId} is not online`);
   }
 
-  public route(params: InputParams, context: InputExecutionContext): InputRoute {
-    const device = this.devices.getDevice(context.deviceId);
-    if (device?.state !== "online") {
-      throw new RpcProtocolError("DISCONNECTED", `Device ${context.deviceId} is not online`);
-    }
-    return { device, plan: (display) => this.plan(params, context, device, display) };
-  }
-
-  private async plan(
-    params: InputParams,
-    context: InputExecutionContext,
-    device: DiscoveredDevice,
-    display: InputDisplay,
-  ): Promise<InputPlan> {
-    const { deviceId, signal, remaining } = context;
+  const plan: InputRouter["plan"] = async (display) => {
     const checkDevice = () => {
-      const current = this.devices.getDevice(deviceId);
+      const current = devices.getDevice(deviceId);
       if (
         current?.state !== "online" ||
         current.platform !== device.platform ||
@@ -74,21 +63,21 @@ export class InputRouter {
       binding?.checkSession();
     };
     if (isEditorInput(params)) {
-      const binding = await this.bind(params, undefined, context, check);
+      const binding = await bind(params, undefined, context, check);
       return { binding, editor: params, checkBeforeSend: () => verify(binding) };
     }
-    const { ref, endRef } = inputReferences(params);
-    const refs =
-      ref !== undefined || endRef !== undefined
-        ? { ...(ref !== undefined && { ref }), ...(endRef !== undefined && { endRef }) }
-        : undefined;
+    const refs = inputReferences(params);
+    const { ref, endRef } = refs;
+    const hasRefs = ref !== undefined || endRef !== undefined;
     const binding =
-      params.app !== undefined || refs ? await this.bind(params, refs, context, check) : undefined;
+      params.app !== undefined || hasRefs
+        ? await bind(params, hasRefs ? refs : undefined, context, check)
+        : undefined;
     const checkBeforeSend = () => verify(binding);
     check();
     if (params.action === "key") return { binding, checkBeforeSend, key: params.key };
     const targets = binding?.targets;
-    const screen = () => display.screen(binding?.app, refs !== undefined);
+    const screen = () => display.screen(binding?.app, hasRefs);
     const initial = await screen();
     check();
     if (targets) checkScreen(targets.screen, initial);
@@ -111,5 +100,7 @@ export class InputRouter {
         ...(endRef !== undefined && { endTarget: `@${endRef}` }),
       },
     };
-  }
+  };
+
+  return { device, plan };
 }

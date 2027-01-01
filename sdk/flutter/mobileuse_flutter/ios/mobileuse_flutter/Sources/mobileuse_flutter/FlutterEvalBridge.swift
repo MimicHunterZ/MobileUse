@@ -31,12 +31,6 @@ internal enum FlutterChannelReply: Equatable, Sendable {
             self = .invalid
         }
     }
-
-    #if !os(iOS)
-    internal init(rawReply: Any?) {
-        self.init(rawReply: rawReply, notImplementedSentinel: nil)
-    }
-    #endif
 }
 
 @MainActor

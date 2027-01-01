@@ -1,10 +1,7 @@
-import type { HitPath, Rect, ScreenInfo } from "@mimichunterz/mobileuse-protocol";
+import type { HitPath, inputReferences, Rect, ScreenInfo } from "@mimichunterz/mobileuse-protocol";
 import type { ConnectedApp } from "../session/registry.ts";
 
-export interface TargetRefs {
-  ref?: number;
-  endRef?: number;
-}
+export type TargetRefs = Partial<ReturnType<typeof inputReferences>>;
 
 export interface TargetResolver {
   resolve(

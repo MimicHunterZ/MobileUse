@@ -1,6 +1,5 @@
-import type { InputResult } from "@mimichunterz/mobileuse-protocol";
 import {
-  type InputProtocol,
+  type InputFields,
   inputConditions,
   inputFields,
   inputFormatOption,
@@ -8,7 +7,7 @@ import {
 } from "./input.ts";
 import { targetOptions } from "./options.ts";
 import { coordinate, inputTarget, nodeRef } from "./targets.ts";
-import { type CommandSpec, choice, type Option } from "./types.ts";
+import { type CommandProtocol, type CommandSpec, choice, type Option } from "./types.ts";
 
 export const distanceOption = {
   name: "distance",
@@ -31,18 +30,12 @@ const motionFields = {
   point: ["必有", "起点的全屏物理像素坐标"],
   end: ["必有", "终点的全屏物理像素坐标"],
   target: ["以引用指定起点时", "起点引用"],
-} as const satisfies Record<
-  keyof Extract<InputResult, { target: string }>,
-  readonly [string, string]
->;
+} as const satisfies InputFields<{ target: string }>;
 
 const dragFields = {
   ...motionFields,
   endTarget: ["以引用指定终点时", "终点引用"],
-} as const satisfies Record<
-  keyof Extract<InputResult, { endTarget: string }>,
-  readonly [string, string]
->;
+} as const satisfies InputFields<{ endTarget: string }>;
 
 const trackFields = {
   ...inputFields,
@@ -51,10 +44,7 @@ const trackFields = {
   release: ["必有", "所有触点已释放"],
   plannedDurationMs: ["必有", "所有轨迹末点时间的最大值，单位为毫秒"],
   actualDurationMs: ["必有", "从整组开始到全部触点释放的实际时长，单位为毫秒"],
-} as const satisfies Record<
-  keyof Extract<InputResult, { action: "gesture" }>,
-  readonly [string, string]
->;
+} as const satisfies InputFields<{ action: "gesture" }>;
 
 const tracks = {
   syntax: "<tracks>",
@@ -68,12 +58,9 @@ const tracks = {
   },
 };
 
-function gestureDirection(protocol: InputProtocol) {
-  return choice(protocol.GestureDirections, "手指移动方向，仅在按方向移动时指定");
-}
-
-export function gestureCommands(protocol: InputProtocol) {
-  const direction = gestureDirection(protocol);
+export function gestureCommands(protocol: CommandProtocol) {
+  const direction = choice(protocol.GestureDirections, "手指移动方向，仅在按方向移动时指定");
+  const duration = millisecondsOption("duration", protocol.GestureDurationSchema, 300, "移动时长");
   const start = { ...inputTarget, label: "起点" };
   const endpoint = { ...coordinate, label: "起点和终点" };
   const inputOptions = [...targetOptions, inputFormatOption(protocol)] as const;
@@ -82,10 +69,7 @@ export function gestureCommands(protocol: InputProtocol) {
   return {
     swipe: {
       summary: "按方向或两个坐标直线滑动，用于滚动页面或列表。",
-      options: [
-        millisecondsOption("duration", protocol.GestureDurationSchema, 300, "移动时长"),
-        ...inputOptions,
-      ],
+      options: [duration, ...inputOptions],
       usages: [
         {
           args: [{ ...start, syntax: "@ref|x,y", optional: true }, direction],
@@ -113,7 +97,7 @@ export function gestureCommands(protocol: InputProtocol) {
       summary: "按住目标，沿直线拖至另一目标或按方向移动。",
       options: [
         millisecondsOption("hold", protocol.GestureDelaySchema, 0, "按下后在起点停留的时间"),
-        millisecondsOption("duration", protocol.GestureDurationSchema, 300, "移动时长"),
+        duration,
         millisecondsOption("pause", protocol.GestureDelaySchema, 0, "到达终点后、抬起前停留的时间"),
         ...inputOptions,
       ],

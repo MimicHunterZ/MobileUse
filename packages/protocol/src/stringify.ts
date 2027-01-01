@@ -44,28 +44,31 @@ export function stringifyJsonIterative(
     }
     if (active.has(item)) throw new TypeError("Converting circular structure to JSON");
     active.add(item);
-    const array = Array.isArray(item);
-    const keys = array
-      ? Array.from({ length: item.length }, (_, i) => String(i))
-      : Object.keys(item);
+    // A getter can change the remaining properties. Snapshot keys or length, never the values.
+    const keys = Array.isArray(item) ? undefined : Object.keys(item);
+    const length = keys?.length ?? Math.trunc(Reflect.get(item, "length"));
+    if (length > 0xffffffff) throw new RangeError("Invalid array length");
     let first = true;
-    chunks.push(array ? "[" : "{");
-    pending.push(() => {
-      if (indent && !first) chunks.push(indent(depth));
-      chunks.push(array ? "]" : "}");
-      active.delete(item);
-    });
-    for (const key of keys.reverse()) {
-      pending.push(() => {
+    let index = 0;
+    chunks.push(keys ? "{" : "[");
+    pending.push(function advance() {
+      while (index < length) {
+        const key = keys?.[index] ?? String(index);
+        index++;
         const field = prepare(Reflect.get(item, key), key);
-        if (!array && field === undefined) return;
+        if (keys && field === undefined) continue;
         if (!first) chunks.push(",");
         first = false;
         if (indent) chunks.push(indent(depth + 1));
-        if (!array) chunks.push(JSON.stringify(key), indent ? ": " : ":");
+        if (keys) chunks.push(JSON.stringify(key), indent ? ": " : ":");
+        pending.push(advance);
         write(field, depth + 1);
-      });
-    }
+        return;
+      }
+      if (indent && !first) chunks.push(indent(depth));
+      chunks.push(keys ? "}" : "]");
+      active.delete(item);
+    });
   }
 
   const root = prepare(value, "");

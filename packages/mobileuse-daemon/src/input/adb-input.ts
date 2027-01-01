@@ -3,12 +3,12 @@ import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { AndroidDevice } from "../discovery/device.ts";
 import type { ConnectedApp } from "../session/registry.ts";
 import { adbError, adbShell } from "./adb-shell.ts";
-import { AdbTouches } from "./adb-touch.ts";
+import { TouchSession, touchDisconnected } from "./adb-touch.ts";
 import type { GestureSubmission, InputBackend, SendKey } from "./input-backend.ts";
 import type { InputScreen } from "./input-display.ts";
 import type { InputSubmission } from "./input-execution.ts";
 import type { PointGesture } from "./input-gesture.ts";
-import { pointPlan } from "./touch-plan.ts";
+import { pointPlan, type TouchPlan } from "./touch-plan.ts";
 import type { PreparedTracks } from "./tracks.ts";
 
 const FLAG_NOT_TOUCHABLE = 0x10;
@@ -131,19 +131,34 @@ export class AdbInput implements InputBackend<AndroidDevice> {
   public readonly platform = "android";
   readonly quantize = quantizeAndroidPoint;
   private readonly adbPath: string;
-  private readonly touches: AdbTouches;
+  private readonly helper: URL;
+  private readonly touches = new Set<TouchSession>();
+  private stopped = false;
+  private readonly requests = new Set<Promise<number>>();
 
   constructor(adbPath: string, helper: URL) {
-    this.touches = new AdbTouches(adbPath, helper);
+    this.helper = helper;
     this.adbPath = adbPath;
   }
 
   retainDevices(devices: AndroidDevice[]) {
-    this.touches.retainDevices(devices);
+    for (const session of this.touches) {
+      const { id, transportId } = session.device;
+      if (
+        !devices.some((d) => d.id === id && d.state === "online" && d.transportId === transportId)
+      )
+        session.close();
+    }
   }
 
-  close() {
-    return this.touches.close();
+  async close() {
+    this.stopped = true;
+    this.retainDevices([]);
+    // Contact recovery can outlive the remote helper.
+    await Promise.allSettled([
+      ...this.requests,
+      ...Array.from(this.touches, (session) => session.exited),
+    ]);
   }
 
   private async query(device: AndroidDevice, command: string, signal: AbortSignal) {
@@ -207,7 +222,7 @@ export class AdbInput implements InputBackend<AndroidDevice> {
         "UNSUPPORTED",
         `Android allows 16 simultaneous contacts, got ${gesture.peak}`,
       );
-    const actualDurationMs = await this.touches.send(device, gesture, options);
+    const actualDurationMs = await this.sendTouch(device, gesture, options);
     return { via: "adb" as const, actualDurationMs };
   }
 
@@ -221,8 +236,37 @@ export class AdbInput implements InputBackend<AndroidDevice> {
       if (screen.focusOwner)
         checkFocus(await this.query(device, "dumpsys window", options.signal), screen.focusOwner);
     };
-    await this.touches.send(device, pointPlan(gesture, 0), options, recheckFocus);
+    await this.sendTouch(device, pointPlan(gesture, 0), options, recheckFocus);
     return "adb";
+  }
+
+  private touchSession(device: AndroidDevice) {
+    for (const session of this.touches) {
+      if (session.device.id !== device.id) continue;
+      if (session.available && session.device.transportId === device.transportId) return session;
+      session.close();
+    }
+    const session = new TouchSession(this.adbPath, device, this.helper);
+    this.touches.add(session);
+    void session.exited.then(() => this.touches.delete(session));
+    return session;
+  }
+
+  private async sendTouch(
+    device: AndroidDevice,
+    plan: TouchPlan,
+    options: GestureSubmission,
+    focus?: () => Promise<void>,
+  ) {
+    options.signal.throwIfAborted();
+    if (this.stopped) throw touchDisconnected();
+    const request = this.touchSession(device).execute(plan, options, focus);
+    this.requests.add(request);
+    try {
+      return await request;
+    } finally {
+      this.requests.delete(request);
+    }
   }
 
   private async sendKey(

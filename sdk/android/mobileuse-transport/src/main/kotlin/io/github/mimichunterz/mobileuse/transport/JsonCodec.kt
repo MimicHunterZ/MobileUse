@@ -61,6 +61,9 @@ internal data class JsonObject(val entries: Map<String, JsonValue>) : JsonValue 
     }
 }
 
+internal inline fun jsonObject(write: (MutableMap<String, JsonValue>) -> Unit): JsonObject =
+    JsonObject(LinkedHashMap<String, JsonValue>().also(write))
+
 internal class ProtocolDecodeException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
 internal object JsonCodec {

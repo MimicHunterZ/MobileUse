@@ -162,8 +162,7 @@ class PerformanceTrace(
     private val counters = mutableMapOf<String, Int>()
     private var finished = false
 
-    private var mainInitialNs: Long = 0L
-    private var mainInitialRecorded: Boolean = false
+    private var mainInitialNs: Long? = null
     private var deferredRounds: Int = 0
     private var deferredTasks: Int = 0
     private var deferredFetchNs: Long = 0L
@@ -180,44 +179,39 @@ class PerformanceTrace(
 
     internal fun elapsedBetween(start: Long, end: Long): Long = elapsed(start, end)
 
+    // Charge the previous owner and its current metric for exactly the same interval.
+    private fun transition(owner: String?, metric: String?) {
+        val now = clock()
+        val duration = elapsed(activeSinceNs, now)
+        if (duration > 0L) {
+            activeOwner?.let { ownerNs[it] = (ownerNs[it] ?: 0L) + duration }
+            activeMetric?.let { addMetric(it, duration) }
+        }
+        activeOwner = owner
+        activeMetric = metric
+        activeSinceNs = now
+    }
+
     @PublishedApi
     internal fun enterOwner(owner: String): OwnerFrame? {
         if (activeOwner == owner && activeMetric == null) return null
-        val now = clock()
-        flushActive(now)
         val frame = OwnerFrame(activeOwner, activeMetric)
-        activeOwner = owner
-        activeMetric = null
-        activeSinceNs = now
+        transition(owner, null)
         return frame
     }
 
     @PublishedApi
-    internal fun exitOwner(frame: OwnerFrame) {
-        val end = clock()
-        flushActive(end)
-        activeOwner = frame.previousOwner
-        activeMetric = frame.previousMetric
-        activeSinceNs = end
-    }
+    internal fun exitOwner(frame: OwnerFrame) = transition(frame.previousOwner, frame.previousMetric)
 
     @PublishedApi
     internal fun enterOwnerMetric(name: String): String? {
-        val now = clock()
-        flushActive(now)
         val previous = activeMetric
-        activeMetric = name
-        activeSinceNs = now
+        transition(activeOwner, name)
         return previous
     }
 
     @PublishedApi
-    internal fun exitOwnerMetric(previousMetric: String?) {
-        val end = clock()
-        flushActive(end)
-        activeMetric = previousMetric
-        activeSinceNs = end
-    }
+    internal fun exitOwnerMetric(previousMetric: String?) = transition(activeOwner, previousMetric)
 
     @PublishedApi
     internal fun recordPhase(name: String, durationNs: Long) {
@@ -248,9 +242,7 @@ class PerformanceTrace(
     }
 
     fun recordMainInitial() {
-        if (mainInitialRecorded) return
-        mainInitialRecorded = true
-        mainInitialNs = elapsed(startedAtNs, clock())
+        if (mainInitialNs == null) mainInitialNs = elapsed(startedAtNs, clock())
     }
 
     internal fun recordDeferredRound(taskCount: Int) {
@@ -278,19 +270,17 @@ class PerformanceTrace(
         if (emitted) return
         emitted = true
         val totalNs = elapsed(startedAtNs, endedAtNs)
-        if (!mainInitialRecorded) {
-            mainInitialRecorded = true
-            mainInitialNs = totalNs
-        }
-        val mainTotalNs = mainInitialNs + deferredMergeNs
+        val initial = mainInitialNs ?: totalNs
+        mainInitialNs = initial
+        val mainTotalNs = initial + deferredMergeNs
 
         val captureLine = buildString {
             append("capture id=").append(requestId)
             append(" total=").append(totalNs)
             append(" mainWait=").append(mainWaitNs)
             append(" mainTotal=").append(mainTotalNs)
-            append(" mainInitial=").append(mainInitialNs)
-            append(" mainLongest=").append(maxOf(mainInitialNs, longestMergeNs))
+            append(" mainInitial=").append(initial)
+            append(" mainLongest=").append(maxOf(initial, longestMergeNs))
             append(" deferredRounds=").append(deferredRounds)
             append(" deferredTasks=").append(deferredTasks)
             append(" deferredFetch=").append(deferredFetchNs)
@@ -304,21 +294,11 @@ class PerformanceTrace(
             append(" mainTotal=").append(mainTotalNs)
             append(' ').append(PerfKeys.PHASE_WINDOW_ROOTS).append('=').append(phaseNs[PerfKeys.PHASE_WINDOW_ROOTS] ?: 0L)
             append(' ').append(PerfKeys.OWNER_VIEW).append('=').append(ownerNs[PerfKeys.OWNER_VIEW] ?: 0L)
-            for (key in ownerNs.keys.sorted()) {
-                if (key == PerfKeys.OWNER_VIEW) continue
-                append(' ').append(key).append('=').append(ownerNs[key] ?: 0L)
-            }
-            for (key in phaseNs.keys.sorted()) {
-                if (key == PerfKeys.PHASE_WINDOW_ROOTS || key == PerfKeys.PHASE_PAGES) continue
-                append(' ').append(key).append('=').append(phaseNs[key] ?: 0L)
-            }
+            appendSorted(ownerNs, PerfKeys.OWNER_VIEW)
+            appendSorted(phaseNs, PerfKeys.PHASE_WINDOW_ROOTS, PerfKeys.PHASE_PAGES)
             append(' ').append(PerfKeys.PHASE_PAGES).append('=').append(phaseNs[PerfKeys.PHASE_PAGES] ?: 0L)
-            for (key in metricNs.keys.sorted()) {
-                append(' ').append(key).append('=').append(metricNs.getValue(key))
-            }
-            for (key in counters.keys.sorted()) {
-                append(' ').append(key).append('=').append(counters.getValue(key))
-            }
+            appendSorted(metricNs)
+            appendSorted(counters)
             append(" maxLocalId=").append(maxLocalId)
         }
 
@@ -326,16 +306,10 @@ class PerformanceTrace(
         sink(breakdownLine)
     }
 
-    private fun flushActive(now: Long) {
-        val delta = elapsed(activeSinceNs, now)
-        if (delta <= 0L) return
-        activeOwner?.let { creditOwner(it, delta) }
-        activeMetric?.let { addMetric(it, delta) }
-    }
-
-    private fun creditOwner(owner: String, durationNs: Long) {
-        if (durationNs <= 0L) return
-        ownerNs[owner] = (ownerNs[owner] ?: 0L) + durationNs
+    private fun StringBuilder.appendSorted(fields: Map<String, Number>, vararg reserved: String) {
+        for (key in fields.keys.sorted()) {
+            if (key !in reserved) append(' ').append(key).append('=').append(fields.getValue(key))
+        }
     }
 
     private fun elapsed(start: Long, end: Long): Long = if (end > start) end - start else 0L

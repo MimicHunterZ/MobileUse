@@ -5,10 +5,12 @@ import io.github.mimichunterz.mobileuse.protocol.ExtValue
 import io.github.mimichunterz.mobileuse.protocol.HostExtensions
 import io.github.mimichunterz.mobileuse.protocol.HostExtensions.Builder
 import io.github.mimichunterz.mobileuse.protocol.RawNode
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.completeWith
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -27,7 +29,8 @@ class SnapshotContext(
         trace: PerformanceTrace? = null,
         isCallerActive: () -> Boolean,
     ) : this(registry, includeHidden, trace, NodeAdapterRunner(), isCallerActive)
-    private val pending = mutableListOf<suspend () -> () -> Unit>()
+
+    private var pending = mutableListOf<suspend () -> () -> Unit>()
 
     val hasPending: Boolean get() = pending.isNotEmpty()
 
@@ -44,8 +47,8 @@ class SnapshotContext(
         if (!isActive()) throw MobileUseException(ErrorCode.TIMEOUT, message)
     }
 
-    private suspend fun ensureCaptureActive() {
-        currentCoroutineContext().ensureActive()
+    private fun CoroutineContext.ensureCaptureActive() {
+        ensureActive()
         checkActive("Capture cancelled")
     }
 
@@ -66,22 +69,13 @@ class SnapshotContext(
         merge: (T) -> Unit,
     ) {
         val reply = CompletableDeferred<R>()
-        send { result ->
-            result.fold(
-                onSuccess = { reply.complete(it) },
-                onFailure = { reply.completeExceptionally(it) },
-            )
-        }
+        send { reply.completeWith(it) }
         defer(
             fetch = {
                 val raw = reply.await()
                 withContext(Dispatchers.Default) {
-                    val context = currentCoroutineContext()
-                    ensureCaptureActive()
-                    decode(raw) {
-                        context.ensureActive()
-                        checkActive("Capture cancelled")
-                    }
+                    coroutineContext.ensureCaptureActive()
+                    decode(raw) { coroutineContext.ensureCaptureActive() }
                 }
             },
             merge = merge,
@@ -103,9 +97,9 @@ class SnapshotContext(
         var maxIssuedId: Int? = null
         try {
             while (pending.isNotEmpty()) {
-                ensureCaptureActive()
-                val batch = pending.toList()
-                pending.clear()
+                currentCoroutineContext().ensureCaptureActive()
+                val batch = pending
+                pending = mutableListOf()
                 trace?.recordDeferredRound(batch.size)
                 val merges = fetchBatch(batch)
                 maxIssuedId = mergeBatch(merges, runOnMain, onLastMerge)
@@ -122,7 +116,7 @@ class SnapshotContext(
             coroutineScope {
                 batch.map { task ->
                     async {
-                        ensureCaptureActive()
+                        coroutineContext.ensureCaptureActive()
                         task()
                     }
                 }.awaitAll()
@@ -197,55 +191,40 @@ class NodeMetadataBuilder {
     var hint: String? = null
     var value: String? = null
     var testId: String? = null
-    private var extBuilder: HostExtensions.Builder? = null
+    private var extBuilder: Builder? = null
 
-    private fun ext(): HostExtensions.Builder =
-        extBuilder ?: HostExtensions.Builder().also { extBuilder = it }
-
-    fun putExt(key: String, value: ExtValue): NodeMetadataBuilder {
-        ext().put(key, value)
+    private inline fun updateExtensions(write: Builder.() -> Unit): NodeMetadataBuilder {
+        val builder = extBuilder ?: Builder().also { extBuilder = it }
+        builder.write()
         return this
     }
 
-    fun putExt(key: String, value: String): NodeMetadataBuilder {
-        ext().put(key, value)
-        return this
-    }
+    fun putExt(key: String, value: ExtValue): NodeMetadataBuilder =
+        updateExtensions { put(key, value) }
 
-    fun putExt(key: String, value: Boolean): NodeMetadataBuilder {
-        ext().put(key, value)
-        return this
-    }
+    fun putExt(key: String, value: String): NodeMetadataBuilder =
+        updateExtensions { put(key, value) }
 
-    fun putExt(key: String, value: Int): NodeMetadataBuilder {
-        ext().put(key, value)
-        return this
-    }
+    fun putExt(key: String, value: Boolean): NodeMetadataBuilder =
+        updateExtensions { put(key, value) }
 
-    fun putExt(key: String, value: Long): NodeMetadataBuilder {
-        ext().put(key, value)
-        return this
-    }
+    fun putExt(key: String, value: Int): NodeMetadataBuilder =
+        updateExtensions { put(key, value) }
 
-    fun putExt(key: String, value: Double): NodeMetadataBuilder {
-        ext().put(key, value)
-        return this
-    }
+    fun putExt(key: String, value: Long): NodeMetadataBuilder =
+        updateExtensions { put(key, value) }
 
-    fun putExtNull(key: String): NodeMetadataBuilder {
-        ext().putNull(key)
-        return this
-    }
+    fun putExt(key: String, value: Double): NodeMetadataBuilder =
+        updateExtensions { put(key, value) }
 
-    fun putExtArray(key: String, items: List<ExtValue>): NodeMetadataBuilder {
-        ext().putArray(key, items)
-        return this
-    }
+    fun putExtNull(key: String): NodeMetadataBuilder =
+        updateExtensions { putNull(key) }
 
-    fun putExtObject(key: String, block: Builder.() -> Unit): NodeMetadataBuilder {
-        ext().putObject(key, block)
-        return this
-    }
+    fun putExtArray(key: String, items: List<ExtValue>): NodeMetadataBuilder =
+        updateExtensions { putArray(key, items) }
+
+    fun putExtObject(key: String, block: Builder.() -> Unit): NodeMetadataBuilder =
+        updateExtensions { putObject(key, block) }
 
     fun buildExtensions(): HostExtensions? = extBuilder?.buildOrNull()
 }

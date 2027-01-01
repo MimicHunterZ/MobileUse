@@ -203,4 +203,46 @@ describe("outbound RPC requests", () => {
     await expect(response).rejects.toBeInstanceOf(RpcCancelledError);
     expect(client.closedSignal.reason).toMatchObject({ code: "DISCONNECTED", cause: failure });
   });
+
+  it.each(["response", "closed", "failed write", "cancelled", "timeout"])(
+    "disposes outbound listeners and timers synchronously on %s",
+    async (outcome) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const { client, stream } = pair();
+        const baseline = vi.getTimerCount();
+        const controller = new AbortController();
+        const { signal } = controller;
+        const options = { timeoutMs: 10, signal };
+        if (outcome === "failed write") {
+          vi.spyOn(stream, "write").mockImplementationOnce(() => {
+            throw new Error("failed write");
+          });
+          expect(() => client.startRequest("run", {}, options)).toThrow("failed write");
+        } else {
+          const { requestId, response } = client.startRequest("run", {}, options);
+          expect(getEventListeners(signal, "abort")).toHaveLength(1);
+          expect(vi.getTimerCount()).toBe(baseline + 1);
+          if (outcome === "response") {
+            stream.emit("data", encodeFrame(JSON.stringify({ id: requestId, result: null })));
+          } else if (outcome === "closed") client.close();
+          else if (outcome === "cancelled") controller.abort();
+          else vi.advanceTimersByTime(10);
+          expect(getEventListeners(signal, "abort")).toHaveLength(0);
+          expect(vi.getTimerCount()).toBe(baseline);
+          if (outcome === "response") await expect(response).resolves.toBeNull();
+          else if (outcome === "cancelled")
+            await expect(response).rejects.toBeInstanceOf(RpcCancelledError);
+          else
+            await expect(response).rejects.toMatchObject({
+              code: outcome === "timeout" ? "TIMEOUT" : "DISCONNECTED",
+            });
+        }
+        expect(getEventListeners(signal, "abort")).toHaveLength(0);
+        expect(vi.getTimerCount()).toBe(baseline);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 });

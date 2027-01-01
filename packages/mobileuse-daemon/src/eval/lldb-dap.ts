@@ -141,13 +141,12 @@ type DapReply = PromiseWithResolvers<Record<string, unknown>>;
 export class LldbDapClient {
   private readonly child: ChildProcessByStdio<Writable, Readable, Readable>;
   private readonly pending = new Map<number, DapReply & { command: string }>();
-  private readonly eventWaiters = new Map<string, Set<DapReply>>();
-  private readonly seenEvents = new Map<string, Record<string, unknown>>();
+  // Buffer the last unclaimed event, or deliver the next event to all current waiters.
+  private readonly events = new Map<string, Record<string, unknown> | Set<DapReply>>();
   private readonly closedPromise: Promise<void>;
   private buffer: Buffer = Buffer.alloc(0);
   private stderrChunks: string[] = [];
   private nextSeq = 1;
-  private closed = false;
   private exited = false;
   private closeError?: Error;
   private terminatedError?: Error;
@@ -155,15 +154,11 @@ export class LldbDapClient {
   constructor(binaryPath: string) {
     this.child = spawn(binaryPath, [], { stdio: ["pipe", "pipe", "pipe"] });
     // Prevent asynchronous EPIPE errors from becoming uncaught exceptions if lldb-dap exits early.
-    this.child.stdin.on("error", (err) => {
-      const disconnect = new RpcProtocolError(
-        "DISCONNECTED",
-        `lldb-dap stdin error: ${err.message}`,
-      );
-      this.closeError ??= disconnect;
-      this.closed = true;
-      this.failAll(disconnect);
-    });
+    this.child.stdin.on("error", (err) =>
+      this.endTransport(
+        new RpcProtocolError("DISCONNECTED", `lldb-dap stdin error: ${err.message}`),
+      ),
+    );
     this.child.stdout.on("data", (chunk: Buffer) => this.onStdout(chunk));
     this.child.stderr.on("data", (chunk: Buffer) => {
       if (!this.exited) {
@@ -174,16 +169,13 @@ export class LldbDapClient {
       const finish = (err?: Error) => {
         if (this.exited) return;
         this.exited = true;
-        this.closed = true;
-        this.buffer = Buffer.alloc(0);
         const stderr = this.stderrChunks.join("").trim();
         this.stderrChunks = [];
-        const reason =
+        this.endTransport(
           err ??
-          this.closeError ??
-          new RpcProtocolError("DISCONNECTED", stderr || "lldb-dap terminated unexpectedly");
-        this.closeError = reason;
-        this.failAll(reason);
+            this.closeError ??
+            new RpcProtocolError("DISCONNECTED", stderr || "lldb-dap terminated unexpectedly"),
+        );
         resolve();
       };
       this.child.once("error", (err) =>
@@ -193,26 +185,27 @@ export class LldbDapClient {
     });
   }
 
-  private abortProtocol(error: Error): void {
-    this.closed = true;
+  private endTransport(error: Error): void {
     this.closeError ??= error;
     this.buffer = Buffer.alloc(0);
+    this.failAll(this.closeError);
+  }
+
+  private abortProtocol(message: string): void {
+    this.endTransport(new RpcProtocolError("PROTOCOL_MISMATCH", message));
     this.child.stdin.destroy();
-    this.failAll(error);
   }
 
   private onStdout(chunk: Buffer): void {
-    if (this.closed) return;
+    if (this.closeError) return;
     this.buffer = this.buffer.length === 0 ? chunk : Buffer.concat([this.buffer, chunk]);
-    while (!this.closed) {
+    while (!this.closeError) {
       const headerEnd = this.buffer.indexOf("\r\n\r\n");
       if (headerEnd < 0) return;
       const header = this.buffer.subarray(0, headerEnd).toString("ascii");
       const match = /Content-Length:\s*(\d+)/i.exec(header);
       if (!match?.[1]) {
-        this.abortProtocol(
-          new RpcProtocolError("PROTOCOL_MISMATCH", "Malformed DAP header from lldb-dap"),
-        );
+        this.abortProtocol("Malformed DAP header from lldb-dap");
         return;
       }
       const length = Number(match[1]);
@@ -227,15 +220,11 @@ export class LldbDapClient {
       try {
         msg = JSON.parse(raw);
       } catch {
-        this.abortProtocol(
-          new RpcProtocolError("PROTOCOL_MISMATCH", "Malformed DAP JSON from lldb-dap"),
-        );
+        this.abortProtocol("Malformed DAP JSON from lldb-dap");
         return;
       }
       if (!isDapMessage(msg)) {
-        this.abortProtocol(
-          new RpcProtocolError("PROTOCOL_MISMATCH", "Invalid DAP message from lldb-dap"),
-        );
+        this.abortProtocol("Invalid DAP message from lldb-dap");
         return;
       }
       this.handleMessage(msg);
@@ -245,10 +234,11 @@ export class LldbDapClient {
   private failAll(error: Error): void {
     for (const req of this.pending.values()) req.reject(error);
     this.pending.clear();
-    for (const waiters of this.eventWaiters.values()) {
+    for (const [event, waiters] of this.events) {
+      if (!(waiters instanceof Set)) continue;
+      this.events.delete(event);
       for (const waiter of waiters) waiter.reject(error);
     }
-    this.eventWaiters.clear();
   }
 
   private handleMessage(msg: DapMessage): void {
@@ -256,9 +246,7 @@ export class LldbDapClient {
       const entry = this.pending.get(msg.request_seq);
       if (!entry) return; // A cancelled request can still receive a response.
       if (entry.command !== msg.command) {
-        this.abortProtocol(
-          new RpcProtocolError("PROTOCOL_MISMATCH", "Mismatched DAP response command"),
-        );
+        this.abortProtocol("Mismatched DAP response command");
         return;
       }
       this.pending.delete(msg.request_seq);
@@ -266,14 +254,9 @@ export class LldbDapClient {
         entry.resolve(msg.body ?? {});
       } else {
         const { error } = msg.body ?? {};
-        const format =
-          error &&
-          typeof error === "object" &&
-          "format" in error &&
-          typeof error.format === "string"
-            ? error.format
-            : undefined;
-        const detail = msg.message || format || `${entry.command} failed`;
+        const { format } = isDapObject(error) ? error : {};
+        const detail =
+          msg.message || (typeof format === "string" && format) || `${entry.command} failed`;
         entry.reject(new DapFailureError(entry.command, detail));
       }
       return;
@@ -281,12 +264,12 @@ export class LldbDapClient {
 
     if (msg.type === "event") {
       const body = msg.body ?? {};
-      const waiters = this.eventWaiters.get(msg.event);
-      if (waiters) {
-        this.eventWaiters.delete(msg.event);
+      const waiters = this.events.get(msg.event);
+      if (waiters instanceof Set) {
+        this.events.delete(msg.event);
         for (const waiter of waiters) waiter.resolve(body);
       } else {
-        this.seenEvents.set(msg.event, body);
+        this.events.set(msg.event, body);
       }
       if (msg.event === "terminated" || msg.event === "exited") {
         const disconnect = new RpcProtocolError(
@@ -301,26 +284,22 @@ export class LldbDapClient {
 
   waitForEvent(event: string, signal: AbortSignal): Promise<Record<string, unknown>> {
     signal.throwIfAborted();
-    const existing = this.seenEvents.get(event);
-    if (existing) {
-      this.seenEvents.delete(event);
+    const existing = this.events.get(event);
+    if (existing && !(existing instanceof Set)) {
+      this.events.delete(event);
       return Promise.resolve(existing);
     }
-    if (this.closed) {
-      return Promise.reject(
-        this.closeError ?? new RpcProtocolError("DISCONNECTED", "lldb-dap is closed"),
-      );
-    }
+    if (this.closeError) return Promise.reject(this.closeError);
     if (this.terminatedError && event !== "terminated" && event !== "exited") {
       return Promise.reject(this.terminatedError);
     }
-    const waiters = this.eventWaiters.get(event) ?? new Set<DapReply>();
+    const waiters = existing ?? new Set<DapReply>();
     const waiter: DapReply = pendingReply(signal, () => {
       waiters.delete(waiter);
-      if (!waiters.size) this.eventWaiters.delete(event);
+      if (!waiters.size) this.events.delete(event);
     });
     waiters.add(waiter);
-    this.eventWaiters.set(event, waiters);
+    this.events.set(event, waiters);
     return waiter.promise;
   }
 
@@ -331,7 +310,7 @@ export class LldbDapClient {
     onWrite?: () => void,
   ): Promise<Record<string, unknown>> {
     signal.throwIfAborted();
-    if (this.closed || !this.child.stdin.writable) {
+    if (this.closeError || !this.child.stdin.writable) {
       return Promise.reject(
         this.closeError ?? new RpcProtocolError("DISCONNECTED", "lldb-dap stdin is closed"),
       );
@@ -372,7 +351,7 @@ export class LldbDapClient {
   }
 
   async detachAndClose(shouldDisconnect: boolean): Promise<void> {
-    if (!this.closed && shouldDisconnect && this.child.stdin.writable) {
+    if (!this.closeError && shouldDisconnect && this.child.stdin.writable) {
       const grace = AbortSignal.timeout(DETACH_GRACE_MS);
       await this.request(
         "disconnect",

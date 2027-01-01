@@ -74,6 +74,30 @@ class EvalModuleTest {
     }
 
     @Test
+    fun prefersTheRootSnippetAndKeepsSimilarlyNamedApplicationCode() {
+        val root = RuntimeException("error")
+        root.stackTrace = arrayOf(
+            StackTraceElement("io.github.mimichunterz.mobileuse.eval.EvalHelpersKt\$call\$1", "invoke", "EvalHelpers.kt", 1),
+            StackTraceElement("com.app.EvalModule", "invoke", "App.kt", 2),
+            StackTraceElement("io.github.mimichunterz.mobileuse.eval.EvalScopeExtra", "call", "Extra.kt", 3),
+            StackTraceElement("io.github.mimichunterz.mobileuse.eval.SnippetKt\$create\$1", "invoke", "Snippet.kt", 4),
+        )
+        val wrapped = InvocationTargetException(root)
+        wrapped.stackTrace = arrayOf(
+            StackTraceElement("io.github.mimichunterz.mobileuse.eval.SnippetKt", "create", "Snippet.kt", 5),
+        )
+        assertEquals(
+            listOf(
+                "java.lang.RuntimeException: error",
+                "  at com.app.EvalModule.invoke(App.kt:2)",
+                "  at io.github.mimichunterz.mobileuse.eval.EvalScopeExtra.call(Extra.kt:3)",
+                "  at Snippet.kt:4",
+            ),
+            formatEvalFailure(wrapped).lines(),
+        )
+    }
+
+    @Test
     fun omitsMessageSeparatorWhenRootMessageIsNullOrBlank() {
         val root = NullPointerException()
         root.stackTrace = arrayOf(

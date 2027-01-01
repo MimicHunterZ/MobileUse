@@ -7,14 +7,7 @@ import { RpcProtocolError } from "@mimichunterz/mobileuse-rpc";
 import type { IosDevice } from "../discovery/device.ts";
 import type { ConnectedApp } from "../session/registry.ts";
 
-import {
-  type GestureSubmission,
-  type InputBackend,
-  type InputExchange,
-  receiveInputLine,
-  type SendKey,
-  type StartExchange,
-} from "./input-backend.ts";
+import type { GestureSubmission, InputBackend, SendKey } from "./input-backend.ts";
 import type { InputScreen } from "./input-display.ts";
 import type { InputSubmission } from "./input-execution.ts";
 import type { PointGesture } from "./input-gesture.ts";
@@ -45,30 +38,42 @@ async function simulatorLauncher(signal: AbortSignal) {
   return (udid: string) => spawn(helper, [stdout.trim(), udid]);
 }
 
+export function receiveInputLine(
+  progress: TrackProgress,
+  line: string,
+  stdin: NodeJS.WritableStream,
+): boolean {
+  if (line !== "ready") return progress.receive(line) === "terminal";
+  progress.allowSecondTap();
+  stdin.write("continue\n");
+  return false;
+}
+
 // Input execution serializes requests for a UDID, including preparation and submission.
 class SimulatorClient {
   private readonly child: ChildProcessWithoutNullStreams;
   private pending:
     | {
         preparing: boolean;
-        exchange?: InputExchange;
+        progress?: TrackProgress;
         resolve: (line: string) => void;
         reject: (error: unknown) => void;
       }
     | undefined;
-  private closed = false;
+  activeDeviceId: string | undefined;
   readonly exited: Promise<void>;
   readonly close: () => void;
 
-  constructor(child: ChildProcessWithoutNullStreams, remove: () => void) {
+  constructor(child: ChildProcessWithoutNullStreams, deviceId: string) {
+    this.activeDeviceId = deviceId;
     this.child = child;
     this.exited = new Promise((resolve) => child.once("close", () => resolve()));
     child.stderr.resume();
     const lines = createInterface({ input: child.stdout });
     lines.on("line", (line) => {
       try {
-        const exchange = this.pending?.exchange;
-        if (exchange && !receiveInputLine(exchange, line, child.stdin)) return;
+        const progress = this.pending?.progress;
+        if (progress && !receiveInputLine(progress, line, child.stdin)) return;
       } catch (error) {
         this.pending?.reject(error);
         this.close();
@@ -79,9 +84,8 @@ class SimulatorClient {
       this.pending = undefined;
     });
     this.close = () => {
-      if (this.closed) return;
-      this.closed = true;
-      remove();
+      if (this.activeDeviceId === undefined) return;
+      this.activeDeviceId = undefined;
       this.pending?.reject(new RpcProtocolError("DISCONNECTED", "Simulator HID disconnected"));
       child.stdin.end();
       if (this.pending?.preparing) child.kill("SIGKILL");
@@ -95,10 +99,11 @@ class SimulatorClient {
   async request(
     command: string,
     signal: AbortSignal,
-    submission?: Pick<InputSubmission, "onSubmit"> & { start?: StartExchange },
+    submission?: Pick<InputSubmission, "onSubmit"> & { progress?: TrackProgress },
   ): Promise<string> {
     signal.throwIfAborted();
-    if (this.closed) throw new RpcProtocolError("DISCONNECTED", "Simulator HID disconnected");
+    if (this.activeDeviceId === undefined)
+      throw new RpcProtocolError("DISCONNECTED", "Simulator HID disconnected");
     const abort = () => {
       if (submission) {
         // EOF interrupts the hold. Leave stdout open for the release receipt.
@@ -119,7 +124,7 @@ class SimulatorClient {
         this.child.stdin.write(`${command}\n`);
         if (submission) {
           const active = submission.onSubmit();
-          if (submission.start) this.pending.exchange = submission.start(active);
+          if (submission.progress) this.pending.progress = submission.progress.start(active);
         }
       });
       if (line === "disconnected") {
@@ -142,27 +147,34 @@ class SimulatorClient {
 export class SimulatorInput implements InputBackend<IosDevice> {
   readonly platform = "ios";
   private stopped = false;
-  private readonly running = new Set<Promise<void>>();
-  private readonly clients = new Map<string, SimulatorClient>();
+  // Retired helpers can still be releasing input. Track them until they exit.
+  private readonly clients = new Set<SimulatorClient>();
   private readonly getLauncher: typeof simulatorLauncher;
 
   constructor(getLauncher: typeof simulatorLauncher = simulatorLauncher) {
     this.getLauncher = getLauncher;
   }
 
+  private clientFor(id: string) {
+    for (const client of this.clients) {
+      if (client.activeDeviceId === id) return client;
+    }
+    return undefined;
+  }
+
   retainDevices(devices: IosDevice[]) {
     const live = new Set(
       devices.filter((device) => device.state === "online").map((device) => device.id),
     );
-    for (const [id, client] of this.clients) {
-      if (!live.has(id)) client.close();
+    for (const client of this.clients) {
+      if (client.activeDeviceId !== undefined && !live.has(client.activeDeviceId)) client.close();
     }
   }
 
   async close() {
     this.stopped = true;
     this.retainDevices([]);
-    await Promise.all(this.running);
+    await Promise.all(Array.from(this.clients, (client) => client.exited));
   }
 
   quantize(point: Point) {
@@ -170,17 +182,16 @@ export class SimulatorInput implements InputBackend<IosDevice> {
   }
 
   private async prepare(device: IosDevice, command: string, signal: AbortSignal) {
-    let client = this.clients.get(device.id);
+    let client = this.clientFor(device.id);
     try {
       if (!client) {
         const launch = await this.getLauncher(signal);
         signal.throwIfAborted();
         if (this.stopped) throw new RpcProtocolError("DISCONNECTED", "Simulator input stopped");
-        client = new SimulatorClient(launch(device.id), () => this.clients.delete(device.id));
-        const { exited } = client;
-        this.running.add(exited);
-        void exited.then(() => this.running.delete(exited));
-        this.clients.set(device.id, client);
+        const created = new SimulatorClient(launch(device.id), device.id);
+        this.clients.add(created);
+        void created.exited.then(() => this.clients.delete(created));
+        client = created;
       }
       const line = await client.request(command, signal);
       return { client, line };
@@ -254,7 +265,7 @@ export class SimulatorInput implements InputBackend<IosDevice> {
 
   private async releaseContact(device: IosDevice, contact: string, signal: AbortSignal) {
     await this.screen(device, undefined, signal, false);
-    const replacement = this.clients.get(device.id);
+    const replacement = this.clientFor(device.id);
     return (await replacement?.request(`release ${contact}`, signal)) === "released";
   }
 
@@ -282,7 +293,7 @@ export class SimulatorInput implements InputBackend<IosDevice> {
     { width, height, rotation }: InputScreen,
     { signal, deadlineMs, onSubmit, revalidate }: GestureSubmission,
   ) {
-    const client = this.clients.get(device.id);
+    const client = this.clientFor(device.id);
     if (!client) throw new RpcProtocolError("DISCONNECTED", "Simulator HID disconnected");
     const progress = new TrackProgress(plan);
     let via: "indigo" | "dtuhid" | undefined;
@@ -295,24 +306,12 @@ export class SimulatorInput implements InputBackend<IosDevice> {
         throw new RpcProtocolError("UNSUPPORTED", "Indigo cannot cancel touches");
       await revalidate();
       signal.throwIfAborted();
-      if (this.clients.get(device.id) !== client)
+      if (this.clientFor(device.id) !== client)
         throw new RpcProtocolError("DISCONNECTED", "Simulator changed during input preparation");
       const line = await client.request(
         `gesture ${width} ${height} ${rotation} ${deadlineMs}`,
         signal,
-        {
-          onSubmit,
-          start(input) {
-            progress.start(input);
-            return {
-              receive(line) {
-                if (line !== "ready") return progress.receive(line);
-                progress.allowSecondTap();
-                return "continue";
-              },
-            };
-          },
-        },
+        { onSubmit, progress },
       );
       if (line === "changed")
         throw notSent(signal, "INVALID_ARGS", "Simulator screen changed before gesture");

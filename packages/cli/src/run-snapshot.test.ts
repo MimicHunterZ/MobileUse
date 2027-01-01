@@ -401,13 +401,18 @@ it("serializes full snapshot nested trees alongside flat node references in the 
     const node = s.find({ className: "LinearLayout" })[0]
     const matches = s.find({ className: "TextView" })
     const live = await mobileuse.find({ text: "Hello" })
-    return { s, rawTree: s.tree, root, node, matches, live }
+    const frozen = [s.tree, root, node, matches[0]].every(value =>
+      Object.isFrozen(value) && (!value.children || Object.isFrozen(value.children)))
+    const sameNode = root.children[0] === node && matches[0].parent === node
+    return { s, rawTree: s.tree, root, node, matches, live, frozen, sameNode }
   `;
 
   const result = await runCli(["run", script], { paths, env: {} });
   expect(result.exitCode, result.stdout).toBe(0);
   const data = JSON.parse(result.stdout).data;
 
+  expect(data.frozen).toBe(true);
+  expect(data.sameNode).toBe(true);
   // s and s.tree preserve original nested structure without injected ref/parent
   expect(data.s.tree).toEqual(roots);
   expect(data.rawTree).toEqual(roots);
@@ -802,6 +807,7 @@ it("waitFor stops on timeout (inheriting run --timeout or explicit) and does not
   let captures = 0;
   const { paths } = await listen((_, req) => {
     if (req.method === DaemonMethod.CLI_HELLO) return hello;
+    if (req.method === DaemonMethod.LOCK_LIST) return { locks: [] };
     if (req.method === DaemonMethod.TREE_GET) {
       captures++;
       return makeTreeResult([makeNode(1, { simpleName: "View" })], captures);
@@ -859,27 +865,55 @@ it("waitFor stops on timeout (inheriting run --timeout or explicit) and does not
     [
       "run",
       `
+        // Finish the handshake before testing a deadline inside the callback.
+        await mobileuse.locks()
         const codes = []
+        const settled = []
         for (const shouldThrow of [false, true]) {
+          let timedOut = false
           try {
             await mobileuse.waitFor(async () => {
               await new Promise(r => setTimeout(r, 140))
+              settled.push({ shouldThrow, timedOut })
               if (shouldThrow) throw new Error("late rejection")
               return true
             }, { timeout: "50ms", interval: "20ms" })
           } catch (error) {
+            timedOut = error.code === "TIMEOUT"
             codes.push(error.code)
           }
         }
         await new Promise(r => setTimeout(r, 200))
-        return { codes }
+        return { codes, settled }
       `,
     ],
     { paths, env: {} },
   );
   expect(lateRes.exitCode, lateRes.stdout).toBe(0);
-  expect(JSON.parse(lateRes.stdout).data).toEqual({ codes: ["TIMEOUT", "TIMEOUT"] });
+  expect(JSON.parse(lateRes.stdout).data).toEqual({
+    codes: ["TIMEOUT", "TIMEOUT"],
+    settled: [
+      { shouldThrow: false, timedOut: true },
+      { shouldThrow: true, timedOut: true },
+    ],
+  });
   expect(captures).toBe(2);
+});
+
+it("waitFor includes an unfinished handshake in its deadline without sending a late tree request", async () => {
+  const gate = Promise.withResolvers<typeof hello>();
+  const { paths, requests } = await listen(() => gate.promise);
+  const result = await runCli(["run", 'await mobileuse.waitFor(() => true, { timeout: "50ms" })'], {
+    paths,
+    env: {},
+  }).finally(() => gate.resolve(hello));
+  expect(result.exitCode, result.stdout).toBe(7);
+  expect(JSON.parse(result.stdout).error).toMatchObject({
+    code: "TIMEOUT",
+    message: "waitFor timed out after 50ms",
+    data: { commands: [{ command: "tree", status: "failed", code: "TIMEOUT" }] },
+  });
+  expect(requests.map((request) => request.method)).toEqual([DaemonMethod.CLI_HELLO]);
 });
 
 it("waitFor cancels in-flight captures and stops immediately when AbortSignal aborts", async () => {
@@ -948,6 +982,32 @@ it("waitFor cancels in-flight captures and stops immediately when AbortSignal ab
   expect(JSON.parse(midFlight.stdout).data).toBe("user stop");
   expect(captures).toBe(1);
   expect(cancelledInDaemon).toBe(true);
+});
+
+it("keeps the exact abort reason between polls and during an async callback", async () => {
+  const { paths, requests } = await listen((_, req) =>
+    req.method === DaemonMethod.CLI_HELLO ? hello : makeTreeResult([makeNode(1)]),
+  );
+  const script = `
+    const outcomes = []
+    for (const asyncCallback of [false, true]) {
+      const controller = new AbortController()
+      const reason = { asyncCallback }
+      try {
+        await mobileuse.waitFor(() => {
+          setTimeout(() => controller.abort(reason), 10)
+          return asyncCallback ? new Promise(() => {}) : false
+        }, { signal: controller.signal, interval: "5s", timeout: "2s" })
+      } catch (error) {
+        outcomes.push(error === reason)
+      }
+    }
+    return outcomes
+  `;
+  const result = await runCli(["run", script], { paths, env: {} });
+  expect(result.exitCode, result.stdout).toBe(0);
+  expect(JSON.parse(result.stdout).data).toEqual([true, true]);
+  expect(requests.filter((r) => r.method === DaemonMethod.TREE_GET)).toHaveLength(2);
 });
 
 it("integrates with real daemon: local queries publish no files or refs, tap+waitFor updates baseline", async () => {

@@ -134,21 +134,21 @@ internal class JsonParser(private val src: String) {
 private inline fun <reified T : JsonValue> JsonValue.expect(label: String, kind: String): T =
     this as? T ?: throw ProtocolDecodeException("Expected $kind for $label, got ${this::class.simpleName}")
 
-private fun JsonValue.asObject(label: String): JsonObject = expect(label, "object")
+internal fun JsonValue.asObject(label: String): JsonObject = expect(label, "object")
 
-private fun JsonValue.asArray(label: String): JsonArray = expect(label, "array")
+internal fun JsonValue.asArray(label: String): JsonArray = expect(label, "array")
 
-private fun JsonValue.asString(label: String): String = expect<JsonString>(label, "string").value
+internal fun JsonValue.asString(label: String): String = expect<JsonString>(label, "string").value
 
-private inline fun <T : Enum<T>> JsonValue.asEnum(label: String, entries: Array<T>, wireValue: (T) -> String): T {
+internal inline fun <T : Enum<T>> JsonValue.asEnum(label: String, entries: Array<T>, wireValue: (T) -> String): T {
     val raw = asString(label)
     return entries.firstOrNull { wireValue(it) == raw }
         ?: throw ProtocolDecodeException("Unknown $label: $raw")
 }
 
-private fun JsonValue.asBoolean(label: String): Boolean = expect<JsonBool>(label, "boolean").value
+internal fun JsonValue.asBoolean(label: String): Boolean = expect<JsonBool>(label, "boolean").value
 
-private fun JsonValue.asDouble(label: String): Double = expect<JsonNumber>(label, "number").toDouble()
+internal fun JsonValue.asDouble(label: String): Double = expect<JsonNumber>(label, "number").toDouble()
 
 private inline fun <T> JsonNumber.exact(label: String, bits: Int, convert: JsonNumber.() -> T): T =
     try {
@@ -157,13 +157,13 @@ private inline fun <T> JsonNumber.exact(label: String, bits: Int, convert: JsonN
         throw ProtocolDecodeException("Expected $bits-bit integer for $label, got $raw", e)
     }
 
-private fun JsonValue.asInt(label: String): Int =
+internal fun JsonValue.asInt(label: String): Int =
     expect<JsonNumber>(label, "integer").exact(label, 32) { toInt() }
 
-private fun JsonValue.asLong(label: String): Long =
+internal fun JsonValue.asLong(label: String): Long =
     expect<JsonNumber>(label, "int64").exact(label, 64) { toLong() }
 
-private fun strictObject(value: JsonValue, label: String, keys: Set<String>): JsonObject {
+internal fun strictObject(value: JsonValue, label: String, keys: Set<String>): JsonObject {
     val obj = value.asObject(label)
     if (!keys.containsAll(obj.entries.keys)) {
         throw ProtocolDecodeException("Unexpected field in $label")
@@ -171,7 +171,7 @@ private fun strictObject(value: JsonValue, label: String, keys: Set<String>): Js
     return obj
 }
 
-private fun requireLiteral(obj: JsonObject, owner: String, key: String, expected: String) {
+internal fun requireLiteral(obj: JsonObject, owner: String, key: String, expected: String) {
     val actual = obj.require(key, owner).asString("$owner.$key")
     if (actual != expected) {
         throw ProtocolDecodeException("Expected $owner.$key == '$expected', got '$actual'")

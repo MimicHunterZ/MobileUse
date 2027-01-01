@@ -1,38 +1,28 @@
-import type { RawNode } from "@mimichunterz/mobileuse-protocol";
+import {
+  ActionParamsSchema,
+  type NodeActionKind,
+  type RawNode,
+} from "@mimichunterz/mobileuse-protocol";
+
+// SDKs may serialize the same fields in a different order. Keep text, YAML and diffs stable.
+const parameterOrder = new Map(
+  Object.entries(ActionParamsSchema.properties).map(([action, schema]) => [
+    action,
+    Object.keys(schema.properties),
+  ]),
+);
 
 export function actionTokens(node: RawNode): string[] {
-  const params = node.actionParams;
-  if (!params) return node.actions;
+  if (!node.actionParams) return node.actions;
+  const params: Partial<Record<NodeActionKind, Record<string, string | number>>> =
+    node.actionParams;
   const tokens: string[] = [];
   for (const action of node.actions) {
     tokens.push(action);
-    switch (action) {
-      case "swipe":
-        if (params.swipe?.direction !== undefined) {
-          tokens.push(`direction=${params.swipe.direction}`);
-        }
-        break;
-      case "drag":
-        if (params.drag?.axis !== undefined) tokens.push(`axis=${params.drag.axis}`);
-        if (params.drag?.minimumDistance !== undefined) {
-          tokens.push(`minimumDistance=${params.drag.minimumDistance}`);
-        }
-        break;
-      case "longClick":
-        if (params.longClick?.minimumDurationMs !== undefined) {
-          tokens.push(`minimumDurationMs=${params.longClick.minimumDurationMs}`);
-        }
-        break;
-      case "longPressDrag":
-        if (params.longPressDrag?.minimumDurationMs !== undefined) {
-          tokens.push(`minimumDurationMs=${params.longPressDrag.minimumDurationMs}`);
-        }
-        if (params.longPressDrag?.minimumDistance !== undefined) {
-          tokens.push(`minimumDistance=${params.longPressDrag.minimumDistance}`);
-        }
-        break;
-      default:
-        break;
+    const values = params[action];
+    if (!values) continue;
+    for (const key of parameterOrder.get(action) ?? []) {
+      if (values[key] !== undefined) tokens.push(`${key}=${values[key]}`);
     }
   }
   return tokens;

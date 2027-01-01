@@ -1,8 +1,6 @@
 import type { LogRecord } from "@mimichunterz/mobileuse-protocol";
 import { appOption, deviceOption, lockOption, timeoutOption } from "./options.ts";
-import { type CommandSpec, choice } from "./types.ts";
-
-export type LogsProtocol = Pick<typeof import("@mimichunterz/mobileuse-protocol"), "LogLevels">;
+import { type CommandProtocol, type CommandSpec, choice } from "./types.ts";
 
 const id = {
   syntax: "<id>",
@@ -13,7 +11,7 @@ const id = {
   },
 } as const;
 
-export function logsCommand(protocol: LogsProtocol) {
+export function logsCommand(protocol: CommandProtocol) {
   return {
     summary: "查询或实时监听 Android 和 iOS 模拟器日志。",
     options: [

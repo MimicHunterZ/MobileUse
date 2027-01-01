@@ -660,6 +660,107 @@ describe("snapshot grouping and compact text", () => {
     expect(raw).toEqual(original);
   });
 
+  it.each(["folded", "offscreen"] as const)(
+    "keeps sibling order and counts across a deep chain of %s forks",
+    (kind) => {
+      const depth = 12_000;
+      const leaf = (id: number) => makeNode({ id, simpleName: "Text", text: "item" });
+      let branch = leaf(2);
+      for (let i = 0; i < depth; i++) {
+        branch = makeNode({
+          id: 3 + 2 * i,
+          simpleName: "Layout",
+          ...(kind === "offscreen" && { visibility: { kind } }),
+          children: [branch, leaf(4 + 2 * i)],
+        });
+      }
+      const json = serializeTreeJson("snap", sample(branch));
+      expect(json.tree[0]?.children?.map((node) => node.id)).toEqual(
+        Array.from({ length: depth + 1 }, (_, i) => 2 + 2 * i),
+      );
+      expect(json.counters).toEqual({ "@1": { [kind]: depth } });
+    },
+  );
+
+  it("matches outer rows on the original descendants even if only one row restores inner groups", () => {
+    const row = (id: number, x: number, gap: number) =>
+      makeNode({
+        id,
+        simpleName: "Row",
+        bounds: { x, y: 0, width: 200, height: 100 },
+        children: [card(id + 1, x), card(id + 6, x + gap)],
+      });
+    const raw = sample(row(10, 0, 100), row(30, 200, 50));
+    const json = serializeTreeJson("snap", raw);
+    expect(
+      json.tree[0]?.children?.map((n) => [n.id, n.children?.map((child) => child.id)]),
+    ).toEqual([
+      [10, [11, 16]],
+      [30, [33, 34, 38, 39]],
+    ]);
+    expect(json.counters).toEqual({
+      "@11": { folded: 1, hidden: 1 },
+      "@16": { folded: 1, hidden: 1 },
+      "@30": { folded: 4, hidden: 2 },
+    });
+  });
+
+  it("lifts candidates past offscreen wrappers without grouping independent window roots", () => {
+    const outside = (id: number, item: RawNode) =>
+      makeNode({
+        id,
+        simpleName: "Outside",
+        bounds: item.bounds,
+        visibility: { kind: "offscreen", direction: "below" },
+        children: [item],
+      });
+    const children = [outside(2, card(10, 0)), outside(3, card(20, 100))];
+    const grouped = serializeTreeJson("snap", sample(...children));
+    expect(grouped.tree[0]?.children?.map((item) => item.id)).toEqual([10, 20]);
+    expect(grouped.counters?.["@1"]).toEqual({ offscreen: 2 });
+    const detached = serializeTreeJson("snap", { screen: baseScreen, roots: children });
+    expect(detached.tree.map((item) => item.id)).toEqual([12, 13, 22, 23]);
+    expect(detached.counters).toBeUndefined();
+  });
+
+  it("stops equal-bounds group promotion at an offscreen or differently sized wrapper", () => {
+    const wrapped = (item: RawNode, barrier: RawNode) =>
+      makeNode({
+        id: item.id - 2,
+        simpleName: "Outer",
+        bounds: item.bounds,
+        children: [{ ...barrier, children: [item] }],
+      });
+    const first = card(10, 0);
+    const second = card(20, 100);
+    const raw = sample(
+      wrapped(
+        first,
+        makeNode({
+          id: 9,
+          simpleName: "Outside",
+          bounds: first.bounds,
+          visibility: { kind: "offscreen" },
+        }),
+      ),
+      wrapped(
+        second,
+        makeNode({
+          id: 19,
+          simpleName: "Narrow",
+          bounds: { ...second.bounds, width: 99 },
+        }),
+      ),
+    );
+    const grouped = serializeTreeJson("snap", raw);
+    expect(grouped.tree[0]?.children?.map((item) => item.id)).toEqual([10, 20]);
+    expect(grouped.counters).toEqual({
+      "@1": { offscreen: 1, folded: 3 },
+      "@10": { folded: 1, hidden: 1 },
+      "@20": { folded: 1, hidden: 1 },
+    });
+  });
+
   it("requires both spatial separation and ordered structure on the same pair", () => {
     const other = card(30, 150);
     other.children?.[0]?.children?.reverse();
@@ -959,6 +1060,31 @@ describe("snapshot grouping and compact text", () => {
       }
     },
   );
+
+  it("promotes nested pages in order without attaching them to a neighboring page", () => {
+    const modal = (id: number): PageNode => ({
+      id,
+      className: "Modal",
+      simpleName: "Modal",
+      isPresented: true,
+    });
+    const hidden = (id: number, rootId: number, ...children: PageNode[]): PageNode => ({
+      id,
+      rootId,
+      className: "Hidden",
+      simpleName: "Hidden",
+      children,
+    });
+    const raw = sample(
+      makeNode({ id: 2, simpleName: "First", visibility: { kind: "hidden" } }),
+      makeNode({ id: 3, simpleName: "Second", visibility: { kind: "hidden" } }),
+    );
+    const nested = hidden(12, 2, modal(13), hidden(14, 3, modal(15), modal(16)), modal(17));
+    raw.pages = [modal(11), nested, modal(18)];
+    const original = structuredClone(raw.pages);
+    expect(serializeTreeJson("snap", raw).pages).toEqual([11, 13, 15, 16, 17, 18].map(modal));
+    expect(raw.pages).toEqual(original);
+  });
 
   it("keeps navigation actions, split branches, modal boundaries and disjoint page roots", () => {
     const leaf: PageNode = { id: 12, rootId: 3, className: "Leaf", simpleName: "Leaf" };

@@ -12,7 +12,7 @@ internal enum EditorKind: Equatable, Sendable {
 }
 
 @MainActor
-internal protocol TextInputEditor: AnyObject {
+internal protocol TextInputEditor {
     var canBecomeFirstResponder: Bool { get }
     var isInActiveWindow: Bool { get }
     var editorKind: EditorKind { get }
@@ -37,46 +37,14 @@ internal protocol TextInputEditor: AnyObject {
 @MainActor
 internal enum InputEditorEngine {
     static func type(_ text: String, on candidate: (any TextInputEditor)?) throws -> InputEditResult {
-        try Task.checkCancellation()
         let editor = try validate(candidate)
         guard editor.hasSelectedTextRange else {
             throw InputEditError(.unsupported, "Focused text input has no selection", delivery: .not_sent)
         }
-        switch editor.editorKind {
-        case .textField, .textView:
-            guard editor.selectedUtf16Range() != nil else {
-                throw InputEditError(.unsupported, "Focused text input has no valid selection range", delivery: .not_sent)
-            }
-        case .custom:
-            break
-        }
-        try Task.checkCancellation()
-        // Write boundary: side effects may already have been delivered if anything fails below.
-        if editor.hasMarkedText {
-            editor.unmarkText()
-            guard editor.hasSelectedTextRange else {
-                throw InputEditError(.unsupported, "Focused text input lost selection", delivery: .unknown)
-            }
-        }
-        switch editor.editorKind {
-        case .textField, .textView:
-            guard let range = editor.selectedUtf16Range() else {
-                throw InputEditError(.unsupported, "Focused text input lost selection", delivery: .unknown)
-            }
-            guard editor.shouldAllowChange(in: range, replacement: text) else {
-                return InputEditResult()
-            }
-        case .custom:
-            break
-        }
-        guard editor.insertText(text) else {
-            throw InputEditError(.unsupported, "Focused text input lost selection", delivery: .unknown)
-        }
-        return InputEditResult()
+        return try replace(.selection, with: text, on: editor)
     }
 
     static func fill(_ text: String, on candidate: (any TextInputEditor)?) throws -> InputEditResult {
-        try Task.checkCancellation()
         let editor = try validate(candidate)
         guard let isEmpty = editor.documentEmptyState() else {
             throw InputEditError(.unsupported, "Focused text input has no document range", delivery: .not_sent)
@@ -84,42 +52,46 @@ internal enum InputEditorEngine {
         if !editor.hasMarkedText && isEmpty && text.isEmpty {
             return InputEditResult()
         }
-        switch editor.editorKind {
-        case .textField, .textView:
-            guard editor.documentUtf16Length() != nil else {
-                throw InputEditError(.unsupported, "Focused text input has no valid document range", delivery: .not_sent)
+        return try replace(.document, with: text, on: editor)
+    }
+
+    private enum Scope { case selection, document }
+
+    private static func replace(
+        _ scope: Scope, with text: String, on editor: any TextInputEditor
+    ) throws -> InputEditResult {
+        func delegateRange() -> NSRange? {
+            switch scope {
+            case .selection: editor.selectedUtf16Range()
+            case .document: editor.documentUtf16Length().map { NSRange(location: 0, length: $0) }
             }
-        case .custom:
-            break
+        }
+
+        if editor.editorKind != .custom, delegateRange() == nil {
+            let name = scope == .selection ? "selection" : "document"
+            throw InputEditError(.unsupported, "Focused text input has no valid \(name) range", delivery: .not_sent)
         }
         try Task.checkCancellation()
-        // Write boundary: side effects may already have been delivered if anything fails below.
+        // Unmarking may change the range and notify the app before the replacement itself.
+        func lostRange() -> InputEditError {
+            let name = scope == .selection ? "selection" : "document range"
+            return InputEditError(.unsupported, "Focused text input lost \(name)", delivery: .unknown)
+        }
         if editor.hasMarkedText {
             editor.unmarkText()
-            guard editor.documentEmptyState() != nil else {
-                throw InputEditError(.unsupported, "Focused text input lost document range", delivery: .unknown)
-            }
+            let available = scope == .selection ? editor.hasSelectedTextRange : editor.documentEmptyState() != nil
+            guard available else { throw lostRange() }
         }
-        switch editor.editorKind {
-        case .textField, .textView:
-            guard let length = editor.documentUtf16Length() else {
-                throw InputEditError(.unsupported, "Focused text input lost document range", delivery: .unknown)
-            }
-            let fullRange = NSRange(location: 0, length: length)
-            guard editor.shouldAllowChange(in: fullRange, replacement: text) else {
-                return InputEditResult()
-            }
-        case .custom:
-            break
+        if editor.editorKind != .custom {
+            guard let range = delegateRange() else { throw lostRange() }
+            guard editor.shouldAllowChange(in: range, replacement: text) else { return InputEditResult() }
         }
-        guard editor.replaceFullDocument(with: text) else {
-            throw InputEditError(.unsupported, "Focused text input lost document range", delivery: .unknown)
-        }
+        let applied = scope == .selection ? editor.insertText(text) : editor.replaceFullDocument(with: text)
+        guard applied else { throw lostRange() }
         return InputEditResult()
     }
 
     static func performEditorAction(on candidate: (any TextInputEditor)?) throws -> InputEditResult {
-        try Task.checkCancellation()
         let editor = try validate(candidate)
         guard editor.hasExplicitReturnKey else {
             throw InputEditError(.unsupported, "Focused text input has no explicit editor action", delivery: .not_sent)
@@ -148,6 +120,7 @@ internal enum InputEditorEngine {
     }
 
     private static func validate(_ candidate: (any TextInputEditor)?) throws -> any TextInputEditor {
+        try Task.checkCancellation()
         guard let editor = candidate else {
             throw InputEditError(.notFound, "No focused text input", delivery: .not_sent)
         }

@@ -1,6 +1,5 @@
 import {
   DEFAULT_INPUT_FORMAT,
-  type EditorInput,
   type InputParams,
   type InputResult,
 } from "@mimichunterz/mobileuse-protocol";
@@ -8,7 +7,6 @@ import { RpcProtocolError, type RpcReplyOptions } from "@mimichunterz/mobileuse-
 import type { AppLink } from "../session/app-link.ts";
 import { type Registry, requireForeground } from "../session/registry.ts";
 import type { SnapshotStores } from "../snapshot/snapshot-stores.ts";
-import { prepareEditor } from "./editor.ts";
 import type { InputExecutionContext } from "./input-execution.ts";
 import { LiveResolver } from "./live-resolver.ts";
 import { observeInput } from "./observe.ts";
@@ -46,8 +44,6 @@ export function bindAppInput(
           );
         requireForeground(app);
       },
-      editor: (input: EditorInput, checkBeforeSend: () => void) =>
-        prepareEditor(app, input, checkBeforeSend),
       observe: (receipt: InputResult, reply: RpcReplyOptions) =>
         observeInput(
           snapshots,

@@ -23,20 +23,12 @@ object MobileUseTransport {
         inputService: InputService? = null,
     ): TransportHandle {
         val router = RpcRouter(uiService, evalService, flutterEvalService, inputService)
-        val modules = router.descriptors()
-        val transport = LocalSocketTransport(
+        return LocalSocketTransport(
             router = router,
             foreground = foregroundTracker.foreground,
             performanceEnabled = PerformanceConfig::isEnabled,
         ) { isForeground ->
-            helloSupplier(modules, isForeground)
-        }
-        transport.start()
-        return object : TransportHandle {
-            override fun stop() {
-                transport.stop()
-                router.close()
-            }
-        }
+            helloSupplier(router.modules, isForeground)
+        }.listener
     }
 }

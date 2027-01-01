@@ -210,6 +210,44 @@ describe("flutter-kernel readKernelHeader and synthesizePackageConfig", () => {
     }
   });
 
+  it("keeps offsets local to each component and takes the first package definition", () => {
+    const dir = makeTempDir("mobileuse-kernel-components-");
+    const blob = join(dir, "kernel_blob.bin");
+    const out = join(dir, "package_config.json");
+    function component(name: string, minor: number) {
+      return buildKernelComponent({
+        formatVersion: 129,
+        languageMajor: 3,
+        languageMinor: minor,
+        sources: ["shared", name].map((pkg) => ({
+          importUri: `package:${pkg}/登录.dart`,
+          fileUri: `file:///${name}/${pkg}/lib/登录.dart`,
+        })),
+      });
+    }
+    const first = component("alpha", 9);
+    const second = component("beta", 13);
+    writeFileSync(blob, Buffer.concat([first, second]));
+    synthesizePackageConfig(blob, out);
+    const before = readFileSync(out, "utf8");
+    expect(JSON.parse(before).packages).toEqual([
+      {
+        name: "shared",
+        rootUri: "file:///alpha/shared",
+        packageUri: "lib/",
+        languageVersion: "3.9",
+      },
+      { name: "alpha", rootUri: "file:///alpha/alpha", packageUri: "lib/", languageVersion: "3.9" },
+      { name: "beta", rootUri: "file:///beta/beta", packageUri: "lib/", languageVersion: "3.13" },
+    ]);
+
+    // A library offset valid in the file must still fit in the second component.
+    second.writeUInt32BE(first.length + 8, second.length - 20);
+    writeFileSync(blob, Buffer.concat([first, second]));
+    expect(() => synthesizePackageConfig(blob, out)).toThrow("Invalid Dart Kernel library offset");
+    expect(readFileSync(out, "utf8")).toBe(before);
+  });
+
   it("maps federated plugins with colliding relative subpaths to distinct rootUris via SourceTable", () => {
     const dir = makeTempDir("mobileuse-kernel-federated-");
 

@@ -7,13 +7,32 @@ import io.github.mimichunterz.mobileuse.protocol.RawNode
 import io.github.mimichunterz.mobileuse.protocol.Rect
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 
 class NodeAdapterRunnerTest {
     private interface Taggable
     private open class BaseWidget(val title: String) : Taggable
     private class SubWidget(title: String) : BaseWidget(title)
     private class InterfaceOnlyWidget : Taggable
+
+    @Test
+    fun extensionUpdatesShareOneBuilderAndKeepPublishedValuesIndependent() {
+        val metadata = NodeMetadataBuilder()
+        val items = mutableListOf<ExtValue>(ExtValue.String("first"))
+        assertNull(metadata.buildExtensions())
+        assertSame(metadata, metadata.putExt("value", ExtValue.Bool(true)).putExtArray("items", items))
+        items.clear()
+        val published = requireNotNull(metadata.buildExtensions())
+        assertSame(metadata, metadata.putExt("value", false).putExtObject("extra") { put("a", 1) })
+        assertEquals(ExtValue.Bool(true), published.entries["value"])
+        assertEquals(ExtValue.Array(listOf(ExtValue.String("first"))), published.entries["items"])
+        assertNull(published.entries["extra"])
+        assertEquals(ExtValue.Bool(false), metadata.buildExtensions()?.entries?.get("value"))
+        assertFailsWith<IllegalArgumentException> { metadata.putExt("bad", Double.NaN) }
+        assertNull(metadata.buildExtensions()?.entries?.get("bad"))
+    }
 
     @Test
     fun resolvesMostSpecificAdapterAcrossClassSuperclassAndInterface() {

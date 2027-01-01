@@ -15,7 +15,7 @@ function deploy(size: number, cancel: boolean) {
     CLASSPATH="$file" app_process / MobileUseGesture${cancel ? " cancel" : "\n    echo stopped"}`;
 }
 
-function disconnected() {
+export function touchDisconnected() {
   return new RpcProtocolError("DISCONNECTED", "Android touch helper disconnected");
 }
 
@@ -23,7 +23,7 @@ function mismatch() {
   return new RpcProtocolError("PROTOCOL_MISMATCH", "Unexpected Android touch response");
 }
 
-class TouchSession {
+export class TouchSession {
   readonly exited: Promise<void>;
   readonly device: AndroidDevice;
   private readonly child: ChildProcessWithoutNullStreams;
@@ -62,14 +62,14 @@ class TouchSession {
     });
     const lines = createInterface({ input: child.stdout });
     lines.on("error", fail);
-    lines.on("close", () => this.fail(disconnected()));
+    lines.on("close", () => this.fail(touchDisconnected()));
     lines.on("line", (line) => {
       if (line === "stopped") {
         // A local adb exit alone cannot establish that the remote injector has stopped.
         this.stopped = true;
         this.fail(
           this.initialized
-            ? disconnected()
+            ? touchDisconnected()
             : new RpcProtocolError("UNSUPPORTED", "Cannot prepare Android touch helper"),
         );
         return;
@@ -105,13 +105,14 @@ class TouchSession {
   }
 
   close() {
+    if (this.retired) return;
     this.retired = true;
     this.child.stdin.end();
   }
 
   private check({ signal, deadlineMs }: GestureSubmission) {
     signal.throwIfAborted();
-    if (!this.available) throw this.failure ?? disconnected();
+    if (!this.available) throw this.failure ?? touchDisconnected();
     if (Date.now() >= deadlineMs)
       throw new RpcProtocolError("TIMEOUT", "Android touch deadline exceeded");
   }
@@ -172,7 +173,7 @@ class TouchSession {
         signal.reason instanceof RpcProtocolError
           ? signal.reason
           : this.retired
-            ? disconnected()
+            ? touchDisconnected()
             : cause;
       // When no contact needs recovery, the failure is final even if app_process exits slowly.
       if (!receipt?.progress.hasContacts) options.reject(error);
@@ -193,69 +194,5 @@ class TouchSession {
       signal.removeEventListener("abort", interrupt);
       this.busy = false;
     }
-  }
-}
-
-export class AdbTouches {
-  private readonly adbPath: string;
-  private readonly helper: URL;
-  private readonly sessions = new Map<string, TouchSession>();
-  private readonly running = new Set<TouchSession>();
-  private readonly requests = new Set<Promise<number>>();
-  private closed = false;
-
-  constructor(adbPath: string, helper: URL) {
-    this.adbPath = adbPath;
-    this.helper = helper;
-  }
-
-  retainDevices(devices: AndroidDevice[]) {
-    for (const session of this.running) {
-      const { id, transportId } = session.device;
-      if (
-        !devices.some((d) => d.id === id && d.state === "online" && d.transportId === transportId)
-      )
-        session.close();
-    }
-  }
-
-  async close() {
-    this.closed = true;
-    this.retainDevices([]);
-    await Promise.allSettled([
-      ...this.requests,
-      ...Array.from(this.running, (session) => session.exited),
-    ]);
-  }
-
-  async send(
-    device: AndroidDevice,
-    plan: TouchPlan,
-    options: GestureSubmission,
-    focus?: () => Promise<void>,
-  ) {
-    options.signal.throwIfAborted();
-    if (this.closed) throw disconnected();
-    const request = this.session(device).execute(plan, options, focus);
-    this.requests.add(request);
-    try {
-      return await request;
-    } finally {
-      this.requests.delete(request);
-    }
-  }
-
-  private session(device: AndroidDevice) {
-    const previous = this.sessions.get(device.id);
-    if (previous?.available && previous.device.transportId === device.transportId) return previous;
-    previous?.close();
-    const session = new TouchSession(this.adbPath, device, this.helper);
-    this.sessions.set(device.id, session);
-    this.running.add(session);
-    void session.exited.then(() => {
-      this.running.delete(session);
-      if (this.sessions.get(device.id) === session) this.sessions.delete(device.id);
-    });
-    return session;
   }
 }

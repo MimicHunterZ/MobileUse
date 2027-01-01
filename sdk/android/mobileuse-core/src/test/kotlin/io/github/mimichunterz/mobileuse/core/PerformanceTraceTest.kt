@@ -41,6 +41,42 @@ class PerformanceTraceTest {
     }
 
     @Test
+    fun preservesFieldOrderAndRestoresTheOuterMetricAfterFailure() {
+        val lines = mutableListOf<String>()
+        val clock = StepClock(500L)
+        val trace = PerformanceTrace("order", 475L, clock::now, lines::add)
+        trace.recordMainInitial()
+        trace.withOwner("view") {
+            trace.measureOwnerMetric("outer") {
+                clock.advance(10L)
+                assertFailsWith<IllegalStateException> {
+                    trace.withOwner("provider.z") {
+                        trace.measureOwnerMetric("inner") {
+                            clock.advance(5L)
+                            error("not available")
+                        }
+                    }
+                }
+                trace.withOwner("view") { clock.advance(3L) }
+                clock.advance(4L)
+            }
+        }
+        trace.withOwner("provider.a") { clock.advance(2L) }
+        trace.measurePhase("other") { clock.advance(6L) }
+        trace.incrementCounter("zCount", 3)
+        trace.incrementCounter("aCount")
+        trace.recordMainInitial()
+        trace.emit(42)
+        trace.emit(23)
+        assertEquals(2, lines.size)
+        assertEquals(
+            "breakdown id=order total=30 mainTotal=0 windowRoots=0 view=17 " +
+                "provider.a=2 provider.z=5 other=6 pages=0 inner=5 outer=14 aCount=1 zCount=3 maxLocalId=42",
+            lines.last(),
+        )
+    }
+
+    @Test
     fun ownerStackExcludesNestedFrameworksAndPreservesInvariants() {
         val lines = CopyOnWriteArrayList<String>()
         val clock = StepClock(1_000L)

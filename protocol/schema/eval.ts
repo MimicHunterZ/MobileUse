@@ -1,5 +1,5 @@
-import { type Static, type TUnsafe, Type } from "@sinclair/typebox";
-import { ErrorCodeSchema, type JsonValue, JsonValueSchema } from "./common.ts";
+import { type Static, Type } from "@sinclair/typebox";
+import { ErrorCodeSchema, JsonValueSchema } from "./common.ts";
 import { strictObject } from "./objects.ts";
 
 const name = Type.String({ minLength: 1 });
@@ -100,7 +100,7 @@ export const EvalValueSummarySchema = strictObject("EvalValueSummary", {
   description: Type.String(),
 });
 export const EvalValueSchema = strictObject("EvalValue", {
-  value: JsonValueSchema as TUnsafe<JsonValue>,
+  value: JsonValueSchema,
   handles: Type.Array(ObjectHandleSchema),
 });
 export type EvalValue = Static<typeof EvalValueSchema>;

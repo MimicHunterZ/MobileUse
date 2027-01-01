@@ -1,12 +1,7 @@
-import type { TreeFormat, TreeGetJsonResult } from "@mimichunterz/mobileuse-protocol";
+import type { TreeGetJsonResult } from "@mimichunterz/mobileuse-protocol";
 import { targetOptions } from "./options.ts";
 import { nodeRef } from "./targets.ts";
-import { type CommandSpec, choice, type Option } from "./types.ts";
-
-export interface TreeProtocol {
-  DEFAULT_TREE_FORMAT: TreeFormat;
-  TreeFormatSchema: { anyOf: readonly { const: TreeFormat }[] };
-}
+import { type CommandProtocol, type CommandSpec, choice, type Option } from "./types.ts";
 
 export const depthOption = {
   name: "depth",
@@ -22,27 +17,23 @@ export const depthOption = {
   },
 } as const satisfies Option;
 
-export function treeFormatOption(protocol: TreeProtocol) {
-  const formats = protocol.TreeFormatSchema.anyOf.map((option) => option.const);
-  return {
-    name: "format",
-    kind: "value",
-    default: protocol.DEFAULT_TREE_FORMAT,
-    description: "选择成功时的输出格式",
-    value: choice(formats, "text 显示紧凑文本，yaml 输出裸 YAML 1.2，json 返回 JSON 信封"),
-  } as const satisfies Option;
-}
-
 export const captureConditions = ["持有设备锁，选定已连接的前台应用。应用需支持界面采集。"];
 
-export function treeCommand(protocol: TreeProtocol) {
+export function treeCommand(protocol: CommandProtocol) {
+  const formats = protocol.TreeFormatSchema.anyOf.map((option) => option.const);
   return {
     summary: "采集当前界面，查看全局层级或展开指定的控件、页面。",
     options: [
       ...targetOptions,
       { name: "full", kind: "flag", description: "保留原始层级，仍遵守 --depth 的展示限制" },
       depthOption,
-      treeFormatOption(protocol),
+      {
+        name: "format",
+        kind: "value",
+        default: protocol.DEFAULT_TREE_FORMAT,
+        description: "选择成功时的输出格式",
+        value: choice(formats, "text 显示紧凑文本，yaml 输出裸 YAML 1.2，json 返回 JSON 信封"),
+      },
     ],
     usages: [{ args: [{ ...nodeRef, optional: true }], options: [] }],
     conditions: captureConditions,

@@ -35,12 +35,18 @@ struct FlutterSources: Sendable {
 }
 
 struct FlutterSnapshot: Sendable {
-    let roots: [RawNode]
+    let children: [Int: [RawNode]]
     let sources: FlutterSources
     let isolateId: String
     let elementIds: [Int]
     let elementKeys: [String]
     let liveKeys: Set<String>
+
+    func mapRoots(_ transform: (RawNode, [RawNode]?) throws -> RawNode) rethrows -> [RawNode] {
+        try children[0, default: []].map { root in
+            try root.mapSubtree(childrenOf: { children[$0.id] }, transform)
+        }
+    }
 }
 
 // Destroying the engine can discard a pending platform message without a reply.
@@ -114,24 +120,19 @@ enum FlutterSnapshotDecoder {
             throw CaptureError(.internal, "Invalid Flutter source table")
         }
         var children: [Int: [RawNode]] = [:]
-        for (offset, row) in rows.enumerated().reversed() {
+        for (offset, row) in rows.enumerated() {
             try Task.checkCancellation()
             let node = row.node
             guard node.id == offset + 1 else {
                 throw CaptureError(.internal, "Unexpected Flutter node id: \(node.id)")
             }
-            let nested = children.removeValue(forKey: node.id)
+            // The codec requires 0 <= parentId < id. Dense IDs guarantee that every parent exists.
             if !includeHidden, case .hidden = node.visibility { continue }
-            let subtree = nested.map { node.replacing(children: Array($0.reversed())) } ?? node
-            children[row.parentId, default: []].append(subtree)
-        }
-        let roots = children.removeValue(forKey: 0) ?? []
-        guard children.isEmpty else {
-            throw CaptureError(.internal, "Missing Flutter snapshot parent")
+            children[row.parentId, default: []].append(node)
         }
         return FlutterSnapshot(
-            roots: Array(roots.reversed()),
-            sources: FlutterSources(table: table, parents: rows.map(\.parentId)),
+            children: children,
+            sources: FlutterSources(table: table, parents: table.byNode.isEmpty ? [] : rows.map(\.parentId)),
             isolateId: elements.isolateId,
             elementIds: elements.byNode,
             elementKeys: keys,

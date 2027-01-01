@@ -88,6 +88,32 @@ describe("RPC inbound lifecycle", () => {
     },
   );
 
+  it("honors the first flush result when a stream acknowledges synchronously and then throws", async () => {
+    const [stream, peer] = duplexPair();
+    const server = new RpcConnection(stream);
+    try {
+      const finished = Promise.withResolvers<boolean>();
+      server.onRequest((_request, _signal, reply) => {
+        reply.onFinish = finished.resolve;
+        return "ok";
+      });
+      const write = vi
+        .spyOn(stream, "write")
+        .mockImplementationOnce((_frame, callback: unknown) => {
+          if (typeof callback !== "function") throw new Error("Expected a write callback");
+          callback();
+          throw new Error("failed after acknowledging the frame");
+        });
+      stream.emit("data", batch({ id: "r", method: "run" }));
+      await expect(finished.promise).resolves.toBe(true);
+      expect(write).toHaveBeenCalledOnce();
+      expect(server.isClosed).toBe(false);
+    } finally {
+      server.close();
+      peer.destroy();
+    }
+  });
+
   it("stops dispatching listeners and coalesced frames on synchronous close", async () => {
     const [stream, peer] = duplexPair();
     const rpc = new RpcConnection(stream);

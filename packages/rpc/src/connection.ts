@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { addAbortListener } from "node:events";
 import type { Duplex } from "node:stream";
 import {
   classifyRpcMessage,
@@ -87,11 +88,8 @@ export type RpcRequestHandler = (
 
 export type RpcEventListener = (event: RpcEvent) => void | Promise<void>;
 
-interface PendingOutbound {
-  resolve: (value: JsonValue) => void;
-  reject: (reason: Error) => void;
-  timer?: ReturnType<typeof setTimeout>;
-  cleanupSignal?: () => void;
+interface PendingOutbound extends PromiseWithResolvers<JsonValue> {
+  resources: DisposableStack;
 }
 
 export class RpcConnection {
@@ -175,37 +173,38 @@ export class RpcConnection {
     if (this.isClosed) throw new RpcProtocolError("DISCONNECTED", "RPC connection is closed");
     if (signal?.aborted) throw new RpcCancelledError(id);
 
-    const { promise: response, resolve, reject } = Promise.withResolvers<JsonValue>();
-    const entry: PendingOutbound = { resolve, reject };
+    const resources = new DisposableStack();
+    const entry = { ...Promise.withResolvers<JsonValue>(), resources };
     if (signal) {
-      const onAbort = () => {
-        // A signal composed with closedSignal fires inside shutdown, which owns the rejection.
-        if (!this.isClosed) this.cancelPending(id, new RpcCancelledError(id));
-      };
-      signal.addEventListener("abort", onAbort, { once: true });
-      entry.cleanupSignal = () => signal.removeEventListener("abort", onAbort);
+      resources.use(
+        addAbortListener(signal, () => {
+          // A signal composed with closedSignal fires inside shutdown, which owns the rejection.
+          if (!this.isClosed) this.cancelPending(id, new RpcCancelledError(id));
+        }),
+      );
     }
-
     if (timeoutMs > 0) {
-      entry.timer = setTimeout(() => {
+      const expire = () => {
         this.cancelPending(
           id,
           new RpcProtocolError("TIMEOUT", `RPC request ${method} timed out after ${timeoutMs}ms`),
         );
-      }, timeoutMs);
+      };
+      resources.adopt(setTimeout(expire, timeoutMs), clearTimeout);
     }
 
     // A Duplex may synchronously deliver a response or close during write.
+    const request = { requestId: id, response: entry.promise };
     this.pendingOutbound.set(id, entry);
     try {
       this.stream.write(frame);
     } catch (err) {
       if (this.takePending(id)) throw err;
       // Another path already settled the response. Keep that first outcome.
-      return { requestId: id, response };
+      return request;
     }
     if (onSent) notify(() => onSent.call(options));
-    return { requestId: id, response };
+    return request;
   }
 
   public sendEvent(method: string, params?: Record<string, JsonValue>): void {
@@ -380,29 +379,30 @@ export class RpcConnection {
     const controller = new AbortController();
     this.activeInbound.set(req.id, controller);
     const reply: RpcReplyOptions = {};
-    let onWriteAbort: (() => void) | undefined;
+    const { signal } = controller;
     let sent = false;
     try {
-      const result = await this.requestHandler(req, controller.signal, reply);
-      if (this.isClosed || controller.signal.aborted) {
+      const result = await this.requestHandler(req, signal, reply);
+      if (this.isClosed || signal.aborted) {
         return;
       }
       const response: RpcSuccessResponse = { id: req.id, result };
       try {
         if (!reply.onFinish) return this.sendRaw(response);
+        using listeners = new DisposableStack();
+        // A synchronous write callback can settle the reply even if write then throws.
         const written = await new Promise<boolean>((resolve) => {
-          onWriteAbort = () => resolve(false);
-          controller.signal.addEventListener("abort", onWriteAbort, { once: true });
+          listeners.use(addAbortListener(signal, () => resolve(false)));
           this.sendRaw(response, (error) => resolve(!error));
         });
-        sent = written && !this.isClosed && !controller.signal.aborted;
+        sent = written && !this.isClosed && !signal.aborted;
       } catch (error) {
         if (!(error instanceof FrameTooLargeError) || !reply.onFrameTooLarge) throw error;
         this.sendRaw({ id: req.id, result: reply.onFrameTooLarge() });
         return;
       }
     } catch (err) {
-      if (this.isClosed || controller.signal.aborted) {
+      if (this.isClosed || signal.aborted) {
         return;
       }
       if (err instanceof RpcProtocolError) {
@@ -411,7 +411,6 @@ export class RpcConnection {
         this.sendErrorResponse(req.id, "INTERNAL", asError(err).message);
       }
     } finally {
-      if (onWriteAbort) controller.signal.removeEventListener("abort", onWriteAbort);
       if (this.activeInbound.get(req.id) === controller) this.activeInbound.delete(req.id);
       notify(() => reply.onFinish?.(sent));
     }
@@ -448,8 +447,7 @@ export class RpcConnection {
     const pending = this.pendingOutbound.get(id);
     if (!pending) return;
     this.pendingOutbound.delete(id);
-    if (pending.timer) clearTimeout(pending.timer);
-    pending.cleanupSignal?.();
+    pending.resources.dispose();
     return pending;
   }
 

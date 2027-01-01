@@ -6,6 +6,41 @@ import MobileUseProtocol
 import Testing
 
 @Test
+func requiredLiteralAfterLeadingOptional() throws {
+    for label in [nil, "a{"] {
+        var writer = JsonStreamWriter(capacity: 1)
+        writer.byte(0x7B)
+        try writer.optional(#""label":"#, label) { field, writer in writer.string(field) }
+        writer.key(#""kind":"示例""#)
+        writer.raw(#","count":"#)
+        writer.int(0)
+        writer.byte(0x7D)
+        let expected = label == nil ? #"{"kind":"示例","count":0}"# : #"{"label":"a{","kind":"示例","count":0}"#
+        #expect(String(decoding: writer.bytes, as: UTF8.self) == expected)
+    }
+}
+
+@Test
+func sparseObjectSeparatorsFollowEmittedValues() throws {
+    for mask in 0...7 {
+        let info = IosNodeInfo(
+            sceneId: mask & 1 == 0 ? nil : "{",
+            stackIndex: mask & 2 == 0 ? nil : 0,
+            placeholder: mask & 4 == 0 ? nil : false
+        )
+        var writer = JsonStreamWriter(capacity: 1)
+        try GeneratedWireCodec.writeIosNodeInfo(info, to: &writer)
+        let json = try GeneratedWireCodec.parseJson(Data(writer.bytes))
+        #expect(json == GeneratedWireCodec.encodeIosNodeInfo(info))
+        #expect(try GeneratedWireCodec.decodeIosNodeInfo(json) == info)
+    }
+    let params = ActionParams(drag: .init(), swipe: .init())
+    var writer = JsonStreamWriter(capacity: 1)
+    try GeneratedWireCodec.writeActionParams(params, to: &writer)
+    #expect(String(decoding: writer.bytes, as: UTF8.self) == #"{"drag":{},"swipe":{}}"#)
+}
+
+@Test
 func deepTreeResponse() throws {
     let depth = 180
     let screen = ScreenInfo(width: 393, height: 852, unit: .pt, scale: 3, rotation: 0)

@@ -197,6 +197,49 @@ class CycleNode(val label: String) {
 
 class CustomWidget(val businessTitle: String) : android.view.View()
 
+enum class PoisonEnum {
+    READY;
+
+    override fun toString(): String = error("do not stringify enums")
+}
+
+class CollectionProbe {
+    val list = arrayListOf<Any?>().also { it.add(it) }
+    val repeated = listOf(list, list)
+    val numbers = IntArray(22) { it }
+    val key = PoisonToString("key")
+    val cycle = arrayOfNulls<Any?>(1).also { it[0] = it }
+    val keys = linkedMapOf<Any?, Any?>(
+        null to null, 17 to 17, false to false, PoisonEnum.READY to PoisonEnum.READY,
+        Subject::class.java to Subject::class.java, key to key,
+    )
+    val partial = object : AbstractCollection<Int>() {
+        override val size = 2
+        override fun iterator() = sequence {
+            yield(1)
+            error("bad entry")
+        }.iterator()
+    }
+    val entries = linkedMapOf<Any, Any?>(key to list).also { it["self"] = it }
+    val many = (0..21).toList()
+    val manyEntries = many.associateWith { it }
+    val broken = object : AbstractCollection<Int>() {
+        override val size: Int get() = error("size")
+        override fun iterator(): Iterator<Int> = error("iterator")
+    }
+}
+
+class MethodProperties {
+    fun getTitle() = "test"
+    fun isReady() = true
+    internal fun getCount() = 1
+    fun setTotal(value: Int) = value
+    fun getWithArgument(value: Int) = value
+    fun setWithoutArgument() = 1
+    fun get() = 0
+    fun island() = true
+}
+
 class Subject : BaseModel() {
     val delegated: String by lazy { "delegated-ok" }
     var isVisible: Boolean = true
@@ -213,6 +256,11 @@ class Subject : BaseModel() {
     internal val internalProp: String = "internal-val"
     internal fun internalPing(code: Int): String = "pong:$code"
 
+    fun primitives(z: Boolean, b: Byte, s: Short, c: Char, f: Float, d: Double) = listOf(z, b, s, c, f, d)
+    fun specific(x: CharSequence?): String = "cs:$x"
+    fun specific(x: String?): String = "string:$x"
+    fun mixed(x: String, y: Any) = "first"
+    fun mixed(x: Any, y: String) = "second"
     fun overload(x: Int): String = "int:$x"
     fun overload(x: Long): String = "long:$x"
     fun ambiguous(x: CharSequence): String = "cs:$x"
@@ -299,6 +347,16 @@ fun main() {
     }
     check(missing.message!!.contains("Available:"), "Missing prop should list candidates: \${missing.message}")
 
+    val suggested = MethodProperties()
+    val missingRead = expectThrows<NoSuchFieldException>("missing read") {
+        scope.prop(suggested, "xxx")
+    }
+    check(missingRead.message!!.endsWith("Available: count, isReady, title"), "getter candidates")
+    val missingWrite = expectThrows<NoSuchFieldException>("missing write") {
+        scope.setProp(suggested, "xxx", 0)
+    }
+    check(missingWrite.message!!.endsWith("Available: total"), "setter candidates")
+
     // 3. setProp: setter priority, boolean isXxx setter, field fallback, mismatched setter must NOT bypass
     scope.setProp(subject, "checkedCount", 7)
     check(subject.checkedCount == 7 && subject.setterCalls == 1, "setter priority failed")
@@ -320,6 +378,17 @@ fun main() {
     check(scope.call(subject, "internalPing", 8) == "pong:8", "internal $ method call failed")
     check(scope.callStatic(Subject::class.java.name, "staticSum", 3, 4L) == 7L, "callStatic by name failed")
 
+    val primitives = arrayOf(true, 1.toByte(), 2.toShort(), 'a', 1.5f, 3.25)
+    check(scope.call(subject, "primitives", *primitives) == primitives.toList(), "primitive boxing failed")
+    check(scope.call(subject, "specific", null) == "string:null", "null should choose the more specific type")
+    check(scope.call(subject, "specific", "text") == "string:text", "exact match failed")
+    val mixed = expectThrows<IllegalArgumentException>("ambiguous arguments") {
+        scope.call(subject, "mixed", "a", "b")
+    }
+    check(mixed.message!!.contains("mixed(String, Object)") && mixed.message!!.contains("mixed(Object, String)"), "mixed overloads missing")
+    expectThrows<NoSuchMethodException>("non-suspend") {
+        runBlockingMinimal { scope.callSuspend(subject, "overload", 3) }
+    }
     val noMatch = expectThrows<NoSuchMethodException>("no matching overload") {
         scope.call(subject, "overload", "bad")
     }
@@ -375,6 +444,30 @@ fun main() {
     val widgetFields = widgetInspected["fields"] as Map<String, Any?>
     check(widgetFields["businessTitle"] == "header", "inspect should keep subclass fields")
     check(!widgetFields.containsKey("mInternalFlags"), "inspect should stop before android.view.View")
+
+    val probe = CollectionProbe()
+    val preview = scope.inspect(probe, 4)["fields"] as Map<*, *>
+    val cycle = listOf("<cycle ArrayList>")
+    check(preview["list"] == cycle, "list cycle")
+    check(preview["cycle"] == listOf("<cycle Object[]>"), "array cycle")
+    check((preview["partial"] as String).endsWith("(size=2)"), "failed iteration discards partial items")
+    val keys = preview["keys"] as Map<*, *>
+    check("null" in keys && keys["null"] == null, "null key")
+    check(keys["17"] == 17 && keys["false"] == false, "keys are strings but values keep their types")
+    check(keys["PoisonEnum.READY"] == "PoisonEnum.READY", "enum names")
+    check(keys[Subject::class.java.name] == Subject::class.java.name, "class names")
+    check(keys["<\${probe.key.javaClass.name}>"] is Map<*, *> && probe.key.calls == 0, "opaque keys")
+    check(preview["repeated"] == listOf(cycle, cycle), "siblings should not be treated as cycles")
+    val entryValues = preview["entries"] as Map<*, *>
+    check(entryValues["self"] == "<cycle LinkedHashMap>", "map cycle")
+    check(entryValues["<\${probe.key.javaClass.name}>"] == cycle && probe.key.calls == 0, "unsafe map key")
+    val truncated = (0..19).toList() + "... (+2 more)"
+    check(preview["numbers"] == truncated && preview["many"] == truncated, "collection and array truncation")
+    check((preview["manyEntries"] as Map<*, *>)["..."] == "+2 more", "map truncation")
+    check((preview["broken"] as String).endsWith("(size=?)"), "broken collection")
+    val shallow = scope.inspect(probe, 1)["fields"] as Map<*, *>
+    check(shallow["numbers"] == "int[](size=22)", "array summary")
+    check(shallow["entries"] == "LinkedHashMap(size=2)", "map summary")
 
     // 6. methods
     val filtered = scope.methods(subject, "overload")

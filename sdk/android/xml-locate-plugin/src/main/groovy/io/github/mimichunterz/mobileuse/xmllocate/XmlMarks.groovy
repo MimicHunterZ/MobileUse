@@ -9,6 +9,7 @@ import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 import javax.xml.parsers.SAXParserFactory
 import org.w3c.dom.Element
+import org.w3c.dom.NodeList
 import org.xml.sax.Attributes
 import org.xml.sax.InputSource
 import org.xml.sax.helpers.DefaultHandler
@@ -17,7 +18,7 @@ import org.xml.sax.helpers.DefaultHandler
 final class XmlMarks {
     static final String ID = 'mobileuse_locate_xml_source'
     private static final String NS = 'http://schemas.android.com/apk/res/android'
-    private static final Pattern TOKEN = Pattern.compile('<!--[\\s\\S]*?-->|<!\\[CDATA\\[[\\s\\S]*?\\]\\]>|<\\?[\\s\\S]*?\\?>|</?[a-zA-Z_][^\\s/>]*(?:[^>\'"<]|\'[^\']*\'|"[^"]*")*>')
+    private static final Pattern TOKEN = Pattern.compile('<!--[\\s\\S]*?-->|<!\\[CDATA\\[[\\s\\S]*?\\]\\]>|<\\?[\\s\\S]*?\\?>|<(/?[a-zA-Z_][^\\s/>]*)(?:[^>\'"<]|\'[^\']*\'|"[^"]*")*>')
     private static final Pattern NEWLINE = Pattern.compile(/\r\n?|\n/)
     private static final Set<String> DIRECTIVES = ['include', 'merge', 'requestFocus', 'tag'] as Set
     private static final Set<String> UNSUPPORTED = ['layout', 'data', 'fragment', 'blink'] as Set
@@ -62,14 +63,13 @@ final class XmlMarks {
     }
 
     private static final class OpeningTags {
-        private final String xml
         private final Matcher tokens
         private final Matcher breaks
         private boolean more
+        String name
         int line = 1
 
         OpeningTags(String xml) {
-            this.xml = xml
             tokens = TOKEN.matcher(xml)
             breaks = NEWLINE.matcher(xml)
             more = breaks.find()
@@ -77,7 +77,8 @@ final class XmlMarks {
 
         boolean next() {
             while (tokens.find()) {
-                if (xml.charAt(tokens.start() + 1) in ['/' as char, '!' as char, '?' as char]) continue
+                name = tokens.group(1)
+                if (name == null || name.startsWith('/')) continue
                 while (more && breaks.start() < tokens.start()) {
                     line++
                     more = breaks.find()
@@ -87,7 +88,6 @@ final class XmlMarks {
             return false
         }
 
-        String token() { tokens.group() }
         int end() { tokens.end() }
     }
 
@@ -95,7 +95,7 @@ final class XmlMarks {
         return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(source)).toString()
     }
 
-    private static Element parse(String raw) {
+    private static NodeList parseElements(String raw) {
         def factory = DocumentBuilderFactory.newInstance()
         factory.namespaceAware = true
         factory.setFeature('http://apache.org/xml/features/disallow-doctype-decl', true)
@@ -106,22 +106,13 @@ final class XmlMarks {
             @Override void error(org.xml.sax.SAXParseException error) { throw error }
             @Override void fatalError(org.xml.sax.SAXParseException error) { throw error }
         })
-        return parser.parse(new InputSource(new StringReader(raw))).documentElement
+        return parser.parse(new InputSource(new StringReader(raw))).getElementsByTagName('*')
     }
 
     static byte[] mark(byte[] source, String origin, String owner, String path, String apkPath) {
         String raw = decode(source)
         if (raw.contains('@{') || raw.contains('@={') || raw.contains(ID)) return null
-        Element root = parse(raw)
-        if (root.lookupNamespaceURI('android') != NS) return null
-
-        def elements = root.getElementsByTagName('*')
-        List<Element> ordered = [root]
-        for (int i = 0; i < elements.length; i++) ordered.add((Element)elements.item(i))
-        if (ordered.any { it.namespaceURI != null || UNSUPPORTED.contains(it.tagName) ||
-            it.lookupNamespaceURI('android') != NS || (0..<it.attributes.length).any { index -> it.attributes.item(index).nodeValue.contains('@{') || it.attributes.item(index).nodeValue.contains('@={') } ||
-            it.getAttributeNS(NS, 'tag') ==~ /layout(?:-[^\/]+)?\/.+_[0-9]+/ }) return null
-
+        def elements = parseElements(raw)
         def tags = new OpeningTags(raw)
         def edited = new StringBuilder(raw.length())
         int copied = 0
@@ -130,25 +121,28 @@ final class XmlMarks {
         String packed = [encoder.encodeToString(owner.getBytes(StandardCharsets.UTF_8)),
                          encoder.encodeToString(path.getBytes(StandardCharsets.UTF_8))].join('|')
         while (tags.next()) {
-            String token = tags.token()
-            if (elementIndex == ordered.size()) return null
-            def el = ordered[elementIndex++]
-            def actualName = token.substring(1).takeWhile { !(it in [' ', '\r', '\n', '\t', '/', '>']) }
-            if (actualName != el.tagName) return null
+            Element el = elements.item(elementIndex++)
+            if (el == null || el.tagName != tags.name) return null
+            if (el.namespaceURI != null || el.lookupNamespaceURI('android') != NS ||
+                UNSUPPORTED.contains(el.tagName) || el.getAttributeNS(NS, 'tag') ==~ /layout(?:-[^\/]+)?\/.+_[0-9]+/) return null
+            for (int i = 0; i < el.attributes.length; i++) {
+                String value = el.attributes.item(i).nodeValue
+                if (value.contains('@{') || value.contains('@={')) return null
+            }
             if (DIRECTIVES.contains(el.tagName)) continue
             String payload = "MOBILEUSE_XML_2|${origin}|${apkPath}|${packed}|${tags.line}"
             def crc = new CRC32()
             crc.update(payload.getBytes(StandardCharsets.UTF_8))
             String tag = "<tag android:id=\"@id/${ID}\" android:value=\"${payload}|${crc.value}\"/>"
             int end = tags.end()
-            boolean empty = token.endsWith('/>')
+            boolean empty = raw.startsWith('/>', end - 2)
             edited.append(raw, copied, empty ? end - 2 : end)
             if (empty) edited.append('>')
             edited.append(tag)
             if (empty) edited.append('</').append(el.tagName).append('>')
             copied = end
         }
-        if (elementIndex != ordered.size() || copied == 0) return null
+        if (elementIndex != elements.length || copied == 0) return null
         return edited.append(raw, copied, raw.length()).toString().getBytes(StandardCharsets.UTF_8)
     }
 }

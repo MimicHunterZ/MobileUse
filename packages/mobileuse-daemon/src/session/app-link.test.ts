@@ -932,3 +932,79 @@ it("propagates SimulatorQueryError from an in-flight dormant verification only t
   await closed;
   expect(registry.listApps()).toEqual([]);
 });
+
+it("never publishes a late verification after a dormant peer disconnects", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { link, running, registry, signal } = fixture();
+  const accepted = Promise.withResolvers<RpcConnection>();
+  await listenRaw((socket) => accepted.resolve(new RpcConnection(socket)));
+  const first = link.scanApps("A", signal);
+  const peer = await accepted.promise;
+  vi.advanceTimersByTime(300);
+  await first;
+
+  const started = Promise.withResolvers<AbortSignal>();
+  const ownership = Promise.withResolvers<ReadonlyMap<number, string>>();
+  onTestFinished(() => ownership.resolve(new Map()));
+  running.mockImplementationOnce((_udid, active) => {
+    started.resolve(active);
+    return ownership.promise;
+  });
+  peer.sendEvent(SdkMethod.SESSION_HELLO, hello("A"));
+  const checking = await started.promise;
+  const waiting = link.scanApps("A", signal);
+  await setImmediate();
+  const ended = once(checking, "abort");
+  peer.close();
+  await ended;
+  ownership.resolve(new Map([[42, "demo"]]));
+  await waiting;
+  expect(registry.listApps()).toEqual([]);
+  expect(running).toHaveBeenCalledTimes(1);
+});
+
+it("stops a silent Android handshake and releases its forward before draining the backend", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const accepted = Promise.withResolvers<Socket>();
+  await listenRaw((socket) => accepted.resolve(socket));
+
+  const backend = androidBackend([
+    {
+      id: "A",
+      platform: "android",
+      state: "online",
+      transportId: "1",
+      model: "Pixel",
+      osVersion: "15",
+    },
+  ]);
+  const cleanup: string[] = [];
+  backend.listAppSockets = async () => [{ deviceId: "A", socketName: "mobileuse_42", pid: 42 }];
+  backend.openForward = async () => ({
+    host: "127.0.0.1",
+    port: IOS_SIMULATOR_PORT_START,
+    async close() {
+      await setImmediate();
+      cleanup.push("release");
+    },
+  });
+  backend.drainForwards = async () => {
+    cleanup.push("drain");
+  };
+  const link = new AppLink(backend, new Registry(), { daemonVersion: "test" });
+  await link.start();
+  const { signal } = new AbortController();
+  const scan = link.scanApps("A", signal);
+  const closed = once(await accepted.promise, "close");
+  await link.stop();
+  await closed;
+  await expect(scan).resolves.toEqual([]);
+  expect(cleanup).toEqual(["release", "drain"]);
+  await expect(link.scanApps("A", signal)).resolves.toEqual([]);
+});

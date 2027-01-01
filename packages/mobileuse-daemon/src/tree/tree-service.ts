@@ -1,9 +1,8 @@
 import type {
   NodeVisibility,
-  PageNode,
   TreeCounters as ProtocolTreeCounters,
   RawNode,
-  ScreenInfo,
+  TreeGetJsonResult,
 } from "@mimichunterz/mobileuse-protocol";
 import { Document, Pair, Scalar, YAMLMap, YAMLSeq } from "yaml";
 import { actionTokens } from "./tree-actions.ts";
@@ -196,14 +195,7 @@ export function serializeTreeJson(
   snapshotId: string,
   raw: PixelTree,
   options: TreeOptions = {},
-): {
-  snapshotId: string;
-  screen: ScreenInfo;
-  pages?: PageNode[];
-  tree: JsonTreeNode[];
-  counters?: Record<string, ProtocolTreeCounters>;
-  truncated?: boolean;
-} {
+): Omit<TreeGetJsonResult, "snapshotPath" | "tree"> & { tree: JsonTreeNode[] } {
   const { roots, pages } =
     options.full && options.depth === undefined
       ? { roots: raw.roots, pages: options.explicitRoot ? undefined : raw.pages }

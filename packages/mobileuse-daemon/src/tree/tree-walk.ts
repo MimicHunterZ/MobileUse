@@ -1,4 +1,4 @@
-export function* walkTree<T extends { children?: T[] }>(roots: readonly T[]) {
+export function* walkTree<T extends { children?: readonly T[] }>(roots: readonly T[]) {
   const stack = [{ nodes: roots, index: 0, parent: undefined as T | undefined }];
   for (let frame = stack.at(-1); frame; frame = stack.at(-1)) {
     const index = frame.index++;
@@ -12,7 +12,7 @@ export function* walkTree<T extends { children?: T[] }>(roots: readonly T[]) {
   }
 }
 
-export function visitTree<T extends { children?: T[] }, State>(
+export function visitTree<T extends { children?: readonly T[] }, State>(
   roots: readonly T[],
   initial: State,
   enter: (node: T, parent: State) => State | undefined,
@@ -38,8 +38,8 @@ export function visitTree<T extends { children?: T[] }, State>(
   }
 }
 
-export function mapTree<T extends { children?: T[] }, U extends { children?: U[] }>(
-  roots: T[],
+export function mapTree<T extends { children?: readonly T[] }, U extends { children?: U[] }>(
+  roots: readonly T[],
   transform: (node: T) => U,
 ): U[] {
   const result: U[] = [];

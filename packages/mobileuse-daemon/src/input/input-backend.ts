@@ -2,7 +2,7 @@ import type { DeviceKey, InputResult, Point } from "@mimichunterz/mobileuse-prot
 import type { DiscoveredDevice } from "../discovery/device.ts";
 import type { ConnectedApp } from "../session/registry.ts";
 import type { InputScreen } from "./input-display.ts";
-import type { ActiveInput, InputSubmission } from "./input-execution.ts";
+import type { InputSubmission } from "./input-execution.ts";
 import type { PointGesture } from "./input-gesture.ts";
 import type { PreparedTracks } from "./tracks.ts";
 
@@ -14,22 +14,6 @@ export interface GestureSubmission extends InputSubmission {
 export type SendKey = (
   options: InputSubmission,
 ) => Promise<Extract<InputResult, { key: DeviceKey }>["via"]>;
-
-export interface InputExchange {
-  receive(line: string): "progress" | "continue" | "terminal";
-}
-
-export type StartExchange = (input: ActiveInput) => InputExchange;
-
-export function receiveInputLine(
-  exchange: InputExchange,
-  line: string,
-  stdin: NodeJS.WritableStream,
-): boolean {
-  const reply = exchange.receive(line);
-  if (reply === "continue") stdin.write("continue\n");
-  return reply === "terminal";
-}
 
 export interface InputBackend<D extends DiscoveredDevice> {
   readonly platform: D["platform"];
