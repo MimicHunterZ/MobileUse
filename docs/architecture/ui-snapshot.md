@@ -84,7 +84,7 @@ SDK 的 [`ui.getTree`](../../protocol/schema/ui.ts) 只接收采集参数，子�
 
 - 窗口根从低到高排列。`bounds` 描述屏幕坐标系中的布局矩形，Android 使用物理像素，iOS 使用 pt。
 - `origin` 标识框架来源，压缩时据此保留跨框架边界。`source` 标识提取方式，例如 `adapter:<Name>`。业务属性单独放在[宿主扩展](../adr/0019-node-metadata.md)中。
-- `role` 可来自框架语义或 Flutter 推断的业务分组。控件能力与启用状态分别记录。
+- `role` 来自框架语义。控件能力与启用状态分别记录。
 - [PageCollector](../../sdk/android/mobileuse-sdk/src/main/kotlin/io/github/mimichunterz/mobileuse/sdk/PageCollector.kt) 在同步遍历后记录已登记 DecorView 的 Activity、可见 AndroidX Fragment 层级及其根 View。异步子树全部回填后，再从同一份注册表解析 `rootId` 并分配页面编号，以包含回挂时才登记的根 View。没有异步子树时在首轮遍历结束时完成解析。`pages` 独立于节点树，与节点共用编号。只有子页面可定位时父页面可缺少 `rootId`。Dialog、Popup 窗口不会自动变成页面，Flutter Route 当前也不写入 `pages`。
 
 ### 字段来源

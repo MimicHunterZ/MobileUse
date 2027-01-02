@@ -5,6 +5,7 @@ import 'dart:convert';
 // Exercise apps that still use the SDK widgets after the UI package split.
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobileuse_flutter/mobileuse_flutter.dart';
@@ -429,13 +430,198 @@ void main() {
       await tester.pump();
       final cached = await _captureElements(tester);
       expect(cached.byId[first]!['bounds']['width'], 0);
+      expect(cached.byId[first]!['visibility'], {'kind': 'hidden'});
       expect(cached.byId, isNot(contains(second)));
       expect(cached.retained, isNot(contains(second)));
       controller.jumpTo(0);
       await tester.pump();
       final again = (await _captureElements(tester)).byId;
       expect(again[first]!['text'], 'item-0');
+      expect(again[first]!['visibility'], isNull);
       expect(again, isNot(contains(second)));
+    },
+  );
+
+  testWidgets(
+    'marks hidden render/visibility/indexed subtrees and paint-clipped descendants without synthetic group roles',
+    (tester) async {
+      final flag = ValueNotifier<bool>(true);
+      addTearDown(flag.dispose);
+      Widget label(String text, String id) => Text(text, key: ValueKey(id));
+      Widget sliverLabel(String text, String id) =>
+          SliverToBoxAdapter(child: label(text, id));
+      Widget overflowPair(String visId, String outId) => OverflowBox(
+        alignment: Alignment.topLeft,
+        minHeight: 120,
+        maxHeight: 120,
+        child: Column(
+          children: [
+            SizedBox(height: 40, child: label(visId, visId)),
+            SizedBox(height: 80, child: label(outId, outId)),
+          ],
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  AnimatedBuilder(
+                    animation: flag,
+                    builder: (_, _) => Column(
+                      children: [label('Visible A', 'vis_a'), label('Visible B', 'vis_b')],
+                    ),
+                  ),
+                  FadeTransition(
+                    opacity: const AlwaysStoppedAnimation(0),
+                    child: label('Faded zero', 'fade_zero'),
+                  ),
+                  FadeTransition(
+                    opacity: const AlwaysStoppedAnimation(0.5),
+                    child: label('Faded half', 'fade_half'),
+                  ),
+                  SizedBox(
+                    width: 200,
+                    height: 64,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        FilledButton(
+                          key: const ValueKey('fade_base'),
+                          onPressed: () {},
+                          child: const Text('Base'),
+                        ),
+                        FadeTransition(
+                          opacity: const AlwaysStoppedAnimation(0),
+                          child: FilledButton(
+                            key: const ValueKey('fade_cover'),
+                            onPressed: () {},
+                            child: const Text('Cover'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  _UnlaidOutChild(child: Column(children: [label('Detached', 'detached_text')])),
+                  Visibility(
+                    visible: false,
+                    maintainSize: true,
+                    maintainAnimation: true,
+                    maintainState: true,
+                    child: label('Maintain hidden', 'vis_maintain_hidden'),
+                  ),
+                  Visibility(
+                    visible: false,
+                    replacement: label('Fallback', 'vis_replacement'),
+                    child: const Text('Replaced'),
+                  ),
+                  IndexedStack(
+                    index: 1,
+                    children: [
+                      label('Tab 0', 'stack_tab_0'),
+                      label('Tab 1', 'stack_tab_1'),
+                      label('Tab 2', 'stack_tab_2'),
+                    ],
+                  ),
+                  DropdownButtonFormField<String>(
+                    initialValue: 'openai',
+                    onChanged: (_) {},
+                    items: [
+                      DropdownMenuItem(value: 'openai', child: label('OpenAI', 'dd_selected')),
+                      DropdownMenuItem(value: 'xai', child: label('xAI', 'dd_hidden_1')),
+                      DropdownMenuItem(value: 'claude', child: label('Claude', 'dd_hidden_2')),
+                    ],
+                  ),
+                  SizedBox(
+                    height: 80,
+                    child: CustomScrollView(
+                      slivers: [
+                        SliverPadding(
+                          key: const ValueKey('active_sliver'),
+                          padding: EdgeInsets.zero,
+                          sliver: sliverLabel('Active sliver', 'sliver_visible'),
+                        ),
+                        SliverOffstage(offstage: true, sliver: sliverLabel('Offstage', 'sliver_offstage')),
+                        SliverOpacity(opacity: 0, sliver: sliverLabel('Opacity', 'sliver_opacity_zero')),
+                        SliverFadeTransition(
+                          opacity: const AlwaysStoppedAnimation(0),
+                          sliver: sliverLabel('Fade', 'sliver_fade_zero'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  SizedBox(
+                    width: 200,
+                    height: 40,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: overflowPair('rrect_vis', 'rrect_out'),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 200,
+                    height: 40,
+                    child: Stack(
+                      clipBehavior: Clip.hardEdge,
+                      children: [
+                        Positioned(top: 0, left: 0, child: label('Stack vis', 'stack_vis')),
+                        Positioned(top: 80, left: 0, child: label('Stack out', 'stack_out')),
+                      ],
+                    ),
+                  ),
+                  _ClippedBox(child: overflowPair('custom_vis', 'custom_out')),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final nodes =
+          (await readSnapshot(tester, usePoints: true, flat: true))['nodes']
+              as List<Map<String, dynamic>>;
+      Map<String, dynamic> node(String id) => _findByTestId(nodes, id, flat: true);
+
+      expect(nodes.where((n) => n['role'] == 'group'), isEmpty);
+      expect(nodes.first['visibility'], isNull);
+
+      for (final id in [
+        'active_sliver',
+        'sliver_visible',
+        'fade_half',
+        'vis_replacement',
+        'stack_tab_1',
+        'dd_selected',
+        'rrect_vis',
+        'stack_vis',
+        'custom_vis',
+      ]) {
+        expect(node(id)['visibility'], isNull, reason: id);
+      }
+      for (final id in [
+        'fade_zero',
+        'fade_cover',
+        'detached_text',
+        'vis_maintain_hidden',
+        'stack_tab_0',
+        'stack_tab_2',
+        'dd_hidden_1',
+        'dd_hidden_2',
+        'sliver_offstage',
+        'sliver_opacity_zero',
+        'sliver_fade_zero',
+      ]) {
+        expect(node(id)['visibility'], {'kind': 'hidden'}, reason: id);
+      }
+      expect(node('fade_base')['visibility']['kind'], 'blocked');
+      expect(node('fade_base')['visibility']['byId'], node('fade_cover')['id']);
+      for (final id in ['rrect_out', 'stack_out', 'custom_out']) {
+        expect(node(id)['visibility'], {'kind': 'offscreen', 'direction': 'below'}, reason: id);
+      }
     },
   );
 
@@ -1452,4 +1638,41 @@ class _EvalStatelessWidget extends StatelessWidget {
   const _EvalStatelessWidget({super.key});
   @override
   Widget build(BuildContext context) => const Text('stateless');
+}
+
+class _UnlaidOutChild extends SingleChildRenderObjectWidget {
+  const _UnlaidOutChild({super.child});
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderUnlaidOutChild();
+}
+
+class _RenderUnlaidOutChild extends RenderBox with RenderObjectWithChildMixin<RenderBox> {
+  @override
+  void performLayout() => size = constraints.constrain(const Size(100, 40));
+  @override
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) {}
+}
+
+class _ClippedBox extends SingleChildRenderObjectWidget {
+  const _ClippedBox({super.child});
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderClippedBox();
+}
+
+class _RenderClippedBox extends RenderBox with RenderObjectWithChildMixin<RenderBox> {
+  @override
+  void performLayout() {
+    size = constraints.constrain(Size(constraints.maxWidth, 40));
+    child?.layout(BoxConstraints.tightFor(width: size.width, height: 40), parentUsesSize: true);
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (child != null) {
+      context.pushClipRect(needsCompositing, offset, Offset.zero & size, (c, o) => c.paintChild(child!, o));
+    }
+  }
+
+  @override
+  Rect? describeApproximatePaintClip(RenderObject child) => Offset.zero & size;
 }

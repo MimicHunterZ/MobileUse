@@ -64,9 +64,7 @@ function shouldKeepNode(node: RawNode, parent: Parent, anchors: ReadonlySet<numb
       (gesture && gesture.tree.kind !== "physicalButtonPress") ||
       node.visibility?.kind === "blocked" ||
       (parent.origin !== undefined && node.origin !== parent.origin) ||
-      role === "group" ||
-      (role !== undefined && structuralRoles.has(role.toLowerCase())) ||
-      /(Dialog|Popup|TabLayout|TabBar|WebView)/.test(node.simpleName),
+      (role !== undefined && structuralRoles.has(role.toLowerCase())),
   );
 }
 
@@ -99,9 +97,11 @@ function displayChildren(branches: Branch[], counters: TreeCounters) {
     }
     if (!branch.grouped) {
       parent.counters.folded++;
+      addCounters(parent.counters, branch.outerCounters);
       addCounters(parent.counters, branch.counters);
       return parent;
     }
+    addCounters(parent.counters, branch.outerCounters);
     const group = display(branch.node, branch.counters);
     parent.children.push(group);
     return group;
@@ -122,11 +122,19 @@ function finishBranch(node: RawNode, level: Parent, parent: Parent) {
     const child = branches[0];
     if (child) parent.branches.push(child);
     // Only a direct child can extend a chain of equal-bounds wrappers.
-    if (child && "leaves" in child && node.children?.includes(child.node)) {
-      const inner = child.node;
-      if (inner.origin === node.origin && sameRect(node.bounds, inner.bounds)) {
-        child.node = node;
-        addCounters(child.counters, counters);
+    if (child && "leaves" in child && node.children?.includes(child.outer)) {
+      const outer = child.outer;
+      if (outer.origin === node.origin && sameRect(node.bounds, outer.bounds)) {
+        child.outer = node;
+        // Keep a Flutter local business wrapper from being replaced by an outer framework wrapper.
+        if (!child.node.flutter?.local || node.flutter?.local) {
+          child.node = node;
+          addCounters(child.counters, child.outerCounters);
+          addCounters(child.counters, counters);
+          child.outerCounters = emptyCounters();
+        } else {
+          addCounters(child.outerCounters, counters);
+        }
         return;
       }
     }
@@ -140,7 +148,9 @@ function finishBranch(node: RawNode, level: Parent, parent: Parent) {
     for (const child of branches) leaves += "leaves" in child ? child.leaves : 1;
     parent.branches.push({
       node,
+      outer: node,
       counters,
+      outerCounters: emptyCounters(),
       children: branches,
       leaves,
       grouped: false,

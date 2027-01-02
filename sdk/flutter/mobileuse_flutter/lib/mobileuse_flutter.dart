@@ -162,6 +162,18 @@ int? _platformViewId(RenderObject? renderObject) => switch (renderObject) {
   _ => null,
 };
 
+bool _isUnrendered(RenderObject? object) =>
+    object == null ||
+    !object.attached ||
+    (object is RenderBox && !object.hasSize) ||
+    (object is RenderSliver && object.geometry == null);
+
+Rect _intersectClip(Rect clip, Matrix4 transform, Rect localClip) {
+  if (localClip.isEmpty) return Rect.zero;
+  final global = MatrixUtils.transformRect(transform, localClip);
+  return global.isFinite ? clip.intersect(global) : clip;
+}
+
 wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
   final binding = WidgetsBinding.instance;
   final view = binding.platformDispatcher.views.single;
@@ -183,8 +195,7 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
   final checks = <(RenderBox, _Node, Rect)>[];
   final surfaces = <Rect>{};
   Map<Offset, HitTestResult>? hits;
-  var contents = 0;
-  bool visit(
+  void visit(
     Element e,
     _Node? parent,
     Rect clip,
@@ -196,8 +207,26 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
     }
     final w = e.widget;
     final r = e is RenderObjectElement ? e.renderObject : null;
-    if (w is Offstage && w.offstage) hidden = true;
-    if (w is Opacity && w.opacity == 0) hidden = true;
+    final keptAlive = switch (r?.parentData) {
+      SliverMultiBoxAdaptorParentData(keptAlive: true) => true,
+      _ => false,
+    };
+    if (r is RenderOffstage && r.offstage ||
+        r is RenderSliverOffstage && r.offstage ||
+        r is RenderOpacity && r.opacity == 0 ||
+        r is RenderSliverOpacity && r.opacity == 0 ||
+        r is RenderAnimatedOpacity && r.opacity.value == 0 ||
+        r is RenderSliverAnimatedOpacity && r.opacity.value == 0 ||
+        (w is Visibility && !w.visible && w.maintainSize) ||
+        (w is SliverVisibility && !w.visible && w.maintainSize) ||
+        (r != null && _isUnrendered(r)) ||
+        keptAlive) {
+      hidden = true;
+    }
+    Matrix4? renderTransform;
+    Matrix4 transformOf(RenderBox target) => identical(target, r)
+        ? (renderTransform ??= target.getTransformTo(null))
+        : target.getTransformTo(null);
     if (r is RenderBox &&
         r.attached &&
         r.hasSize &&
@@ -206,21 +235,18 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
       if (r is RenderClipRect && r.clipper != null) {
         localClip = localClip.intersect(r.clipper!.getClip(r.size));
       }
-      clip = localClip.isEmpty
-          ? Rect.zero
-          : clip.intersect(
-              MatrixUtils.transformRect(r.getTransformTo(null), localClip),
-            );
+      clip = _intersectClip(clip, transformOf(r), localClip);
     }
     final box = e.findRenderObject();
     final laidOut = box is RenderBox && box.attached && box.hasSize;
     final transformed = laidOut && !box.size.isEmpty
-        ? MatrixUtils.transformRect(
-            box.getTransformTo(null),
-            Offset.zero & box.size,
-          )
+        ? MatrixUtils.transformRect(transformOf(box), Offset.zero & box.size)
         : Rect.zero;
     final rect = transformed.isFinite ? transformed : Rect.zero;
+    final nodeHidden =
+        hidden ||
+        _isUnrendered(box) ||
+        (laidOut && !box.size.isEmpty && rect.isEmpty);
     final visible = rect.intersect(clip);
     final name = w.runtimeType.toString();
     final local = widgetSources.add(w, name);
@@ -253,7 +279,7 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
       parentId: flat ? parent?.id : null,
       children: flat ? null : [],
     );
-    if (hidden) {
+    if (nodeHidden) {
       node.visibility = wire.NodeVisibilityHidden();
     } else if (laidOut && !rect.isEmpty && visible.isEmpty) {
       node.visibility = wire.NodeVisibilityOffscreen(
@@ -305,7 +331,7 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
       final label = props.label;
       if (local && label != null) node.label = label;
       final enabled = props.enabled;
-      if (hidden && enabled != null) {
+      if (nodeHidden && enabled != null) {
         target.state.enabled = enabled;
       }
     }
@@ -335,10 +361,24 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
             local && r is RenderBox)) {
       surfaces.add(visible);
     }
-    final beforeChildren = contents;
-    var localChild = false;
+    var childIndex = 0;
     e.visitChildren((child) {
-      localChild |= visit(child, node, clip, hidden, control);
+      final index = childIndex++;
+      final childHidden =
+          hidden || (r is RenderIndexedStack && index != r.index);
+      var childClip = clip;
+      if (!childHidden && r is RenderBox && r.attached && r.hasSize) {
+        final childRender = child.findRenderObject();
+        if (childRender != null &&
+            !_isUnrendered(childRender) &&
+            identical(childRender.parent, r)) {
+          final paintClip = r.describeApproximatePaintClip(childRender);
+          if (paintClip != null) {
+            childClip = _intersectClip(childClip, transformOf(r), paintClip);
+          }
+        }
+      }
+      visit(child, node, childClip, childHidden, control);
     });
     if (separate) {
       // A viewport may expose scrolling on a synthetic node with no Element.
@@ -357,21 +397,11 @@ wire.FlutterSnapshot _capture({required bool usePoints, required bool flat}) {
         node.state.checked != null;
     if (laidOut &&
         (interactive || platformViewId != null) &&
-        !hidden &&
+        !nodeHidden &&
         !visible.isEmpty) {
       checks.add((box, node, visible));
       if (platformViewId != null) hits ??= {};
     }
-    if (interactive || w is Text) contents++;
-    if (local &&
-        localChild &&
-        contents - beforeChildren > 1 &&
-        (w is StatelessWidget || w is StatefulWidget) &&
-        w is! Text &&
-        !interactive) {
-      node.role = 'group';
-    }
-    return local;
   }
 
   final sourceTable = widgetSources.collect(() {

@@ -8,7 +8,7 @@ Flutter 页面从原生窗口开始采集。`FlutterProvider` 找到挂载的引
 
 - **Android** 的 [Git 插件](../../sdk/flutter/mobileuse_flutter/android/build.gradle.kts)仅在 Debug 引入两个同版 Maven AAR。AndroidX Startup 在 `mobileuse-sdk` 中初始化原生服务，`mobileuse-flutter` 通过 ServiceLoader 提供 `NodeProvider` 和 `FlutterEvalService`。桥接以 Flutter 3.35.0 的 embedding 编译，实际引擎由宿主提供。
 - **iOS** 的 [SwiftPM 插件](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter/Package.swift)通过软链接解析仓库根包。[CocoaPods](../../sdk/flutter/mobileuse_flutter/ios/mobileuse_flutter.podspec) 在安装阶段将 SDK 源文件以软链接引入同一 Pod target，使用 `MOBILEUSE_SINGLE_MODULE` 区分导入方式。两种构建共用桥接实现。Flutter 3.47.6 在 iOS 上仍会注册开发依赖，插件仅在 Debug 模拟器启用采集和求值。
-- 切换构建模式时需重新生成注册文件。iOS 离线构建还需注意 [Widget 创建位置配置](../../sdk/flutter/README.md#应用接入)，它会影响业务分组和外层控件的动作归属。
+- 切换构建模式时需重新生成注册文件。iOS 离线构建还需注意 [Widget 创建位置配置](../../sdk/flutter/README.md#应用接入)，它会影响外层控件的动作归属与重复分组代表节点选择。
 
 两个坐标都读取插件所在提交的 [VERSION](../../VERSION)。Gradle 解析 App 的运行时依赖后，插件只检查包含本入口的依赖图。选中的 MobileUse 模块与标签不一致时，构建报告期望版本和冲突坐标。这个检查不改动宿主 KGP 或 stdlib。选型见 [ADR 0027](../adr/0027-flutter-android-aar.md)，接入方式见 [Flutter SDK](../../sdk/flutter/README.md#androidapi-24)。
 
@@ -60,11 +60,11 @@ Flutter 3.47.6 的 Dart 注册器在用户 `main()` 前执行。[Dart 采集器]
 |---|---|
 | 创建来源 | [位置采集器](../../sdk/flutter/mobileuse_flutter/lib/src/widget_sources.dart)结合 Inspector 标记和创建文件判定 `flutter.local`。字段映射见[统一节点模型](ui-snapshot.md#字段来源) |
 | 几何 | `findRenderObject()` 取得已布局的 RenderBox，用 `getTransformTo(null)` 映射布局矩形。Android 不传参数时乘 `devicePixelRatio` 后传递保留小数的局部 px，宿主变换完成后才分别向上取整四边，保留左闭右开区间内的整数像素；iOS 传入 `unit: "pt"` 直接输出局部逻辑点（`pt`）。未布局时标记 `flutter.noBox` |
-| 可见性 | `Offstage` 和透明度为零的 `Opacity` 向后代传播隐藏状态。视口和 `ClipRect` 参与裁剪，完全移出裁剪区时记录方向 |
+| 可见性 | `RenderOffstage`、`RenderSliverOffstage`、透明度为零的 `RenderOpacity` / `RenderSliverOpacity` / `RenderAnimatedOpacity` / `RenderSliverAnimatedOpacity`、`maintainSize` 隐藏态的 `Visibility` / `SliverVisibility`、`RenderIndexedStack` 非当前子项、脱离渲染树或未布局的 `RenderObject` 与缓存池中的 `keptAlive` 子树向后代传播隐藏状态；非空 `RenderBox` 经变换后矩形为空时节点自身也标记 `hidden`。视口、`ClipRect` 以及各裁剪容器的 `describeApproximatePaintClip` 参与裁剪，完全移出裁剪区时记录方向 |
 | 文字与状态 | Flutter 内置和独立 Material 包各自定义 TextField。两者都读取输入提示和显式控制器内容，`obscureText` 为真时省略值。混合勾选状态保留缺省，禁用控件保留状态并清空动作 |
-| 原生挂载点 | `RenderAndroidView.controller.viewId` 与 `RenderUiKitView.viewController.id` 写入 `flutter.platformViewId`。Dart 通过通道内的 `flutter.clipRect` 传递各级视口和 `ClipRect`（含自定义矩形）相交后的裁剪区域（单位同 `bounds`），同时对可见的平台视图节点执行 `hitTestInView` 以识别 Flutter 弹层遮挡 |
+| 原生挂载点 | `RenderAndroidView.controller.viewId` 与 `RenderUiKitView.viewController.id` 写入 `flutter.platformViewId`。Dart 通过通道内的 `flutter.clipRect` 传递各级视口与裁剪容器（含 `ClipRect` 自定义矩形及 `describeApproximatePaintClip`）相交后的裁剪区域（单位同 `bounds`），同时对可见的平台视图节点执行 `hitTestInView` 以识别 Flutter 弹层遮挡 |
 
-**动作归属。** [Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart)按语义节点身份去重，已并入父级的语义由合并边界提供。优先关联最近的本地 Widget。应用创建的控件保留本地标记，`material_ui` 和 `cupertino_ui` 包内部创建的实现节点从本地范围排除。源码位置表、业务分组和动作归属共用同一判定。独立子操作共用外层包装时，另保留其语义来源节点。路由与阻断语义的边界隔开外层应用和弹层。按钮下的 Text 仍单独保留，内部 InkWell 可通过 `find --class InkWell` 查到。设计取舍见 [ADR 0006](../adr/0006-control-capabilities.md)。
+**动作归属。** [Dart 采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart)按语义节点身份去重，已并入父级的语义由合并边界提供。优先关联最近的本地 Widget。应用创建的控件保留本地标记，`material_ui` 和 `cupertino_ui` 包内部创建的实现节点从本地范围排除。源码位置表和动作归属共用同一判定。独立子操作共用外层包装时，另保留其语义来源节点。路由与阻断语义的边界隔开外层应用和弹层。按钮下的 Text 仍单独保留，内部 InkWell 可通过 `find --class InkWell` 查到。设计取舍见 [ADR 0006](../adr/0006-control-capabilities.md)。
 
 **输入能力与焦点。** 已启用且可编辑的输入框在聚焦前后都提供 `setText`，只读或禁用的输入框不提供该动作。`state.focused` 单独记录焦点状态。在[已验证的 Flutter 3.47.6 中](../research/flutter.md#9-控件能力动作归属与触摸命中)，`RenderEditable` 仅在已聚焦且非只读时注册 `onSetText`。采集器结合输入框语义、启用状态和 `RenderEditable.readOnly` 判断编辑能力，通过 `hasFocus` 读取焦点，采集时不改变焦点或唤起键盘。见表单与焦点验收。
 
@@ -72,7 +72,7 @@ Flutter 3.47.6 的 Dart 注册器在用户 `main()` 前执行。[Dart 采集器]
 
 部分视口把滚动信息放在没有独立 Element 的子语义节点上。遍历完当前 Element 的子树后，采集器检查当前语义节点的直接子节点。如果子节点带有滚动位置、尚未采集且未合并到父节点，采集器就用它的语义补充滚动容器的状态和动作。长列表的 `scroll` 归属 ListView，各列表项的 `click` 仍归属各自的按钮。
 
-**业务分组。** [采集器](../../sdk/flutter/mobileuse_flutter/lib/mobileuse_flutter.dart)结合本地创建信息与子树内容识别业务分组。例如商品卡片可以在压缩视图中保留，内部单纯排版的行列仍可折叠。分组只影响展示，完整树保留原层级。
+**重复分组。** 展示树按[重复分组](tree-compression.md#重复分组)恢复同构卡片或列表项，在同范围包装链中借助 `flutter.local` 优先保留业务组件名。分组只影响展示，完整树保留原层级。
 
 **遮挡。** 采集器独立登记触摸监听器、手势处理器和吸收触摸的绘制对象。对可见控件的可见矩形中心调用 `hitTestInView`。路径缺少目标绘制对象时，在与目标的共同祖先之前查找遮挡者。直接命中时写入 `visibility.byId` 和 `inferred: false`。吸收触摸的 `RenderAbsorbPointer` 自身不加入路径，按首个命中对象与子对象的空间关系推断，标记 `inferred: true`。透明控件和禁用控件即使没有动作也可拦截触摸。中心点落空且找不到遮挡者时不标记遮挡。见[原型对照](../research/flutter.md#9-控件能力动作归属与触摸命中)。
 
