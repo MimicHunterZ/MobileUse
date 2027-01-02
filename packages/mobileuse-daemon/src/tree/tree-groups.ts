@@ -4,7 +4,9 @@ import { visitTree } from "./tree-walk.ts";
 
 interface Candidate {
   node: RawNode;
+  outer: RawNode;
   counters: TreeCounters;
+  outerCounters: TreeCounters;
   children: Branch[];
   leaves: number;
   grouped: boolean;

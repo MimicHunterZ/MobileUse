@@ -773,10 +773,110 @@ describe("snapshot grouping and compact text", () => {
         "snap",
         sample(
           card(10, 0),
-          makeNode({ id: 40, simpleName: "Group", role: "group", children: [card(20, 100)] }),
+          makeNode({ id: 40, simpleName: "Dialog", role: "dialog", children: [card(20, 100)] }),
         ),
       ),
     ).not.toContain("Card @");
+  });
+
+  const fl = (id: number, simpleName: string, extra: Partial<RawNode> = {}): RawNode =>
+    makeNode({ id, origin: "flutter", simpleName, className: `flutter.${simpleName}`, ...extra });
+
+  it("folds plain group roles and wrapper class names without independent info", () => {
+    const raw = sample(
+      fl(2, "RootWidget", {
+        children: [
+          fl(3, "WebViewScaleScope", {
+            flutter: { local: true },
+            children: [
+              fl(4, "_AppDialogHost", {
+                role: "group",
+                flutter: { local: true },
+                children: [
+                  fl(5, "AnimatedBuilder", {
+                    role: "group",
+                    flutter: { local: true },
+                    children: [fl(6, "Text", { text: "Hello" })],
+                  }),
+                ],
+              }),
+            ],
+          }),
+        ],
+      }),
+    );
+    const text = serializeTreeText("snap", raw);
+    expect(text).toContain("RootWidget @2\n");
+    for (const folded of ["WebViewScaleScope", "_AppDialogHost", "AnimatedBuilder"]) {
+      expect(text).not.toContain(folded);
+    }
+    expect(text).toContain('Text @6 "Hello"');
+    expect(serializeTreeJson("snap", raw).counters).toEqual({ "@2": { folded: 3 } });
+  });
+
+  it("prefers local Flutter wrappers in equal-bounds repeating groups and keeps outer counters on the parent", () => {
+    const local = { flutter: { local: true } };
+    const offstage = (id: number) => fl(id, "Offstage", { visibility: { kind: "hidden" } });
+    const line = (id: number, y: number, num: string, code: string) => {
+      const bounds = { x: 0, y, width: 400, height: 40 };
+      const row = fl(id + 3, "Row", {
+        bounds,
+        ...local,
+        children: [fl(id + 4, "Text", { text: num }), fl(id + 5, "Text", { text: code })],
+      });
+      const codeLine = fl(id + 2, "CodeLine", { bounds, ...local, children: [row] });
+      const boundary = fl(id + 1, "RepaintBoundary", { bounds, children: [codeLine] });
+      return fl(id, "KeyedSubtree", { bounds, children: [boundary, offstage(id + 6)] });
+    };
+    const product = (id: number, y: number, title: string) => {
+      const bounds = { x: 0, y, width: 400, height: 100 };
+      const col = fl(id + 2, "Column", {
+        bounds,
+        ...local,
+        children: [
+          fl(id + 3, "Text", { text: title }),
+          fl(id + 4, "ElevatedButton", { actions: ["click"] }),
+        ],
+      });
+      const mat = fl(id + 1, "Material", { bounds, children: [col] });
+      return fl(id, "ProductCard", { bounds, ...local, children: [mat, offstage(id + 5)] });
+    };
+    const verify = (roots: RawNode[], counters: Record<string, Record<string, number>>) => {
+      const raw: PixelTree = { screen: baseScreen, roots };
+      const json = serializeTreeJson("snap", raw);
+      const full = serializeTreeJson("snap", raw, { full: true });
+      expect(json.counters).toEqual(counters);
+      checkSnapshotView({ ...json, snapshotPath: "snapshot" }, "compact", full);
+      checkSnapshotView(parseYaml(serializeTreeYaml("snap", raw)), "compact", full);
+      return serializeTreeText("snap", raw);
+    };
+    const listOf = (...children: RawNode[]) => [
+      fl(1, "ListView", { state: { enabled: true, scrollable: true }, children }),
+    ];
+
+    const groupedText = verify(listOf(line(10, 0, "1", "a"), line(20, 40, "2", "b")), {
+      "@1": { folded: 4, hidden: 2 },
+      "@12": { folded: 1 },
+      "@22": { folded: 1 },
+    });
+    expect(groupedText).toContain("CodeLine @12\n");
+    expect(groupedText).toContain("CodeLine @22\n");
+    expect(groupedText).not.toContain("KeyedSubtree");
+
+    // Single ungrouped instance merges both outerCounters and inner counters into parent.
+    const singleText = verify(listOf(line(10, 0, "1", "a")), { "@1": { folded: 4, hidden: 1 } });
+    expect(singleText).not.toContain("CodeLine");
+    expect(singleText).not.toContain("KeyedSubtree");
+
+    const cardText = verify(
+      [fl(1, "Column", { children: [product(10, 0, "键盘"), product(20, 120, "鼠标")] })],
+      {
+        "@10": { folded: 2, hidden: 1 },
+        "@20": { folded: 2, hidden: 1 },
+      },
+    );
+    expect(cardText).toContain("ProductCard @10 +1 hidden\n");
+    expect(cardText).toContain("ProductCard @20 +1 hidden\n");
   });
 
   it("shares exact per-class fields once and recalculates them for subtrees and depth", () => {
@@ -1213,7 +1313,7 @@ describe("compact input diff", () => {
   const tree = (...roots: RawNode[]): PixelTree => ({ screen: baseScreen, roots });
   const text = (id: number, text: string) => makeNode({ id, simpleName: "Text", text });
   const group = (id: number, ...children: RawNode[]) =>
-    makeNode({ id, simpleName: "Row", role: "group", children });
+    makeNode({ id, simpleName: "Row", role: "tab", children });
   const list = (...children: RawNode[]) =>
     makeNode({
       id: 50,
@@ -1228,7 +1328,7 @@ describe("compact input diff", () => {
     const current = tree(group(1, text(2, "untouched"), group(3, text(4, "a\nb"), text(5, "ok"))));
     expect(diffLines(old, current)).toEqual([
       "Row @1",
-      "  + Row @3 role=group",
+      "  + Row @3 role=tab",
       '    Text @4 "a\\nb"',
       '    Text @5 "ok"',
     ]);
@@ -1261,7 +1361,7 @@ describe("compact input diff", () => {
       "  Row @62",
       "    - @66",
       '    ~ Text @64 "1"',
-      "  + Row @71 role=group",
+      "  + Row @71 role=tab",
       '    Text @72 "gone"',
     ]);
   });
